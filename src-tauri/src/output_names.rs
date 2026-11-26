@@ -25,7 +25,7 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use serde::{Deserialize, Serialize};
 
@@ -60,6 +60,7 @@ pub enum TranscriptUse {
 pub struct OutputLaw {
     policy: NamePolicy,
     registry_file: Option<PathBuf>,
+    reserved: Reservations,
 }
 
 /// Every file a transcript job may write or delete on one name.
@@ -349,14 +350,35 @@ fn record_owners(file: Option<&Path>, entries: &[(String, String)]) {
     }
 }
 
-/// Names reserved in this process (path key → source key). The same lock also
-/// serializes registry reads and writes.
-fn reservations() -> MutexGuard<'static, HashMap<String, String>> {
-    static RESERVED: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
-    RESERVED
-        .get_or_init(Default::default)
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+/// Names reserved by running jobs (path key → source key). The same lock also
+/// serializes registry reads and writes. The app uses one process-wide set
+/// ([`Reservations::process`]); tests use their own set to model a restart.
+#[derive(Clone, Default)]
+pub struct Reservations(Arc<Mutex<HashMap<String, String>>>);
+
+impl std::fmt::Debug for Reservations {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Reservations")
+    }
+}
+
+impl Reservations {
+    /// A new, empty set (what a fresh process starts with).
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The set shared by every job of this process.
+    pub fn process() -> Self {
+        static PROCESS: OnceLock<Reservations> = OnceLock::new();
+        PROCESS.get_or_init(Reservations::new).clone()
+    }
+
+    fn lock(&self) -> MutexGuard<'_, HashMap<String, String>> {
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -387,9 +409,19 @@ fn holder(path: &Path, me: &str, owners: &Owners, reserved: &HashMap<String, Str
 
 impl OutputLaw {
     pub fn new(policy: NamePolicy, registry_file: Option<PathBuf>) -> Self {
+        Self::with_reservations(policy, registry_file, Reservations::process())
+    }
+
+    /// Law with its own reservation set (tests).
+    pub fn with_reservations(
+        policy: NamePolicy,
+        registry_file: Option<PathBuf>,
+        reserved: Reservations,
+    ) -> Self {
         Self {
             policy,
             registry_file,
+            reserved,
         }
     }
 
@@ -424,7 +456,7 @@ impl OutputLaw {
         let first = template_names(req);
         create_parent(&first.txt)?;
         let me = source_key(req.source, req.track);
-        let mut reserved = reservations();
+        let mut reserved = self.reserved.lock();
 
         if self.policy == NamePolicy::Legacy {
             let skip = req.purpose == TranscriptUse::Asr
@@ -493,7 +525,7 @@ impl OutputLaw {
         let first = req.out_dir.join(req.file_name);
         create_parent(&first)?;
         let me = source_key(req.source, req.track);
-        let mut reserved = reservations();
+        let mut reserved = self.reserved.lock();
 
         if self.policy == NamePolicy::Legacy {
             self.claim(&mut reserved, &[first.as_path()], &me);

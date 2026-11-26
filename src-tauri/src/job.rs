@@ -523,7 +523,7 @@ pub async fn run_acquire_stage(
     } else {
         PlaylistHint::Unknown
     };
-    let video_output_template = video_output_template_for_job(
+    let video_target = video_target_for_job(
         &law,
         &sink,
         &job_id,
@@ -608,7 +608,7 @@ they cannot be downloaded as a single yt-dlp playlist"
             .map(str::to_string),
         &cancel,
         settings.keep_downloaded_video,
-        video_output_template,
+        video_target,
         audio_format_for_yt_dlp,
         gate,
         pacing,
@@ -898,7 +898,7 @@ pub async fn run_transcribe_stage(
             &source,
             settings.keep_media_info,
         )?;
-        let dest_path = plan.names.txt;
+        let dest_path = plan.names.txt.clone();
         if plan.skip {
             last_transcript = Some(dest_path);
             continue;
@@ -1129,13 +1129,7 @@ pub async fn run_transcribe_stage(
             );
         }
 
-        if let Err(e) = write_transcript_pair(&dest_path, &transcript, settings.export_webvtt) {
-            let msg = format!("Failed to write transcript pair: {e}");
-            emit_subtask_status(&sink, &job_id, track, "error", Some(msg.clone()));
-            return Err(msg);
-        }
-
-        if settings.keep_media_info {
+        let info_doc = if settings.keep_media_info {
             let local = artifact
                 .source_media_files
                 .get(ti)
@@ -1146,7 +1140,7 @@ pub async fn run_transcribe_stage(
                 .filter(|s| !s.is_empty())
                 .unwrap_or(display_label.as_str());
             let provenance = build_asr_provenance(&settings, lang, outcome.asr_vad.as_ref());
-            let doc = media_info::build_document_with_asr(
+            Some(media_info::build_document_with_asr(
                 title_for_info,
                 &source,
                 &source_kind,
@@ -1165,16 +1159,19 @@ pub async fn run_transcribe_stage(
                 Some(provenance),
                 Some(transcript_content_hash(&transcript.text)),
                 source_hash.clone(),
-            );
-            if let Err(e) = media_info::write_media_info(&dest_path, &doc) {
-                pipeline::emit_pipeline_text(
-                    &sink,
-                    &job_id,
-                    "info",
-                    &format!("Could not save media info sidecar: {e}"),
-                );
-            }
-        }
+            ))
+        } else {
+            None
+        };
+        write_planned_track(
+            &sink,
+            &job_id,
+            track,
+            plan,
+            &transcript,
+            settings.export_webvtt,
+            info_doc.as_ref(),
+        )?;
 
         // Cleanup stable checkpoints only after the required output pair is saved.
         if let Some(dir) = outcome.chunk_checkpoint_dir.as_ref() {
@@ -1810,6 +1807,37 @@ enum PlaylistHint {
     Unknown,
 }
 
+/// Target of the optional "save video" step, or `None` when off.
+#[allow(clippy::too_many_arguments)]
+fn video_target_for_job(
+    law: &OutputLaw,
+    sink: &SinkHandle,
+    job_id: &str,
+    settings: &AppSettings,
+    out_dir: &Path,
+    display_label: &str,
+    date: &str,
+    job_index: u32,
+    source: &str,
+    source_kind: &str,
+    hint: PlaylistHint,
+) -> Result<Option<pipeline::VideoTarget>, String> {
+    Ok(video_output_template_for_job(
+        law,
+        sink,
+        job_id,
+        settings,
+        out_dir,
+        display_label,
+        date,
+        job_index,
+        source,
+        source_kind,
+        hint,
+    )?
+    .map(pipeline::VideoTarget::Template))
+}
+
 /// yt-dlp `-o` value for the optional "save video" pass, or `None` when off.
 #[allow(clippy::too_many_arguments)]
 fn video_output_template_for_job(
@@ -1971,6 +1999,36 @@ fn plan_transcript_track(
         );
     }
     Ok(plan)
+}
+
+/// Write one ASR track to its planned name: the transcript pair (an error fails the
+/// track) and the optional `.info.json` (an error is only logged).
+fn write_planned_track(
+    sink: &SinkHandle,
+    job_id: &str,
+    track: u32,
+    plan: TranscriptPlan,
+    transcript: &TimedTranscript,
+    export_webvtt: bool,
+    info_doc: Option<&media_info::MediaInfoDocument>,
+) -> Result<PathBuf, String> {
+    let dest_path = plan.names.txt;
+    if let Err(e) = write_transcript_pair(&dest_path, transcript, export_webvtt) {
+        let msg = format!("Failed to write transcript pair: {e}");
+        emit_subtask_status(sink, job_id, track, "error", Some(msg.clone()));
+        return Err(msg);
+    }
+    if let Some(doc) = info_doc {
+        if let Err(e) = media_info::write_media_info(&dest_path, doc) {
+            pipeline::emit_pipeline_text(
+                sink,
+                job_id,
+                "info",
+                &format!("Could not save media info sidecar: {e}"),
+            );
+        }
+    }
+    Ok(dest_path)
 }
 
 /// BrowserWhisper: pick every track's transcript name on Acquire; the browser
