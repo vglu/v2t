@@ -1,0 +1,403 @@
+//! Card 32: the Gemini API key must not travel in the URL and must not show up in error texts.
+//!
+//! Every test drives the same functions the app calls, pointed at a local address:
+//! `vision::ocr_via_gemini` (image OCR), `vision::validate_model_at` and the
+//! `BriefProvider` methods of `GeminiProvider`. The key is a fake marker.
+
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::{mpsc, Arc};
+use std::time::Duration;
+
+use tokio_util::sync::CancellationToken;
+
+use crate::brief_provider::{BriefFrame, BriefProvider, GeminiProvider};
+use crate::progress::{JobEvent, ProgressSink, SinkHandle};
+use crate::settings::{AppSettings, BriefDocMode, VisionMode};
+
+/// Fake key. `KEY_HEAD` is short enough to survive a truncation that cuts the key in two.
+const KEY: &str = "ZQXFAKE-GEMINI-KEY-MARKER-7f3a9c2e1b";
+const KEY_HEAD: &str = "ZQXFA";
+const MODEL: &str = "gemini-test-model";
+
+const OCR_EXCERPT_CHARS: usize = 300;
+const BRIEF_EXCERPT_CHARS: usize = 400;
+
+struct NullSink;
+
+impl ProgressSink for NullSink {
+    fn emit(&self, _event: JobEvent) {}
+}
+
+// ── Local HTTP server ─────────────────────────────────────────────────────────
+
+/// A base URL on a local port nobody listens on.
+fn closed_base_url() -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    drop(listener);
+    format!("http://127.0.0.1:{port}/v1beta")
+}
+
+/// One request as the server saw it.
+struct Seen {
+    request_line: String,
+    headers: Vec<(String, String)>,
+}
+
+impl Seen {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
+    }
+}
+
+fn read_request(stream: &mut TcpStream) -> Seen {
+    let mut data = Vec::new();
+    let mut chunk = [0u8; 4096];
+    let head_end = loop {
+        if let Some(pos) = data.windows(4).position(|w| w == b"\r\n\r\n") {
+            break pos;
+        }
+        let n = stream.read(&mut chunk).expect("read request head");
+        assert!(n > 0, "connection closed before the request head ended");
+        data.extend_from_slice(&chunk[..n]);
+    };
+    let head = String::from_utf8_lossy(&data[..head_end]).into_owned();
+    let mut lines = head.split("\r\n");
+    let request_line = lines.next().unwrap_or_default().to_string();
+    let headers: Vec<(String, String)> = lines
+        .filter_map(|l| l.split_once(':'))
+        .map(|(n, v)| (n.trim().to_string(), v.trim().to_string()))
+        .collect();
+    let seen = Seen {
+        request_line,
+        headers,
+    };
+
+    // Drain the body, so that closing the socket does not reset the connection.
+    let body_len: usize = seen
+        .header("content-length")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    let mut left = body_len.saturating_sub(data.len() - head_end - 4);
+    while left > 0 {
+        let n = stream.read(&mut chunk).expect("read request body");
+        assert!(n > 0, "connection closed before the request body ended");
+        left = left.saturating_sub(n);
+    }
+    seen
+}
+
+/// Serve exactly one request with the given status line and body.
+fn serve_once(status: &str, body: &str) -> (String, mpsc::Receiver<Seen>) {
+    let response = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    serve_raw(response)
+}
+
+fn serve_raw(response: String) -> (String, mpsc::Receiver<Seen>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let base = format!("http://{}/v1beta", listener.local_addr().expect("addr"));
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("accept");
+        let seen = read_request(&mut stream);
+        stream.write_all(response.as_bytes()).expect("write response");
+        let _ = stream.flush();
+        let _ = tx.send(seen);
+    });
+    (base, rx)
+}
+
+fn received(rx: &mpsc::Receiver<Seen>) -> Seen {
+    rx.recv_timeout(Duration::from_secs(10))
+        .expect("the local server got no request")
+}
+
+fn assert_key_in_header_only(seen: &Seen) {
+    assert!(
+        !seen.request_line.contains(KEY) && !seen.request_line.contains("key="),
+        "the key is in the request line: {}",
+        seen.request_line
+    );
+    assert_eq!(seen.header("x-goog-api-key"), Some(KEY));
+}
+
+fn assert_no_key(error: &str) {
+    assert!(!error.contains(KEY_HEAD), "the key leaked into: {error}");
+}
+
+/// An error body of the kind Google sends, echoing the key.
+fn echoing_body() -> String {
+    format!(r#"{{"error":{{"message":"Consumer 'api_key:{KEY}' has been suspended."}}}}"#)
+}
+
+/// A body where only the first `KEY_HEAD.len()` characters of the key fit into the excerpt.
+fn boundary_body(excerpt_chars: usize) -> String {
+    format!("{}{KEY} tail", "x".repeat(excerpt_chars - KEY_HEAD.len()))
+}
+
+// ── The two entry points ──────────────────────────────────────────────────────
+
+/// Image OCR the way `run_vision_job` calls it.
+async fn run_ocr(base: &str, key: &str) -> Result<String, String> {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let image = dir.path().join("page.png");
+    std::fs::write(&image, b"not a real png").expect("write image");
+
+    let settings = AppSettings {
+        vision_mode: VisionMode::Gemini,
+        gemini_api_key: key.to_string(),
+        gemini_model: MODEL.to_string(),
+        ..AppSettings::default()
+    };
+    let sink: SinkHandle = Arc::new(NullSink);
+
+    crate::vision::ocr_via_gemini(
+        base,
+        &sink,
+        "job-1",
+        image.to_str().expect("utf-8 path"),
+        &image,
+        &settings,
+        &CancellationToken::new(),
+    )
+    .await
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Pass {
+    DetectMoments,
+    GenerateDoc,
+    GateFrames,
+}
+
+const PASSES: [Pass; 3] = [Pass::DetectMoments, Pass::GenerateDoc, Pass::GateFrames];
+
+/// One `BriefProvider` call that must fail; returns the error text.
+async fn brief_error(base: &str, pass: Pass) -> String {
+    let provider: Box<dyn BriefProvider> = Box::new(
+        GeminiProvider::new(KEY.to_string(), MODEL.to_string(), BriefDocMode::Brief)
+            .with_base_url(base),
+    );
+    let cancel = CancellationToken::new();
+    let result = match pass {
+        Pass::DetectMoments => provider
+            .detect_moments("transcript", 1, 2, &cancel)
+            .await
+            .map(|_| ()),
+        Pass::GenerateDoc => provider
+            .generate_doc("transcript", &[], "rec.mp4", &cancel)
+            .await
+            .map(|_| ()),
+        Pass::GateFrames => {
+            let frames = [BriefFrame {
+                index: 0,
+                seconds: 1.0,
+                label: "frame".to_string(),
+                path: std::path::PathBuf::from("missing-frame.png"),
+                caption: String::new(),
+            }];
+            provider.gate_frames(&frames, &cancel).await.map(|_| ())
+        }
+    };
+    result.expect_err("the call must fail")
+}
+
+// ── Unreachable address ───────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn ocr_network_error_does_not_contain_the_key() {
+    let error = run_ocr(&closed_base_url(), KEY)
+        .await
+        .expect_err("nobody listens");
+
+    assert!(error.starts_with("Gemini request failed: "), "{error}");
+    assert_no_key(&error);
+    assert!(!error.contains("127.0.0.1"), "the URL is still there: {error}");
+}
+
+#[tokio::test]
+async fn brief_network_error_does_not_contain_the_key() {
+    let base = closed_base_url();
+    for pass in PASSES {
+        let error = brief_error(&base, pass).await;
+
+        assert!(error.starts_with("Gemini request failed: "), "{pass:?}: {error}");
+        assert_no_key(&error);
+        assert!(!error.contains("127.0.0.1"), "{pass:?}: the URL is still there: {error}");
+    }
+}
+
+#[tokio::test]
+async fn model_validation_still_fails_open_on_a_network_error() {
+    let result = crate::vision::validate_model_at(
+        &closed_base_url(),
+        &reqwest::Client::new(),
+        KEY,
+        MODEL,
+    )
+    .await;
+
+    assert!(result.is_valid);
+    assert_eq!(result.error, None);
+}
+
+// ── How the key travels ───────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn ocr_sends_the_key_in_a_header() {
+    let ok = r#"{"candidates":[{"content":{"parts":[{"text":"hello"}]}}]}"#;
+    let (base, rx) = serve_once("200 OK", ok);
+
+    let result = run_ocr(&base, KEY).await;
+
+    assert_key_in_header_only(&received(&rx));
+    assert_eq!(result, Ok("hello".to_string()));
+}
+
+/// A pasted key with a trailing line break worked in the query string; it must keep working.
+#[tokio::test]
+async fn ocr_accepts_a_key_with_surrounding_whitespace() {
+    let ok = r#"{"candidates":[{"content":{"parts":[{"text":"hello"}]}}]}"#;
+    let (base, rx) = serve_once("200 OK", ok);
+
+    let result = run_ocr(&base, &format!("{KEY}\r\n")).await;
+
+    assert_eq!(result, Ok("hello".to_string()));
+    assert_key_in_header_only(&received(&rx));
+}
+
+#[tokio::test]
+async fn brief_sends_the_key_in_a_header() {
+    for pass in PASSES {
+        let (base, rx) = serve_once("500 Internal Server Error", "{}");
+
+        brief_error(&base, pass).await;
+
+        assert_key_in_header_only(&received(&rx));
+    }
+}
+
+#[tokio::test]
+async fn model_validation_sends_the_key_in_a_header() {
+    let (base, rx) = serve_once("404 Not Found", "{}");
+
+    let result = crate::vision::validate_model_at(
+        &base,
+        &reqwest::Client::new(),
+        KEY,
+        "gemini-pro",
+    )
+    .await;
+
+    assert_key_in_header_only(&received(&rx));
+    assert!(!result.is_valid);
+    assert_eq!(result.suggested_replacement.as_deref(), Some("gemini-2.0-flash"));
+}
+
+// ── Error responses that echo the key ─────────────────────────────────────────
+
+#[tokio::test]
+async fn ocr_error_body_has_the_key_cut_out() {
+    let (base, _rx) = serve_once("403 Forbidden", &echoing_body());
+
+    let error = run_ocr(&base, KEY).await.expect_err("403");
+
+    assert_no_key(&error);
+    assert!(error.starts_with("Gemini error 403 Forbidden: "), "{error}");
+    assert!(error.contains("has been suspended."), "{error}");
+}
+
+#[tokio::test]
+async fn ocr_error_body_is_redacted_before_it_is_truncated() {
+    let (base, _rx) = serve_once("400 Bad Request", &boundary_body(OCR_EXCERPT_CHARS));
+
+    let error = run_ocr(&base, KEY).await.expect_err("400");
+
+    assert_no_key(&error);
+}
+
+/// The server sees the trimmed key, so that is the form it can echo.
+#[tokio::test]
+async fn ocr_error_body_is_redacted_for_a_key_with_surrounding_whitespace() {
+    let (base, _rx) = serve_once("403 Forbidden", &echoing_body());
+
+    let error = run_ocr(&base, &format!(" {KEY}\n")).await.expect_err("403");
+
+    assert_no_key(&error);
+}
+
+/// With no key set there is nothing to cut out: the body stays as it was.
+#[tokio::test]
+async fn ocr_error_body_is_untouched_when_the_key_is_empty() {
+    let (base, _rx) = serve_once("403 Forbidden", "API key missing");
+
+    let error = run_ocr(&base, "").await.expect_err("403");
+
+    assert_eq!(error, "Gemini error 403 Forbidden: API key missing");
+}
+
+#[tokio::test]
+async fn brief_error_body_has_the_key_cut_out() {
+    for pass in PASSES {
+        let (base, _rx) = serve_once("403 Forbidden", &echoing_body());
+
+        let error = brief_error(&base, pass).await;
+
+        assert_no_key(&error);
+        assert!(error.starts_with("Gemini error 403 Forbidden: "), "{pass:?}: {error}");
+        assert!(error.contains("has been suspended."), "{pass:?}: {error}");
+    }
+}
+
+#[tokio::test]
+async fn brief_error_body_is_redacted_before_it_is_truncated() {
+    let (base, _rx) = serve_once("400 Bad Request", &boundary_body(BRIEF_EXCERPT_CHARS));
+
+    let error = brief_error(&base, Pass::DetectMoments).await;
+
+    assert_no_key(&error);
+}
+
+#[tokio::test]
+async fn rate_limit_messages_are_unchanged() {
+    let (base, _rx) = serve_once("429 Too Many Requests", &echoing_body());
+    assert_eq!(
+        run_ocr(&base, KEY).await,
+        Err("Gemini rate limit hit (free tier). Wait and retry, or enable billing.".to_string())
+    );
+
+    let (base, _rx) = serve_once("429 Too Many Requests", &echoing_body());
+    assert_eq!(
+        brief_error(&base, Pass::DetectMoments).await,
+        "Gemini rate limit hit. Wait and retry, or enable billing."
+    );
+}
+
+// ── Errors while reading a successful response ────────────────────────────────
+
+#[tokio::test]
+async fn unreadable_response_errors_do_not_contain_the_key() {
+    let not_json = "HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\nnot json";
+    let cut_short = "HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\n{\"a\":";
+
+    for response in [not_json, cut_short] {
+        let (base, _rx) = serve_raw(response.to_string());
+        let ocr = run_ocr(&base, KEY).await.expect_err("unreadable");
+
+        let (base, _rx) = serve_raw(response.to_string());
+        let brief = brief_error(&base, Pass::DetectMoments).await;
+
+        for error in [ocr, brief] {
+            assert!(error.starts_with("Failed to parse Gemini response: "), "{error}");
+            assert_no_key(&error);
+            assert!(!error.contains("127.0.0.1"), "the URL is still there: {error}");
+        }
+    }
+}

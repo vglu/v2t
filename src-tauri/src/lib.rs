@@ -17,6 +17,8 @@ mod diarize;
 mod doc_extract;
 mod failed_links;
 pub mod gemini_key_store;
+#[cfg(test)]
+mod gemini_key_leak_tests;
 mod hf_token_store;
 mod gpu_detect;
 mod job;

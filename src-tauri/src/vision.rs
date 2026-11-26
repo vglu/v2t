@@ -94,7 +94,17 @@ pub async fn validate_model(
     api_key: &str,
     model: &str,
 ) -> ModelValidationResult {
-    let url = format!("{GEMINI_BASE}/models/{model}?key={api_key}");
+    validate_model_at(GEMINI_BASE, http, api_key, model).await
+}
+
+/// `validate_model` against an explicit base URL (tests point it at a local address).
+pub(crate) async fn validate_model_at(
+    base_url: &str,
+    http: &reqwest::Client,
+    api_key: &str,
+    model: &str,
+) -> ModelValidationResult {
+    let url = format!("{base_url}/models/{model}?key={api_key}");
 
     let resp = match http.get(&url).send().await {
         Ok(r) => r,
@@ -138,6 +148,7 @@ pub async fn validate_model(
 
 /// Send bytes to Gemini Vision API and return extracted text.
 async fn ocr_bytes(
+    base_url: &str,
     http: &reqwest::Client,
     api_key: &str,
     model: &str,
@@ -163,7 +174,7 @@ async fn ocr_bytes(
         }]
     });
 
-    let url = format!("{GEMINI_BASE}/models/{model}:generateContent?key={api_key}");
+    let url = format!("{base_url}/models/{model}:generateContent?key={api_key}");
 
     let resp = http
         .post(&url)
@@ -252,13 +263,14 @@ pub async fn run_vision_job(
                 Some(t) => t,
                 None => {
                     // Scanned PDF — fall through to Gemini OCR
-                    ocr_via_gemini(sink, job_id, source, path, settings, cancel).await?
+                    ocr_via_gemini(GEMINI_BASE, sink, job_id, source, path, settings, cancel)
+                        .await?
                 }
             }
         }
         _ => {
             // Image file — Gemini OCR
-            ocr_via_gemini(sink, job_id, source, path, settings, cancel).await?
+            ocr_via_gemini(GEMINI_BASE, sink, job_id, source, path, settings, cancel).await?
         }
     };
 
@@ -338,7 +350,8 @@ pub(crate) fn publish_ocr_text(
 }
 
 /// Internal helper: check settings, read file bytes, call Gemini OCR.
-async fn ocr_via_gemini(
+pub(crate) async fn ocr_via_gemini(
+    base_url: &str,
     sink: &SinkHandle,
     job_id: &str,
     source: &str,
@@ -372,6 +385,7 @@ async fn ocr_via_gemini(
 
     let http = reqwest::Client::new();
     ocr_bytes(
+        base_url,
         &http,
         &settings.gemini_api_key,
         &settings.gemini_model,

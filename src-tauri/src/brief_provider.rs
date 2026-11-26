@@ -233,6 +233,7 @@ pub struct GeminiProvider {
     pub api_key: String,
     pub model: String,
     pub mode: BriefDocMode,
+    base_url: String,
 }
 
 impl GeminiProvider {
@@ -242,7 +243,15 @@ impl GeminiProvider {
             api_key,
             model,
             mode,
+            base_url: GEMINI_BASE.to_string(),
         }
+    }
+
+    /// Point the provider at a local address.
+    #[cfg(test)]
+    pub(crate) fn with_base_url(mut self, base_url: &str) -> Self {
+        self.base_url = base_url.to_string();
+        self
     }
 
     async fn post_json(
@@ -251,7 +260,7 @@ impl GeminiProvider {
         body: serde_json::Value,
         cancel: &CancellationToken,
     ) -> Result<serde_json::Value, String> {
-        let url = format!("{GEMINI_BASE}/models/{}{endpoint}?key={}", self.model, self.api_key);
+        let url = format!("{}/models/{}{endpoint}?key={}", self.base_url, self.model, self.api_key);
         let req = self.http.post(&url).json(&body);
 
         let resp = tokio::select! {
