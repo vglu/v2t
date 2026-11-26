@@ -1485,6 +1485,44 @@ async fn save_downloaded_audio(
     }
 }
 
+/// True only for links that yt-dlp resolves to one video: `youtube.com/watch?v=…`
+/// and `youtu.be/…` without `list`, `tiktok.com/@user/video/…`. Stricter than
+/// [`yt_dlp_metadata::is_single_item_url`], which matches substrings (so also
+/// `watch_videos?video_ids=a,b` or a link that only mentions such a URL).
+fn is_one_video_url(source: &str) -> bool {
+    let Ok(url) = reqwest::Url::parse(source.trim()) else {
+        return false;
+    };
+    if !matches!(url.scheme(), "http" | "https") {
+        return false;
+    }
+    let Some(host) = url.host_str().map(str::to_ascii_lowercase) else {
+        return false;
+    };
+    let host = host
+        .strip_prefix("www.")
+        .or_else(|| host.strip_prefix("m."))
+        .or_else(|| host.strip_prefix("music."))
+        .unwrap_or(&host);
+    let segments: Vec<&str> = url
+        .path_segments()
+        .map(|s| s.filter(|seg| !seg.is_empty()).collect())
+        .unwrap_or_default();
+    let has = |name: &str| url.query_pairs().any(|(k, _)| k == name);
+    let video_param = url
+        .query_pairs()
+        .any(|(k, v)| k == "v" && !v.is_empty());
+    match host {
+        "youtube.com" => segments.as_slice() == ["watch"] && video_param && !has("list"),
+        "youtu.be" => segments.len() == 1 && !has("list"),
+        "tiktok.com" => matches!(
+            segments.as_slice(),
+            [user, "video", id] if user.starts_with('@') && !id.is_empty()
+        ),
+        _ => false,
+    }
+}
+
 /// Attempt the subtitle fast-path for a single-video URL.
 /// `Ok(Some(Done))` — fast-path completed and wrote the transcript.
 /// `Ok(None)` — no usable manual subs / malformed timed SRT; caller falls through.
@@ -1509,16 +1547,20 @@ async fn try_subs_fast_path(
     let js = settings.yt_dlp_js_runtimes.as_deref();
 
     // A finished result of this source (under any name): no probe, no download.
-    let (filename, srt_filename) =
-        subs_file_names(settings, display_label, date, job_index, source);
-    if let Some(names) = law.find_finished_transcript(&subs_request(
-        settings,
-        out_dir,
-        source,
-        &filename,
-        srt_filename.as_deref(),
-    ))? {
-        return subs_already_done(sink, job_id, &names.txt, None).map(Some);
+    // Only for a link that is one video for sure: a list may have more tracks
+    // than the finished first one (`publish_subs_result` still skips).
+    if is_one_video_url(source) {
+        let (filename, srt_filename) =
+            subs_file_names(settings, display_label, date, job_index, source);
+        if let Some(names) = law.find_finished_transcript(&subs_request(
+            settings,
+            out_dir,
+            source,
+            &filename,
+            srt_filename.as_deref(),
+        ))? {
+            return subs_already_done(sink, job_id, &names.txt, None).map(Some);
+        }
     }
 
     emit_progress(sink, job_id, "subs", "Probing subtitles…");

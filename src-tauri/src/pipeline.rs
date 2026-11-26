@@ -1029,6 +1029,16 @@ impl VideoDownloader for YtDlpVideoDownloader<'_> {
     }
 }
 
+/// `-f` of the window's second request: TikTok only downloads (with sound, not
+/// HEVC) in the format of its first pass.
+fn window_video_format(source: &str) -> &'static str {
+    if is_tiktok_url(source) {
+        YT_DLP_TIKTOK_H264_FORMAT
+    } else {
+        YT_DLP_VIDEO_FORMAT_720
+    }
+}
+
 fn log_video(maybe_log: Option<(&SinkHandle, &str)>, message: &str) {
     if let Some((sink, jid)) = maybe_log.as_ref() {
         emit_pipeline_text(sink, jid, "yt-dlp-video", message);
@@ -1068,7 +1078,7 @@ pub async fn save_kept_video(
                     downloader,
                     source,
                     per_entry,
-                    YT_DLP_VIDEO_FORMAT_720,
+                    window_video_format(source),
                     cancel,
                 )
                 .await;
@@ -1129,18 +1139,24 @@ async fn save_video_by_template(
                 &format!("Could not copy video (continuing with transcript): {e}"),
             ),
         }
-    } else if download_kept_video(
-        maybe_log,
-        downloader,
-        source,
-        vp,
-        YT_DLP_VIDEO_FORMAT_720,
-        cancel,
-    )
-    .await
-    {
-        if let Some(owner) = owner.filter(|_| !vp.contains("%(")) {
-            owner.record(Path::new(vp));
+    } else {
+        // yt-dlp does not overwrite an existing video file: own it only when this
+        // request created it.
+        let was_there = Path::new(vp).exists();
+        if download_kept_video(
+            maybe_log,
+            downloader,
+            source,
+            vp,
+            YT_DLP_VIDEO_FORMAT_720,
+            cancel,
+        )
+        .await
+            && !was_there
+        {
+            if let Some(owner) = owner.filter(|_| !vp.contains("%(")) {
+                owner.record(Path::new(vp));
+            }
         }
     }
 }
@@ -1241,7 +1257,7 @@ async fn download_single_video(
         downloader,
         source,
         &template,
-        YT_DLP_VIDEO_FORMAT_720,
+        window_video_format(source),
         cancel,
     )
     .await

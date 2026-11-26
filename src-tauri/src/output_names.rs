@@ -310,24 +310,45 @@ fn is_url(source: &str) -> bool {
     lower.starts_with("http://") || lower.starts_with("https://")
 }
 
-/// Query parameters that only say where a link was shared from.
-fn is_tracking_param(name: &str) -> bool {
+/// Query parameters that only say where a link was shared from. `si` and
+/// `feature` mean that only on YouTube; elsewhere they may pick the content.
+fn is_tracking_param(name: &str, youtube: bool) -> bool {
     let lower = name.to_ascii_lowercase();
-    matches!(lower.as_str(), "si" | "feature" | "fbclid") || lower.starts_with("utm_")
+    (youtube && matches!(lower.as_str(), "si" | "feature"))
+        || lower == "fbclid"
+        || lower.starts_with("utm_")
+}
+
+fn is_youtube_host(url: &reqwest::Url) -> bool {
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    let host = host
+        .trim_start_matches("www.")
+        .trim_start_matches("m.")
+        .trim_start_matches("music.");
+    matches!(host, "youtu.be" | "youtube.com" | "youtube-nocookie.com")
+}
+
+/// A fragment that is only a start time (`#t=5`, `#t=1m2s`): the same video.
+fn is_time_fragment(fragment: &str) -> bool {
+    fragment.strip_prefix("t=").is_some_and(|t| {
+        !t.is_empty() && t.chars().all(|c| c.is_ascii_digit() || matches!(c, 'h' | 'm' | 's' | '.' | ':'))
+    })
 }
 
 /// A YouTube link as its video and/or list id; `None` for other links and for
-/// YouTube pages without such an id (channels, search).
+/// YouTube pages without such an id (channels, search, live stream of a channel).
 fn youtube_identity(url: &reqwest::Url) -> Option<String> {
+    if !is_youtube_host(url) {
+        return None;
+    }
     let host = url
         .host_str()?
         .trim_start_matches("www.")
         .trim_start_matches("m.")
         .trim_start_matches("music.");
     let short = host == "youtu.be";
-    if !short && host != "youtube.com" && host != "youtube-nocookie.com" {
-        return None;
-    }
     let param = |name: &str| {
         url.query_pairs()
             .find(|(k, _)| k == name)
@@ -346,6 +367,8 @@ fn youtube_identity(url: &reqwest::Url) -> Option<String> {
     } else {
         match segments.as_slice() {
             ["watch"] => param("v"),
+            // `embed/live_stream?channel=…` names a channel, not a video.
+            ["embed", "live_stream"] => None,
             ["shorts", id] | ["embed", id] | ["live", id] | ["v", id] => Some((*id).to_string()),
             _ => None,
         }
@@ -359,18 +382,23 @@ fn youtube_identity(url: &reqwest::Url) -> Option<String> {
     }
 }
 
-/// A link without its fragment and tracking parameters; YouTube by video/list id.
+/// A link without tracking parameters; YouTube by video/list id. The fragment is
+/// dropped on YouTube and when it is only a start time; elsewhere it may be a
+/// route (`/#/video/1`) and is kept.
 fn link_identity(raw: &str) -> String {
     let Ok(mut url) = reqwest::Url::parse(raw) else {
         return raw.to_string();
     };
-    url.set_fragment(None);
+    let youtube = is_youtube_host(&url);
+    if youtube || url.fragment().is_some_and(|f| f.is_empty() || is_time_fragment(f)) {
+        url.set_fragment(None);
+    }
     if let Some(id) = youtube_identity(&url) {
         return id;
     }
     let kept: Vec<(String, String)> = url
         .query_pairs()
-        .filter(|(k, _)| !is_tracking_param(k))
+        .filter(|(k, _)| !is_tracking_param(k, youtube))
         .map(|(k, v)| (k.into_owned(), v.into_owned()))
         .collect();
     if kept.is_empty() {
@@ -1072,13 +1100,18 @@ mod tests {
     #[test]
     fn other_links_lose_only_tracking_parameters_and_fragment() {
         assert!(same(
-            "https://vimeo.com/123?utm_source=x&UTM_medium=y&fbclid=z&si=1#t=5",
+            "https://vimeo.com/123?utm_source=x&UTM_medium=y&fbclid=z#t=5",
             "https://vimeo.com/123"
         ));
-        assert!(same(
+        // `si` / `feature` are share markers only on YouTube.
+        assert!(!same("https://vimeo.com/123?si=1", "https://vimeo.com/123"));
+        assert!(!same(
             "https://example.com/v?id=7&feature=share",
             "https://example.com/v?id=7"
         ));
+        // A route in the fragment picks the page; a start time does not.
+        assert!(!same("https://example.com/#/video/1", "https://example.com/#/video/2"));
+        assert!(same("https://example.com/v#t=1m2s", "https://example.com/v"));
         assert!(!same("https://example.com/v?id=7", "https://example.com/v?id=8"));
         assert!(!same("https://example.com/a", "https://example.com/b"));
         assert!(!same("https://example.com/v?t=1", "https://example.com/v"));

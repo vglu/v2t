@@ -1710,7 +1710,7 @@ async fn early_check_does_not_finish_a_list_with_only_track_one_done() {
             matches!(outcome, Ok(None)),
             "{source}: tracks 2..3 would never be transcribed: {outcome:?}"
         );
-        assert_eq!(read(&one.names.txt), "[00:00:00] track one");
+        assert_eq!(read(&one.names.txt), "track one");
     }
 }
 
@@ -1788,7 +1788,7 @@ fn different_links_outside_youtube_stay_different_sources() {
 
         assert!(!second.skip, "{b} reported as done with the text of {a}");
         assert_ne!(second.names, first.names, "{a} / {b}");
-        assert_eq!(read(&first.names.txt), "[00:00:00] text A");
+        assert_eq!(read(&first.names.txt), "text A");
     }
 }
 
