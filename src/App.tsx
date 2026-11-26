@@ -43,6 +43,14 @@ function resolveAutoLanguage(): SupportedLanguage {
     : "en";
 }
 
+/** A secret just saved with a value is known again: from then on an empty value
+ * means "delete" for it. */
+function forgetUnreadMarks(target: AppSettings, saved: AppSettings): AppSettings {
+  const kept = target.unreadSecrets?.filter((slot) => !saved[slot].trim());
+  if (kept?.length === target.unreadSecrets?.length) return target;
+  return { ...target, unreadSecrets: kept };
+}
+
 /** Compact header switcher options — flag + ISO code keeps width ~80px. */
 const HEADER_LANG_OPTIONS: ReadonlyArray<{ value: UiLanguage; label: string }> = [
   { value: "auto", label: "🌐 Auto" },
@@ -85,12 +93,19 @@ export default function App() {
    * defaults, and saving them would overwrite the user's file and keys. */
   const canSaveRef = useRef(false);
   const writeSettings = useCallback(
-    async (next: AppSettings) => canSaveRef.current && (await saveSettings(next)),
-    [],
+    async (next: AppSettings) => {
+      if (!canSaveRef.current || !(await saveSettings(next))) return false;
+      applySettings(forgetUnreadMarks(settingsRef.current, next));
+      setPrefsDraft((draft) => forgetUnreadMarks(draft, next));
+      return true;
+    },
+    [applySettings],
   );
+  /** A Preferences Save is being written; the draft is not confirmed yet. */
+  const [savingDraft, setSavingDraft] = useState(false);
   const prefsDirty = useMemo(
-    () => JSON.stringify(prefsDraft) !== JSON.stringify(settings),
-    [prefsDraft, settings],
+    () => savingDraft || JSON.stringify(prefsDraft) !== JSON.stringify(settings),
+    [savingDraft, prefsDraft, settings],
   );
 
   const refreshDeps = useCallback(async (s: AppSettings) => {
@@ -182,7 +197,10 @@ export default function App() {
         if (!result.isValid && result.suggestedReplacement) {
           const oldModel = settings.geminiModel;
           const newModel = result.suggestedReplacement;
-          const updated = { ...settingsRef.current, geminiModel: newModel };
+          const change = (fresh: AppSettings) => ({ ...fresh, geminiModel: newModel });
+          // Preferences may have been opened while the check ran.
+          setPrefsDraft(change);
+          const updated = change(settingsRef.current);
           applySettings(updated);
           void writeSettings(updated);
           setToast(
@@ -247,14 +265,22 @@ export default function App() {
   }
 
   async function handleSave(): Promise<boolean> {
+    const draft = prefsDraft;
+    const previous = settingsRef.current;
     setSaving(true);
+    setSavingDraft(true);
     setToast(null);
-    const ok = await writeSettings(prefsDraft);
+    // Commit before the write: whatever changes settings while it runs must
+    // build on what is being saved, or it would overwrite it.
+    applySettings(draft);
+    const ok = await writeSettings(draft);
+    // Roll back unless something newer was built on the draft meanwhile.
+    if (!ok && settingsRef.current === draft) applySettings(previous);
     setSaving(false);
+    setSavingDraft(false);
     setToast(saveToast(ok));
     if (ok) {
-      applySettings(prefsDraft);
-      await refreshDeps(prefsDraft);
+      await refreshDeps(settingsRef.current);
       // Preferences Save must also start/stop the REST server — otherwise
       // enabling the checkbox and pressing Save leaves the API off until
       // the separate "Apply / restart server" button is used.
@@ -284,10 +310,11 @@ export default function App() {
     }
   }
 
-  /** The setup guide says what it changes instead of handing over a snapshot: its
-   * downloads end long after the render that started them. The change also goes
-   * into the Preferences draft, keeping the user's unsaved edits there. */
-  async function persistWizardChange(change: (fresh: AppSettings) => AppSettings) {
+  /** Operations that wait (downloads, system calls) say what they change instead
+   * of handing over a snapshot: they end long after the render that started them.
+   * The change also goes into the Preferences draft, keeping the user's unsaved
+   * edits there. */
+  async function persistChange(change: (fresh: AppSettings) => AppSettings) {
     setPrefsDraft(change);
     await persistSettings(change(settingsRef.current));
   }
@@ -466,6 +493,7 @@ export default function App() {
           setPrefsDraft(s);
           await persistSettings(s);
         }}
+        onPersistChange={persistChange}
         onRefreshReadiness={() => void refreshDeps(prefsDraft)}
         onLanguageChange={(lang) =>
           setPrefsDraft((current) => ({ ...current, uiLanguage: lang }))
@@ -488,7 +516,7 @@ export default function App() {
         settings={settings}
         documentsPath={documentsPath}
         patchSettings={(partial) => applySettings({ ...settingsRef.current, ...partial })}
-        persistSettings={persistWizardChange}
+        persistSettings={persistChange}
         refreshReadiness={() => void refreshDeps(settingsRef.current)}
         onOpenSettings={() => openPreferences()}
         onFinish={() => void finishOnboarding()}

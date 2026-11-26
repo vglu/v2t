@@ -39,8 +39,14 @@ type Props = {
   settings: AppSettings;
   onChange: (s: AppSettings) => void;
   onSave: () => void;
-  /** Save merged settings (e.g. after auto-download paths). */
+  /** Save the whole draft as it is at the moment of the click. Never call it
+   * after an `await`: `settings` is stale by then. */
   onPersistSettings: (s: AppSettings) => Promise<void>;
+  /** After an `await` (download, system call): save only the changed fields on
+   * top of the latest settings, and apply them to the draft too. */
+  onPersistChange: (change: (fresh: AppSettings) => AppSettings) => Promise<void>;
+  /** After an `await` (system dialog): edit the latest draft without saving. */
+  onChangeAfterWait: (change: (draft: AppSettings) => AppSettings) => void;
   /** Re-run dependency check (e.g. after model download). */
   onRefreshReadiness?: () => void;
   /** Persist a UI-language change immediately (also drives i18next.changeLanguage). */
@@ -101,6 +107,8 @@ export function SettingsPanel({
   onChange,
   onSave,
   onPersistSettings,
+  onPersistChange,
+  onChangeAfterWait,
   onRefreshReadiness,
   saving,
   depth,
@@ -342,27 +350,27 @@ export function SettingsPanel({
   async function pickOutputDir() {
     const dir = await open({ directory: true, multiple: false });
     if (typeof dir === "string" && dir.length > 0) {
-      onChange({ ...settings, outputDir: dir });
+      onChangeAfterWait((draft) => ({ ...draft, outputDir: dir }));
     }
   }
 
   async function useDocumentsAsOutput() {
     const doc = await defaultDocumentsDir();
     if (!doc?.trim()) return;
-    await onPersistSettings({ ...settings, outputDir: doc });
+    await onPersistChange((fresh) => ({ ...fresh, outputDir: doc }));
   }
 
   async function pickWhisperModelsDir() {
     const dir = await open({ directory: true, multiple: false });
     if (typeof dir === "string" && dir.length > 0) {
-      onChange({ ...settings, whisperModelsDir: dir });
+      onChangeAfterWait((draft) => ({ ...draft, whisperModelsDir: dir }));
     }
   }
 
   async function pickWhisperCliExecutable() {
     const f = await open({ multiple: false });
     if (typeof f === "string" && f.length > 0) {
-      onChange({ ...settings, whisperCliPath: f });
+      onChangeAfterWait((draft) => ({ ...draft, whisperCliPath: f }));
       onRefreshReadiness?.();
     }
   }
@@ -397,7 +405,7 @@ export function SettingsPanel({
     setWhisperCliDlProgress(null);
     try {
       const p = await downloadWhisperCli(isWin ? settings.whisperAcceleration : undefined);
-      await onPersistSettings({ ...settings, whisperCliPath: p.whisperCliPath });
+      await onPersistChange((fresh) => ({ ...fresh, whisperCliPath: p.whisperCliPath }));
       setWhisperCliInstallSuccess(true);
       onRefreshReadiness?.();
     } catch (e) {
@@ -420,11 +428,11 @@ export function SettingsPanel({
     setToolDlProgress(null);
     try {
       const p = await downloadMediaTools();
-      await onPersistSettings({
-        ...settings,
+      await onPersistChange((fresh) => ({
+        ...fresh,
         ffmpegPath: p.ffmpegPath,
         ytDlpPath: p.ytDlpPath,
-      });
+      }));
       setToolDlMsg(t("media_tools.tools_msg_done"));
       onRefreshReadiness?.();
     } catch (e) {
@@ -449,7 +457,7 @@ export function SettingsPanel({
     setDenoDlProgress(null);
     try {
       const res = await installDeno();
-      await onPersistSettings({ ...settings, ytDlpJsRuntimes: res.jsRuntimes });
+      await onPersistChange((fresh) => ({ ...fresh, ytDlpJsRuntimes: res.jsRuntimes }));
       setDenoInstallSuccess(true);
     } catch (e) {
       const msg =
