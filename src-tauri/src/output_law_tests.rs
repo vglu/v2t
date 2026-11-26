@@ -12,7 +12,8 @@
 
 use super::*;
 use crate::audio_save::FfmpegRun;
-use crate::output_names::REGISTRY_FILE_NAME;
+use crate::output_names::{Reservations, TranscriptNames, REGISTRY_FILE_NAME};
+use crate::pipeline::{VideoDownloader, VideoTarget};
 use crate::progress::ProgressSink;
 use crate::settings::DownloadedAudioFormat;
 use crate::timed_transcript::{outputs_complete_for_resume, TimedSegment};
@@ -44,6 +45,8 @@ struct Env {
     root: PathBuf,
     out: PathBuf,
     registry: PathBuf,
+    /// Names held by running jobs of this "process"; `restart` starts a new one.
+    reserved: Mutex<Reservations>,
 }
 
 impl Env {
@@ -61,15 +64,33 @@ impl Env {
             root,
             out,
             registry,
+            reserved: Mutex::new(Reservations::new()),
         }
     }
 
+    fn law(&self, policy: NamePolicy) -> OutputLaw {
+        OutputLaw::with_reservations(
+            policy,
+            Some(self.registry.clone()),
+            self.reserved.lock().unwrap().clone(),
+        )
+    }
+
     fn window(&self) -> OutputLaw {
-        OutputLaw::new(NamePolicy::Protect, Some(self.registry.clone()))
+        self.law(NamePolicy::Protect)
     }
 
     fn rest(&self) -> OutputLaw {
-        OutputLaw::new(NamePolicy::Legacy, Some(self.registry.clone()))
+        self.law(NamePolicy::Legacy)
+    }
+
+    /// The app is closed and opened again: only what is on disk is left.
+    fn restart(&self) {
+        *self.reserved.lock().unwrap() = Reservations::new();
+    }
+
+    fn registry_text(&self) -> String {
+        fs::read_to_string(&self.registry).unwrap_or_default()
     }
 
     fn settings(&self, template: &str) -> AppSettings {
@@ -137,10 +158,16 @@ fn snapshot(env: &Env) -> Vec<(String, String)> {
         .collect()
 }
 
-/// One ASR track the way `run_transcribe_stage` handles it: plan the name, then
-/// write the pair (and the info sidecar) unless the plan says "already done".
+/// Result of [`asr_track`]: the names it planned and whether it skipped.
+#[derive(Debug)]
+struct Track {
+    names: TranscriptNames,
+    skip: bool,
+}
+
+/// Plan one ASR track the way `run_transcribe_stage` does (the job is running).
 #[allow(clippy::too_many_arguments)]
-fn asr_track(
+fn plan_track(
     env: &Env,
     law: &OutputLaw,
     settings: &AppSettings,
@@ -148,9 +175,8 @@ fn asr_track(
     source: &str,
     track: u32,
     n_tracks: u32,
-    text: &str,
 ) -> TranscriptPlan {
-    let plan = plan_transcript_track(
+    plan_transcript_track(
         law,
         &quiet(),
         "job",
@@ -164,20 +190,72 @@ fn asr_track(
         source,
         settings.keep_media_info,
     )
-    .unwrap();
-    if !plan.skip {
-        write_transcript_pair(&plan.names.txt, &timed(text), settings.export_webvtt).unwrap();
-        if settings.keep_media_info {
-            write_info(&plan.names.txt, source, track, n_tracks, settings.export_webvtt);
-        }
-    }
-    plan
+    .unwrap()
 }
 
-fn write_info(txt: &Path, source: &str, track: u32, n_tracks: u32, export_webvtt: bool) {
-    let doc = media_info::build_document(
+/// Finish a planned track the way `run_transcribe_stage` does.
+fn finish_track(
+    plan: TranscriptPlan,
+    settings: &AppSettings,
+    source: &str,
+    track: u32,
+    n_tracks: u32,
+    text: &str,
+) {
+    let doc = settings
+        .keep_media_info
+        .then(|| info_doc(&plan.names.txt, source, track, n_tracks, settings.export_webvtt));
+    write_planned_track(
+        &quiet(),
+        "job",
+        track,
+        plan,
+        &timed(text),
+        settings.export_webvtt,
+        doc.as_ref(),
+    )
+    .unwrap();
+}
+
+/// One whole ASR track: plan the name, then write the pair (and the info
+/// sidecar) unless the plan says "already done".
+#[allow(clippy::too_many_arguments)]
+fn asr_track(
+    env: &Env,
+    law: &OutputLaw,
+    settings: &AppSettings,
+    label: &str,
+    source: &str,
+    track: u32,
+    n_tracks: u32,
+    text: &str,
+) -> Track {
+    let plan = plan_track(env, law, settings, label, source, track, n_tracks);
+    let result = Track {
+        names: plan.names.clone(),
+        skip: plan.skip,
+    };
+    if !plan.skip {
+        finish_track(plan, settings, source, track, n_tracks, text);
+    }
+    result
+}
+
+fn info_doc(
+    txt: &Path,
+    source: &str,
+    track: u32,
+    n_tracks: u32,
+    export_webvtt: bool,
+) -> media_info::MediaInfoDocument {
+    media_info::build_document(
         "title", source, "url", DATE, None, "job", track, n_tracks, txt, export_webvtt, None, None,
-    );
+    )
+}
+
+/// An `.info.json` written outside the app (or by an old version).
+fn write_info(txt: &Path, source: &str, track: u32, n_tracks: u32, export_webvtt: bool) {
+    let doc = info_doc(txt, source, track, n_tracks, export_webvtt);
     media_info::write_media_info(txt, &doc).unwrap();
 }
 
@@ -309,7 +387,7 @@ async fn save_url_audio(
 }
 
 /// Local video job: audio is extracted by (fake) ffmpeg as mp3.
-async fn save_local_video_audio(env: &Env, law: &OutputLaw, ffmpeg: &FakeFfmpeg) {
+async fn save_local_video_audio(env: &Env, law: &OutputLaw, ffmpeg: &dyn FfmpegRun) {
     let tools = env.root.join("tools");
     fs::create_dir_all(&tools).unwrap();
     let ffmpeg_path = tools.join("ffmpeg-stand-in.bin");
@@ -671,12 +749,42 @@ fn video_settings(env: &Env) -> AppSettings {
     s
 }
 
-fn video_template(env: &Env, law: &OutputLaw, source: &str, hint: PlaylistHint) -> String {
-    video_output_template_for_job(
+/// Stands in for the second yt-dlp request: records its `-o` value.
+#[derive(Default)]
+struct FakeDownloader(Mutex<Vec<String>>);
+
+#[async_trait::async_trait]
+impl VideoDownloader for FakeDownloader {
+    async fn download(
+        &self,
+        _: Option<(&SinkHandle, &str)>,
+        _: &str,
+        output_template: &str,
+        _: &CancellationToken,
+    ) -> Result<(), String> {
+        self.0.lock().unwrap().push(output_template.to_string());
+        Ok(())
+    }
+}
+
+/// Video target as `run_acquire_stage` builds it when pre-resolve listed no
+/// entries (it failed, or did not run for a single-item URL).
+fn video_target(
+    env: &Env,
+    law: &OutputLaw,
+    settings: &AppSettings,
+    source: &str,
+) -> Result<Option<VideoTarget>, String> {
+    let hint = if yt_dlp_metadata::is_single_item_url(source) {
+        PlaylistHint::Single
+    } else {
+        PlaylistHint::Unknown
+    };
+    video_target_for_job(
         law,
         &quiet(),
         "job",
-        &video_settings(env),
+        settings,
         &env.out,
         "Channel",
         DATE,
@@ -685,60 +793,225 @@ fn video_template(env: &Env, law: &OutputLaw, source: &str, hint: PlaylistHint) 
         "url",
         hint,
     )
-    .unwrap()
-    .expect("video is kept")
 }
 
-#[test]
-fn save_video_for_a_non_youtube_channel_has_one_path_per_entry() {
+fn kept_video_target(env: &Env, law: &OutputLaw, source: &str) -> VideoTarget {
+    video_target(env, law, &video_settings(env), source)
+        .unwrap()
+        .expect("video is kept")
+}
+
+struct KeptVideo {
+    /// `-o` of every second yt-dlp request.
+    downloads: Vec<String>,
+    events: String,
+}
+
+/// The first yt-dlp pass left `files` in its work folder; run the "save video" step.
+async fn keep_video(
+    env: &Env,
+    target: &VideoTarget,
+    source: &str,
+    files: &[&str],
+    are_audio: bool,
+) -> KeptVideo {
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    let work = env.root.join(format!("video-work-{nonce}"));
+    fs::create_dir_all(&work).unwrap();
+    let media: Vec<PathBuf> = files
+        .iter()
+        .map(|name| {
+            let p = work.join(name);
+            fs::write(&p, format!("first pass {name}")).unwrap();
+            p
+        })
+        .collect();
+    let (rec, sink) = recorder();
+    let downloader = FakeDownloader::default();
+    pipeline::save_kept_video(
+        Some((&sink, "job")),
+        target,
+        source,
+        &media,
+        are_audio,
+        &CancellationToken::new(),
+        &downloader,
+    )
+    .await;
+    let events = rec.0.lock().unwrap().join("\n");
+    KeptVideo {
+        downloads: downloader.0.into_inner().unwrap(),
+        events,
+    }
+}
+
+/// The output folder as yt-dlp templates spell it.
+fn out_slash(env: &Env) -> String {
+    env.out.to_string_lossy().replace('\\', "/")
+}
+
+#[tokio::test]
+async fn save_video_for_a_non_youtube_channel_has_one_path_per_entry() {
     let env = Env::new("video-channel");
     let channel = "https://vimeo.com/channels/staffpicks";
+    let target = kept_video_target(&env, &env.window(), channel);
 
-    let listed = video_template(&env, &env.window(), channel, PlaylistHint::Multi);
-    let unknown = video_template(&env, &env.window(), channel, PlaylistHint::Unknown);
+    let kept = keep_video(&env, &target, channel, &["v2t-1.mp4", "v2t-2.mp4"], false).await;
 
-    assert!(listed.contains("%(id)s"), "one path for every entry: {listed}");
+    assert_eq!(kept.downloads.len(), 1, "{:?}", kept.downloads);
     assert!(
-        unknown.contains("%(playlist_index"),
-        "one path for every entry: {unknown}"
+        kept.downloads[0].contains("%(id)s"),
+        "one path for every entry: {:?}",
+        kept.downloads
     );
 }
 
-#[test]
-fn save_video_does_not_overwrite_a_foreign_file() {
+/// D3: pre-resolve failed, the first pass gave one video — copy it, no second request.
+#[tokio::test]
+async fn one_first_pass_video_is_reused_without_a_second_request() {
+    let env = Env::new("video-reuse");
+    let channel = "https://vimeo.com/channels/staffpicks";
+    let target = kept_video_target(&env, &env.window(), channel);
+
+    let kept = keep_video(&env, &target, channel, &["v2t-1.mp4"], false).await;
+
+    assert!(kept.downloads.is_empty(), "second request: {:?}", kept.downloads);
+    assert_eq!(read(&env.out_file("Channel_2026-11-26.mp4")), "first pass v2t-1.mp4");
+    assert!(kept.events.contains("Reused downloaded video"), "{}", kept.events);
+}
+
+/// The first pass gave audio only: one second request, to one plain path.
+#[tokio::test]
+async fn first_pass_audio_downloads_the_video_to_one_free_name() {
+    let env = Env::new("video-audio-first");
+    let source = "https://vimeo.com/123";
+    let target = kept_video_target(&env, &env.window(), source);
+
+    let kept = keep_video(&env, &target, source, &["v2t-1.m4a"], true).await;
+
+    assert_eq!(
+        kept.downloads,
+        [format!("{}/Channel_2026-11-26.mp4", out_slash(&env))]
+    );
+}
+
+#[tokio::test]
+async fn save_video_does_not_overwrite_a_foreign_file() {
     let env = Env::new("video-foreign");
-    fs::write(env.out_file("Channel_2026-11-26.mp4"), b"their video").unwrap();
+    let foreign = env.out_file("Channel_2026-11-26.mp4");
+    fs::write(&foreign, b"their video").unwrap();
+    let source = "https://www.youtube.com/watch?v=abc";
+    let target = kept_video_target(&env, &env.window(), source);
 
-    let template = video_template(&env, &env.window(), "https://vimeo.com/123", PlaylistHint::Single);
+    let kept = keep_video(&env, &target, source, &["v2t-abc.mp4"], false).await;
 
-    assert!(
-        template.ends_with("/Channel_2026-11-26 (2).mp4"),
-        "{template}"
+    assert!(kept.downloads.is_empty(), "{:?}", kept.downloads);
+    assert_eq!(read(&foreign), "their video");
+    assert_eq!(
+        read(&env.out_file("Channel_2026-11-26 (2).mp4")),
+        "first pass v2t-abc.mp4"
     );
 }
 
-#[test]
-fn rest_video_template_is_unchanged() {
-    let env = Env::new("video-rest");
-    fs::write(env.out_file("Channel_2026-11-26.mp4"), b"their video").unwrap();
+/// D2: the copy keeps the extension of the first pass; a foreign file with that
+/// extension is not overwritten.
+#[tokio::test]
+async fn reused_video_does_not_overwrite_a_foreign_file_of_its_extension() {
+    let env = Env::new("video-foreign-webm");
+    let foreign = env.out_file("Channel_2026-11-26.webm");
+    fs::write(&foreign, b"their webm").unwrap();
+    let source = "https://www.youtube.com/watch?v=abc";
+    let target = kept_video_target(&env, &env.window(), source);
+
+    keep_video(&env, &target, source, &["v2t-abc.webm"], false).await;
+
+    assert_eq!(read(&foreign), "their webm", "foreign .webm overwritten");
+    assert_eq!(
+        read(&env.out_file("Channel_2026-11-26 (2).webm")),
+        "first pass v2t-abc.webm"
+    );
+}
+
+/// D2: a file that appears after the job started (the download takes minutes) is
+/// not overwritten either.
+#[tokio::test]
+async fn reused_video_does_not_overwrite_a_file_that_appeared_during_the_job() {
+    let env = Env::new("video-appeared");
+    let source = "https://www.youtube.com/watch?v=abc";
+    let target = kept_video_target(&env, &env.window(), source);
+    let foreign = env.out_file("Channel_2026-11-26.mp4");
+    fs::write(&foreign, b"saved by the user meanwhile").unwrap();
+
+    keep_video(&env, &target, source, &["v2t-abc.mp4"], false).await;
+
+    assert_eq!(read(&foreign), "saved by the user meanwhile");
+    assert_eq!(
+        read(&env.out_file("Channel_2026-11-26 (2).mp4")),
+        "first pass v2t-abc.mp4"
+    );
+}
+
+/// A video name that cannot be planned is a logged warning, not a failed job.
+#[tokio::test]
+async fn video_name_failure_does_not_fail_the_job() {
+    let env = Env::new("video-plan-fails");
+    let mut settings = env.settings("{title}/{date}.{ext}");
+    settings.keep_downloaded_video = true;
+    // A file where the video subfolder should be: the folder cannot be created.
+    fs::write(env.out_file("Channel"), b"not a folder").unwrap();
+    let source = "https://vimeo.com/123";
+
+    let target = video_target(&env, &env.window(), &settings, source);
+    assert!(
+        target.is_ok(),
+        "video naming failed the job: {:?}",
+        target.as_ref().err()
+    );
+
+    if let Some(target) = target.unwrap() {
+        let kept = keep_video(&env, &target, source, &["v2t-1.mp4"], false).await;
+        assert!(kept.events.contains("Could not save video"), "{}", kept.events);
+    }
+    assert_eq!(read(&env.out_file("Channel")), "not a folder");
+}
+
+#[tokio::test]
+async fn rest_video_template_is_unchanged() {
     for source in [
         "https://vimeo.com/channels/staffpicks",
         "https://vimeo.com/123",
         "https://www.youtube.com/playlist?list=PL1",
         "https://www.youtube.com/watch?v=abc",
     ] {
-        for hint in [PlaylistHint::Single, PlaylistHint::Multi, PlaylistHint::Unknown] {
-            let expected = output_template::video_yt_dlp_output_template(
-                &env.out,
-                "{title}_{date}.{ext}",
-                "Channel",
-                DATE,
-                1,
-                source,
-                subs::is_pure_playlist_url(source),
-            )
-            .unwrap();
-            assert_eq!(video_template(&env, &env.rest(), source, hint), expected);
+        let env = Env::new("video-rest");
+        fs::write(env.out_file("Channel_2026-11-26.mp4"), b"their video").unwrap();
+        let expected = output_template::video_yt_dlp_output_template(
+            &env.out,
+            "{title}_{date}.{ext}",
+            "Channel",
+            DATE,
+            1,
+            source,
+            subs::is_pure_playlist_url(source),
+        )
+        .unwrap();
+        let target = kept_video_target(&env, &env.rest(), source);
+
+        // First pass gave audio: the second request gets the old `-o`.
+        let kept = keep_video(&env, &target, source, &["v2t-1.m4a"], true).await;
+        assert_eq!(kept.downloads, [expected.clone()], "{source}");
+
+        // First pass gave a video: copied to the old path (as before), or the old
+        // per-entry request for YouTube playlists.
+        let kept = keep_video(&env, &target, source, &["v2t-1.mp4"], false).await;
+        if expected.contains("%(") {
+            assert_eq!(kept.downloads, [expected.clone()], "{source}");
+        } else {
+            assert!(kept.downloads.is_empty(), "{source}: {:?}", kept.downloads);
+            assert_eq!(read(Path::new(&expected)), "first pass v2t-1.mp4", "{source}");
         }
     }
 }
@@ -752,7 +1025,7 @@ fn window_resume_of_the_same_source_skips_finished_tracks() {
     settings.export_webvtt = true;
     settings.keep_media_info = true;
     let url = "https://www.youtube.com/playlist?list=PL1";
-    let first: Vec<TranscriptPlan> = (1..=2)
+    let first: Vec<Track> = (1..=2)
         .map(|t| asr_track(&env, &env.window(), &settings, "Show", url, t, 2, "text"))
         .collect();
 
@@ -829,8 +1102,11 @@ async fn no_collision_keeps_template_names() {
     save_url_audio(&env, &env.window(), &settings, "Pod", "https://example.com/p", b"pod").await;
     assert_eq!(read(&env.out_file("Pod_2026-11-26.m4a")), "pod");
 
-    let video = video_template(&env, &env.window(), "https://www.youtube.com/watch?v=abc", PlaylistHint::Single);
-    assert!(video.ends_with("/Channel_2026-11-26.mp4"), "{video}");
+    let watch = "https://www.youtube.com/watch?v=abc";
+    let video = kept_video_target(&env, &env.window(), watch);
+    let kept = keep_video(&env, &video, watch, &["v2t-abc.mp4"], false).await;
+    assert!(kept.downloads.is_empty(), "{:?}", kept.downloads);
+    assert_eq!(read(&env.out_file("Channel_2026-11-26.mp4")), "first pass v2t-abc.mp4");
 }
 
 #[tokio::test]
@@ -899,7 +1175,8 @@ fn two_reservations_at_once_get_different_names() {
     let law = env.window();
     const N: usize = 8;
     let barrier = Barrier::new(N);
-    let names: Vec<PathBuf> = std::thread::scope(|scope| {
+    // Every job keeps its plan (it is still running) until all have planned.
+    let plans: Vec<TranscriptPlan> = std::thread::scope(|scope| {
         let handles: Vec<_> = (0..N)
             .map(|i| {
                 let (barrier, law, settings, env) = (&barrier, &law, &settings, &env);
@@ -911,13 +1188,12 @@ fn two_reservations_at_once_get_different_names() {
                         false,
                     )
                     .unwrap()
-                    .names
-                    .txt
                 })
             })
             .collect();
         handles.into_iter().map(|h| h.join().unwrap()).collect()
     });
+    let names: Vec<&PathBuf> = plans.iter().map(|p| &p.names.txt).collect();
     let unique: std::collections::HashSet<_> = names.iter().collect();
     assert_eq!(unique.len(), N, "{names:?}");
 }
@@ -1007,7 +1283,7 @@ fn multi_track_job_renames_only_the_taken_track() {
     write_info(&t1, "https://example.com/other-playlist", 1, 3, false);
     let url = "https://www.youtube.com/playlist?list=PL9";
 
-    let plans: Vec<TranscriptPlan> = (1..=2)
+    let plans: Vec<Track> = (1..=2)
         .map(|t| asr_track(&env, &env.window(), &settings, "Show", url, t, 2, "mine"))
         .collect();
 
@@ -1052,5 +1328,341 @@ fn journal_names_the_taken_file_and_the_new_one() {
     assert!(
         events.contains("Talk_2026-11-26.txt") && events.contains("Talk_2026-11-26 (2).txt"),
         "journal does not name the taken file and the new one: [{events}]"
+    );
+}
+
+// ── Rework: own results under any name (D1) ─────────────────────────────────
+
+/// (a) B was saved as "(2)" next to a foreign file; the foreign file is gone.
+#[test]
+fn own_result_under_a_new_name_is_done_after_the_foreign_file_is_gone() {
+    let env = Env::new("d1-a");
+    let mut settings = env.settings("{title}_{date}.{ext}");
+    settings.export_webvtt = true;
+    let foreign = env.out_file("Talk_2026-11-26.txt");
+    fs::write(&foreign, "user notes").unwrap();
+    let url = "https://example.com/b";
+    let first = asr_track(&env, &env.window(), &settings, "Talk", url, 1, 1, "text B");
+    assert_eq!(first.names.txt, env.out_file("Talk_2026-11-26 (2).txt"));
+    fs::remove_file(&foreign).unwrap();
+    env.restart();
+
+    let again = asr_track(&env, &env.window(), &settings, "Talk", url, 1, 1, "paid again");
+
+    assert!(again.skip, "own result in (2) transcribed again");
+    assert_eq!(again.names, first.names);
+    assert!(!foreign.exists(), "a second copy was written under the template name");
+}
+
+/// (b) A held the template name and failed without writing; B went to "(2)".
+#[test]
+fn own_result_is_done_after_a_failed_job_freed_the_template_name() {
+    let env = Env::new("d1-b");
+    let mut settings = env.settings("{title}_{date}.{ext}");
+    settings.export_webvtt = true;
+    let a = plan_track(&env, &env.window(), &settings, "Talk", "https://example.com/a", 1, 1);
+    let url = "https://example.com/b";
+    let b = asr_track(&env, &env.window(), &settings, "Talk", url, 1, 1, "text B");
+    assert_eq!(b.names.txt, env.out_file("Talk_2026-11-26 (2).txt"));
+    drop(a);
+    env.restart();
+
+    let again = asr_track(&env, &env.window(), &settings, "Talk", url, 1, 1, "paid again");
+
+    assert!(again.skip, "own result in (2) transcribed again");
+    assert_eq!(again.names, b.names);
+    assert!(!env.out_file("Talk_2026-11-26.txt").exists());
+}
+
+/// (c) Template without `{ext}`, dotted titles, no WebVTT: A held the absent
+/// `Ep.vtt` while B planned, so B went to "(2)".
+#[test]
+fn dotted_title_result_under_a_new_name_is_done_after_restart() {
+    let env = Env::new("d1-c");
+    let settings = env.settings("{title}");
+    let a = plan_track(&env, &env.window(), &settings, "Ep. 6", "https://example.com/6", 1, 1);
+    let url = "https://example.com/5";
+    let b = asr_track(&env, &env.window(), &settings, "Ep. 5", url, 1, 1, "five");
+    assert_eq!(b.names.txt, env.out_file("Ep. 5 (2).txt"));
+    finish_track(a, &settings, "https://example.com/6", 1, 1, "six");
+    env.restart();
+
+    let again = asr_track(&env, &env.window(), &settings, "Ep. 5", url, 1, 1, "paid again");
+
+    assert!(again.skip, "own result in (2) transcribed again");
+    assert_eq!(again.names, b.names);
+    assert!(!env.out_file("Ep. 5").exists());
+}
+
+/// (d) A is finished; after a restart B holds the absent `Ep.vtt` while A runs again.
+#[test]
+fn finished_result_is_done_while_another_job_holds_an_absent_sibling() {
+    let env = Env::new("d1-d");
+    let settings = env.settings("{title}");
+    let url = "https://example.com/6";
+    let a = asr_track(&env, &env.window(), &settings, "Ep. 6", url, 1, 1, "six");
+    assert_eq!(a.names.txt, env.out_file("Ep. 6"));
+    let text = read(&a.names.txt);
+    env.restart();
+    let _b_running = plan_track(&env, &env.window(), &settings, "Ep. 5", "https://example.com/5", 1, 1);
+
+    let again = asr_track(&env, &env.window(), &settings, "Ep. 6", url, 1, 1, "paid again");
+
+    assert!(again.skip, "finished result transcribed again");
+    assert_eq!(again.names, a.names);
+    assert_eq!(read(&a.names.txt), text);
+}
+
+/// Subtitles: an own result under "(2)" is kept as is after the foreign file is gone.
+#[test]
+fn own_subtitles_under_a_new_name_are_kept_after_restart() {
+    let env = Env::new("d1-subs");
+    let mut settings = env.settings("{title}_{date}.{ext}");
+    settings.export_webvtt = true;
+    settings.keep_srt = true;
+    let foreign = env.out_file("Clip_2026-11-26.txt");
+    fs::write(&foreign, "user notes").unwrap();
+    let url = "https://www.youtube.com/watch?v=mine";
+    let first = subtitles(&env, &env.window(), &quiet(), &settings, "Clip", url, "subs text");
+    assert_eq!(
+        first.file_name().unwrap().to_string_lossy(),
+        "Clip_2026-11-26 (2).txt"
+    );
+    fs::write(&first, "subs text, corrected by hand").unwrap();
+    fs::remove_file(&foreign).unwrap();
+    env.restart();
+    let before = snapshot(&env);
+
+    let (rec, sink) = recorder();
+    let second = subtitles(&env, &env.window(), &sink, &settings, "Clip", url, "subs text");
+
+    assert_eq!(second, first);
+    assert_eq!(snapshot(&env), before, "subtitles written again");
+    let events = rec.0.lock().unwrap().join("\n");
+    assert!(events.contains("already done"), "{events}");
+}
+
+// ── Rework: the owner is recorded only after the file is written ────────────
+
+#[test]
+fn failed_job_does_not_own_a_file_the_user_saves_later() {
+    let env = Env::new("owner-after-write");
+    let mut settings = env.settings("{title}_{date}.{ext}");
+    settings.export_webvtt = true;
+    let src = env.local_source("talk.mp3");
+    // The job planned its name and failed before writing anything.
+    drop(plan_track(&env, &env.window(), &settings, "Talk", &src, 1, 1));
+    env.restart();
+    let user = env.out_file("Talk_2026-11-26.txt");
+    fs::write(&user, "user notes").unwrap();
+
+    let again = asr_track(&env, &env.window(), &settings, "Talk", &src, 1, 1, "new text");
+
+    assert_eq!(read(&user), "user notes", "the user's file was taken as the job's own");
+    assert_ne!(again.names.txt, user);
+}
+
+#[test]
+fn failed_job_releases_its_name() {
+    let env = Env::new("owner-release");
+    let mut settings = env.settings("{title}_{date}.{ext}");
+    settings.export_webvtt = true;
+    drop(plan_track(&env, &env.window(), &settings, "Talk", "https://example.com/a", 1, 1));
+
+    let b = asr_track(&env, &env.window(), &settings, "Talk", "https://example.com/b", 1, 1, "B");
+
+    assert_eq!(b.names.txt, env.out_file("Talk_2026-11-26.txt"));
+}
+
+#[tokio::test]
+async fn stopped_audio_save_does_not_own_a_file_the_user_saves_later() {
+    let env = Env::new("owner-audio");
+    let stopped = FakeFfmpeg {
+        body: b"frag",
+        outcome: Err(pipeline::JOB_CANCELLED_MSG.to_string()),
+    };
+    save_local_video_audio(&env, &env.window(), &stopped).await;
+    env.restart();
+    let user = env.out_file("talk_2026-11-26.mp3");
+    fs::write(&user, b"user audio").unwrap();
+
+    let ok = FakeFfmpeg {
+        body: b"complete audio",
+        outcome: Ok(()),
+    };
+    save_local_video_audio(&env, &env.window(), &ok).await;
+
+    assert_eq!(read(&user), "user audio");
+    assert_eq!(read(&env.out_file("talk_2026-11-26 (2).mp3")), "complete audio");
+}
+
+/// Writes the output like ffmpeg, while the user saves a file under the final name.
+struct IntruderFfmpeg {
+    intruder: PathBuf,
+}
+
+#[async_trait::async_trait]
+impl FfmpegRun for IntruderFfmpeg {
+    async fn run(&self, _: &Path, args: &[String], _: &CancellationToken) -> Result<(), String> {
+        fs::write(Path::new(args.last().expect("output argument")), b"complete audio").unwrap();
+        fs::write(&self.intruder, b"saved by the user meanwhile").unwrap();
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn audio_file_that_appears_while_ffmpeg_runs_is_not_overwritten() {
+    let env = Env::new("audio-intruder");
+    let intruder = env.out_file("talk_2026-11-26.mp3");
+
+    save_local_video_audio(
+        &env,
+        &env.window(),
+        &IntruderFfmpeg {
+            intruder: intruder.clone(),
+        },
+    )
+    .await;
+
+    assert_eq!(read(&intruder), "saved by the user meanwhile");
+    assert_eq!(read(&env.out_file("talk_2026-11-26 (2).mp3")), "complete audio");
+}
+
+// ── Rework: the temp audio name does not depend on the title ────────────────
+
+#[tokio::test]
+async fn long_title_audio_is_saved() {
+    for rest in [false, true] {
+        let env = Env::new("audio-long");
+        let template = "{title}_{source}.{ext}";
+        let mut settings = env.settings(template);
+        settings.keep_downloaded_audio = true;
+        let title = "T".repeat(120);
+        let source = format!("https://example.com/{}", "a".repeat(100));
+        let name =
+            output_template::audio_filename_for_job(template, &title, DATE, 1, 1, 1, &source, "m4a");
+        assert!(name.len() > 230 && name.len() < 255, "{} chars", name.len());
+        let law = if rest { env.rest() } else { env.window() };
+
+        save_url_audio(&env, &law, &settings, &title, &source, b"long audio").await;
+
+        let saved = env.out_file(&name);
+        assert!(saved.is_file(), "audio with a long name not saved (rest={rest})");
+        assert_eq!(read(&saved), "long audio");
+        assert_eq!(env.out_names(), [name], "temp file left behind (rest={rest})");
+    }
+}
+
+// ── Rework: the same video by another link is the same source ───────────────
+
+#[test]
+fn same_video_by_another_link_is_already_done() {
+    let env = Env::new("same-video");
+    let mut settings = env.settings("{title}_{date}.{ext}");
+    settings.export_webvtt = true;
+    let first = asr_track(
+        &env,
+        &env.window(),
+        &settings,
+        "Talk",
+        "https://youtu.be/abc123XYZ_-?si=share1",
+        1,
+        1,
+        "paid once",
+    );
+
+    for link in [
+        "https://www.youtube.com/watch?v=abc123XYZ_-&feature=share",
+        "https://youtube.com/shorts/abc123XYZ_-",
+        "https://m.youtube.com/watch?v=abc123XYZ_-&utm_source=chat#t=10",
+        " https://youtu.be/abc123XYZ_- ",
+    ] {
+        let again = asr_track(&env, &env.window(), &settings, "Talk", link, 1, 1, "paid twice");
+        assert!(again.skip, "{link} transcribed again");
+        assert_eq!(again.names, first.names, "{link}");
+    }
+    assert_eq!(env.out_names(), ["Talk_2026-11-26.txt", "Talk_2026-11-26.vtt"]);
+}
+
+#[test]
+fn tracking_parameters_do_not_make_another_source() {
+    let env = Env::new("tracking");
+    let settings = env.settings("{title}_{date}.{ext}");
+    let first = asr_track(
+        &env,
+        &env.window(),
+        &settings,
+        "Talk",
+        "https://vimeo.com/123?utm_source=newsletter&utm_medium=mail&fbclid=XYZ#t=5",
+        1,
+        1,
+        "paid once",
+    );
+
+    let again = asr_track(&env, &env.window(), &settings, "Talk", "https://vimeo.com/123", 1, 1, "x");
+
+    assert!(again.skip);
+    assert_eq!(again.names, first.names);
+}
+
+#[test]
+fn different_videos_and_lists_stay_different_sources() {
+    for (a, b) in [
+        ("https://youtu.be/abc", "https://www.youtube.com/watch?v=abd"),
+        (
+            "https://www.youtube.com/playlist?list=PL1",
+            "https://www.youtube.com/playlist?list=PL2",
+        ),
+        (
+            "https://www.youtube.com/watch?v=abc",
+            "https://www.youtube.com/watch?v=abc&list=PL1",
+        ),
+        ("https://example.com/watch?id=1", "https://example.com/watch?id=2"),
+        ("https://example.com/a?si=1", "https://example.com/b?si=1"),
+    ] {
+        let env = Env::new("different-videos");
+        let settings = env.settings("{title}_{date}.{ext}");
+        let first = asr_track(&env, &env.window(), &settings, "Talk", a, 1, 1, "text A");
+
+        let second = asr_track(&env, &env.window(), &settings, "Talk", b, 1, 1, "text B");
+
+        assert!(!second.skip, "{b} reported as done with the text of {a}");
+        assert_ne!(second.names, first.names, "{a} / {b}");
+        assert_eq!(read(&first.names.txt), "text A");
+    }
+}
+
+#[test]
+fn old_result_whose_info_names_the_same_video_by_another_link_is_done() {
+    let env = Env::new("info-same-video");
+    let settings = env.settings("{title}_{date}.{ext}");
+    let txt = env.out_file("Talk_2026-11-26.txt");
+    write_transcript_pair(&txt, &timed("old text"), false).unwrap();
+    write_info(&txt, "https://youtu.be/abc?si=x1", 1, 1, false);
+
+    let same = asr_track(&env, &env.window(), &settings, "Talk", "https://www.youtube.com/watch?v=abc", 1, 1, "new");
+
+    assert!(same.skip, "same video by another link transcribed again");
+    assert_eq!(same.names.txt, txt);
+    assert_eq!(read(&txt), "old text");
+
+    let other = asr_track(&env, &env.window(), &settings, "Talk", "https://www.youtube.com/watch?v=abd", 1, 1, "B");
+    assert!(!other.skip, "another video reported as done");
+    assert_eq!(read(&txt), "old text");
+}
+
+#[test]
+fn registry_does_not_store_links() {
+    let env = Env::new("registry-hash");
+    let settings = env.settings("{title}_{date}.{ext}");
+    let link = "https://example.com/watch?v=1&token=SECRET-123";
+
+    asr_track(&env, &env.window(), &settings, "Talk", link, 1, 1, "text");
+
+    let text = env.registry_text();
+    assert!(text.contains("talk_2026-11-26.txt") || text.contains("Talk_2026-11-26.txt"), "nothing recorded: {text}");
+    assert!(
+        !text.contains("SECRET-123") && !text.contains("example.com"),
+        "the registry keeps the link: {text}"
     );
 }
