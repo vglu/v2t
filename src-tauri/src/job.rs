@@ -1549,7 +1549,10 @@ async fn try_subs_fast_path(
     // A finished result of this source (under any name): no probe, no download.
     // Only for a link that is one video for sure: a list may have more tracks
     // than the finished first one (`publish_subs_result` still skips).
-    if is_one_video_url(source) {
+    // Not when media has to be saved: without manual subs the job must go on to
+    // the download (the transcript is then kept by the resume skip).
+    let saves_media = settings.keep_downloaded_video || settings.keep_downloaded_audio;
+    if !saves_media && is_one_video_url(source) {
         let (filename, srt_filename) =
             subs_file_names(settings, display_label, date, job_index, source);
         if let Some(names) = law.find_finished_transcript(&subs_request(
