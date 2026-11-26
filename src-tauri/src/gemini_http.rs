@@ -3,6 +3,11 @@
 //!
 //! Error texts reach the UI, the log, the REST job record, SQLite and the webhook.
 
+/// The HTTP client for every request that carries the key.
+pub(crate) fn client() -> reqwest::Client {
+    reqwest::Client::new()
+}
+
 /// The key goes in this header, never in the query string.
 pub(crate) const API_KEY_HEADER: &str = "x-goog-api-key";
 

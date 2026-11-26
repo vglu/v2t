@@ -240,7 +240,7 @@ pub struct GeminiProvider {
 impl GeminiProvider {
     pub fn new(api_key: String, model: String, mode: BriefDocMode) -> Self {
         Self {
-            http: reqwest::Client::new(),
+            http: crate::gemini_http::client(),
             api_key,
             model,
             mode,

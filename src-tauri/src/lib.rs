@@ -486,7 +486,7 @@ struct ApiServerInfo {
 
 #[tauri::command]
 async fn validate_gemini_model(api_key: String, model: String) -> vision::ModelValidationResult {
-    let http = reqwest::Client::new();
+    let http = gemini_http::client();
     vision::validate_model(&http, &api_key, &model).await
 }
 

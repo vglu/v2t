@@ -384,7 +384,7 @@ pub(crate) async fn ocr_via_gemini(
 
     let bytes = fs::read(path).map_err(|e| format!("Failed to read file: {e}"))?;
 
-    let http = reqwest::Client::new();
+    let http = crate::gemini_http::client();
     ocr_bytes(
         base_url,
         &http,

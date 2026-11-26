@@ -101,17 +101,30 @@ fn serve_once(status: &str, body: &str) -> (String, mpsc::Receiver<Seen>) {
 }
 
 fn serve_raw(response: String) -> (String, mpsc::Receiver<Seen>) {
+    let (listener, port) = bind_local();
+    let base = format!("http://127.0.0.1:{port}/v1beta");
+    (base, serve_on(listener, vec![response]))
+}
+
+fn bind_local() -> (TcpListener, u16) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
-    let base = format!("http://{}/v1beta", listener.local_addr().expect("addr"));
+    let port = listener.local_addr().expect("addr").port();
+    (listener, port)
+}
+
+/// Answer one connection per response, in order.
+fn serve_on(listener: TcpListener, responses: Vec<String>) -> mpsc::Receiver<Seen> {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
-        let (mut stream, _) = listener.accept().expect("accept");
-        let seen = read_request(&mut stream);
-        stream.write_all(response.as_bytes()).expect("write response");
-        let _ = stream.flush();
-        let _ = tx.send(seen);
+        for response in responses {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let seen = read_request(&mut stream);
+            stream.write_all(response.as_bytes()).expect("write response");
+            let _ = stream.flush();
+            let _ = tx.send(seen);
+        }
     });
-    (base, rx)
+    rx
 }
 
 fn received(rx: &mpsc::Receiver<Seen>) -> Seen {
@@ -238,7 +251,7 @@ async fn brief_network_error_does_not_contain_the_key() {
 async fn model_validation_still_fails_open_on_a_network_error() {
     let result = crate::vision::validate_model_at(
         &closed_base_url(),
-        &reqwest::Client::new(),
+        &crate::gemini_http::client(),
         KEY,
         MODEL,
     )
@@ -290,7 +303,7 @@ async fn model_validation_sends_the_key_in_a_header() {
 
     let result = crate::vision::validate_model_at(
         &base,
-        &reqwest::Client::new(),
+        &crate::gemini_http::client(),
         KEY,
         "gemini-pro",
     )
@@ -377,6 +390,158 @@ async fn rate_limit_messages_are_unchanged() {
     assert_eq!(
         brief_error(&base, Pass::DetectMoments).await,
         "Gemini rate limit hit. Wait and retry, or enable billing."
+    );
+}
+
+// ── Redirects ─────────────────────────────────────────────────────────────────
+
+const REDIRECTS: [&str; 2] = ["302 Found", "307 Temporary Redirect"];
+
+/// Another port is another origin; `localhost` is another host name on top of that.
+const FOREIGN_HOSTS: [&str; 2] = ["localhost", "127.0.0.1"];
+
+const OK_BODY: &str = r#"{"candidates":[{"content":{"parts":[{"text":"hello"}]}}]}"#;
+
+fn redirect_to(status: &str, location: &str) -> String {
+    format!(
+        "HTTP/1.1 {status}\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    )
+}
+
+fn ok_response(body: &str) -> String {
+    format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+}
+
+/// A server that redirects to a second server of another origin.
+fn foreign_redirect(status: &str, host: &str) -> (String, mpsc::Receiver<Seen>, mpsc::Receiver<Seen>) {
+    let (listener, port) = bind_local();
+    let target = serve_on(listener, vec![ok_response(OK_BODY)]);
+    let location = format!("http://{host}:{port}/v1beta/elsewhere");
+    let (base, origin) = serve_raw(redirect_to(status, &location));
+    (base, origin, target)
+}
+
+/// Call it after the client call has returned.
+fn assert_key_did_not_follow(
+    origin: &mpsc::Receiver<Seen>,
+    target: &mpsc::Receiver<Seen>,
+    case: &str,
+) {
+    assert_key_in_header_only(&received(origin));
+    if let Ok(seen) = target.recv_timeout(Duration::from_secs(1)) {
+        assert_eq!(
+            seen.header("x-goog-api-key"),
+            None,
+            "{case}: the key reached another origin"
+        );
+    }
+}
+
+#[tokio::test]
+async fn ocr_key_does_not_follow_a_redirect_to_another_origin() {
+    for status in REDIRECTS {
+        for host in FOREIGN_HOSTS {
+            let (base, origin, target) = foreign_redirect(status, host);
+
+            let _ = run_ocr(&base, KEY).await;
+
+            assert_key_did_not_follow(&origin, &target, &format!("OCR {status} {host}"));
+        }
+    }
+}
+
+#[tokio::test]
+async fn brief_key_does_not_follow_a_redirect_to_another_origin() {
+    for status in REDIRECTS {
+        for host in FOREIGN_HOSTS {
+            let (base, origin, target) = foreign_redirect(status, host);
+            let provider =
+                GeminiProvider::new(KEY.to_string(), MODEL.to_string(), BriefDocMode::Brief)
+                    .with_base_url(&base);
+
+            let _ = provider
+                .detect_moments("transcript", 1, 2, &CancellationToken::new())
+                .await;
+
+            assert_key_did_not_follow(&origin, &target, &format!("Brief {status} {host}"));
+        }
+    }
+}
+
+#[tokio::test]
+async fn model_validation_key_does_not_follow_a_redirect_to_another_origin() {
+    for status in REDIRECTS {
+        for host in FOREIGN_HOSTS {
+            let (base, origin, target) = foreign_redirect(status, host);
+
+            crate::vision::validate_model_at(&base, &crate::gemini_http::client(), KEY, MODEL)
+                .await;
+
+            assert_key_did_not_follow(&origin, &target, &format!("validate {status} {host}"));
+        }
+    }
+}
+
+#[tokio::test]
+async fn redirects_within_the_same_origin_are_followed() {
+    for absolute in [false, true] {
+        let (listener, port) = bind_local();
+        let base = format!("http://127.0.0.1:{port}/v1beta");
+        let location = if absolute {
+            format!("{base}/moved")
+        } else {
+            "/v1beta/moved".to_string()
+        };
+        let rx = serve_on(
+            listener,
+            vec![
+                redirect_to("307 Temporary Redirect", &location),
+                ok_response(OK_BODY),
+            ],
+        );
+
+        let result = run_ocr(&base, KEY).await;
+
+        assert_eq!(result, Ok("hello".to_string()), "absolute: {absolute}");
+        assert_key_in_header_only(&received(&rx));
+        let second = received(&rx);
+        assert!(
+            second.request_line.starts_with("POST /v1beta/moved "),
+            "{}",
+            second.request_line
+        );
+        assert_key_in_header_only(&second);
+    }
+}
+
+/// How many requests a client makes against an endless redirect before it gives up.
+async fn requests_in_a_redirect_loop(client: reqwest::Client) -> usize {
+    let (listener, port) = bind_local();
+    let rx = serve_on(
+        listener,
+        vec![redirect_to("307 Temporary Redirect", "/loop"); 30],
+    );
+
+    let error = client
+        .get(format!("http://127.0.0.1:{port}/loop"))
+        .send()
+        .await
+        .expect_err("an endless redirect must fail");
+
+    assert!(error.is_redirect(), "{error}");
+    std::iter::from_fn(|| rx.recv_timeout(Duration::from_secs(1)).ok()).count()
+}
+
+#[tokio::test]
+async fn the_redirect_limit_is_the_reqwest_default() {
+    let expected = requests_in_a_redirect_loop(reqwest::Client::new()).await;
+
+    assert_eq!(
+        requests_in_a_redirect_loop(crate::gemini_http::client()).await,
+        expected
     );
 }
 
