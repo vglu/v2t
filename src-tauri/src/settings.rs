@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tauri::Manager;
 use utoipa::ToSchema;
 
@@ -572,21 +572,65 @@ fn settings_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(dir.join(SETTINGS_FILE))
 }
 
+/// Secrets that live in the OS credential store rather than in `settings.json`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SecretSlot {
+    ApiKey,
+    GeminiApiKey,
+    HfToken,
+}
+
+/// Credential store behind settings persistence; tests substitute an in-memory one.
+pub trait SecretStore {
+    fn get(&self, slot: SecretSlot) -> Result<Option<String>, String>;
+    /// An empty value removes the entry.
+    fn set(&self, slot: SecretSlot, value: &str) -> Result<(), String>;
+}
+
+/// The real OS credential store.
+pub struct OsSecretStore;
+
+impl SecretStore for OsSecretStore {
+    fn get(&self, slot: SecretSlot) -> Result<Option<String>, String> {
+        match slot {
+            SecretSlot::ApiKey => api_key_store::get(),
+            SecretSlot::GeminiApiKey => crate::gemini_key_store::get(),
+            SecretSlot::HfToken => crate::hf_token_store::get(),
+        }
+    }
+
+    fn set(&self, slot: SecretSlot, value: &str) -> Result<(), String> {
+        match slot {
+            SecretSlot::ApiKey => api_key_store::set(value),
+            SecretSlot::GeminiApiKey => crate::gemini_key_store::set(value),
+            SecretSlot::HfToken => crate::hf_token_store::set(value),
+        }
+    }
+}
+
 pub fn load(app: &tauri::AppHandle) -> Result<AppSettings, String> {
-    let path = settings_path(app)?;
+    load_from(&settings_path(app)?, &OsSecretStore)
+}
+
+pub fn save(app: &tauri::AppHandle, settings: &AppSettings) -> Result<(), String> {
+    save_to(&settings_path(app)?, &OsSecretStore, settings)
+}
+
+/// Read settings from `path` and overlay the secrets held by `store`.
+pub fn load_from(path: &Path, store: &dyn SecretStore) -> Result<AppSettings, String> {
     let mut s = if !path.exists() {
         AppSettings::default()
     } else {
-        let raw = fs::read_to_string(&path).map_err(|e| format!("Failed to read settings: {e}"))?;
+        let raw = fs::read_to_string(path).map_err(|e| format!("Failed to read settings: {e}"))?;
         serde_json::from_str(&raw).map_err(|e| format!("Invalid settings JSON: {e}"))?
     };
 
-    match api_key_store::get() {
+    match store.get(SecretSlot::ApiKey) {
         Ok(Some(k)) => s.api_key = k,
         Ok(None) => {
             if !s.api_key.is_empty() {
                 let k = std::mem::take(&mut s.api_key);
-                let _ = api_key_store::set(&k);
+                let _ = store.set(SecretSlot::ApiKey, &k);
                 s.api_key = k;
             }
         }
@@ -595,24 +639,24 @@ pub fn load(app: &tauri::AppHandle) -> Result<AppSettings, String> {
         }
     }
 
-    match crate::gemini_key_store::get() {
+    match store.get(SecretSlot::GeminiApiKey) {
         Ok(Some(k)) => s.gemini_api_key = k,
         Ok(None) => {
             if !s.gemini_api_key.is_empty() {
                 let k = std::mem::take(&mut s.gemini_api_key);
-                let _ = crate::gemini_key_store::set(&k);
+                let _ = store.set(SecretSlot::GeminiApiKey, &k);
                 s.gemini_api_key = k;
             }
         }
         Err(_) => {}
     }
 
-    match crate::hf_token_store::get() {
+    match store.get(SecretSlot::HfToken) {
         Ok(Some(k)) => s.hf_token = k,
         Ok(None) => {
             if !s.hf_token.is_empty() {
                 let k = std::mem::take(&mut s.hf_token);
-                let _ = crate::hf_token_store::set(&k);
+                let _ = store.set(SecretSlot::HfToken, &k);
                 s.hf_token = k;
             }
         }
@@ -630,18 +674,22 @@ pub fn load(app: &tauri::AppHandle) -> Result<AppSettings, String> {
     Ok(s)
 }
 
-pub fn save(app: &tauri::AppHandle, settings: &AppSettings) -> Result<(), String> {
-    api_key_store::set(&settings.api_key)?;
-    crate::gemini_key_store::set(&settings.gemini_api_key)?;
-    crate::hf_token_store::set(&settings.hf_token)?;
+/// Persist `settings` to `path`; secrets go to `store`, never to the file.
+pub fn save_to(
+    path: &Path,
+    store: &dyn SecretStore,
+    settings: &AppSettings,
+) -> Result<(), String> {
+    store.set(SecretSlot::ApiKey, &settings.api_key)?;
+    store.set(SecretSlot::GeminiApiKey, &settings.gemini_api_key)?;
+    store.set(SecretSlot::HfToken, &settings.hf_token)?;
     let mut for_disk = settings.clone();
     for_disk.gemini_api_key.clear();
     for_disk.api_key.clear();
     for_disk.hf_token.clear();
-    let path = settings_path(app)?;
     let raw = serde_json::to_string_pretty(&for_disk)
         .map_err(|e| format!("Failed to serialize settings: {e}"))?;
-    fs::write(&path, raw).map_err(|e| format!("Failed to write settings: {e}"))
+    fs::write(path, raw).map_err(|e| format!("Failed to write settings: {e}"))
 }
 
 #[cfg(test)]
