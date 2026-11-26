@@ -1882,7 +1882,7 @@ mod tests {
             }],
         };
         write_browser_track_result(&timed_track, &timed, true).unwrap();
-        assert_eq!(fs::read_to_string(&timed_path).unwrap(), "hello");
+        assert_eq!(fs::read_to_string(&timed_path).unwrap(), "[00:00:00] hello");
         assert!(timed_path.with_extension("vtt").is_file());
 
         let plain_path = dir.join("plain.txt");

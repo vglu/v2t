@@ -498,7 +498,10 @@ fn escape_cue_payload(text: &str) -> String {
 fn escape_plain_payload(text: &str, output: &mut String) {
     // TASK-ASR-L6: do not emit HTML entities (`&amp;`, `&gt;`) into `.vtt` / `.txt`.
     // Only neutralize NUL; unsafe bare `<` is handled by the caller via `&lt;`.
-    for character in text.chars() {
+    // The one exception is `-->`: WebVTT forbids it in cue text, and parsers drop
+    // the rest of the cue when they meet it. It holds no `<`, so the caller never
+    // splits it between two plain chunks.
+    for character in text.replace("-->", "--&gt;").chars() {
         match character {
             '\0' => output.push('\u{fffd}'),
             _ => output.push(character),
@@ -525,7 +528,10 @@ fn preserve_safe_webvtt_tag(candidate: &str) -> Option<String> {
     // Spec-like voice open tag: `<v Voice Name>` (no attributes / classes).
     let voice_name = inner.strip_prefix("v ")?;
     let sanitized = sanitize_voice_name(voice_name)?;
-    Some(format!("<v {sanitized}>"))
+    // A name ending in `--` would form `-->` with the closing bracket. Parsers
+    // trim the annotation, so a space keeps both the tag and the name intact.
+    let separator = if sanitized.ends_with("--") { " " } else { "" };
+    Some(format!("<v {sanitized}{separator}>"))
 }
 
 fn sanitize_voice_name(voice_name: &str) -> Option<String> {
@@ -2241,10 +2247,14 @@ mod tests {
         )];
         let output = format_webvtt(&segments).unwrap();
 
-        // TASK-ASR-L6: raw `&` / `>` in VTT (no `&amp;` / `&gt;`); unsafe `<` still → `&lt;`.
-        assert!(output.contains("<v Alice>Hello & welcome</v>\n[SPEAKER]: 2 &lt; 3 --> yes"));
+        // TASK-ASR-L6: raw `&` / `>` in VTT; unsafe `<` still → `&lt;`. Only the
+        // forbidden `-->` sequence is written as `--&gt;`.
+        assert_eq!(
+            output,
+            "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\n<v Alice>Hello & welcome</v>\n[SPEAKER]: 2 &lt; 3 --&gt; yes\n"
+        );
         assert!(!output.contains("&amp;"));
-        assert!(!output.contains("&gt;"));
+        assert_eq!(output.matches("&gt;").count(), 1);
     }
 
     #[test]
@@ -2338,7 +2348,7 @@ mod tests {
         let result = write_transcript_pair(&txt, &transcript, true).unwrap();
 
         assert_eq!(result.as_deref(), Some(vtt.as_path()));
-        assert_eq!(fs::read_to_string(&txt).unwrap(), "spoken text");
+        assert_eq!(fs::read_to_string(&txt).unwrap(), "[00:00:00] spoken text");
         assert_eq!(
             fs::read_to_string(&vtt).unwrap(),
             "WEBVTT\n\n00:00:00.025 --> 00:00:01.250\nspoken text\n"
@@ -2436,7 +2446,7 @@ mod tests {
         };
         write_transcript_pair(&txt, &transcript, true).unwrap();
 
-        assert_eq!(fs::read_to_string(&txt).unwrap(), "new text");
+        assert_eq!(fs::read_to_string(&txt).unwrap(), "[00:00:00] new text");
         let vtt_body = fs::read_to_string(&vtt).unwrap();
         assert!(vtt_body.contains("new text"));
         assert!(!vtt_body.contains("old cue"));
@@ -2474,9 +2484,78 @@ mod tests {
         ];
         let output = format_webvtt(&segments).unwrap();
         // Attribute form must be escaped at the open tag; exact </i> stays.
-        assert!(output.contains("&lt;i onclick=alert(1)&gt;evil</i>"));
+        // TASK-ASR-L6: `>` is left raw, so the escaped `<` is what disarms the tag.
+        assert!(output.contains("&lt;i onclick=alert(1)>evil</i>"));
         assert!(output.contains("<v Alice>hello</v>"));
         assert!(!output.contains("<i onclick"));
+        // Every remaining `<` must open an allowed tag.
+        for (position, _) in output.match_indices('<') {
+            let rest = &output[position..];
+            assert!(
+                ["</i>", "<v Alice>", "</v>"]
+                    .iter()
+                    .any(|tag| rest.starts_with(tag)),
+                "unexpected tag at: {rest}"
+            );
+        }
+    }
+
+    #[test]
+    fn published_vtt_cue_text_never_contains_arrow_but_txt_keeps_it() {
+        let txt = test_path("arrow.txt");
+        let vtt = txt.with_extension("vtt");
+        let transcript = TimedTranscript {
+            text: String::new(),
+            segments: vec![
+                segment(0, 100, "a --> b > c & d ---> e"),
+                segment(100, 200, "2 < 3 --> yes"),
+                TimedSegment {
+                    start_ms: 200,
+                    end_ms: 300,
+                    text: "named --> cue".into(),
+                    speaker: Some("A--".into()),
+                },
+                segment(300, 400, "<v B-->tagged</v>"),
+                TimedSegment {
+                    start_ms: 400,
+                    end_ms: 500,
+                    text: "only hyphens".into(),
+                    speaker: Some("--".into()),
+                },
+            ],
+        };
+        write_transcript_pair(&txt, &transcript, true).unwrap();
+        let vtt_body = fs::read_to_string(&vtt).unwrap();
+        let txt_body = fs::read_to_string(&txt).unwrap();
+        fs::remove_file(&txt).unwrap();
+        fs::remove_file(&vtt).unwrap();
+
+        // Every block after the header is a timing line followed by the cue text.
+        let payloads: Vec<&str> = vtt_body
+            .trim_end()
+            .split("\n\n")
+            .skip(1)
+            .map(|block| block.split_once('\n').expect("timing line and payload").1)
+            .collect();
+        for payload in &payloads {
+            assert!(!payload.contains("-->"), "{payload}");
+        }
+        // Only the `-->` sequence is rewritten; voice tags stay closed. The space
+        // before `>` is dropped by WebVTT parsers when reading the annotation.
+        assert_eq!(
+            payloads,
+            vec![
+                "a --&gt; b > c & d ---&gt; e",
+                "2 &lt; 3 --&gt; yes",
+                "<v A-- >named --&gt; cue</v>",
+                "<v B-- >tagged</v>",
+                "<v -- >only hyphens</v>",
+            ]
+        );
+        assert!(txt_body.contains("a --> b > c & d ---> e"), "{txt_body}");
+        assert!(txt_body.contains("2 < 3 --> yes"), "{txt_body}");
+        assert!(txt_body.contains("named --> cue"), "{txt_body}");
+        assert!(!txt_body.contains("&gt;"), "{txt_body}");
     }
 
     #[test]
@@ -2857,7 +2936,7 @@ mod tests {
         };
         write_transcript_pair(&txt, &transcript, true).unwrap();
         let body = fs::read_to_string(&txt).unwrap();
-        assert_eq!(body, "control outside placeholder");
+        assert_eq!(body, "[00:00:00] control outside placeholder");
         assert!(!body.contains("means that"));
         let vtt = fs::read_to_string(txt.with_extension("vtt")).unwrap();
         assert!(vtt.contains("control"));
@@ -2886,7 +2965,9 @@ mod tests {
             speaker: Some("Alice".into()),
         }];
         let output = format_webvtt(&segments).unwrap();
-        assert!(output.contains("<v Alice>Hello &amp; welcome</v>"));
+        // TASK-ASR-L6: `&` is written raw.
+        assert!(output.contains("<v Alice>Hello & welcome</v>"));
+        assert!(!output.contains("&amp;"));
     }
 
     #[test]
