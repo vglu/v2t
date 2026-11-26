@@ -18,6 +18,7 @@ import {
   expandMediaPaths,
   scanMediaFolder,
   sessionLogAppendUi,
+  uiQueueUnreadRows,
 } from "../lib/invokeSafe";
 import {
   fileBasenameNoExt,
@@ -38,6 +39,7 @@ import type {
 import { itemStatus } from "../types/queue";
 import type { AppSettings, CostEstimate } from "../types/settings";
 import { JobProgressBar } from "./JobProgressBar";
+import { QueueLoadError } from "./QueueLoadError";
 import { SubtaskList } from "./SubtaskList";
 
 type Props = {
@@ -50,6 +52,20 @@ type Props = {
 };
 
 const MAX_LOG = 200;
+
+/** State of reading the stored queue. Nothing is saved before `ready`, or the
+ * stored queue would be overwritten. */
+type QueueLoad =
+  /** `error` is the previous failure while a Retry is running. */
+  | { status: "loading"; error: string | null }
+  | { status: "failed"; error: string }
+  | { status: "ready" };
+
+/** Stored items first, then those added while the queue was not read yet. */
+function mergeRestored(restored: QueueItem[], current: QueueItem[]): QueueItem[] {
+  const restoredIds = new Set(restored.map((it) => it.id));
+  return [...restored, ...current.filter((it) => !restoredIds.has(it.id))];
+}
 
 function shortOutputFolder(path: string | null | undefined, fallback: string): string {
   const trimmed = path?.trim();
@@ -141,7 +157,12 @@ export function QueuePanel({
   const [queueRunning, setQueueRunning] = useState(false);
   const [ocrEstimate, setOcrEstimate] = useState<CostEstimate | null>(null);
   const [brokenLinksPath, setBrokenLinksPath] = useState("");
-  const queueHydratedRef = useRef(false);
+  const [queueLoad, setQueueLoad] = useState<QueueLoad>({
+    status: "loading",
+    error: null,
+  });
+  /** Only the newest read may apply its result. */
+  const queueLoadSeqRef = useRef(0);
 
   const setQueueActive = useCallback((active: boolean) => {
     setQueueRunning(active);
@@ -175,32 +196,52 @@ export function QueuePanel({
     void sessionLogAppendUi(line);
   }, []);
 
-  // TASK-Q2-6: restore queue from SQLite once on mount.
+  // TASK-Q2-6: restore the queue from SQLite. Must not overlap a queue run:
+  // the runners replace the list with their own snapshot, which would drop the
+  // restored items. Hence Start is off while reading, and Retry while running.
+  const restoreQueue = useCallback(async () => {
+    const seq = ++queueLoadSeqRef.current;
+    setQueueLoad((prev) => ({
+      status: "loading",
+      error: prev.status === "failed" ? prev.error : null,
+    }));
+    const result = await loadUiQueue();
+    if (seq !== queueLoadSeqRef.current) return;
+    if (result.status === "failed") {
+      setQueueLoad({ status: "failed", error: result.error });
+      appendLog(t("msg.queue_load_failed", { error: result.error }));
+      return;
+    }
+    const restored = result.status === "loaded" ? result.items : [];
+    if (restored.length > 0) {
+      setItems((prev) => mergeRestored(restored, prev));
+      appendLog(t("msg.queue_restored", { count: restored.length }));
+    }
+    setQueueLoad({ status: "ready" });
+    if (result.status !== "loaded") return;
+    const unread = await uiQueueUnreadRows();
+    if (seq !== queueLoadSeqRef.current || unread === 0) return;
+    appendLog(t("msg.queue_unread_rows", { count: unread }));
+  }, [appendLog, t]);
+
   useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      const restored = await loadUiQueue();
-      if (cancelled) return;
-      queueHydratedRef.current = true;
-      if (restored.length > 0) {
-        setItems((prev) => (prev.length > 0 ? prev : restored));
-        appendLog(t("msg.queue_restored", { count: restored.length }));
-      }
-    })();
+    void restoreQueue();
     return () => {
-      cancelled = true;
+      queueLoadSeqRef.current += 1;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- mount-only hydrate
   }, []);
 
   // Debounced write-through of the full queue snapshot.
   useEffect(() => {
-    if (!queueHydratedRef.current) return;
+    if (queueLoad.status !== "ready") return;
     const handle = window.setTimeout(() => {
       void saveUiQueue(items);
     }, 400);
     return () => window.clearTimeout(handle);
-  }, [items]);
+  }, [items, queueLoad.status]);
+
+  const queueLoadError = queueLoad.status === "ready" ? null : queueLoad.error;
 
   useEffect(() => {
     setBatchLanguage(settings.language);
@@ -759,7 +800,10 @@ export function QueuePanel({
       await discardArtifact(it.artifact);
     }
 
-    setItems([]);
+    // Only what was there on click: a Retry may restore the stored queue while
+    // the temp files are being discarded.
+    const cleared = new Set(items.map((it) => it.id));
+    setItems((prev) => prev.filter((it) => !cleared.has(it.id)));
     setItemProgress({});
     appendLog(t("msg.cleared_all"));
   }
@@ -1107,6 +1151,15 @@ export function QueuePanel({
         <p>{t("workspace.subtitle")}</p>
       </header>
 
+      {queueLoadError !== null ? (
+        <QueueLoadError
+          details={queueLoadError}
+          retrying={queueLoad.status === "loading"}
+          retryDisabled={queueRunning}
+          onRetry={() => void restoreQueue()}
+        />
+      ) : null}
+
       <section className="source-composer">
         <div className="source-mode-switch" role="tablist">
           <button
@@ -1292,6 +1345,7 @@ export function QueuePanel({
               disabled={
                 !readinessComplete ||
                 queueRunning ||
+                queueLoad.status === "loading" ||
                 items.filter(
                   (it) =>
                     it.acquire.status === "pending" ||

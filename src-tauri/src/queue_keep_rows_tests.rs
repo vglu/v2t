@@ -9,7 +9,9 @@ use std::path::{Path, PathBuf};
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 
-use crate::queue_persist::{db_path, listed_work_dirs, load_queue, open_db, save_queue};
+use crate::queue_persist::{
+    db_path, listed_work_dirs, load_queue, open_db, save_queue, unread_row_count,
+};
 
 fn item(id: &str) -> Value {
     json!({
@@ -166,6 +168,20 @@ fn clear_keeps_bad_rows_and_does_not_bring_them_back_as_items() {
 
     assert!(load_then_save(root.path()).is_empty());
     assert_eq!(stored_payloads(&conn, "broken"), before);
+}
+
+#[test]
+fn unread_rows_are_counted_before_and_after_they_are_set_aside() {
+    let (root, conn) = temp_db();
+    assert_eq!(unread_row_count(&conn).unwrap(), 0);
+    plant(&conn, "broken", 1, &"{oops");
+    plant(&conn, "number", 3, &vec![1u8]);
+    assert_eq!(unread_row_count(&conn).unwrap(), 2);
+
+    load_then_save(root.path());
+    load_then_save(root.path());
+
+    assert_eq!(unread_row_count(&conn).unwrap(), 2);
 }
 
 #[test]

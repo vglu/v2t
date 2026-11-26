@@ -1,6 +1,12 @@
 {
   "title": "File d'attente",
   "panel_aria": "File d'attente",
+  "load_error": {
+    "title": "Impossible de lire la file d’attente enregistrée",
+    "body": "La file d’attente n’est pas enregistrée : celle qui est stockée reste telle quelle. Vous pouvez toujours ajouter et traiter des éléments, mais ils ne seront pas conservés après la fermeture de l’application, sauf si « Réessayer » réussit. Les éléments enregistrés apparaissent alors avec les éléments actuels. « Réessayer » n’est pas disponible pendant que la file s’exécute.",
+    "retry": "Réessayer",
+    "retrying": "Lecture…"
+  },
   "empty_hint": {
     "ready_when_you_are": "Prêt quand vous le souhaitez. Déposez des fichiers ou des dossiers ici, collez des liens vidéo ou utilisez les boutons ci-dessous — puis appuyez sur <strong>Démarrer la file</strong>.",
     "finish_setup_first": "<strong>Terminez d'abord la configuration.</strong> Suivez la liste de contrôle ci-dessus (points verts). Ouvrez les <strong>Paramètres</strong> si quelque chose est manquant, ou utilisez le <strong>Guide de mise en place</strong> pour une courte visite guidée."
@@ -51,6 +57,8 @@
     "log_copied": "Log copié dans le presse-papiers",
     "cleared_done": "Tâches terminées nettoyées",
     "cleared_all": "Queue vidée",
+    "queue_load_failed": "Impossible de lire la file d’attente enregistrée : {{error}}",
+    "queue_unread_rows": "{{count}} ligne(s) de la file enregistrée n’ont pas pu être lues. Elles ne sont pas affichées et restent inchangées dans la base de données de la file.",
     "running": "Exécuter : {{label}}",
     "stopped_label": "Arrêté : {{label}}",
     "error_label": "Erreur : {{detail}} — {{label}}",

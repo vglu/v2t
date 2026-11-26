@@ -9,19 +9,36 @@
 //! - `acquire=done` artifacts are checked on disk; missing files clear the
 //!   artifact / browserPrepared payload and demote acquire back to `pending`,
 //!   unless `transcribe=done` (a successful job removes its own work dir).
+//!
+//! A row that cannot be shown to the UI or saved back (see `read_rows`) is not
+//! returned, and the next save moves it unchanged into
+//! `ui_queue_unreadable_rows`. A separate table keeps it out of reach of the
+//! snapshot rewrite (also the one in older builds), cannot collide with a new
+//! item id, and never turns back into a queue item by itself.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use chrono::Utc;
+use rusqlite::types::ValueRef;
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 
+/// The columns copied into `ui_queue_unreadable_rows` have no declared type, so
+/// SQLite keeps their storage class and bytes.
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS ui_queue_items (
     id TEXT PRIMARY KEY,
     sort_index INTEGER NOT NULL,
     payload_json TEXT NOT NULL,
     updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS ui_queue_unreadable_rows (
+    id,
+    sort_index,
+    payload_json,
+    updated_at,
+    quarantined_at TEXT NOT NULL
 );
 ";
 
@@ -42,14 +59,25 @@ pub fn db_path(app_data: &Path) -> PathBuf {
     app_data.join("v2t-queue.db")
 }
 
-/// Replace the entire queue with `items` (ordered). Empty slice clears the table.
+/// Replace the entire queue with `items` (ordered). Empty slice clears the queue.
+/// Unreadable rows are set aside first, never deleted.
 pub fn save_queue(conn: &Connection, items: &[Value]) -> Result<(), String> {
     let tx = conn
         .unchecked_transaction()
         .map_err(|e| format!("queue tx begin: {e}"))?;
+    let now = Utc::now().to_rfc3339();
+    for row in read_rows(&tx)?.unreadable {
+        tx.execute(
+            "INSERT INTO ui_queue_unreadable_rows
+                 (id, sort_index, payload_json, updated_at, quarantined_at)
+             SELECT id, sort_index, payload_json, updated_at, ?1
+             FROM ui_queue_items WHERE rowid = ?2",
+            params![now, row.rowid],
+        )
+        .map_err(|e| format!("keep unreadable queue row: {e}"))?;
+    }
     tx.execute("DELETE FROM ui_queue_items", [])
         .map_err(|e| format!("queue clear: {e}"))?;
-    let now = Utc::now().to_rfc3339();
     for (i, item) in items.iter().enumerate() {
         let id = item
             .get("id")
@@ -71,34 +99,112 @@ pub fn save_queue(conn: &Connection, items: &[Value]) -> Result<(), String> {
     Ok(())
 }
 
-/// Load queue items in sort order, sanitize in-flight stages, verify artifacts.
-pub fn load_queue(conn: &Connection) -> Result<Vec<Value>, String> {
+struct UnreadableRow {
+    rowid: i64,
+    payload: Vec<u8>,
+}
+
+struct StoredRows {
+    /// Parsed items in queue order, not yet sanitized.
+    items: Vec<Value>,
+    unreadable: Vec<UnreadableRow>,
+}
+
+/// Split the queue table into items and rows that must only be preserved. One
+/// bad row never fails the read of the others.
+fn read_rows(conn: &Connection) -> Result<StoredRows, String> {
     let mut stmt = conn
         .prepare(
-            "SELECT payload_json FROM ui_queue_items
+            "SELECT rowid, payload_json FROM ui_queue_items
              ORDER BY sort_index ASC, id ASC",
         )
         .map_err(|e| format!("prepare load queue: {e}"))?;
-    let rows = stmt
-        .query_map([], |row| row.get::<_, String>(0))
-        .map_err(|e| format!("query queue: {e}"))?;
+    let mut rows = stmt.query([]).map_err(|e| format!("query queue: {e}"))?;
 
-    let mut out = Vec::new();
-    for row in rows {
-        let raw = row.map_err(|e| format!("read queue row: {e}"))?;
-        let Ok(value) = serde_json::from_str::<Value>(&raw) else {
-            continue;
-        };
-        out.push(sanitize_item(value));
+    let mut out = StoredRows {
+        items: Vec::new(),
+        unreadable: Vec::new(),
+    };
+    // A repeated item id would make the whole next save fail.
+    let mut seen_ids = HashSet::new();
+    while let Some(row) = rows.next().map_err(|e| format!("read queue row: {e}"))? {
+        let rowid: i64 = row.get(0).map_err(|e| format!("read queue row: {e}"))?;
+        let payload = row.get_ref(1).map_err(|e| format!("read queue row: {e}"))?;
+        let is_text = matches!(payload, ValueRef::Text(_));
+        let bytes = payload_bytes(payload);
+        let item = is_text
+            .then(|| serde_json::from_slice::<Value>(bytes).ok())
+            .flatten()
+            .filter(is_queue_item)
+            .filter(|item| seen_ids.insert(item["id"].to_string()));
+        match item {
+            Some(item) => out.items.push(item),
+            None => out.unreadable.push(UnreadableRow {
+                rowid,
+                payload: bytes.to_vec(),
+            }),
+        }
     }
     Ok(out)
 }
 
+fn payload_bytes(value: ValueRef<'_>) -> &[u8] {
+    match value {
+        ValueRef::Text(bytes) | ValueRef::Blob(bytes) => bytes,
+        _ => &[],
+    }
+}
+
+/// The fields without which an item cannot be saved back (`id`) or shown (the UI
+/// reads `source` and both stage statuses without checking).
+fn is_queue_item(value: &Value) -> bool {
+    let string_at = |pointer: &str| value.pointer(pointer).and_then(Value::as_str);
+    string_at("/id").is_some_and(|id| !id.is_empty())
+        && string_at("/source").is_some()
+        && string_at("/acquire/status").is_some()
+        && string_at("/transcribe/status").is_some()
+}
+
+/// Load queue items in sort order, sanitize in-flight stages, verify artifacts.
+pub fn load_queue(conn: &Connection) -> Result<Vec<Value>, String> {
+    Ok(read_rows(conn)?
+        .items
+        .into_iter()
+        .map(sanitize_item)
+        .collect())
+}
+
+/// Payloads already moved out of the queue table.
+fn quarantined_payloads(conn: &Connection) -> Result<Vec<Vec<u8>>, String> {
+    let read_error = |e: rusqlite::Error| format!("read unreadable queue rows: {e}");
+    let mut stmt = conn
+        .prepare("SELECT payload_json FROM ui_queue_unreadable_rows")
+        .map_err(read_error)?;
+    let mut rows = stmt.query([]).map_err(read_error)?;
+    let mut out = Vec::new();
+    while let Some(row) = rows.next().map_err(read_error)? {
+        out.push(payload_bytes(row.get_ref(0).map_err(read_error)?).to_vec());
+    }
+    Ok(out)
+}
+
+/// How many stored rows are not part of the queue because they cannot be read.
+pub fn unread_row_count(conn: &Connection) -> Result<usize, String> {
+    Ok(read_rows(conn)?.unreadable.len() + quarantined_payloads(conn)?.len())
+}
+
 /// Work dirs still referenced by a saved `acquire=done` artifact (for temp protect).
+/// Includes those an unreadable row still names, if its payload is JSON.
 pub fn listed_work_dirs(conn: &Connection) -> Result<Vec<PathBuf>, String> {
-    let items = load_queue(conn)?;
+    let rows = read_rows(conn)?;
+    let unreadable = rows
+        .unreadable
+        .into_iter()
+        .map(|row| row.payload)
+        .chain(quarantined_payloads(conn)?)
+        .filter_map(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
     let mut dirs = Vec::new();
-    for item in items {
+    for item in rows.items.into_iter().map(sanitize_item).chain(unreadable) {
         if let Some(wd) = item
             .pointer("/artifact/workDir")
             .and_then(|v| v.as_str())

@@ -492,14 +492,34 @@ export async function resolveCastboxChannel(url: string): Promise<CastboxChannel
   return await invoke<CastboxChannel>("resolve_castbox_channel", { url });
 }
 
-/** Load persisted UI queue from SQLite (empty when none / outside Tauri). */
-export async function loadUiQueue(): Promise<PersistedQueueItem[]> {
+export type LoadUiQueueResult =
+  | { status: "loaded"; items: PersistedQueueItem[] }
+  /** Not running inside Tauri (vite dev, e2e): there is no stored queue. */
+  | { status: "unavailable" }
+  /** A stored queue may exist but was not read: it must not be overwritten. */
+  | { status: "failed"; error: string };
+
+/** Load persisted UI queue from SQLite (an empty list when there is none). */
+export async function loadUiQueue(): Promise<LoadUiQueueResult> {
   try {
     const { invoke } = await import("@tauri-apps/api/core");
     const items = await invoke<PersistedQueueItem[]>("load_ui_queue");
-    return Array.isArray(items) ? items : [];
+    if (!Array.isArray(items)) throw new Error("load_ui_queue did not return a list");
+    return { status: "loaded", items };
+  } catch (e) {
+    if (!("__TAURI_INTERNALS__" in window)) return { status: "unavailable" };
+    return { status: "failed", error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+/** Number of stored queue rows that could not be read (0 when unknown). */
+export async function uiQueueUnreadRows(): Promise<number> {
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const count = await invoke<number>("ui_queue_unread_rows");
+    return typeof count === "number" ? count : 0;
   } catch {
-    return [];
+    return 0;
   }
 }
 

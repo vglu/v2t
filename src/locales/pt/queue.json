@@ -1,6 +1,12 @@
 {
   "title": "Fila",
   "panel_aria": "Fila",
+  "load_error": {
+    "title": "Não foi possível ler a fila salva",
+    "body": "A fila não está sendo salva, portanto a que está armazenada permanece como está. Você ainda pode adicionar e processar itens, mas eles não serão mantidos depois de fechar o aplicativo, a menos que “Tentar novamente” funcione. Então os itens salvos aparecem junto com os atuais. “Tentar novamente” fica indisponível enquanto a fila está em execução.",
+    "retry": "Tentar novamente",
+    "retrying": "Lendo…"
+  },
   "empty_hint": {
     "ready_when_you_are": "<strong>Pronto quando você estiver.</strong> Arraste arquivos ou pastas aqui, cole links de vídeo ou use os botões abaixo — em seguida, clique em <strong>Iniciar fila</strong>.",
     "finish_setup_first": "<strong>Conclua a configuração primeiro.</strong> Siga a lista de verificação acima (pontos verdes). Abra <strong>Configurações</strong> se algo estiver faltando, ou use o <strong>Guia de Configuração</strong> para uma breve orientação."
@@ -51,6 +57,8 @@
     "log_copied": "Log copiado para a área de transferência",
     "cleared_done": "Limpar tarefas concluídas",
     "cleared_all": "Limpar fila",
+    "queue_load_failed": "Não foi possível ler a fila salva: {{error}}",
+    "queue_unread_rows": "Não foi possível ler {{count}} linha(s) da fila salva. Elas não são exibidas e permanecem inalteradas no banco de dados da fila.",
     "running": "Executar: {{label}}",
     "stopped_label": "Interrompido: {{label}}",
     "error_label": "Erro: {{detail}} — {{label}}",

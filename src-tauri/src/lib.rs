@@ -353,8 +353,20 @@ fn load_ui_queue(app: tauri::AppHandle) -> Result<Vec<JsonValue>, String> {
     if !path.exists() {
         return Ok(Vec::new());
     }
+    queue_persist::open_db(&path)
+        .and_then(|conn| queue_persist::load_queue(&conn))
+        .map_err(|e| format!("{e}\nQueue database: {}", path.display()))
+}
+
+/// Stored queue rows that cannot be read. They are preserved, not shown.
+#[tauri::command]
+fn ui_queue_unread_rows(app: tauri::AppHandle) -> Result<usize, String> {
+    let path = queue_db_path(&app)?;
+    if !path.exists() {
+        return Ok(0);
+    }
     let conn = queue_persist::open_db(&path)?;
-    queue_persist::load_queue(&conn)
+    queue_persist::unread_row_count(&conn)
 }
 
 /// Replace the persisted UI queue snapshot (empty clears).
@@ -648,6 +660,7 @@ pub fn run() {
             transcribe_artifact,
             discard_artifact,
             load_ui_queue,
+            ui_queue_unread_rows,
             save_ui_queue,
             resolve_castbox_channel,
             run_brief_for_item

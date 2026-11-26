@@ -1,6 +1,12 @@
 {
   "title": "Kolejka",
   "panel_aria": "Kolejka",
+  "load_error": {
+    "title": "Nie udało się odczytać zapisanej kolejki",
+    "body": "Kolejka nie jest teraz zapisywana, więc zapisana pozostaje bez zmian. Nadal można dodawać i przetwarzać elementy, ale po zamknięciu aplikacji nie zostaną zachowane, dopóki „Ponów” się nie powiedzie. Wtedy zapisane elementy pojawią się razem z bieżącymi. „Ponów” jest niedostępne, gdy kolejka działa.",
+    "retry": "Ponów",
+    "retrying": "Odczytywanie…"
+  },
   "empty_hint": {
     "ready_when_you_are": "Gotowy kiedy chcesz. Przeciągnij pliki lub foldery tutaj, wklej linki do filmów lub użyj przycisków poniżej — a następnie naciśnij <strong>Start kolejki</strong>.",
     "finish_setup_first": "Najpierw zakończ ustawienia. Postępuj zgodnie z listą zadań powyżej (zielone kropki). Otwórz <strong>Ustawienia</strong>, jeśli czegoś brakuje, lub użyj <strong>Przewodnika przez ustawienia</strong> do krótkiej wizualnej porady."
@@ -51,6 +57,8 @@
     "log_copied": "Log skopiowany do schowka",
     "cleared_done": "Wyczyszczono zakończone zadania",
     "cleared_all": "Czyści kolejność",
+    "queue_load_failed": "Nie udało się odczytać zapisanej kolejki: {{error}}",
+    "queue_unread_rows": "Nie odczytano wierszy zapisanej kolejki: {{count}}. Nie są wyświetlane i pozostają bez zmian w bazie kolejki.",
     "running": "Uruchom: {{label}}",
     "stopped_label": "Zatrzymano: {{label}}",
     "error_label": "Błąd: {{detail}} — {{label}}",

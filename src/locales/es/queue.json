@@ -1,6 +1,12 @@
 {
   "title": "Cola",
   "panel_aria": "Cola",
+  "load_error": {
+    "title": "No se pudo leer la cola guardada",
+    "body": "La cola no se está guardando, así que la guardada se queda como está. Puede seguir añadiendo y procesando elementos, pero no se conservarán al cerrar la aplicación a menos que «Reintentar» funcione. Entonces los elementos guardados aparecen junto con los actuales. «Reintentar» no está disponible mientras la cola está en marcha.",
+    "retry": "Reintentar",
+    "retrying": "Leyendo…"
+  },
   "empty_hint": {
     "ready_when_you_are": "<strong>Listo cuando lo estés.</strong> Suelta archivos o carpetas aquí, pega enlaces de videos o usa los botones a continuación — luego presiona <strong>Iniciar la cola</strong>.",
     "finish_setup_first": "<strong>Finalice la configuración primero.</strong> Siga la lista de verificación (puntos verdes). Abra <strong>Ajustes</strong> si falta algo, o use el <strong>Guía de configuración</strong> para un corto recorrido."
@@ -51,6 +57,8 @@
     "log_copied": "Log copiado al portapapeles",
     "cleared_done": "Borró trabajos terminados",
     "cleared_all": "Borró la cola",
+    "queue_load_failed": "No se pudo leer la cola guardada: {{error}}",
+    "queue_unread_rows": "No se pudieron leer {{count}} fila(s) de la cola guardada. No se muestran y se conservan sin cambios en la base de datos de la cola.",
     "running": "Ejecutar: {{label}}",
     "stopped_label": "Detenido: {{label}}",
     "error_label": "Error: {{detail}} — {{label}}",
