@@ -8,7 +8,7 @@ use std::path::Path;
 use tokio_util::sync::CancellationToken;
 
 use crate::doc_extract;
-use crate::gemini_http::{header_key, redact_key, API_KEY_HEADER};
+use crate::gemini_http::{redact_key, with_key};
 use crate::job::{require_output_dir, ProcessQueueItemOutcome};
 use crate::output_names::{OutputLaw, TranscriptRequest, TranscriptUse};
 use crate::output_template;
@@ -106,7 +106,7 @@ pub(crate) async fn validate_model_at(
     model: &str,
 ) -> ModelValidationResult {
     let url = format!("{base_url}/models/{model}");
-    let request = http.get(&url).header(API_KEY_HEADER, header_key(api_key));
+    let request = with_key(http.get(&url), api_key);
 
     let resp = match request.send().await {
         Ok(r) => r,
@@ -178,9 +178,7 @@ async fn ocr_bytes(
 
     let url = format!("{base_url}/models/{model}:generateContent");
 
-    let resp = http
-        .post(&url)
-        .header(API_KEY_HEADER, header_key(api_key))
+    let resp = with_key(http.post(&url), api_key)
         .json(&body)
         .send()
         .await

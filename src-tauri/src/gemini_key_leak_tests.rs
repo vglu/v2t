@@ -5,10 +5,11 @@
 //! `BriefProvider` methods of `GeminiProvider`. The key is a fake marker.
 
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
+use tokio::net::TcpSocket;
 use tokio_util::sync::CancellationToken;
 
 use crate::brief_provider::{BriefFrame, BriefProvider, GeminiProvider};
@@ -31,12 +32,15 @@ impl ProgressSink for NullSink {
 
 // ── Local HTTP server ─────────────────────────────────────────────────────────
 
-/// A base URL on a local port nobody listens on.
-fn closed_base_url() -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
-    let port = listener.local_addr().expect("addr").port();
-    drop(listener);
-    format!("http://127.0.0.1:{port}/v1beta")
+/// A base URL on a local port nobody listens on. The socket is bound but never listens:
+/// hold it for as long as the URL is in use, so that a parallel test cannot get the port.
+fn closed_base_url() -> (TcpSocket, String) {
+    let socket = TcpSocket::new_v4().expect("socket");
+    socket
+        .bind(SocketAddr::from(([127, 0, 0, 1], 0)))
+        .expect("bind");
+    let port = socket.local_addr().expect("addr").port();
+    (socket, format!("http://127.0.0.1:{port}/v1beta"))
 }
 
 /// One request as the server saw it.
@@ -226,7 +230,8 @@ async fn brief_error(base: &str, pass: Pass) -> String {
 
 #[tokio::test]
 async fn ocr_network_error_does_not_contain_the_key() {
-    let error = run_ocr(&closed_base_url(), KEY)
+    let (_port, base) = closed_base_url();
+    let error = run_ocr(&base, KEY)
         .await
         .expect_err("nobody listens");
 
@@ -237,7 +242,7 @@ async fn ocr_network_error_does_not_contain_the_key() {
 
 #[tokio::test]
 async fn brief_network_error_does_not_contain_the_key() {
-    let base = closed_base_url();
+    let (_port, base) = closed_base_url();
     for pass in PASSES {
         let error = brief_error(&base, pass).await;
 
@@ -249,8 +254,9 @@ async fn brief_network_error_does_not_contain_the_key() {
 
 #[tokio::test]
 async fn model_validation_still_fails_open_on_a_network_error() {
+    let (_port, base) = closed_base_url();
     let result = crate::vision::validate_model_at(
-        &closed_base_url(),
+        &base,
         &crate::gemini_http::client(),
         KEY,
         MODEL,
@@ -437,7 +443,22 @@ fn assert_key_did_not_follow(
             None,
             "{case}: the key reached another origin"
         );
+        panic!("{case}: the redirect to another origin was followed");
     }
+}
+
+#[test]
+fn the_key_header_is_marked_sensitive() {
+    let request = crate::gemini_http::with_key(
+        crate::gemini_http::client().get("http://127.0.0.1/"),
+        KEY,
+    )
+    .build()
+    .expect("request");
+
+    let value = &request.headers()["x-goog-api-key"];
+    assert!(value.is_sensitive());
+    assert!(!format!("{request:?}").contains(KEY_HEAD));
 }
 
 #[tokio::test]
