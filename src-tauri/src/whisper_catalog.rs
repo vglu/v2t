@@ -112,6 +112,41 @@ pub fn catalog_entry(model_id: &str) -> Option<&'static WhisperModelCatalogEntry
 mod tests {
     use super::*;
 
+    fn all_downloads() -> impl Iterator<Item = &'static WhisperModelCatalogEntry> {
+        WHISPER_MODEL_CATALOG
+            .iter()
+            .chain(std::iter::once(&SILERO_VAD_MODEL))
+    }
+
+    fn is_hex(text: &str, len: usize) -> bool {
+        text.len() == len && text.bytes().all(|b| b.is_ascii_hexdigit())
+    }
+
+    #[test]
+    fn every_model_url_is_pinned_to_a_commit() {
+        let mut problems = Vec::new();
+        for entry in all_downloads() {
+            let revision = entry
+                .url
+                .strip_prefix("https://huggingface.co/")
+                .and_then(|rest| rest.split_once("/resolve/"))
+                .and_then(|(_, rest)| rest.split_once('/'))
+                .filter(|(_, file)| *file == entry.file_name)
+                .map(|(revision, _)| revision);
+            if !revision.is_some_and(|r| is_hex(r, 40)) {
+                problems.push(format!("{}: not pinned: {}", entry.id, entry.url));
+            }
+        }
+        assert!(problems.is_empty(), "{}", problems.join("\n"));
+    }
+
+    #[test]
+    fn every_model_has_a_sha1() {
+        for entry in all_downloads() {
+            assert!(is_hex(entry.sha1_hex, 40), "{}", entry.id);
+        }
+    }
+
     #[test]
     fn catalog_resolves_base() {
         assert!(catalog_entry("base").is_some());

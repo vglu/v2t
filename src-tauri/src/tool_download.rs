@@ -24,6 +24,10 @@ use crate::tool_manifest::{tools_manifest, ToolDownloadEntry};
 #[path = "tool_download_tests.rs"]
 mod tests;
 
+#[cfg(all(test, windows))]
+#[path = "tool_download_supply_tests.rs"]
+mod supply_tests;
+
 pub(crate) use crate::progress::ToolDownloadEvent as ToolDownloadProgress;
 use crate::progress::{JobEvent, SinkHandle};
 use crate::settings::WhisperAcceleration;

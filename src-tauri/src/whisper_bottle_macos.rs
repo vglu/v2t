@@ -49,9 +49,9 @@ fn pick_bottle(files: &Value) -> Result<(String, String), String> {
     )
 }
 
-async fn ghcr_anonymous_token(scope: &str) -> Result<String, String> {
+async fn ghcr_anonymous_token(token_url: &str, scope: &str) -> Result<String, String> {
     let enc = urlencoding::encode(scope);
-    let url = format!("{GHCR_TOKEN_URL}{enc}");
+    let url = format!("{token_url}{enc}");
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(120))
         .build()
@@ -189,6 +189,16 @@ pub async fn download_whisper_cli_from_homebrew_bottle(
     sink: &SinkHandle,
     dest_dir: &Path,
 ) -> Result<PathBuf, String> {
+    download_whisper_cli_from_bottle(sink, dest_dir, FORMULA_API, GHCR_TOKEN_URL).await
+}
+
+/// The same chain with the two service addresses as parameters, so tests can use 127.0.0.1.
+pub(crate) async fn download_whisper_cli_from_bottle(
+    sink: &SinkHandle,
+    dest_dir: &Path,
+    formula_api: &str,
+    token_url: &str,
+) -> Result<PathBuf, String> {
     std::fs::create_dir_all(dest_dir).map_err(|e| format!("mkdir: {e}"))?;
 
     emit(
@@ -207,7 +217,7 @@ pub async fn download_whisper_cli_from_homebrew_bottle(
         .build()
         .map_err(|e| format!("HTTP client: {e}"))?;
     let resp = client
-        .get(FORMULA_API)
+        .get(formula_api)
         .send()
         .await
         .map_err(|e| format!("formula GET: {e}"))?;
@@ -233,7 +243,7 @@ pub async fn download_whisper_cli_from_homebrew_bottle(
         ),
     );
     let scope = "repository:homebrew/core/whisper-cpp:pull";
-    let token = ghcr_anonymous_token(scope).await?;
+    let token = ghcr_anonymous_token(token_url, scope).await?;
 
     let parent = dest_dir
         .parent()

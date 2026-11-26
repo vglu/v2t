@@ -72,15 +72,77 @@ pub fn tools_manifest() -> &'static ToolsManifest {
 mod tests {
     use super::*;
 
+    /// Every download entry of the manifest file as written, so a new one cannot escape the rules.
+    fn raw_entries() -> Vec<(String, serde_json::Value)> {
+        let manifest: serde_json::Value = serde_json::from_str(MANIFEST_STR).expect("json");
+        let mut entries = Vec::new();
+        for section in ["windows", "macos"] {
+            for (name, entry) in manifest[section].as_object().expect("section") {
+                entries.push((format!("{section}.{name}"), entry.clone()));
+            }
+        }
+        entries
+    }
+
     #[test]
     fn embedded_manifest_parses() {
         let m = tools_manifest();
-        assert!(!m.windows_yt_dlp_exe.url.is_empty());
-        assert!(!m.windows_whisper_zip_cpu.sha256.is_empty());
-        assert!(!m.macos_yt_dlp.sha256.is_empty());
-        // GPU variants ship with empty sha256 today (upstream re-uploads can shift digests),
-        // but the URLs must always be present.
+        assert!(m.windows_yt_dlp_exe.url.contains("yt-dlp"));
+        assert!(m.windows_ffmpeg_zip.url.contains("win64-gpl"));
+        assert!(m.windows_whisper_zip_cpu.url.contains("whisper-bin-x64"));
         assert!(m.windows_whisper_zip_cublas.url.contains("whisper-cublas"));
-        assert!(m.windows_whisper_zip_vulkan.url.contains("whisper-vulkan"));
+        assert!(m.macos_yt_dlp.url.contains("yt-dlp_macos"));
+    }
+
+    #[test]
+    fn every_downloadable_entry_is_pinned_and_has_a_sha256() {
+        let mut problems = Vec::new();
+        for (name, entry) in raw_entries() {
+            let sha = entry["sha256"].as_str().unwrap_or("");
+            let Some(url) = entry["url"].as_str() else {
+                // Without an address the entry must say why, instead of looking forgotten.
+                if entry["official_build"] != serde_json::Value::Bool(false) {
+                    problems.push(format!("{name}: no url and not marked official_build=false"));
+                }
+                if !sha.is_empty() {
+                    problems.push(format!("{name}: a checksum without an url"));
+                }
+                continue;
+            };
+            if sha.len() != 64 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+                problems.push(format!("{name}: sha256 is not 64 hex characters: {sha:?}"));
+            }
+            if !url.starts_with("https://") {
+                problems.push(format!("{name}: not https: {url}"));
+            }
+            for moving in ["releases/latest", "download/latest"] {
+                if url.contains(moving) {
+                    problems.push(format!("{name}: moving address ({moving}): {url}"));
+                }
+            }
+        }
+        assert!(problems.is_empty(), "{}", problems.join("\n"));
+    }
+
+    #[test]
+    fn only_vulkan_has_no_download() {
+        let without_url: Vec<String> = raw_entries()
+            .into_iter()
+            .filter(|(_, entry)| entry["url"].as_str().unwrap_or("").is_empty())
+            .map(|(name, _)| name)
+            .collect();
+        assert_eq!(without_url, ["windows.whisper_zip_vulkan"]);
+    }
+
+    #[test]
+    fn deno_is_listed_in_the_manifest() {
+        let names: Vec<String> = raw_entries().into_iter().map(|(name, _)| name).collect();
+        for wanted in [
+            "windows.deno_zip",
+            "macos.deno_darwin_arm64",
+            "macos.deno_darwin_x64",
+        ] {
+            assert!(names.iter().any(|n| n == wanted), "{wanted} is missing");
+        }
     }
 }

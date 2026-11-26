@@ -21,34 +21,51 @@ use crate::progress::ProgressSink;
 // ── Local HTTP server ─────────────────────────────────────────────────────────
 
 #[derive(Clone)]
-enum Reply {
+pub(super) enum Reply {
     Body(Vec<u8>),
     /// Announces twice as many bytes as it sends, then closes the connection.
     Truncated(Vec<u8>),
     Status(u16),
 }
 
-struct Server {
-    base: String,
+pub(super) struct Server {
+    pub(super) base: String,
     hits: Arc<Mutex<Vec<String>>>,
 }
 
 impl Server {
-    fn hit_count(&self) -> usize {
+    pub(super) fn hit_count(&self) -> usize {
         self.hits.lock().unwrap().len()
+    }
+
+    /// Request paths in the order they arrived.
+    pub(super) fn requested_paths(&self) -> Vec<String> {
+        self.hits.lock().unwrap().clone()
     }
 }
 
-fn serve(routes: Vec<(&'static str, Reply)>) -> Server {
+pub(super) fn serve(routes: Vec<(&'static str, Reply)>) -> Server {
     serve_holding_first(routes, None)
 }
 
 /// With a `gate`, the very first request is answered only after the gate is released.
 fn serve_holding_first(routes: Vec<(&'static str, Reply)>, gate: Option<mpsc::Receiver<()>>) -> Server {
+    serve_routes(move |_| routes, gate)
+}
+
+/// For routes whose bodies must contain the address of the server itself.
+pub(super) fn serve_with(routes: impl FnOnce(&str) -> Vec<(&'static str, Reply)>) -> Server {
+    serve_routes(routes, None)
+}
+
+fn serve_routes(
+    routes: impl FnOnce(&str) -> Vec<(&'static str, Reply)>,
+    gate: Option<mpsc::Receiver<()>>,
+) -> Server {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
     let base = format!("http://127.0.0.1:{}", listener.local_addr().expect("addr").port());
     let hits = Arc::new(Mutex::new(Vec::new()));
-    let routes: HashMap<&'static str, Reply> = routes.into_iter().collect();
+    let routes: HashMap<&'static str, Reply> = routes(&base).into_iter().collect();
     let seen = hits.clone();
     let gate = Arc::new(Mutex::new(gate));
     std::thread::spawn(move || {
@@ -110,15 +127,20 @@ impl ProgressSink for NullSink {
     fn emit(&self, _event: JobEvent) {}
 }
 
-fn sink() -> SinkHandle {
+pub(super) fn sink() -> SinkHandle {
     Arc::new(NullSink)
 }
 
-fn sha256(bytes: &[u8]) -> String {
+pub(super) fn sha256(bytes: &[u8]) -> String {
     hex::encode(sha2::Sha256::digest(bytes))
 }
 
-fn payload(tag: &str) -> Vec<u8> {
+/// A well-formed checksum for a route that the test never expects to be downloaded.
+fn unused_sha256() -> String {
+    sha256(b"never downloaded")
+}
+
+pub(super) fn payload(tag: &str) -> Vec<u8> {
     format!("{tag};").repeat(4096).into_bytes()
 }
 
@@ -132,7 +154,7 @@ fn zip_of(entries: &[(&str, &[u8])], method: CompressionMethod) -> Vec<u8> {
     writer.finish().expect("zip finish").into_inner()
 }
 
-fn good_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+pub(super) fn good_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
     zip_of(entries, CompressionMethod::Deflated)
 }
 
@@ -174,10 +196,10 @@ fn broken(failure: Failure, good: &[u8], exe_entry: &str) -> (Reply, String) {
     }
 }
 
-type Snapshot = BTreeMap<String, Option<Vec<u8>>>;
+pub(super) type Snapshot = BTreeMap<String, Option<Vec<u8>>>;
 
 /// Every file and folder below `root`: relative path to content (`None` for folders).
-fn snapshot(root: &Path) -> Snapshot {
+pub(super) fn snapshot(root: &Path) -> Snapshot {
     fn walk(root: &Path, dir: &Path, out: &mut Snapshot) {
         for entry in std::fs::read_dir(dir).expect("read_dir") {
             let path = entry.expect("dir entry").path();
@@ -199,7 +221,7 @@ fn snapshot(root: &Path) -> Snapshot {
     out
 }
 
-fn expected(entries: &[(&str, Option<&[u8]>)]) -> Snapshot {
+pub(super) fn expected(entries: &[(&str, Option<&[u8]>)]) -> Snapshot {
     entries
         .iter()
         .map(|(path, content)| (path.to_string(), content.map(<[u8]>::to_vec)))
@@ -208,7 +230,7 @@ fn expected(entries: &[(&str, Option<&[u8]>)]) -> Snapshot {
 
 /// Compare folders without dumping file contents into the failure message.
 #[track_caller]
-fn assert_tree(actual: &Snapshot, wanted: &Snapshot, context: &str) {
+pub(super) fn assert_tree(actual: &Snapshot, wanted: &Snapshot, context: &str) {
     let describe = |s: &Snapshot| {
         s.iter()
             .map(|(path, content)| match content {
@@ -232,20 +254,25 @@ fn assert_tree(actual: &Snapshot, wanted: &Snapshot, context: &str) {
 
 /// A managed bin folder. Staging files live next to their destination, so comparing the whole
 /// folder also proves that an install leaves no temporary files behind.
-struct Sandbox {
-    _root: TempDir,
-    bin: PathBuf,
+pub(super) struct Sandbox {
+    root: TempDir,
+    pub(super) bin: PathBuf,
 }
 
 impl Sandbox {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let root = tempfile::tempdir().expect("temp dir");
         let bin = root.path().join("bin");
         std::fs::create_dir_all(&bin).expect("bin");
-        Self { _root: root, bin }
+        Self { root, bin }
     }
 
-    fn write(&self, rel: &str, content: &[u8]) {
+    /// The parent of `bin`: whatever escapes the managed folder shows up here.
+    pub(super) fn root(&self) -> &Path {
+        self.root.path()
+    }
+
+    pub(super) fn write(&self, rel: &str, content: &[u8]) {
         let path = self.bin.join(rel);
         std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
         std::fs::write(path, content).expect("write");
@@ -262,7 +289,7 @@ fn lock_file(path: &Path) -> std::fs::File {
         .expect("lock file")
 }
 
-fn source(server: &Server, route: &str, sha256: String) -> ToolDownloadEntry {
+pub(super) fn source(server: &Server, route: &str, sha256: String) -> ToolDownloadEntry {
     ToolDownloadEntry {
         url: format!("{}{route}", server.base),
         sha256,
@@ -271,7 +298,7 @@ fn source(server: &Server, route: &str, sha256: String) -> ToolDownloadEntry {
 
 // ── The entry points the commands use ─────────────────────────────────────────
 
-async fn run_media(
+pub(super) async fn run_media(
     bin: PathBuf,
     yt: ToolDownloadEntry,
     ff: ToolDownloadEntry,
@@ -279,14 +306,17 @@ async fn run_media(
     download_media_tools_inner(&bin, &sink(), &yt, &ff).await
 }
 
-async fn run_whisper(
+pub(super) async fn run_whisper(
     bin: PathBuf,
     entry: ToolDownloadEntry,
 ) -> Result<DownloadedWhisperCli, String> {
     download_whisper_cli_windows(&bin, &sink(), WhisperAcceleration::Cpu, &entry).await
 }
 
-async fn run_deno(bin: PathBuf, entry: ToolDownloadEntry) -> Result<InstalledDeno, String> {
+pub(super) async fn run_deno(
+    bin: PathBuf,
+    entry: ToolDownloadEntry,
+) -> Result<InstalledDeno, String> {
     install_deno_inner(&bin, &sink(), &entry).await
 }
 
@@ -294,7 +324,7 @@ async fn run_deno(bin: PathBuf, entry: ToolDownloadEntry) -> Result<InstalledDen
 
 const FF_ENTRY: &str = "ffmpeg-build/bin/ffmpeg.exe";
 
-fn old_media(sandbox: &Sandbox) {
+pub(super) fn old_media(sandbox: &Sandbox) {
     sandbox.write("yt-dlp.exe", &payload("OLD-YT"));
     sandbox.write("ffmpeg.exe", &payload("OLD-FFMPEG"));
 }
@@ -314,7 +344,7 @@ async fn yt_dlp_failure_keeps_old_tools(failure: Failure) {
     let result = run_media(
         sandbox.bin.clone(),
         source(&server, "/yt", sum),
-        source(&server, "/ff", String::new()),
+        source(&server, "/ff", unused_sha256()),
     )
     .await;
 
@@ -447,9 +477,9 @@ async fn busy_ffmpeg_is_left_intact_with_a_clear_error() {
 
 // ── whisper-cli ───────────────────────────────────────────────────────────────
 
-const WHISPER_EXE: &str = "Release/whisper-cli.exe";
+pub(super) const WHISPER_EXE: &str = "Release/whisper-cli.exe";
 
-fn old_whisper(sandbox: &Sandbox) {
+pub(super) fn old_whisper(sandbox: &Sandbox) {
     sandbox.write("whisper-cpp-cpu/whisper-cli.exe", &payload("OLD-WHISPER"));
     sandbox.write("whisper-cpp-cpu/ggml.dll", &payload("OLD-GGML"));
     sandbox.write("whisper-cpp-cpu/old-only.dll", &payload("OLD-ONLY"));
@@ -590,7 +620,7 @@ async fn interrupted_swap_restores_the_only_working_copy() {
 
     let result = run_whisper(
         sandbox.bin.clone(),
-        source(&server, "/whisper", String::new()),
+        source(&server, "/whisper", unused_sha256()),
     )
     .await;
 
@@ -634,11 +664,7 @@ async fn deno_failure_keeps_old_deno(failure: Failure) {
     sandbox.write("deno.exe", &payload("OLD-DENO"));
     let before = snapshot(&sandbox.bin);
     let good = good_zip(&[(DENO_ENTRY, &payload("NEW-DENO"))]);
-    let (reply, mut sum) = broken(failure, &good, DENO_ENTRY);
-    // Production downloads Deno without a checksum; only the checksum case sets one.
-    if !matches!(failure, Failure::WrongSha) {
-        sum.clear();
-    }
+    let (reply, sum) = broken(failure, &good, DENO_ENTRY);
     let server = serve(vec![("/deno", reply)]);
 
     let result = run_deno(
@@ -687,11 +713,11 @@ async fn deno_success_replaces_the_exe() {
     sandbox.write("deno.exe", &payload("OLD-DENO"));
     let new = payload("NEW-DENO");
     let zip = good_zip(&[(DENO_ENTRY, &new)]);
-    let server = serve(vec![("/deno", Reply::Body(zip))]);
+    let server = serve(vec![("/deno", Reply::Body(zip.clone()))]);
 
     run_deno(
         sandbox.bin.clone(),
-        source(&server, "/deno", String::new()),
+        source(&server, "/deno", sha256(&zip)),
     )
     .await
     .expect("install");
@@ -788,12 +814,12 @@ async fn parallel_deno_installs_run_one_at_a_time() {
     let sandbox = Sandbox::new();
     let new = payload("NEW-DENO");
     let zip = good_zip(&[(DENO_ENTRY, &new)]);
-    let routes = vec![("/deno", Reply::Body(zip))];
+    let routes = vec![("/deno", Reply::Body(zip.clone()))];
 
     assert_second_install_waits(routes, 1, |server| {
         run_deno(
             sandbox.bin.clone(),
-                source(server, "/deno", String::new()),
+                source(server, "/deno", sha256(&zip)),
         )
     })
     .await;
