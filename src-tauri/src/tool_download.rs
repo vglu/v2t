@@ -18,7 +18,7 @@ use crate::deps;
 #[cfg(any(windows, target_os = "macos"))]
 use crate::tool_install::{self, Staging};
 #[cfg(any(windows, target_os = "macos"))]
-use crate::tool_manifest::{tools_manifest, ToolDownloadEntry};
+use crate::tool_manifest::{require_sha256, tools_manifest, ToolDownloadEntry};
 
 #[cfg(all(test, windows))]
 #[path = "tool_download_tests.rs"]
@@ -157,7 +157,8 @@ pub async fn download_managed_media_tools(
 /// - `Auto` → resolves to `Cuda` if NVIDIA is detected, else `Cpu`.
 /// - `Cpu` → `whisper-bin-x64.zip` (CPU baseline).
 /// - `Cuda` → `whisper-cublas-12.4.0-bin-x64.zip` (NVIDIA, ships cuBLAS DLLs).
-/// - `Vulkan` → `whisper-vulkan-bin-x64.zip` (NVIDIA / AMD / Intel via Vulkan).
+/// - `Vulkan` → upstream publishes no build: a clear error, nothing is downloaded or changed.
+///   A Vulkan build of your own still works through the whisper-cli path in Settings.
 ///
 /// **macOS:** no official CLI zip in upstream releases; we install the Homebrew bottle
 /// (or fall back to PATH search). `acceleration` is ignored — Apple Silicon already uses
@@ -260,19 +261,15 @@ pub async fn install_deno_managed(
 ) -> Result<InstalledDeno, String> {
     #[cfg(any(windows, target_os = "macos"))]
     {
-        let zip_url = if cfg!(windows) {
-            "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip"
+        let m = tools_manifest();
+        let source = if cfg!(windows) {
+            &m.windows_deno_zip
         } else if cfg!(target_arch = "aarch64") {
-            "https://github.com/denoland/deno/releases/latest/download/deno-aarch64-apple-darwin.zip"
+            &m.macos_deno_darwin_arm64
         } else {
-            "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-apple-darwin.zip"
+            &m.macos_deno_darwin_x64
         };
-        // No SHA check — using HTTPS redirect to latest release.
-        let source = ToolDownloadEntry {
-            url: zip_url.to_string(),
-            sha256: String::new(),
-        };
-        return install_deno_inner(&managed_bin_dir(_app)?, _sink, &source).await;
+        return install_deno_inner(&managed_bin_dir(_app)?, _sink, source).await;
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
@@ -371,6 +368,13 @@ async fn download_whisper_cli_windows(
     acceleration: WhisperAcceleration,
     entry: &ToolDownloadEntry,
 ) -> Result<DownloadedWhisperCli, String> {
+    // Checked before the folder is touched. The Vulkan choice stays: a build of your own works.
+    if acceleration == WhisperAcceleration::Vulkan && entry.url.is_empty() {
+        return Err(
+            "There is no official Vulkan build of whisper-cli for Windows (whisper.cpp does not publish one), so v2t cannot download it. Choose CPU or CUDA as the whisper acceleration and install again, or set the path to your own Vulkan build of whisper-cli in Settings. Nothing was changed."
+                .to_string(),
+        );
+    }
     let _lock = tool_install::WHISPER_CLI_LOCK.lock().await;
     std::fs::create_dir_all(base).map_err(|e| format!("create bin dir: {e}"))?;
     let subdir = whisper_variant_subdir(acceleration);
@@ -455,6 +459,32 @@ async fn download_whisper_cli_windows(
     })
 }
 
+/// `rel` as a path that can only name something inside the destination folder, or `None`.
+/// Refused: empty parts (a rooted or UNC path), `..` and anything Windows shortens to it (parts
+/// ending in a dot or a space), `:` (a drive or an alternate data stream) and device names.
+/// `rel` uses `/` as the separator.
+#[cfg(windows)]
+fn safe_relative_path(rel: &str) -> Option<PathBuf> {
+    const DEVICES: [&str; 4] = ["con", "prn", "aux", "nul"];
+    let mut path = PathBuf::new();
+    for part in rel.split('/') {
+        let stem = part.split('.').next().unwrap_or(part).trim_end().to_ascii_lowercase();
+        let numbered_device = stem.len() == 4
+            && (stem.starts_with("com") || stem.starts_with("lpt"))
+            && stem.ends_with(|c: char| c.is_ascii_digit());
+        if part.is_empty()
+            || part.ends_with(['.', ' '])
+            || part.contains([':', '\0'])
+            || DEVICES.contains(&stem.as_str())
+            || numbered_device
+        {
+            return None;
+        }
+        path.push(part);
+    }
+    Some(path)
+}
+
 #[cfg(windows)]
 fn extract_whisper_cpp_windows_zip(zip_path: &Path, dest_dir: &Path) -> Result<(), String> {
     use std::fs::File;
@@ -466,9 +496,6 @@ fn extract_whisper_cpp_windows_zip(zip_path: &Path, dest_dir: &Path) -> Result<(
     for i in 0..archive.len() {
         let mut file = archive.by_index(i).map_err(|e| format!("zip entry: {e}"))?;
         let raw = file.name().replace('\\', "/");
-        if raw.ends_with('/') {
-            continue;
-        }
         let Some(rel) = raw
             .strip_prefix("Release/")
             .or_else(|| raw.strip_prefix("release/"))
@@ -478,8 +505,19 @@ fn extract_whisper_cpp_windows_zip(zip_path: &Path, dest_dir: &Path) -> Result<(
         if rel.is_empty() {
             continue;
         }
+        let is_folder = rel.ends_with('/');
+        // One bad name rejects the whole archive: the caller discards the staging folder.
+        let safe = safe_relative_path(rel.strip_suffix('/').unwrap_or(rel)).ok_or_else(|| {
+            format!(
+                "The downloaded whisper.cpp archive has an unsafe path ({:?}), so nothing was installed. The previous installation was left unchanged.",
+                file.name()
+            )
+        })?;
+        if is_folder {
+            continue;
+        }
 
-        let out_path = dest_dir.join(rel);
+        let out_path = dest_dir.join(safe);
         if let Some(parent) = out_path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| format!("mkdir: {e}"))?;
         }
@@ -592,6 +630,9 @@ async fn download_media_tools_inner(
     yt_source: &ToolDownloadEntry,
     ff_source: &ToolDownloadEntry,
 ) -> Result<DownloadedMediaTools, String> {
+    // Both checksums first, so a bad second entry does not leave the pair half-updated.
+    require_sha256("yt-dlp", &yt_source.sha256)?;
+    require_sha256("ffmpeg", &ff_source.sha256)?;
     let _lock = tool_install::MEDIA_TOOLS_LOCK.lock().await;
     std::fs::create_dir_all(dir).map_err(|e| format!("create bin dir: {e}"))?;
     tool_install::remove_stale_parts(dir, "yt-dlp");
@@ -691,6 +732,9 @@ async fn download_media_tools_inner(
     yt_source: &ToolDownloadEntry,
     ff_source: &ToolDownloadEntry,
 ) -> Result<DownloadedMediaTools, String> {
+    // Both checksums first, so a bad second entry does not leave the pair half-updated.
+    require_sha256("yt-dlp", &yt_source.sha256)?;
+    require_sha256("ffmpeg", &ff_source.sha256)?;
     let _lock = tool_install::MEDIA_TOOLS_LOCK.lock().await;
     std::fs::create_dir_all(dir).map_err(|e| format!("create bin dir: {e}"))?;
     tool_install::remove_stale_parts(dir, "yt-dlp");
@@ -853,12 +897,9 @@ async fn download_file_streaming(
     use tokio::fs::File;
     use tokio::io::AsyncWriteExt;
 
-    let expect = sha256_hex.trim().to_ascii_lowercase();
-    let mut hasher = if expect.is_empty() {
-        None
-    } else {
-        Some(sha2::Sha256::new())
-    };
+    // Every tool download passes here: without a checksum no request is made.
+    let expect = require_sha256(tool_label, sha256_hex)?;
+    let mut hasher = sha2::Sha256::new();
 
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(7200))
@@ -893,9 +934,7 @@ async fn download_file_streaming(
     let written: Result<(), String> = async {
         while let Some(item) = stream.next().await {
             let chunk = item.map_err(|e| format!("{tool_label} stream: {e}"))?;
-            if let Some(ref mut h) = hasher {
-                h.update(&chunk);
-            }
+            hasher.update(&chunk);
             file.write_all(&chunk)
                 .await
                 .map_err(|e| format!("write {}: {e}", dest.display()))?;
@@ -932,13 +971,11 @@ async fn download_file_streaming(
     drop(file.into_std().await);
     written?;
 
-    if let Some(h) = hasher {
-        let got = hex::encode(h.finalize());
-        if got != expect {
-            return Err(format!(
-                "{tool_label}: SHA-256 mismatch (expected {expect}, got {got}). Retry, or update tools.manifest.json if upstream changed."
-            ));
-        }
+    let got = hex::encode(hasher.finalize());
+    if got != expect {
+        return Err(format!(
+            "{tool_label}: SHA-256 mismatch (expected {expect}, got {got}). Retry, or update tools.manifest.json if upstream changed."
+        ));
     }
 
     Ok(())

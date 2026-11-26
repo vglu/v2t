@@ -174,7 +174,93 @@ async fn vulkan_without_an_official_build_fails_clearly_and_touches_nothing() {
     assert_tree(&snapshot(sandbox.root()), &before, "something changed");
 }
 
+/// The entry the command really passes. The address is checked first: this test must never be
+/// able to reach the internet.
+#[tokio::test]
+async fn vulkan_from_the_embedded_manifest_reports_the_missing_build() {
+    let entry = &tools_manifest().windows_whisper_zip_vulkan;
+    assert!(entry.url.is_empty(), "Vulkan got a download address: {}", entry.url);
+    let sandbox = Sandbox::new();
+
+    let error = download_whisper_cli_windows(
+        &sandbox.bin,
+        &sink(),
+        resolve_whisper_acceleration(WhisperAcceleration::Vulkan),
+        entry,
+    )
+    .await
+    .expect_err("there is nothing to download");
+
+    assert!(error.contains("no official Vulkan build"), "unclear error: {error}");
+    assert_tree(&snapshot(&sandbox.bin), &expected(&[]), "something was created");
+}
+
 // ── Hostile archives ──────────────────────────────────────────────────────────
+
+/// Names that are not safe to run through unprotected code, so they are checked on the rule alone.
+#[test]
+fn only_plain_relative_names_are_accepted() {
+    for name in [
+        "whisper-cli.exe",
+        "models/read me.v1.8..txt",
+        ".keep",
+        "console.dll",
+        "com.dll",
+    ] {
+        assert!(safe_relative_path(name).is_some(), "{name} was refused");
+    }
+    for name in [
+        "",
+        ".",
+        "..",
+        "../x",
+        "a/../../x",
+        "a/./x",
+        "a//x",
+        "/x",
+        "//server/share/x",
+        "C:x",
+        "C:/x",
+        ".. /x",
+        ".../x",
+        "x.",
+        "x ",
+        "x:stream",
+        "x\0",
+        "NUL",
+        "nul.dll",
+        "a/COM1",
+        "lpt9.txt",
+        "aux /x",
+    ] {
+        assert_eq!(safe_relative_path(name), None, "{name:?} was accepted");
+    }
+}
+
+/// A folder entry is not written as a file, but a hostile one still rejects the archive.
+#[tokio::test]
+async fn whisper_zip_with_a_hostile_folder_entry_is_rejected() {
+    let sandbox = Sandbox::new();
+    old_whisper(&sandbox);
+    let before = snapshot(sandbox.root());
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default();
+    writer.start_file(WHISPER_EXE, options).expect("entry");
+    writer.write_all(&payload("NEW-WHISPER")).expect("data");
+    writer
+        .add_directory("Release/../escaped-folder/", options)
+        .expect("folder entry");
+    let zip = writer.finish().expect("zip").into_inner();
+    assert_zip_has_entry(&zip, "Release/../escaped-folder/");
+    let server = serve(vec![("/whisper", Reply::Body(zip.clone()))]);
+
+    let error = run_whisper(sandbox.bin.clone(), source(&server, "/whisper", sha256(&zip)))
+        .await
+        .expect_err("a hostile folder entry");
+
+    assert!(error.contains("unsafe path"), "unclear error: {error}");
+    assert_tree(&snapshot(sandbox.root()), &before, "something changed");
+}
 
 /// Entry names that try to leave the destination folder. All targets are inside `root`.
 fn hostile_names(root: &Path) -> Vec<String> {

@@ -6,8 +6,8 @@
       "sha256": "3db811b366b2da47337d2fcfdfe5bbd9a258dad3f350c54974f005df115a1545"
     },
     "ffmpeg_zip": {
-      "url": "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip",
-      "sha256": ""
+      "url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-10-31-12-59/ffmpeg-N-128227-g4811625b5f-win64-gpl.zip",
+      "sha256": "3a5cdb3b83dd1b62b29d946d3655a14d787e5e81d947ad68202a1a400095d2f8"
     },
     "whisper_zip_cpu": {
       "url": "https://github.com/ggml-org/whisper.cpp/releases/download/v1.8.4/whisper-bin-x64.zip",
@@ -15,11 +15,15 @@
     },
     "whisper_zip_cublas": {
       "url": "https://github.com/ggml-org/whisper.cpp/releases/download/v1.8.4/whisper-cublas-12.4.0-bin-x64.zip",
-      "sha256": ""
+      "sha256": "b07cff4e59831b227896018facbb6334907bf324a342c84597c44f087823d252"
     },
     "whisper_zip_vulkan": {
-      "url": "https://github.com/ggml-org/whisper.cpp/releases/download/v1.8.4/whisper-vulkan-bin-x64.zip",
-      "sha256": ""
+      "official_build": false,
+      "comment": "whisper.cpp v1.8.4 publishes no Windows Vulkan build, so there is nothing to download."
+    },
+    "deno_zip": {
+      "url": "https://github.com/denoland/deno/releases/download/v2.9.8/deno-x86_64-pc-windows-msvc.zip",
+      "sha256": "cba84b26e0df5ae7f74fc66b86a95b866872a86292ebd84fa1e959927edd93bf"
     }
   },
   "macos": {
@@ -34,6 +38,14 @@
     "ffmpeg_darwin_x64": {
       "url": "https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffmpeg-darwin-x64",
       "sha256": "ebdddc936f61e14049a2d4b549a412b8a40deeff6540e58a9f2a2da9e6b18894"
+    },
+    "deno_darwin_arm64": {
+      "url": "https://github.com/denoland/deno/releases/download/v2.9.8/deno-aarch64-apple-darwin.zip",
+      "sha256": "9f0bf660393da2eaff044cdc7444cb08c73f235849b61d224d825a194ce7c98e"
+    },
+    "deno_darwin_x64": {
+      "url": "https://github.com/denoland/deno/releases/download/v2.9.8/deno-x86_64-apple-darwin.zip",
+      "sha256": "4b2f5edd2639b7470f034238b321d7002d8dfb4726d8558f52c17afac370eb2c"
     }
   }
 }

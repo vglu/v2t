@@ -1,4 +1,4 @@
-//! Embedded `tools.manifest.json`: download URLs and optional SHA-256 for verification.
+//! Embedded `tools.manifest.json`: pinned download URLs and their SHA-256.
 
 use serde::Deserialize;
 use std::sync::OnceLock;
@@ -7,9 +7,23 @@ const MANIFEST_STR: &str = include_str!("../tools.manifest.json");
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct ToolDownloadEntry {
+    /// Empty only for an entry marked `"official_build": false`: there is nothing to download.
+    #[serde(default)]
     pub url: String,
     #[serde(default)]
     pub sha256: String,
+}
+
+/// The expected checksum in the form it is compared in (lower case). Nothing may be downloaded
+/// without one: call this before the first request.
+pub(crate) fn require_sha256(tool: &str, value: &str) -> Result<String, String> {
+    let sum = value.trim().to_ascii_lowercase();
+    if sum.len() == 64 && sum.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Ok(sum);
+    }
+    Err(format!(
+        "{tool}: not downloaded, because there is no valid SHA-256 (64 hex characters) to verify it with. Update v2t, or install {tool} yourself and set its path in Settings."
+    ))
 }
 
 #[derive(Debug, Deserialize)]
@@ -27,6 +41,7 @@ struct WindowsSection {
     whisper_zip_cpu: ToolDownloadEntry,
     whisper_zip_cublas: ToolDownloadEntry,
     whisper_zip_vulkan: ToolDownloadEntry,
+    deno_zip: ToolDownloadEntry,
 }
 
 #[derive(Debug, Deserialize)]
@@ -34,6 +49,8 @@ struct MacosSection {
     yt_dlp: ToolDownloadEntry,
     ffmpeg_darwin_arm64: ToolDownloadEntry,
     ffmpeg_darwin_x64: ToolDownloadEntry,
+    deno_darwin_arm64: ToolDownloadEntry,
+    deno_darwin_x64: ToolDownloadEntry,
 }
 
 #[allow(dead_code)]
@@ -43,9 +60,12 @@ pub struct ToolsManifest {
     pub windows_whisper_zip_cpu: ToolDownloadEntry,
     pub windows_whisper_zip_cublas: ToolDownloadEntry,
     pub windows_whisper_zip_vulkan: ToolDownloadEntry,
+    pub windows_deno_zip: ToolDownloadEntry,
     pub macos_yt_dlp: ToolDownloadEntry,
     pub macos_ffmpeg_darwin_arm64: ToolDownloadEntry,
     pub macos_ffmpeg_darwin_x64: ToolDownloadEntry,
+    pub macos_deno_darwin_arm64: ToolDownloadEntry,
+    pub macos_deno_darwin_x64: ToolDownloadEntry,
 }
 
 static MANIFEST: OnceLock<ToolsManifest> = OnceLock::new();
@@ -61,9 +81,12 @@ pub fn tools_manifest() -> &'static ToolsManifest {
             windows_whisper_zip_cpu: f.windows.whisper_zip_cpu,
             windows_whisper_zip_cublas: f.windows.whisper_zip_cublas,
             windows_whisper_zip_vulkan: f.windows.whisper_zip_vulkan,
+            windows_deno_zip: f.windows.deno_zip,
             macos_yt_dlp: f.macos.yt_dlp,
             macos_ffmpeg_darwin_arm64: f.macos.ffmpeg_darwin_arm64,
             macos_ffmpeg_darwin_x64: f.macos.ffmpeg_darwin_x64,
+            macos_deno_darwin_arm64: f.macos.deno_darwin_arm64,
+            macos_deno_darwin_x64: f.macos.deno_darwin_x64,
         }
     })
 }
@@ -132,6 +155,18 @@ mod tests {
             .map(|(name, _)| name)
             .collect();
         assert_eq!(without_url, ["windows.whisper_zip_vulkan"]);
+    }
+
+    #[test]
+    fn each_platform_gets_its_own_deno_archive() {
+        let m = tools_manifest();
+        for (entry, file) in [
+            (&m.windows_deno_zip, "/deno-x86_64-pc-windows-msvc.zip"),
+            (&m.macos_deno_darwin_arm64, "/deno-aarch64-apple-darwin.zip"),
+            (&m.macos_deno_darwin_x64, "/deno-x86_64-apple-darwin.zip"),
+        ] {
+            assert!(entry.url.ends_with(file), "{}", entry.url);
+        }
     }
 
     #[test]
