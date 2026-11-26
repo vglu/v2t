@@ -27,6 +27,8 @@ mod pipeline;
 mod process_kill;
 pub mod progress;
 mod queue_persist;
+#[cfg(test)]
+mod queue_restore_tests;
 mod scan;
 mod session_log;
 pub mod settings;
@@ -335,7 +337,9 @@ fn queue_db_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(queue_persist::db_path(&dir))
 }
 
-/// Load the persisted UI queue (running→pending, missing artifacts demoted).
+/// Load the persisted UI queue. In-flight stages return to `pending`; missing
+/// artifacts demote `acquire` unless the item is already transcribed (see
+/// `queue_persist`).
 #[tauri::command]
 fn load_ui_queue(app: tauri::AppHandle) -> Result<Vec<JsonValue>, String> {
     let path = queue_db_path(&app)?;

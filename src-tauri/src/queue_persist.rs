@@ -4,8 +4,11 @@
 //! the app does not drop hundreds of pending URLs. On load:
 //! - stages left `running` become `pending` (the process is gone);
 //! - `waiting` with an expired `nextAttemptAt` becomes `pending`;
-//! - `acquire=done` artifacts are checked on disk; missing files demote acquire
-//!   back to `pending` and clear the artifact / browserPrepared payload.
+//! - with `transcribe=done`, an unfinished `acquire` (damage saved by older
+//!   builds) becomes `done`;
+//! - `acquire=done` artifacts are checked on disk; missing files clear the
+//!   artifact / browserPrepared payload and demote acquire back to `pending`,
+//!   unless `transcribe=done` (a successful job removes its own work dir).
 
 use std::path::{Path, PathBuf};
 
@@ -119,6 +122,7 @@ pub fn listed_work_dirs(conn: &Connection) -> Result<Vec<PathBuf>, String> {
 fn sanitize_item(mut item: Value) -> Value {
     demote_stage(item.get_mut("acquire"));
     demote_stage(item.get_mut("transcribe"));
+    repair_finished_acquire(&mut item);
 
     let acquire_done = item
         .pointer("/acquire/status")
@@ -128,7 +132,18 @@ fn sanitize_item(mut item: Value) -> Value {
     if acquire_done {
         let artifact_ok = artifact_present(item.get("artifact"));
         let browser_ok = browser_prepared_present(item.get("browserPrepared"));
-        if !artifact_ok && !browser_ok {
+        // A successful job deletes its work dir, so a finished item has no files.
+        let transcribe_done = item
+            .pointer("/transcribe/status")
+            .and_then(|v| v.as_str())
+            == Some("done");
+        if !artifact_ok && !browser_ok && transcribe_done {
+            // Nothing left to acquire; only drop stale payloads.
+            if let Some(obj) = item.as_object_mut() {
+                obj.remove("artifact");
+                obj.remove("browserPrepared");
+            }
+        } else if !artifact_ok && !browser_ok {
             // Re-acquire from source; drop stale payloads.
             if let Some(acq) = item.get_mut("acquire") {
                 set_status(acq, "pending");
@@ -175,6 +190,34 @@ fn sanitize_item(mut item: Value) -> Value {
     }
 
     item
+}
+
+/// Older builds demoted `acquire` of a finished item to `pending` and saved it;
+/// a later Start could leave it `waiting`, `running`, `cancelled` or `error`.
+/// The UI sets `transcribe=done` only together with or after `acquire=done`, and
+/// its acquire retry resets `transcribe`, so a finished transcription proves the
+/// acquire stage is done. `unsupported` never follows from that damage.
+fn repair_finished_acquire(item: &mut Value) {
+    let transcribe_done = item
+        .pointer("/transcribe/status")
+        .and_then(|v| v.as_str())
+        == Some("done");
+    if !transcribe_done {
+        return;
+    }
+    let Some(acq) = item.get_mut("acquire") else {
+        return;
+    };
+    let status = acq.get("status").and_then(|v| v.as_str()).unwrap_or("");
+    if !matches!(status, "pending" | "waiting" | "cancelled" | "error") {
+        return;
+    }
+    set_status(acq, "done");
+    if let Some(obj) = acq.as_object_mut() {
+        obj.remove("detail");
+        obj.remove("failureKind");
+        obj.remove("nextAttemptAt");
+    }
 }
 
 fn demote_stage(stage: Option<&mut Value>) {
