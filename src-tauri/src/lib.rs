@@ -48,6 +48,8 @@ mod temp_cleanup;
 pub mod timed_transcript;
 mod tool_download;
 #[cfg(any(windows, target_os = "macos"))]
+mod tool_install;
+#[cfg(any(windows, target_os = "macos"))]
 mod tool_manifest;
 mod transcribe;
 pub mod utf8_zip;
@@ -616,6 +618,11 @@ pub fn run() {
         .setup(|app| {
             if let Some(log) = SessionLog::try_init(app.handle()) {
                 app.manage(log);
+            }
+            // Restore a whisper folder whose replacement was interrupted (card 41).
+            #[cfg(any(windows, target_os = "macos"))]
+            if let Ok(bin) = tool_download::managed_bin_dir(app.handle()) {
+                std::thread::spawn(move || tool_download::recover_interrupted_installs(&bin));
             }
             // Sweep orphaned v2t-work-* / v2t-subs-* dirs older than 2 h, but keep
             // work dirs still referenced by the persisted UI queue (TASK-Q2-6).
