@@ -75,6 +75,13 @@ async function settle(ms = 30) {
   });
 }
 
+/** Wait until a save, if one is due, has happened. `act` runs effects only when
+ * its scope ends, so the debounce timer needs a second wait to fire. */
+async function afterDebounce() {
+  await settle();
+  await settle(AFTER_DEBOUNCE_MS);
+}
+
 async function renderPanel() {
   render(<QueuePanel settings={settings} readinessComplete={true} />);
   await settle();
@@ -132,15 +139,15 @@ describe("a queue that was not read is never written", () => {
     await renderPanel();
 
     await addUrl("https://example.com/new");
-    await settle(AFTER_DEBOUNCE_MS);
+    await afterDebounce();
     await click(screen.getByTestId("start-queue"));
-    await settle(AFTER_DEBOUNCE_MS);
+    await afterDebounce();
     expect(calls).toContain("acquire_media_item");
     expect(screen.getByTestId(/^job-status-/)).toHaveTextContent("done");
     await click(button("Clear done"));
     await addUrl("https://example.com/second");
     await click(button("Clear all"));
-    await settle(AFTER_DEBOUNCE_MS);
+    await afterDebounce();
 
     expect(calls).not.toContain("save_ui_queue");
   });
@@ -150,7 +157,7 @@ describe("a queue that was not read is never written", () => {
     await renderPanel();
 
     await addUrl("https://example.com/new");
-    await settle(AFTER_DEBOUNCE_MS);
+    await afterDebounce();
 
     expect(loadAlert()).toBeInTheDocument();
     expect(saved).toEqual([]);
@@ -168,7 +175,7 @@ describe("a queue that was not read is never written", () => {
     await addUrl("https://example.com/new");
 
     await click(retry());
-    await settle(AFTER_DEBOUNCE_MS);
+    await afterDebounce();
 
     expect(loadAlert()).toHaveTextContent("reason number 2");
     expect(retry()).toBeEnabled();
@@ -191,7 +198,7 @@ describe("a late read is merged with what was added meanwhile", () => {
     await addUrl("https://example.com/new");
 
     await click(retry());
-    await settle(AFTER_DEBOUNCE_MS);
+    await afterDebounce();
 
     expect(screen.queryByTestId("queue-load-error")).not.toBeInTheDocument();
     expect(rows()).toHaveLength(3);
@@ -220,7 +227,7 @@ describe("a late read is merged with what was added meanwhile", () => {
       .replace("job-status-", "");
 
     await click(retry());
-    await settle(AFTER_DEBOUNCE_MS);
+    await afterDebounce();
 
     expect(rows()).toHaveLength(2);
     expect(lastSaved()?.map((it) => it.id)).toEqual(["a", addedId]);
@@ -233,11 +240,11 @@ describe("a late read is merged with what was added meanwhile", () => {
     mockBackend({ load_ui_queue: () => load.promise });
     await renderPanel();
     await addUrl("https://example.com/new");
-    await settle(AFTER_DEBOUNCE_MS);
+    await afterDebounce();
     expect(saved).toEqual([]);
 
     load.resolve([storedItem("a")]);
-    await settle(AFTER_DEBOUNCE_MS);
+    await afterDebounce();
 
     expect(rows()).toHaveLength(2);
     expect(savedSources()).toEqual(["https://example.com/a", "https://example.com/new"]);
@@ -248,10 +255,10 @@ describe("a late read is merged with what was added meanwhile", () => {
     mockBackend({ load_ui_queue: () => load.promise });
     await renderPanel();
     await addUrl("https://example.com/new");
-    await settle(AFTER_DEBOUNCE_MS);
+    await afterDebounce();
 
     load.resolve([]);
-    await settle(AFTER_DEBOUNCE_MS);
+    await afterDebounce();
 
     expect(savedSources()).toEqual(["https://example.com/new"]);
   });
@@ -308,7 +315,7 @@ describe("a late read cannot be dropped by work in progress", () => {
     await settle();
     expect(retry()).toBeEnabled();
     await click(retry());
-    await settle(AFTER_DEBOUNCE_MS);
+    await afterDebounce();
 
     expect(rows()).toHaveLength(2);
     expect(savedSources()).toEqual(["https://example.com/a", "https://example.com/new"]);
@@ -347,7 +354,7 @@ describe("a late read cannot be dropped by work in progress", () => {
     expect(calls).toContain("discard_artifact");
     await click(retry());
     discard.resolve(null);
-    await settle(AFTER_DEBOUNCE_MS);
+    await afterDebounce();
 
     expect(rows()).toHaveLength(1);
     expect(savedSources()).toEqual(["https://example.com/a"]);
