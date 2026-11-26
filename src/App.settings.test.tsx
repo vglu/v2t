@@ -483,15 +483,20 @@ const pickerOperations: SettingsOperation[] = [
   },
 ];
 
-/** The backend call of an operation, held until the test releases it. Calls made
- * before `hold` (documents dir at startup) answer at once. */
+/** The backend call of an operation, held until the test releases it. Only the
+ * first call after `hold` is held: loading settings (at startup and on Retry)
+ * asks for the documents dir too and must be answered at once. */
 function holdable(operation: SettingsOperation) {
   const pending = deferred<unknown>();
-  let held = false;
+  let armed = false;
   return {
-    handler: () => (held ? pending.promise : "C:\\Docs"),
+    handler: () => {
+      if (!armed) return "C:\\Docs";
+      armed = false;
+      return pending.promise;
+    },
     hold: () => {
-      held = true;
+      armed = true;
     },
     release: async () => {
       pending.resolve(operation.result);
