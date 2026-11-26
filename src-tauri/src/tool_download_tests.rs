@@ -230,35 +230,25 @@ fn assert_tree(actual: &Snapshot, wanted: &Snapshot, context: &str) {
     );
 }
 
+/// A managed bin folder. Staging files live next to their destination, so comparing the whole
+/// folder also proves that an install leaves no temporary files behind.
 struct Sandbox {
     _root: TempDir,
     bin: PathBuf,
-    temp: PathBuf,
 }
 
 impl Sandbox {
     fn new() -> Self {
         let root = tempfile::tempdir().expect("temp dir");
         let bin = root.path().join("bin");
-        let temp = root.path().join("temp");
         std::fs::create_dir_all(&bin).expect("bin");
-        std::fs::create_dir_all(&temp).expect("temp");
-        Self {
-            _root: root,
-            bin,
-            temp,
-        }
+        Self { _root: root, bin }
     }
 
     fn write(&self, rel: &str, content: &[u8]) {
         let path = self.bin.join(rel);
         std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
         std::fs::write(path, content).expect("write");
-    }
-
-    #[track_caller]
-    fn assert_no_temp_leftovers(&self) {
-        assert_tree(&snapshot(&self.temp), &Snapshot::new(), "temporary files left behind");
     }
 }
 
@@ -283,27 +273,21 @@ fn source(server: &Server, route: &str, sha256: String) -> ToolDownloadEntry {
 
 async fn run_media(
     bin: PathBuf,
-    temp: PathBuf,
     yt: ToolDownloadEntry,
     ff: ToolDownloadEntry,
 ) -> Result<DownloadedMediaTools, String> {
-    download_media_tools_inner(&bin, &temp, &sink(), &yt, &ff).await
+    download_media_tools_inner(&bin, &sink(), &yt, &ff).await
 }
 
 async fn run_whisper(
     bin: PathBuf,
-    temp: PathBuf,
     entry: ToolDownloadEntry,
 ) -> Result<DownloadedWhisperCli, String> {
-    download_whisper_cli_windows(&bin, &temp, &sink(), WhisperAcceleration::Cpu, &entry).await
+    download_whisper_cli_windows(&bin, &sink(), WhisperAcceleration::Cpu, &entry).await
 }
 
-async fn run_deno(
-    bin: PathBuf,
-    temp: PathBuf,
-    entry: ToolDownloadEntry,
-) -> Result<InstalledDeno, String> {
-    install_deno_inner(&bin, &temp, &sink(), &entry).await
+async fn run_deno(bin: PathBuf, entry: ToolDownloadEntry) -> Result<InstalledDeno, String> {
+    install_deno_inner(&bin, &sink(), &entry).await
 }
 
 // ── yt-dlp + ffmpeg ───────────────────────────────────────────────────────────
@@ -329,7 +313,6 @@ async fn yt_dlp_failure_keeps_old_tools(failure: Failure) {
 
     let result = run_media(
         sandbox.bin.clone(),
-        sandbox.temp.clone(),
         source(&server, "/yt", sum),
         source(&server, "/ff", String::new()),
     )
@@ -337,7 +320,6 @@ async fn yt_dlp_failure_keeps_old_tools(failure: Failure) {
 
     assert!(result.is_err(), "{failure:?} must fail");
     assert_tree(&snapshot(&sandbox.bin), &before, "the old tools changed");
-    sandbox.assert_no_temp_leftovers();
 }
 
 #[tokio::test]
@@ -366,7 +348,6 @@ async fn ffmpeg_failure_keeps_old_ffmpeg(failure: Failure) {
 
     let result = run_media(
         sandbox.bin.clone(),
-        sandbox.temp.clone(),
         source(&server, "/yt", sha256(&yt)),
         source(&server, "/ff", sum),
     )
@@ -378,7 +359,6 @@ async fn ffmpeg_failure_keeps_old_ffmpeg(failure: Failure) {
         &media_tree(&yt, &payload("OLD-FFMPEG")),
         "ffmpeg changed or garbage was left",
     );
-    sandbox.assert_no_temp_leftovers();
 }
 
 #[tokio::test]
@@ -425,7 +405,6 @@ async fn media_tools_success_replaces_both() {
 
     let result = run_media(
         sandbox.bin.clone(),
-        sandbox.temp.clone(),
         source(&server, "/yt", sha256(&yt)),
         source(&server, "/ff", sha256(&zip)),
     )
@@ -435,7 +414,6 @@ async fn media_tools_success_replaces_both() {
     assert_eq!(PathBuf::from(result.yt_dlp_path), sandbox.bin.join("yt-dlp.exe"));
     assert_eq!(PathBuf::from(result.ffmpeg_path), sandbox.bin.join("ffmpeg.exe"));
     assert_tree(&snapshot(&sandbox.bin), &media_tree(&yt, &ff), "wrong result");
-    sandbox.assert_no_temp_leftovers();
 }
 
 #[tokio::test]
@@ -452,7 +430,6 @@ async fn busy_ffmpeg_is_left_intact_with_a_clear_error() {
 
     let error = run_media(
         sandbox.bin.clone(),
-        sandbox.temp.clone(),
         source(&server, "/yt", sha256(&yt)),
         source(&server, "/ff", sha256(&zip)),
     )
@@ -466,7 +443,6 @@ async fn busy_ffmpeg_is_left_intact_with_a_clear_error() {
         &media_tree(&yt, &payload("OLD-FFMPEG")),
         "ffmpeg changed or garbage was left",
     );
-    sandbox.assert_no_temp_leftovers();
 }
 
 // ── whisper-cli ───────────────────────────────────────────────────────────────
@@ -505,14 +481,12 @@ async fn whisper_failure_keeps_old_folder(failure: Failure) {
 
     let result = run_whisper(
         sandbox.bin.clone(),
-        sandbox.temp.clone(),
         source(&server, "/whisper", sum),
     )
     .await;
 
     assert!(result.is_err(), "{failure:?} must fail");
     assert_tree(&snapshot(&sandbox.bin), &before, "the old whisper folder changed");
-    sandbox.assert_no_temp_leftovers();
 }
 
 #[tokio::test]
@@ -553,14 +527,12 @@ async fn failed_first_whisper_install_leaves_nothing() {
 
     let result = run_whisper(
         sandbox.bin.clone(),
-        sandbox.temp.clone(),
         source(&server, "/whisper", sum),
     )
     .await;
 
     assert!(result.is_err());
     assert_tree(&snapshot(&sandbox.bin), &Snapshot::new(), "garbage was left");
-    sandbox.assert_no_temp_leftovers();
 }
 
 #[tokio::test]
@@ -572,7 +544,6 @@ async fn whisper_success_replaces_the_whole_folder() {
 
     let result = run_whisper(
         sandbox.bin.clone(),
-        sandbox.temp.clone(),
         source(&server, "/whisper", sha256(&zip)),
     )
     .await
@@ -583,7 +554,6 @@ async fn whisper_success_replaces_the_whole_folder() {
         sandbox.bin.join("whisper-cpp-cpu").join("whisper-cli.exe")
     );
     assert_tree(&snapshot(&sandbox.bin), &new_whisper_tree(), "wrong result");
-    sandbox.assert_no_temp_leftovers();
 }
 
 #[tokio::test]
@@ -597,14 +567,12 @@ async fn busy_whisper_folder_is_left_intact_with_a_clear_error() {
 
     let result = run_whisper(
         sandbox.bin.clone(),
-        sandbox.temp.clone(),
         source(&server, "/whisper", sha256(&zip)),
     )
     .await;
     drop(running);
 
     assert_tree(&snapshot(&sandbox.bin), &before, "the old whisper folder changed");
-    sandbox.assert_no_temp_leftovers();
     let error = result.expect_err("a busy folder cannot be replaced");
     assert!(error.contains("in use"), "unclear error: {error}");
 }
@@ -622,7 +590,6 @@ async fn interrupted_swap_restores_the_only_working_copy() {
 
     let result = run_whisper(
         sandbox.bin.clone(),
-        sandbox.temp.clone(),
         source(&server, "/whisper", String::new()),
     )
     .await;
@@ -637,7 +604,25 @@ async fn interrupted_swap_restores_the_only_working_copy() {
         ]),
         "the previous installation was not restored",
     );
-    sandbox.assert_no_temp_leftovers();
+}
+
+/// The same state at application start: the configured path must work again without an install.
+#[test]
+fn startup_recovery_restores_an_interrupted_whisper_swap() {
+    let sandbox = Sandbox::new();
+    let backup = ".v2t-backup-whisper-cpp-cpu-00000000000000000001-test";
+    sandbox.write(&format!("{backup}/whisper-cli.exe"), &payload("OLD-WHISPER"));
+
+    recover_interrupted_installs(&sandbox.bin);
+
+    assert_tree(
+        &snapshot(&sandbox.bin),
+        &expected(&[
+            ("whisper-cpp-cpu", None),
+            ("whisper-cpp-cpu/whisper-cli.exe", Some(&payload("OLD-WHISPER"))),
+        ]),
+        "the previous installation was not restored",
+    );
 }
 
 // ── Deno ──────────────────────────────────────────────────────────────────────
@@ -658,14 +643,12 @@ async fn deno_failure_keeps_old_deno(failure: Failure) {
 
     let result = run_deno(
         sandbox.bin.clone(),
-        sandbox.temp.clone(),
         source(&server, "/deno", sum),
     )
     .await;
 
     assert!(result.is_err(), "{failure:?} must fail");
     assert_tree(&snapshot(&sandbox.bin), &before, "the old Deno changed");
-    sandbox.assert_no_temp_leftovers();
 }
 
 #[tokio::test]
@@ -708,7 +691,6 @@ async fn deno_success_replaces_the_exe() {
 
     run_deno(
         sandbox.bin.clone(),
-        sandbox.temp.clone(),
         source(&server, "/deno", String::new()),
     )
     .await
@@ -719,7 +701,6 @@ async fn deno_success_replaces_the_exe() {
         &expected(&[("deno.exe", Some(&new))]),
         "wrong result",
     );
-    sandbox.assert_no_temp_leftovers();
 }
 
 // ── Parallel installs of the same tool ────────────────────────────────────────
@@ -775,15 +756,13 @@ async fn parallel_media_tool_installs_run_one_at_a_time() {
     assert_second_install_waits(routes, 2, |server| {
         run_media(
             sandbox.bin.clone(),
-            sandbox.temp.clone(),
-            source(server, "/yt", sha256(&yt)),
+                source(server, "/yt", sha256(&yt)),
             source(server, "/ff", sha256(&zip)),
         )
     })
     .await;
 
     assert_tree(&snapshot(&sandbox.bin), &media_tree(&yt, &ff), "wrong result");
-    sandbox.assert_no_temp_leftovers();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -796,14 +775,12 @@ async fn parallel_whisper_installs_run_one_at_a_time() {
     assert_second_install_waits(routes, 1, |server| {
         run_whisper(
             sandbox.bin.clone(),
-            sandbox.temp.clone(),
-            source(server, "/whisper", sha256(&zip)),
+                source(server, "/whisper", sha256(&zip)),
         )
     })
     .await;
 
     assert_tree(&snapshot(&sandbox.bin), &new_whisper_tree(), "wrong result");
-    sandbox.assert_no_temp_leftovers();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -816,8 +793,7 @@ async fn parallel_deno_installs_run_one_at_a_time() {
     assert_second_install_waits(routes, 1, |server| {
         run_deno(
             sandbox.bin.clone(),
-            sandbox.temp.clone(),
-            source(server, "/deno", String::new()),
+                source(server, "/deno", String::new()),
         )
     })
     .await;
@@ -827,5 +803,4 @@ async fn parallel_deno_installs_run_one_at_a_time() {
         &expected(&[("deno.exe", Some(&new))]),
         "wrong result",
     );
-    sandbox.assert_no_temp_leftovers();
 }
