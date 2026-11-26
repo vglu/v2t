@@ -8,6 +8,7 @@ import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
+import { applyPreset } from "./lib/profiles";
 import { defaultAppSettings, type AppSettings } from "./types/settings";
 
 const LOAD_ERROR =
@@ -755,6 +756,114 @@ describe("a deprecated Gemini model replaced at startup", () => {
       geminiModel: "gemini-2.5-flash",
       geminiApiKey: "g-key",
     });
+  });
+});
+
+describe("a profile keeps the online service address, model and key", () => {
+  beforeEach(mockWindowsUserAgent);
+
+  const ownService = {
+    apiBaseUrl: "https://llm.example.test/v1",
+    apiModel: "my-whisper",
+    apiKey: "sk-own-provider",
+  };
+
+  /** A field every preset sets, to prove that the profile was really applied. */
+  const presetWhisperModel = {
+    simple: "base",
+    quality: "large-v3",
+    power: "large-v3",
+  } as const;
+
+  const profiles = ["simple", "quality", "power"] as const;
+
+  for (const profile of profiles) {
+    it(`through the setup guide: ${profile}`, async () => {
+      mockBackend({
+        load_settings: () =>
+          settingsWith({
+            ...ownService,
+            onboardingCompleted: false,
+            profileId: "custom",
+            whisperModel: "tiny",
+          }),
+      });
+      render(<App />);
+      await screen.findByTestId("onboarding-wizard");
+      // The guide resets to its first step in an effect after it appears.
+      await settle();
+
+      await click(wizardButton("Next")); // welcome
+      await click(screen.getByTestId(`onboarding-profile-${profile}`));
+      await click(wizardButton("Next")); // profile
+
+      expect(saved).toHaveLength(1);
+      expect(saved[0]).toMatchObject({
+        profileId: profile,
+        whisperModel: presetWhisperModel[profile],
+        ...ownService,
+      });
+    });
+
+    it(`through Preferences with confirmation and Save: ${profile}`, async () => {
+      mockBackend({
+        load_settings: () =>
+          settingsWith({ ...ownService, profileId: "custom", whisperModel: "tiny" }),
+      });
+      render(<App />);
+      await settle();
+      await click(screen.getByTestId("open-preferences-header"));
+
+      await click(screen.getByTestId(`prefs-profile-${profile}`));
+      await click(screen.getByTestId("prefs-profile-apply-confirm"));
+      await click(button("Save changes"));
+
+      expect(saved).toHaveLength(1);
+      expect(saved[0]).toMatchObject({
+        profileId: profile,
+        whisperModel: presetWhisperModel[profile],
+        ...ownService,
+      });
+    });
+  }
+
+  /** Preferences opened on stored settings that follow the Quality preset. */
+  async function openOnQuality() {
+    mockBackend({
+      load_settings: () =>
+        settingsWith(applyPreset(settingsWith({ transcriptionMode: "httpApi" }), "quality")),
+    });
+    render(<App />);
+    await settle();
+    await click(screen.getByTestId("open-preferences-header"));
+  }
+
+  for (const [label, value, field] of [
+    ["API base URL", ownService.apiBaseUrl, "apiBaseUrl"],
+    ["API model name", ownService.apiModel, "apiModel"],
+  ] as const) {
+    it(`stays on the profile after editing: ${label}`, async () => {
+      await openOnQuality();
+      await showDepth("engine");
+
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+      await settle();
+
+      expect(screen.queryByTestId("prefs-profile-custom")).not.toBeInTheDocument();
+      await click(button("Save changes"));
+      expect(lastSaved()).toMatchObject({ profileId: "quality", [field]: value });
+    });
+  }
+
+  it("still turns custom after editing a field the profile owns", async () => {
+    await openOnQuality();
+    await showDepth("essentials");
+
+    await click(screen.getByLabelText(/WebVTT/));
+
+    expect(screen.getByTestId("prefs-profile-custom")).toBeInTheDocument();
+    await click(button("Save changes"));
+    expect(lastSaved()).toMatchObject({ profileId: "custom", exportWebVtt: false });
   });
 });
 
