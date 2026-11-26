@@ -22,6 +22,40 @@ use crate::settings::DownloadedAudioFormat;
 const FFPROBE_TIMEOUT: Duration = Duration::from_secs(30);
 const FFMPEG_AUDIO_TIMEOUT: Duration = Duration::from_secs(600);
 
+/// Runs ffmpeg for the local-video audio save. Production uses [`SystemFfmpeg`].
+#[async_trait::async_trait]
+pub trait FfmpegRun: Send + Sync {
+    async fn run(
+        &self,
+        ffmpeg: &Path,
+        args: &[String],
+        cancel: &CancellationToken,
+    ) -> Result<(), String>;
+}
+
+/// Runs the real ffmpeg binary.
+pub struct SystemFfmpeg;
+
+#[async_trait::async_trait]
+impl FfmpegRun for SystemFfmpeg {
+    async fn run(
+        &self,
+        ffmpeg: &Path,
+        args: &[String],
+        cancel: &CancellationToken,
+    ) -> Result<(), String> {
+        let out = run_cmd(ffmpeg, args, FFMPEG_AUDIO_TIMEOUT, cancel).await?;
+        if !out.status.success() {
+            return Err(format!(
+                "ffmpeg audio extract failed (exit {}): {}",
+                out.status.code().unwrap_or(-1),
+                tail_stderr(&out.stderr)
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// Copy a file verbatim, creating the destination directory if needed.
 pub fn copy_downloaded_audio(src: &Path, dest: &Path) -> Result<(), String> {
     if let Some(parent) = dest.parent() {
@@ -77,16 +111,18 @@ async fn probe_audio_codec(
     Ok(codec)
 }
 
-/// Extract the audio track from a local video file into `dest_dir`, building the
-/// filename from `make_name(ext)`. Returns the path actually written (with the ext
+/// Extract the audio track from a local video file into `dest_dir`; `make_dest(ext)`
+/// gives the destination path. Returns the path actually written (with the ext
 /// chosen by codec / user).
+#[allow(clippy::too_many_arguments)]
 pub async fn extract_audio_from_local_video(
+    run: &dyn FfmpegRun,
     ffmpeg: &Path,
     ffprobe: Option<&Path>,
     input: &Path,
     dest_dir: &Path,
     format: DownloadedAudioFormat,
-    make_name: impl Fn(&str) -> String,
+    make_dest: impl FnOnce(&str) -> Result<PathBuf, String>,
     cancel: &CancellationToken,
 ) -> Result<PathBuf, String> {
     fs::create_dir_all(dest_dir).map_err(|e| format!("create audio dir: {e}"))?;
@@ -122,7 +158,7 @@ pub async fn extract_audio_from_local_video(
         }
     };
 
-    let dest = dest_dir.join(make_name(&ext));
+    let dest = make_dest(&ext)?;
 
     let mut args: Vec<String> = vec![
         "-y".into(),
@@ -133,14 +169,7 @@ pub async fn extract_audio_from_local_video(
     args.extend(codec_args);
     args.push(dest.to_string_lossy().into_owned());
 
-    let out = run_cmd(ffmpeg, &args, FFMPEG_AUDIO_TIMEOUT, cancel).await?;
-    if !out.status.success() {
-        return Err(format!(
-            "ffmpeg audio extract failed (exit {}): {}",
-            out.status.code().unwrap_or(-1),
-            tail_stderr(&out.stderr)
-        ));
-    }
+    run.run(ffmpeg, &args, cancel).await?;
     if !dest.is_file() {
         return Err(format!("ffmpeg did not create {}", dest.display()));
     }

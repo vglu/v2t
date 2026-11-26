@@ -9,6 +9,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::doc_extract;
 use crate::job::{require_output_dir, ProcessQueueItemOutcome};
+use crate::output_names::{OutputLaw, TranscriptRequest, TranscriptUse};
 use crate::output_template;
 use crate::progress::{JobEvent, QueueJobProgressEvent, SinkHandle};
 use crate::settings::{AppSettings, VisionMode};
@@ -224,6 +225,7 @@ pub async fn run_vision_job(
     display_label: &str,
     settings: &AppSettings,
     cancel: &CancellationToken,
+    law: &OutputLaw,
 ) -> Result<ProcessQueueItemOutcome, String> {
     emit_progress(sink, job_id, "prepare", "Detecting file type…");
 
@@ -260,22 +262,57 @@ pub async fn run_vision_job(
         }
     };
 
+    let date = Utc::now().format("%Y-%m-%d").to_string();
+    publish_ocr_text(
+        law,
+        sink,
+        job_id,
+        job_index,
+        source,
+        display_label,
+        settings,
+        &out_dir,
+        &date,
+        &text,
+    )
+}
+
+/// Write the extracted text under the name the output law picks.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn publish_ocr_text(
+    law: &OutputLaw,
+    sink: &SinkHandle,
+    job_id: &str,
+    job_index: u32,
+    source: &str,
+    display_label: &str,
+    settings: &AppSettings,
+    out_dir: &Path,
+    date: &str,
+    text: &str,
+) -> Result<ProcessQueueItemOutcome, String> {
     emit_progress(sink, job_id, "save", "Writing transcript…");
 
-    let date = Utc::now().format("%Y-%m-%d").to_string();
     let filename = output_template::format_output_filename(
         &settings.filename_template,
         display_label,
-        &date,
+        date,
         job_index,
         1,
         source,
         "txt",
     );
-    let dest_path = out_dir.join(&filename);
-    if let Some(parent) = dest_path.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("create_dir_all: {e}"))?;
-    }
+    let plan = law.plan_transcript(&TranscriptRequest {
+        out_dir,
+        file_name: &filename,
+        srt_file_name: None,
+        source,
+        track: 1,
+        purpose: TranscriptUse::Ocr,
+        export_webvtt: false,
+        writes_info: false,
+    })?;
+    let dest_path = plan.names.txt;
     fs::write(&dest_path, text.as_bytes())
         .map_err(|e| format!("Failed to write transcript: {e}"))?;
 

@@ -13,14 +13,17 @@ use crate::diarize;
 use crate::media_info;
 use crate::model_download;
 use crate::net_pacing::{HostGate, PacingConfig};
+use crate::output_names::{
+    MediaRequest, NamePolicy, OutputLaw, TranscriptPlan, TranscriptRequest, TranscriptUse,
+};
 use crate::output_template;
 use crate::pipeline;
 use crate::progress::{JobEvent, QueueJobProgressEvent, SinkHandle, SubtaskStatusEvent, TauriSink};
 use crate::settings::{AppSettings, TranscriptionMode};
 use crate::subs;
 use crate::timed_transcript::{
-    outputs_complete_for_resume, sha256_file_hex, transcript_content_hash, write_transcript_pair,
-    AsrProvenance, TimedTranscript,
+    sha256_file_hex, transcript_content_hash, write_transcript_pair, AsrProvenance,
+    TimedTranscript,
 };
 use crate::transcribe;
 use crate::whisper_catalog;
@@ -302,10 +305,37 @@ pub fn finish_browser_queue_job_timed(
     let Some(cancel) = registry.token_for(job_id) else {
         return Err("Job is not active".to_string());
     };
-
-    validate_browser_transcript_paths(output_dir, tracks)?;
-
     let sink: SinkHandle = TauriSink::handle(app.clone());
+    finish_browser_tracks(
+        &sink,
+        &cancel,
+        job_id,
+        tracks,
+        results,
+        work_dir,
+        delete_audio_after,
+        output_dir,
+        export_webvtt,
+    )
+}
+
+/// Write the browser (WASM) results to the names chosen on Acquire.
+#[allow(clippy::too_many_arguments)]
+fn finish_browser_tracks(
+    sink: &SinkHandle,
+    cancel: &CancellationToken,
+    job_id: &str,
+    tracks: &[BrowserTrackInfo],
+    results: &[TimedTranscript],
+    work_dir: &str,
+    delete_audio_after: bool,
+    output_dir: &Path,
+    export_webvtt: bool,
+) -> Result<ProcessQueueItemResult, String> {
+    if tracks.len() != results.len() {
+        return Err("tracks and results length mismatch".to_string());
+    }
+    validate_browser_transcript_paths(output_dir, tracks)?;
 
     let n_tracks = tracks.len();
     for (t, result) in tracks.iter().zip(results.iter()) {
@@ -381,8 +411,10 @@ pub async fn run_acquire_stage(
     cancel: CancellationToken,
     gate: Option<&HostGate>,
     pacing: Option<&PacingConfig>,
+    policy: NamePolicy,
 ) -> Result<AcquireOutcome, String> {
     let out_dir = require_output_dir(&settings)?;
+    let law = OutputLaw::for_app(&app, policy);
 
     // Vision fast-path: route image/document files before the audio pipeline.
     if crate::vision::is_vision_input(&source) {
@@ -395,6 +427,7 @@ pub async fn run_acquire_stage(
             &display_label,
             &settings,
             &cancel,
+            &law,
         )
         .await?;
         return Ok(outcome_to_acquire(outcome));
@@ -404,22 +437,6 @@ pub async fn run_acquire_stage(
         .ok_or_else(|| "ffmpeg not found (settings or folder next to app)".to_string())?;
 
     let date = Utc::now().format("%Y-%m-%d").to_string();
-
-    let video_output_template: Option<String> = if settings.keep_downloaded_video
-        && (source_kind == "url" || pipeline::is_http_url(&source))
-    {
-        Some(output_template::video_yt_dlp_output_template(
-            &out_dir,
-            &settings.filename_template,
-            &display_label,
-            &date,
-            job_index,
-            &source,
-            subs::is_pure_playlist_url(&source),
-        )?)
-    } else {
-        None
-    };
 
     emit_progress(
         &sink,
@@ -440,6 +457,7 @@ pub async fn run_acquire_stage(
     // When pre-resolve succeeds on a single-video URL (no entries), the raw JSON
     // is stashed for reuse by the media-info step below.
     let mut pre_resolve_single_json: Option<String> = None;
+    let mut pre_resolved_entries = false;
     if (source_kind == "url" || pipeline::is_http_url(&source))
         && !yt_dlp_metadata::is_single_item_url(&source)
         && !cancel.is_cancelled()
@@ -459,6 +477,7 @@ pub async fn run_acquire_stage(
                 Ok(result) => {
                     let subtasks = yt_dlp_metadata::entries_to_subtasks(&result.info);
                     if !subtasks.is_empty() {
+                        pre_resolved_entries = true;
                         let payload = yt_dlp_metadata::PlaylistResolvedPayload {
                             job_id: job_id.clone(),
                             playlist_title: result.info.title.clone(),
@@ -495,6 +514,27 @@ pub async fn run_acquire_stage(
         }
     }
 
+    let playlist_hint = if yt_dlp_metadata::is_single_item_url(&source) {
+        PlaylistHint::Single
+    } else if pre_resolved_entries {
+        PlaylistHint::Multi
+    } else if pre_resolve_single_json.is_some() {
+        PlaylistHint::Single
+    } else {
+        PlaylistHint::Unknown
+    };
+    let video_output_template = video_output_template_for_job(
+        &law,
+        &settings,
+        &out_dir,
+        &display_label,
+        &date,
+        job_index,
+        &source,
+        &source_kind,
+        playlist_hint,
+    )?;
+
     // K (Wave 5): YouTube subtitle fast-path. When the user has opted in and the
     // video has manual subs in a priority language, fetch the SRT directly and
     // skip download + Whisper. Single-video URLs only — pure-playlist URLs would
@@ -509,6 +549,7 @@ pub async fn run_acquire_stage(
     {
         if let Some(yt_dlp) = deps::resolve_tool_path(yt_dlp_path_override.as_deref(), "yt-dlp") {
             match try_subs_fast_path(
+                &law,
                 &sink,
                 &job_id,
                 job_index,
@@ -594,6 +635,8 @@ they cannot be downloaded as a single yt-dlp playlist"
             &out_dir,
             ffmpeg_path_override.as_deref(),
             &cancel,
+            &law,
+            &audio_save::SystemFfmpeg,
         )
         .await;
     }
@@ -682,51 +725,19 @@ they cannot be downloaded as a single yt-dlp playlist"
         settings.transcription_mode,
         TranscriptionMode::BrowserWhisper
     ) {
-        let mut tracks: Vec<BrowserTrackInfo> = Vec::new();
-        for (ti, wav_s) in prep.wav_paths.iter().enumerate() {
-            if cancel.is_cancelled() {
-                return Err(pipeline::JOB_CANCELLED_MSG.to_string());
-            }
-            let track = (ti + 1) as u32;
-            let filename = output_template::format_job_output_filename(
-                &settings.filename_template,
-                &display_label,
-                &date,
-                job_index,
-                track,
-                n_tracks,
-                &source,
-                "txt",
-            );
-            let dest_path = out_dir.join(&filename);
-            if let Some(parent) = dest_path.parent() {
-                fs::create_dir_all(parent).map_err(|e| format!("create_dir_all: {e}"))?;
-            }
-
-            let mut skip_transcribe = false;
-            if outputs_complete_for_resume(&dest_path, settings.export_webvtt)? {
-                emit_progress(
-                    &sink,
-                    &job_id,
-                    "transcribe",
-                    &format!("Track {track}/{n_tracks}: using existing transcript (resume)",),
-                );
-                emit_subtask_status(
-                    &sink,
-                    &job_id,
-                    track,
-                    "skipped",
-                    Some("already done".to_string()),
-                );
-                skip_transcribe = true;
-            }
-
-            tracks.push(BrowserTrackInfo {
-                wav_path: wav_s.clone(),
-                transcript_path: dest_path.to_string_lossy().into_owned(),
-                skip_transcribe,
-            });
-        }
+        let tracks = prepare_browser_tracks(
+            &law,
+            &sink,
+            &job_id,
+            &settings,
+            &out_dir,
+            &display_label,
+            &date,
+            job_index,
+            &source,
+            &prep.wav_paths,
+            &cancel,
+        )?;
 
         emit_progress(
             &sink,
@@ -848,8 +859,10 @@ pub async fn run_transcribe_stage(
     settings: AppSettings,
     ffmpeg_path_override: Option<String>,
     cancel: CancellationToken,
+    policy: NamePolicy,
 ) -> Result<ProcessQueueItemResult, String> {
     let out_dir = require_output_dir(&settings)?;
+    let law = OutputLaw::for_app(&app, policy);
     let ffmpeg_pb = deps::resolve_tool_path(ffmpeg_path_override.as_deref(), "ffmpeg")
         .ok_or_else(|| "ffmpeg not found (settings or folder next to app)".to_string())?;
 
@@ -869,35 +882,22 @@ pub async fn run_transcribe_stage(
         let track = (ti + 1) as u32;
         let wav_path = Path::new(wav_s);
 
-        let filename = output_template::format_job_output_filename(
-            &settings.filename_template,
+        let plan = plan_transcript_track(
+            &law,
+            &sink,
+            &job_id,
+            &settings,
+            &out_dir,
             display_label,
             date,
             job_index,
             track,
             n_tracks,
             &source,
-            "txt",
-        );
-        let dest_path = out_dir.join(&filename);
-        if let Some(parent) = dest_path.parent() {
-            fs::create_dir_all(parent).map_err(|e| format!("create_dir_all: {e}"))?;
-        }
-
-        if outputs_complete_for_resume(&dest_path, settings.export_webvtt)? {
-            emit_progress(
-                &sink,
-                &job_id,
-                "transcribe",
-                &format!("Track {track}/{n_tracks}: using existing transcript (resume)",),
-            );
-            emit_subtask_status(
-                &sink,
-                &job_id,
-                track,
-                "skipped",
-                Some("already done".to_string()),
-            );
+            settings.keep_media_info,
+        )?;
+        let dest_path = plan.names.txt;
+        if plan.skip {
             last_transcript = Some(dest_path);
             continue;
         }
@@ -1285,6 +1285,7 @@ pub async fn run_process_queue_item(
     cancel: CancellationToken,
     gate: Option<&HostGate>,
     pacing: Option<&PacingConfig>,
+    policy: NamePolicy,
 ) -> Result<ProcessQueueItemOutcome, String> {
     let acquire_outcome = run_acquire_stage(
         app.clone(),
@@ -1300,6 +1301,7 @@ pub async fn run_process_queue_item(
         cancel.clone(),
         gate,
         pacing,
+        policy,
     )
     .await?;
 
@@ -1316,6 +1318,7 @@ pub async fn run_process_queue_item(
                 settings,
                 ffmpeg_path_override,
                 cancel,
+                policy,
             )
             .await?;
             Ok(ProcessQueueItemOutcome::Done {
@@ -1369,6 +1372,8 @@ async fn save_downloaded_audio(
     out_dir: &Path,
     ffmpeg_override: Option<&str>,
     cancel: &CancellationToken,
+    law: &OutputLaw,
+    ffmpeg_run: &dyn audio_save::FfmpegRun,
 ) {
     let is_url = source_kind == "url" || pipeline::is_http_url(source);
 
@@ -1377,6 +1382,37 @@ async fn save_downloaded_audio(
             return;
         }
         let track = (ti + 1) as u32;
+        let plan_dest = |ext: &str| -> Result<PathBuf, String> {
+            let name = output_template::audio_filename_for_job(
+                &settings.filename_template,
+                display_label,
+                date,
+                job_index,
+                track,
+                n_tracks,
+                source,
+                ext,
+            );
+            let base_name = output_template::format_job_output_filename(
+                &settings.filename_template,
+                display_label,
+                date,
+                job_index,
+                track,
+                n_tracks,
+                source,
+                "txt",
+            );
+            let plan = law.plan_media(&MediaRequest {
+                out_dir,
+                file_name: &name,
+                base_name: &base_name,
+                ext,
+                source,
+                track,
+            })?;
+            Ok(plan.path)
+        };
 
         let save_result: Result<PathBuf, String> = if is_url && source_media_files_are_audio {
             // yt-dlp already produced the exact format we want (or the original
@@ -1386,18 +1422,9 @@ async fn save_downloaded_audio(
                 .and_then(|e| e.to_str())
                 .unwrap_or("m4a")
                 .to_string();
-            let name = output_template::audio_filename_for_job(
-                &settings.filename_template,
-                display_label,
-                date,
-                job_index,
-                track,
-                n_tracks,
-                source,
-                &ext,
-            );
-            let dest = out_dir.join(&name);
-            audio_save::copy_downloaded_audio(src_media, &dest).map(|_| dest)
+            plan_dest(&ext).and_then(|dest| {
+                audio_save::copy_downloaded_audio(src_media, &dest).map(|_| dest)
+            })
         } else if pipeline::is_probably_video(src_media) {
             let Some(ffmpeg) = deps::resolve_tool_path(ffmpeg_override, "ffmpeg") else {
                 pipeline::emit_pipeline_text(
@@ -1409,21 +1436,14 @@ async fn save_downloaded_audio(
                 return;
             };
             let ffprobe = deps::resolve_tool_path(ffmpeg_override, "ffprobe");
-            let template = settings.filename_template.clone();
-            let display = display_label.to_string();
-            let date_s = date.to_string();
-            let source_s = source.to_string();
             audio_save::extract_audio_from_local_video(
+                ffmpeg_run,
                 &ffmpeg,
                 ffprobe.as_deref(),
                 src_media,
                 out_dir,
                 settings.downloaded_audio_format,
-                move |ext: &str| {
-                    output_template::audio_filename_for_job(
-                        &template, &display, &date_s, job_index, track, n_tracks, &source_s, ext,
-                    )
-                },
+                plan_dest,
                 cancel,
             )
             .await
@@ -1433,18 +1453,9 @@ async fn save_downloaded_audio(
                 .and_then(|e| e.to_str())
                 .unwrap_or("m4a")
                 .to_string();
-            let name = output_template::audio_filename_for_job(
-                &settings.filename_template,
-                display_label,
-                date,
-                job_index,
-                track,
-                n_tracks,
-                source,
-                &ext,
-            );
-            let dest = out_dir.join(&name);
-            audio_save::copy_downloaded_audio(src_media, &dest).map(|_| dest)
+            plan_dest(&ext).and_then(|dest| {
+                audio_save::copy_downloaded_audio(src_media, &dest).map(|_| dest)
+            })
         } else {
             // Local audio source — file is already audio, no point copying. Emit a note once.
             if ti == 0 {
@@ -1485,6 +1496,7 @@ async fn save_downloaded_audio(
 /// `Err(_)` — cancel or output I/O failure that must bubble (no Whisper fallback).
 #[allow(clippy::too_many_arguments)]
 async fn try_subs_fast_path(
+    law: &OutputLaw,
     sink: &SinkHandle,
     job_id: &str,
     job_index: u32,
@@ -1610,6 +1622,43 @@ stop the queue for several hours, or try VPN / another network.",
         return Ok(None);
     }
 
+    let outcome = publish_subs_result(
+        law,
+        sink,
+        job_id,
+        job_index,
+        source,
+        display_label,
+        date,
+        settings,
+        out_dir,
+        &timed,
+        &srt_path,
+        &lang,
+        &probe,
+    );
+    let _ = fs::remove_dir_all(&work_dir);
+    outcome.map(Some)
+}
+
+/// Write the subtitle transcript (and optional `.srt` / `.info.json`) under the
+/// name the output law picks.
+#[allow(clippy::too_many_arguments)]
+fn publish_subs_result(
+    law: &OutputLaw,
+    sink: &SinkHandle,
+    job_id: &str,
+    job_index: u32,
+    source: &str,
+    display_label: &str,
+    date: &str,
+    settings: &AppSettings,
+    out_dir: &Path,
+    timed: &TimedTranscript,
+    srt_path: &Path,
+    lang: &str,
+    probe: &subs::SubsProbe,
+) -> Result<ProcessQueueItemOutcome, String> {
     let track = 1u32;
     let filename = output_template::format_output_filename(
         &settings.filename_template,
@@ -1620,17 +1669,8 @@ stop the queue for several hours, or try VPN / another network.",
         source,
         "txt",
     );
-    let dest_path = out_dir.join(&filename);
-    if let Some(parent) = dest_path.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("create_dir_all: {e}"))?;
-    }
-    if let Err(e) = write_transcript_pair(&dest_path, &timed, settings.export_webvtt) {
-        let _ = fs::remove_dir_all(&work_dir);
-        return Err(format!("Failed to write transcript pair: {e}"));
-    }
-
-    if settings.keep_srt {
-        let srt_filename = output_template::format_output_filename(
+    let srt_filename = settings.keep_srt.then(|| {
+        output_template::format_output_filename(
             &settings.filename_template,
             display_label,
             date,
@@ -1638,9 +1678,26 @@ stop the queue for several hours, or try VPN / another network.",
             track,
             source,
             "srt",
-        );
-        let srt_dest = out_dir.join(&srt_filename);
-        if let Err(e) = fs::copy(&srt_path, &srt_dest) {
+        )
+    });
+    let plan = law.plan_transcript(&TranscriptRequest {
+        out_dir,
+        file_name: &filename,
+        srt_file_name: srt_filename.as_deref(),
+        source,
+        track,
+        purpose: TranscriptUse::Subtitles,
+        export_webvtt: settings.export_webvtt,
+        writes_info: settings.keep_media_info,
+    })?;
+    let dest_path = plan.names.txt.clone();
+    if let Err(e) = write_transcript_pair(&dest_path, timed, settings.export_webvtt) {
+        return Err(format!("Failed to write transcript pair: {e}"));
+    }
+
+    if settings.keep_srt {
+        let srt_dest = &plan.names.srt;
+        if let Err(e) = fs::copy(srt_path, srt_dest) {
             pipeline::emit_pipeline_text(
                 sink,
                 job_id,
@@ -1667,7 +1724,7 @@ stop the queue for several hours, or try VPN / another network.",
             source,
             "url",
             date,
-            Some(lang.as_str()),
+            Some(lang),
             job_id,
             track,
             1,
@@ -1685,8 +1742,6 @@ stop the queue for several hours, or try VPN / another network.",
             );
         }
     }
-
-    let _ = fs::remove_dir_all(&work_dir);
 
     emit_subtask_status(
         sink,
@@ -1706,10 +1761,153 @@ stop the queue for several hours, or try VPN / another network.",
     let summary = format!("Saved (subs {lang}): {transcript_path}");
     emit_progress(sink, job_id, "done", &summary);
 
-    Ok(Some(ProcessQueueItemOutcome::Done {
+    Ok(ProcessQueueItemOutcome::Done {
         transcript_path,
         summary,
-    }))
+    })
+}
+
+/// Where the optional "save video" pass may write, per playlist knowledge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PlaylistHint {
+    /// The URL is a single item (by URL shape or by pre-resolve).
+    Single,
+    /// Pre-resolve listed several entries.
+    Multi,
+    /// Pre-resolve failed or did not run.
+    Unknown,
+}
+
+/// yt-dlp `-o` value for the optional "save video" pass, or `None` when off.
+#[allow(clippy::too_many_arguments)]
+fn video_output_template_for_job(
+    law: &OutputLaw,
+    settings: &AppSettings,
+    out_dir: &Path,
+    display_label: &str,
+    date: &str,
+    job_index: u32,
+    source: &str,
+    source_kind: &str,
+    hint: PlaylistHint,
+) -> Result<Option<String>, String> {
+    if !(settings.keep_downloaded_video && (source_kind == "url" || pipeline::is_http_url(source)))
+    {
+        return Ok(None);
+    }
+    // The name law only applies the playlist knowledge under the protect policy.
+    let _ = (law, hint);
+    output_template::video_yt_dlp_output_template(
+        out_dir,
+        &settings.filename_template,
+        display_label,
+        date,
+        job_index,
+        source,
+        subs::is_pure_playlist_url(source),
+    )
+    .map(Some)
+}
+
+/// Pick the transcript name of one ASR track and report a resume skip.
+#[allow(clippy::too_many_arguments)]
+fn plan_transcript_track(
+    law: &OutputLaw,
+    sink: &SinkHandle,
+    job_id: &str,
+    settings: &AppSettings,
+    out_dir: &Path,
+    display_label: &str,
+    date: &str,
+    job_index: u32,
+    track: u32,
+    n_tracks: u32,
+    source: &str,
+    writes_info: bool,
+) -> Result<TranscriptPlan, String> {
+    let filename = output_template::format_job_output_filename(
+        &settings.filename_template,
+        display_label,
+        date,
+        job_index,
+        track,
+        n_tracks,
+        source,
+        "txt",
+    );
+    let plan = law.plan_transcript(&TranscriptRequest {
+        out_dir,
+        file_name: &filename,
+        srt_file_name: None,
+        source,
+        track,
+        purpose: TranscriptUse::Asr,
+        export_webvtt: settings.export_webvtt,
+        writes_info,
+    })?;
+    if plan.skip {
+        emit_progress(
+            sink,
+            job_id,
+            "transcribe",
+            &format!("Track {track}/{n_tracks}: using existing transcript (resume)",),
+        );
+        emit_subtask_status(
+            sink,
+            job_id,
+            track,
+            "skipped",
+            Some("already done".to_string()),
+        );
+    }
+    Ok(plan)
+}
+
+/// BrowserWhisper: pick every track's transcript name on Acquire; the browser
+/// writes them later through `browser_queue_job_finish`.
+#[allow(clippy::too_many_arguments)]
+fn prepare_browser_tracks(
+    law: &OutputLaw,
+    sink: &SinkHandle,
+    job_id: &str,
+    settings: &AppSettings,
+    out_dir: &Path,
+    display_label: &str,
+    date: &str,
+    job_index: u32,
+    source: &str,
+    wav_paths: &[String],
+    cancel: &CancellationToken,
+) -> Result<Vec<BrowserTrackInfo>, String> {
+    let n_tracks = wav_paths.len() as u32;
+    let mut tracks: Vec<BrowserTrackInfo> = Vec::new();
+    for (ti, wav_s) in wav_paths.iter().enumerate() {
+        if cancel.is_cancelled() {
+            return Err(pipeline::JOB_CANCELLED_MSG.to_string());
+        }
+        let track = (ti + 1) as u32;
+        // The browser finish step writes only the transcript pair.
+        let plan = plan_transcript_track(
+            law,
+            sink,
+            job_id,
+            settings,
+            out_dir,
+            display_label,
+            date,
+            job_index,
+            track,
+            n_tracks,
+            source,
+            false,
+        )?;
+        tracks.push(BrowserTrackInfo {
+            wav_path: wav_s.clone(),
+            transcript_path: plan.names.txt.to_string_lossy().into_owned(),
+            skip_transcribe: plan.skip,
+        });
+    }
+    Ok(tracks)
 }
 
 fn build_asr_provenance(
@@ -1760,7 +1958,7 @@ mod acquire_wire_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::timed_transcript::{format_webvtt, TimedSegment};
+    use crate::timed_transcript::{format_webvtt, outputs_complete_for_resume, TimedSegment};
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn test_dir(name: &str) -> PathBuf {
