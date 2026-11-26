@@ -26,7 +26,8 @@ function mockBackend(handlers: Record<string, Handler>) {
     calls.push(cmd);
     if (cmd === "save_settings") {
       saved.push((args as { settings: AppSettings }).settings);
-      return null;
+      // A test may delay or fail the write.
+      return handlers.save_settings?.((args ?? {}) as Record<string, unknown>) ?? null;
     }
     const handler = handlers[cmd];
     if (handler) return handler((args ?? {}) as Record<string, unknown>);
@@ -355,4 +356,460 @@ describe("the setup guide applies only its own fields to fresh settings", () => 
       });
     });
   }
+});
+
+function mockWindowsUserAgent() {
+  vi.spyOn(navigator, "userAgent", "get").mockReturnValue(
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+  );
+}
+
+async function showDepth(depth: "essentials" | "engine" | "advanced") {
+  await click(screen.getByTestId(`prefs-depth-${depth}`));
+}
+
+const transcriptionMode = (value: string) =>
+  document.querySelector<HTMLInputElement>(
+    `input[name="transcription-mode"][value="${value}"]`,
+  )!;
+
+const apiKeyInput = () =>
+  document.querySelector<HTMLInputElement>(
+    '#prefs-focus-api-credentials input[type="password"]',
+  )!;
+
+/** In the open Preferences sheet: switch to the online mode and type a key. */
+async function typeApiKey(value: string) {
+  await showDepth("essentials");
+  await click(transcriptionMode("httpApi"));
+  await showDepth("engine");
+  fireEvent.change(apiKeyInput(), { target: { value } });
+  await settle();
+}
+
+type SettingsOperation = {
+  name: string;
+  /** Backend command the operation waits for. */
+  command: string;
+  result: unknown;
+  expected: Partial<AppSettings>;
+  /** Click the button in the open Preferences sheet. */
+  start: () => Promise<void>;
+};
+
+const mediaTools: SettingsOperation = {
+  name: "media tools download",
+  command: "download_media_tools",
+  result: { ffmpegPath: "C:\\t\\ffmpeg.exe", ytDlpPath: "C:\\t\\yt-dlp.exe" },
+  expected: { ffmpegPath: "C:\\t\\ffmpeg.exe", ytDlpPath: "C:\\t\\yt-dlp.exe" },
+  start: async () => {
+    await showDepth("advanced");
+    await click(button("Download ffmpeg & yt-dlp for me"));
+  },
+};
+
+/** Buttons that save as soon as a long backend call returns. */
+const savingOperations: SettingsOperation[] = [
+  {
+    name: "Use Documents",
+    command: "default_documents_dir",
+    result: "D:\\MyDocs",
+    expected: { outputDir: "D:\\MyDocs" },
+    start: async () => {
+      await showDepth("essentials");
+      await click(button("Use Documents"));
+    },
+  },
+  {
+    name: "whisper-cli download",
+    command: "download_whisper_cli",
+    result: { whisperCliPath: "C:\\t\\whisper-cli.exe" },
+    expected: { whisperCliPath: "C:\\t\\whisper-cli.exe" },
+    start: async () => {
+      await showDepth("essentials");
+      await click(transcriptionMode("localWhisper"));
+      await showDepth("engine");
+      await click(button("Download whisper-cli for me (Windows)"));
+    },
+  },
+  mediaTools,
+  {
+    name: "Deno install",
+    command: "install_deno",
+    result: { jsRuntimes: "deno:C:\\t\\deno.exe" },
+    expected: { ytDlpJsRuntimes: "deno:C:\\t\\deno.exe" },
+    start: async () => {
+      await showDepth("advanced");
+      await click(screen.getByText("Download & install Deno for me"));
+    },
+  },
+];
+
+/** Pickers only edit the draft, but they also outlive the render that opened them. */
+const pickerOperations: SettingsOperation[] = [
+  {
+    name: "output folder dialog",
+    command: "plugin:dialog|open",
+    result: "D:\\Picked",
+    expected: { outputDir: "D:\\Picked" },
+    start: async () => {
+      await showDepth("essentials");
+      await click(button("Browse…"));
+    },
+  },
+  {
+    name: "models folder dialog",
+    command: "plugin:dialog|open",
+    result: "D:\\Models",
+    expected: { whisperModelsDir: "D:\\Models" },
+    start: async () => {
+      await showDepth("essentials");
+      await click(transcriptionMode("localWhisper"));
+      await showDepth("engine");
+      await click(button("Browse…"));
+    },
+  },
+  {
+    name: "whisper-cli file dialog",
+    command: "plugin:dialog|open",
+    result: "D:\\whisper-cli.exe",
+    expected: { whisperCliPath: "D:\\whisper-cli.exe" },
+    start: async () => {
+      await showDepth("essentials");
+      await click(transcriptionMode("localWhisper"));
+      await showDepth("engine");
+      await click(screen.getByText("Pick file…"));
+    },
+  },
+];
+
+/** The backend call of an operation, held until the test releases it. Calls made
+ * before `hold` (documents dir at startup) answer at once. */
+function holdable(operation: SettingsOperation) {
+  const pending = deferred<unknown>();
+  let held = false;
+  return {
+    handler: () => (held ? pending.promise : "C:\\Docs"),
+    hold: () => {
+      held = true;
+    },
+    release: async () => {
+      pending.resolve(operation.result);
+      await settle();
+    },
+  };
+}
+
+describe("Preferences operations apply only their own fields to fresh settings", () => {
+  beforeEach(mockWindowsUserAgent);
+
+  async function startOperation(operation: SettingsOperation) {
+    const call = holdable(operation);
+    mockBackend({
+      load_settings: () => settingsWith({}),
+      [operation.command]: call.handler,
+    });
+    render(<App />);
+    await settle();
+    await click(screen.getByTestId("open-preferences-header"));
+    call.hold();
+    await operation.start();
+    expect(calls).toContain(operation.command);
+    return call;
+  }
+
+  for (const operation of savingOperations) {
+    it(`keeps a key saved during: ${operation.name}`, async () => {
+      const call = await startOperation(operation);
+      await typeApiKey("sk-typed-meanwhile");
+      await click(button("Save changes"));
+      const savesBefore = saved.length;
+
+      await call.release();
+
+      expect(saved.length).toBeGreaterThan(savesBefore);
+      expect(lastSaved()).toMatchObject({
+        ...operation.expected,
+        apiKey: "sk-typed-meanwhile",
+        transcriptionMode: "httpApi",
+      });
+    });
+
+    it(`keeps the draft, without committing it, during: ${operation.name}`, async () => {
+      const call = await startOperation(operation);
+      await typeApiKey("sk-typed-meanwhile");
+
+      await call.release();
+      expect(lastSaved()).toMatchObject({ ...operation.expected, apiKey: "" });
+
+      await click(button("Save changes"));
+      expect(lastSaved()).toMatchObject({
+        ...operation.expected,
+        apiKey: "sk-typed-meanwhile",
+      });
+    });
+  }
+
+  for (const operation of pickerOperations) {
+    it(`keeps the draft edited during: ${operation.name}`, async () => {
+      const call = await startOperation(operation);
+      await typeApiKey("sk-typed-meanwhile");
+
+      await call.release();
+      await click(button("Save changes"));
+
+      expect(lastSaved()).toMatchObject({
+        ...operation.expected,
+        apiKey: "sk-typed-meanwhile",
+      });
+    });
+  }
+});
+
+describe("nothing built on unread settings is ever saved", () => {
+  beforeEach(mockWindowsUserAgent);
+
+  /** Load fails, Retry is still reading when the operation starts in Preferences,
+   * and the operation ends after the real settings arrived. */
+  async function startDuringRetry(operation: SettingsOperation) {
+    const call = holdable(operation);
+    const retry = deferred<AppSettings>();
+    let attempts = 0;
+    mockBackend({
+      load_settings: () => {
+        attempts += 1;
+        if (attempts === 1) throw LOAD_ERROR;
+        return retry.promise;
+      },
+      [operation.command]: call.handler,
+    });
+    render(<App />);
+    const alert = await screen.findByTestId("settings-load-error");
+    await click(within(alert).getByRole("button", { name: "Retry" }));
+    await click(screen.getByTestId("open-preferences-header"));
+    call.hold();
+    await operation.start();
+    expect(calls).toContain(operation.command);
+
+    retry.resolve(settingsWith({ apiKey: "sk-real", filenameTemplate: "mine" }));
+    await settle();
+    expect(screen.queryByTestId("settings-load-error")).not.toBeInTheDocument();
+    return call;
+  }
+
+  const real = { apiKey: "sk-real", filenameTemplate: "mine" };
+
+  for (const operation of savingOperations) {
+    it(`saves the real settings after Retry: ${operation.name}`, async () => {
+      const call = await startDuringRetry(operation);
+
+      await call.release();
+
+      expect(saved).toHaveLength(1);
+      expect(saved[0]).toMatchObject({ ...real, ...operation.expected });
+    });
+  }
+
+  for (const operation of pickerOperations) {
+    it(`keeps the real draft after Retry: ${operation.name}`, async () => {
+      const call = await startDuringRetry(operation);
+
+      await call.release();
+      expect(saved).toEqual([]);
+      await click(button("Save changes"));
+
+      expect(saved).toHaveLength(1);
+      expect(saved[0]).toMatchObject({ ...real, ...operation.expected });
+    });
+  }
+});
+
+describe("changes made while a Preferences save is in flight", () => {
+  beforeEach(mockWindowsUserAgent);
+
+  /** Preferences Save of a new key whose write has not finished yet. */
+  async function savingKey(handlers: Record<string, Handler> = {}) {
+    const write = deferred<null>();
+    let writes = 0;
+    mockBackend({
+      load_settings: () => settingsWith({}),
+      save_settings: () => (++writes === 1 ? write.promise : null),
+      ...handlers,
+    });
+    render(<App />);
+    await settle();
+    await click(screen.getByTestId("open-preferences-header"));
+    return {
+      press: async () => {
+        await typeApiKey("sk-in-flight");
+        await click(button("Save changes"));
+        expect(saved).toHaveLength(1);
+      },
+      finish: async () => {
+        write.resolve(null);
+        await settle();
+      },
+    };
+  }
+
+  async function closeDiscarding() {
+    await click(screen.getByTestId("preferences-close"));
+    await click(button(/discard & close|discard and close/i));
+    expect(screen.queryByTestId("preferences-sheet")).not.toBeInTheDocument();
+  }
+
+  it("a download that ends meanwhile keeps the key being saved", async () => {
+    const download = deferred<unknown>();
+    const save = await savingKey({ download_media_tools: () => download.promise });
+    await mediaTools.start();
+    await save.press();
+
+    download.resolve(mediaTools.result);
+    await settle();
+    await save.finish();
+
+    expect(lastSaved()).toMatchObject({
+      ...mediaTools.expected,
+      apiKey: "sk-in-flight",
+    });
+  });
+
+  it("the language switcher keeps the key being saved", async () => {
+    const save = await savingKey();
+    await save.press();
+    await closeDiscarding();
+
+    await switchLanguage("en");
+    await save.finish();
+
+    expect(lastSaved()).toMatchObject({ uiLanguage: "en", apiKey: "sk-in-flight" });
+  });
+
+  it("a queue output chip keeps the key being saved", async () => {
+    const save = await savingKey();
+    await save.press();
+    await closeDiscarding();
+
+    await click(button(/^VTT/));
+    await save.finish();
+
+    expect(lastSaved()).toMatchObject({
+      exportWebVtt: !defaultAppSettings.exportWebVtt,
+      apiKey: "sk-in-flight",
+    });
+  });
+
+  it("a failed Preferences save leaves the edits unsaved and uncommitted", async () => {
+    let writes = 0;
+    mockBackend({
+      load_settings: () => settingsWith({}),
+      save_settings: () => {
+        if (++writes === 1) throw "disk full";
+        return null;
+      },
+    });
+    render(<App />);
+    await settle();
+    await click(screen.getByTestId("open-preferences-header"));
+    await typeApiKey("sk-rejected");
+    await click(button("Save changes"));
+
+    expect(button("Save changes")).toBeEnabled();
+    await closeDiscarding();
+    await switchLanguage("en");
+    expect(lastSaved()?.apiKey).toBe("");
+  });
+});
+
+describe("a deprecated Gemini model replaced at startup", () => {
+  it("is not reverted by a Preferences draft opened before the check ended", async () => {
+    const check = deferred<unknown>();
+    mockBackend({
+      load_settings: () =>
+        settingsWith({
+          visionMode: "gemini",
+          geminiApiKey: "g-key",
+          geminiModel: "gemini-old",
+        }),
+      validate_gemini_model: () => check.promise,
+    });
+    render(<App />);
+    await settle();
+    await click(screen.getByTestId("open-preferences-header"));
+    expect(calls).toContain("validate_gemini_model");
+
+    check.resolve({ isValid: false, suggestedReplacement: "gemini-2.5-flash" });
+    await settle();
+    fireEvent.change(screen.getByLabelText("Filename template"), {
+      target: { value: "{title}-x" },
+    });
+    await click(button("Save changes"));
+
+    expect(lastSaved()).toMatchObject({
+      filenameTemplate: "{title}-x",
+      geminiModel: "gemini-2.5-flash",
+      geminiApiKey: "g-key",
+    });
+  });
+});
+
+describe("the unread mark ends once the key is saved again", () => {
+  async function openWithUnreadKey(handlers: Record<string, Handler> = {}) {
+    mockBackend({
+      load_settings: () =>
+        settingsWith({
+          transcriptionMode: "httpApi",
+          unreadSecrets: ["apiKey", "hfToken"],
+        }),
+      ...handlers,
+    });
+    render(<App />);
+    await settle();
+    await click(screen.getByTestId("open-preferences-header"));
+    await showDepth("engine");
+  }
+
+  async function saveKey(value: string) {
+    fireEvent.change(apiKeyInput(), { target: { value } });
+    await click(button("Save changes"));
+  }
+
+  it("clearing a key saved in this session deletes it", async () => {
+    await openWithUnreadKey();
+
+    await saveKey("sk-new");
+    // The draft and the saved settings agree about the mark.
+    expect(button("Save changes")).toBeDisabled();
+    await saveKey("");
+
+    expect(lastSaved()?.apiKey).toBe("");
+    // A secret that was not saved again stays protected.
+    expect(lastSaved()?.unreadSecrets).toEqual(["hfToken"]);
+    expect(
+      within(screen.getByTestId("preferences-sheet")).getByTestId("unread-secrets-notice"),
+    ).not.toHaveTextContent("API key");
+  });
+
+  it("keeps the mark when saving the new key failed", async () => {
+    let writes = 0;
+    await openWithUnreadKey({
+      save_settings: () => {
+        if (++writes === 1) throw "credential store unavailable";
+        return null;
+      },
+    });
+
+    await saveKey("sk-new");
+    // An empty key alone matches what is stored, so edit one more field.
+    await showDepth("essentials");
+    fireEvent.change(screen.getByLabelText("Filename template"), {
+      target: { value: "{title}-x" },
+    });
+    await showDepth("engine");
+    await saveKey("");
+
+    expect(saved).toHaveLength(2);
+    expect(lastSaved()?.apiKey).toBe("");
+    expect(lastSaved()?.unreadSecrets).toEqual(["apiKey", "hfToken"]);
+  });
 });
