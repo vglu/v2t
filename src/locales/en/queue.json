@@ -1,6 +1,12 @@
 {
   "title": "Queue",
   "panel_aria": "Queue",
+  "load_error": {
+    "title": "The saved queue could not be read",
+    "body": "The queue is not being saved, so the stored one stays as it is. You can still add and process items, but they will not be kept after you close the app unless Retry succeeds. The saved items then appear together with the current ones. Retry is unavailable while the queue is running.",
+    "retry": "Retry",
+    "retrying": "Reading…"
+  },
   "workspace": {
     "title": "Transcribe media",
     "subtitle": "Add links, files, or folders."
@@ -158,6 +164,8 @@
     "cleared_done": "Cleared finished jobs",
     "cleared_all": "Cleared queue",
     "queue_restored": "Restored {{count}} item(s) from last session",
+    "queue_load_failed": "Saved queue could not be read: {{error}}",
+    "queue_unread_rows": "{{count}} saved queue row(s) could not be read. They are not shown and are kept unchanged in the queue database.",
     "running": "Run: {{label}}",
     "stopped_label": "Stopped: {{label}}",
     "error_label": "Error: {{detail}} — {{label}}",

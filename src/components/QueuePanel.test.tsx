@@ -42,7 +42,8 @@ vi.mock("../lib/invokeSafe", () => ({
   saveFailedLinks: vi.fn().mockResolvedValue(0),
   runBriefForItem: vi.fn().mockResolvedValue("/tmp/brief.pdf"),
   resolveCastboxChannel: vi.fn(),
-  loadUiQueue: vi.fn().mockResolvedValue([]),
+  loadUiQueue: vi.fn().mockResolvedValue({ status: "loaded", items: [] }),
+  uiQueueUnreadRows: vi.fn().mockResolvedValue(0),
   saveUiQueue: vi.fn().mockResolvedValue(true),
 }));
 
@@ -97,22 +98,25 @@ describe("QueuePanel", () => {
     vi.mocked(releaseQueueJobSlot).mockResolvedValue(undefined);
     vi.mocked(transcribeBrowserTracks).mockResolvedValue([makeTimedTranscript("hello")]);
     vi.mocked(discardArtifact).mockResolvedValue(undefined);
-    vi.mocked(loadUiQueue).mockResolvedValue([]);
+    vi.mocked(loadUiQueue).mockResolvedValue({ status: "loaded", items: [] });
     vi.mocked(saveUiQueue).mockResolvedValue(true);
   });
 
   it("restores persisted queue items on mount", async () => {
-    vi.mocked(loadUiQueue).mockResolvedValue([
-      {
-        id: "restored-1",
-        kind: "url",
-        source: "https://example.com/a",
-        displayLabel: "restored-clip",
-        language: null,
-        acquire: { status: "pending", attempts: 0 },
-        transcribe: { status: "pending", attempts: 0 },
-      },
-    ]);
+    vi.mocked(loadUiQueue).mockResolvedValue({
+      status: "loaded",
+      items: [
+        {
+          id: "restored-1",
+          kind: "url",
+          source: "https://example.com/a",
+          displayLabel: "restored-clip",
+          language: null,
+          acquire: { status: "pending", attempts: 0 },
+          transcribe: { status: "pending", attempts: 0 },
+        },
+      ],
+    });
 
     render(<QueuePanel settings={settingsFixture} readinessComplete={true} />);
 

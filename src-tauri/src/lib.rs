@@ -28,6 +28,8 @@ mod output_template;
 mod pipeline;
 mod process_kill;
 pub mod progress;
+#[cfg(test)]
+mod queue_keep_rows_tests;
 mod queue_persist;
 #[cfg(test)]
 mod queue_restore_tests;
@@ -351,8 +353,20 @@ fn load_ui_queue(app: tauri::AppHandle) -> Result<Vec<JsonValue>, String> {
     if !path.exists() {
         return Ok(Vec::new());
     }
+    queue_persist::open_db(&path)
+        .and_then(|conn| queue_persist::load_queue(&conn))
+        .map_err(|e| format!("{e}\nQueue database: {}", path.display()))
+}
+
+/// Stored queue rows that cannot be read. They are preserved, not shown.
+#[tauri::command]
+fn ui_queue_unread_rows(app: tauri::AppHandle) -> Result<usize, String> {
+    let path = queue_db_path(&app)?;
+    if !path.exists() {
+        return Ok(0);
+    }
     let conn = queue_persist::open_db(&path)?;
-    queue_persist::load_queue(&conn)
+    queue_persist::unread_row_count(&conn)
 }
 
 /// Replace the persisted UI queue snapshot (empty clears).
@@ -554,9 +568,28 @@ fn api_server_regenerate_token(
     build_api_server_info(&app, &supervisor)
 }
 
+#[cfg(desktop)]
+fn focus_main_window(app: &tauri::AppHandle) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    // Best-effort: each step helps with a different hidden state.
+    let _ = window.unminimize();
+    let _ = window.show();
+    let _ = window.set_focus();
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Must be the first plugin. A second process would overwrite the first one's
+    // queue and settings and sweep its temp files; the plugin ends it before
+    // `setup` runs and brings the running window forward instead.
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        focus_main_window(app);
+    }));
+    builder
         .manage(JobCancelRegistry::default())
         .manage(ApiServerSupervisor::new())
         .manage(HostGate::new())
@@ -646,6 +679,7 @@ pub fn run() {
             transcribe_artifact,
             discard_artifact,
             load_ui_queue,
+            ui_queue_unread_rows,
             save_ui_queue,
             resolve_castbox_channel,
             run_brief_for_item

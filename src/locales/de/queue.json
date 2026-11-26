@@ -1,6 +1,12 @@
 {
   "title": "Warteschlange",
   "panel_aria": "Warteschlange",
+  "load_error": {
+    "title": "Die gespeicherte Warteschlange konnte nicht gelesen werden",
+    "body": "Die Warteschlange wird nicht gespeichert, die gespeicherte bleibt also unverändert. Sie können weiterhin Elemente hinzufügen und verarbeiten, aber sie bleiben nach dem Schließen der App nur erhalten, wenn „Erneut versuchen“ gelingt. Dann erscheinen die gespeicherten Elemente zusammen mit den aktuellen. Während die Warteschlange läuft, ist „Erneut versuchen“ nicht verfügbar.",
+    "retry": "Erneut versuchen",
+    "retrying": "Wird gelesen…"
+  },
   "empty_hint": {
     "ready_when_you_are": "<strong>Bereit, wenn Sie es sind.</strong> Dateien oder Ordner hier ablegen, Video-Links einfügen oder die Schaltflächen unten verwenden – dann drücken Sie <strong>Anfrage starten</strong>.",
     "finish_setup_first": "<strong>Zuerst die Einrichtung abschließen.</strong> Folgen Sie der Checklist (grüne Punkte). Öffnen Sie <strong>Einstellungen</strong>, wenn etwas fehlt, oder verwenden Sie den <strong>Einrichtungsleitfaden</strong> für eine kurze Einführung."
@@ -51,6 +57,8 @@
     "log_copied": "Log in die Zwischenablage kopiert",
     "cleared_done": "Abgeschlossene Aufgaben geleert",
     "cleared_all": "Queue geleert",
+    "queue_load_failed": "Gespeicherte Warteschlange konnte nicht gelesen werden: {{error}}",
+    "queue_unread_rows": "{{count}} gespeicherte Zeile(n) der Warteschlange konnten nicht gelesen werden. Sie werden nicht angezeigt und bleiben unverändert in der Datenbank der Warteschlange.",
     "running": "Starten: {{label}}",
     "stopped_label": "Gestoppt: {{label}}",
     "error_label": "Fehler: {{detail}} — {{label}}",

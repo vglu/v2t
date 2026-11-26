@@ -1,0 +1,386 @@
+/**
+ * Card 54: a queue that was not read must not be overwritten.
+ *
+ * The real <QueuePanel/> with the real `invokeSafe` and runners is rendered and
+ * only the Tauri transport is replaced (`mockIPC`).
+ */
+import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { defaultAppSettings } from "../types/settings";
+import type { QueueItem } from "../types/queue";
+import { QueuePanel } from "./QueuePanel";
+
+const LOAD_ERROR =
+  "open queue db: database is locked\nQueue database: C:\\data\\v2t-queue.db";
+
+/** Longer than the 400 ms save debounce. */
+const AFTER_DEBOUNCE_MS = 600;
+
+type Handler = (args: Record<string, unknown>) => unknown;
+
+let saved: QueueItem[][] = [];
+let calls: string[] = [];
+
+const lastSaved = () => saved[saved.length - 1];
+const savedSources = () => lastSaved()?.map((it) => it.source);
+
+function mockBackend(handlers: Record<string, Handler>) {
+  mockWindows("main");
+  mockIPC((cmd, args) => {
+    calls.push(cmd);
+    if (cmd === "save_ui_queue") {
+      // Snapshot: the panel keeps mutating its item objects in place.
+      saved.push(structuredClone((args as { items: QueueItem[] }).items));
+      return null;
+    }
+    const handler = handlers[cmd];
+    return handler ? handler((args ?? {}) as Record<string, unknown>) : null;
+  });
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function storedItem(id: string): QueueItem {
+  return {
+    id,
+    kind: "url",
+    source: `https://example.com/${id}`,
+    displayLabel: `stored-${id}`,
+    language: null,
+    acquire: { status: "pending", attempts: 0 },
+    transcribe: { status: "pending", attempts: 0 },
+  };
+}
+
+const completed = {
+  kind: "completed",
+  transcriptPath: "C:\\Out\\a.txt",
+  summary: "Saved: C:\\Out\\a.txt",
+};
+
+const settings = { ...defaultAppSettings, outputDir: "C:\\Out" };
+
+async function settle(ms = 30) {
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, ms));
+  });
+}
+
+/** Wait until a save, if one is due, has happened. `act` runs effects only when
+ * its scope ends, so the debounce timer needs a second wait to fire. */
+async function afterDebounce() {
+  await settle();
+  await settle(AFTER_DEBOUNCE_MS);
+}
+
+async function renderPanel() {
+  render(<QueuePanel settings={settings} readinessComplete={true} />);
+  await settle();
+}
+
+async function click(element: HTMLElement) {
+  fireEvent.click(element);
+  await settle();
+}
+
+async function addUrl(url: string) {
+  fireEvent.change(screen.getByTestId("url-input"), { target: { value: url } });
+  await click(screen.getByTestId("add-urls"));
+}
+
+const button = (name: string | RegExp) => screen.getByRole("button", { name });
+const loadAlert = () => screen.getByTestId("queue-load-error");
+const retry = () => within(loadAlert()).getByRole("button");
+const rows = () => screen.queryAllByTestId("queue-row");
+const logText = () => screen.getByTestId("queue-log").textContent ?? "";
+
+beforeEach(() => {
+  saved = [];
+  calls = [];
+});
+
+afterEach(async () => {
+  cleanup();
+  await new Promise((r) => setTimeout(r, 0));
+  clearMocks();
+});
+
+describe("a queue that was not read is never written", () => {
+  const failing: Handler = () => {
+    throw LOAD_ERROR;
+  };
+
+  it("shows the reason and a Retry button", async () => {
+    mockBackend({ load_ui_queue: failing });
+    await renderPanel();
+
+    expect(loadAlert()).toHaveAttribute("role", "alert");
+    expect(loadAlert()).toHaveTextContent("database is locked");
+    expect(loadAlert()).toHaveTextContent("will not be kept");
+    expect(retry()).toHaveTextContent("Retry");
+    expect(retry()).toBeEnabled();
+    expect(logText()).toContain("database is locked");
+  });
+
+  it("lets the user add, run and clear items without ever saving", async () => {
+    mockBackend({
+      load_ui_queue: failing,
+      acquire_media_item: () => completed,
+    });
+    await renderPanel();
+
+    await addUrl("https://example.com/new");
+    await afterDebounce();
+    await click(screen.getByTestId("start-queue"));
+    await afterDebounce();
+    expect(calls).toContain("acquire_media_item");
+    expect(screen.getByTestId(/^job-status-/)).toHaveTextContent("done");
+    await click(button("Clear done"));
+    await addUrl("https://example.com/second");
+    await click(button("Clear all"));
+    await afterDebounce();
+
+    expect(calls).not.toContain("save_ui_queue");
+  });
+
+  it("treats an answer that is not a list as a failed read", async () => {
+    mockBackend({ load_ui_queue: () => null });
+    await renderPanel();
+
+    await addUrl("https://example.com/new");
+    await afterDebounce();
+
+    expect(loadAlert()).toBeInTheDocument();
+    expect(saved).toEqual([]);
+  });
+
+  it("keeps the block and shows the new reason when Retry fails", async () => {
+    let attempt = 0;
+    mockBackend({
+      load_ui_queue: () => {
+        attempt += 1;
+        throw `reason number ${attempt}`;
+      },
+    });
+    await renderPanel();
+    await addUrl("https://example.com/new");
+
+    await click(retry());
+    await afterDebounce();
+
+    expect(loadAlert()).toHaveTextContent("reason number 2");
+    expect(retry()).toBeEnabled();
+    expect(rows()).toHaveLength(1);
+    expect(saved).toEqual([]);
+  });
+});
+
+describe("a late read is merged with what was added meanwhile", () => {
+  it("after a successful Retry, restored items first", async () => {
+    let attempt = 0;
+    mockBackend({
+      load_ui_queue: () => {
+        attempt += 1;
+        if (attempt === 1) throw LOAD_ERROR;
+        return [storedItem("a"), storedItem("b")];
+      },
+    });
+    await renderPanel();
+    await addUrl("https://example.com/new");
+
+    await click(retry());
+    await afterDebounce();
+
+    expect(screen.queryByTestId("queue-load-error")).not.toBeInTheDocument();
+    expect(rows()).toHaveLength(3);
+    expect(savedSources()).toEqual([
+      "https://example.com/a",
+      "https://example.com/b",
+      "https://example.com/new",
+    ]);
+  });
+
+  it("without duplicate ids", async () => {
+    let addedId = "";
+    let attempt = 0;
+    mockBackend({
+      load_ui_queue: () => {
+        attempt += 1;
+        if (attempt === 1) throw LOAD_ERROR;
+        return [storedItem("a"), storedItem(addedId)];
+      },
+    });
+    await renderPanel();
+    await addUrl("https://example.com/new");
+    addedId = screen
+      .getByTestId(/^job-status-/)
+      .getAttribute("data-testid")!
+      .replace("job-status-", "");
+
+    await click(retry());
+    await afterDebounce();
+
+    expect(rows()).toHaveLength(2);
+    expect(lastSaved()?.map((it) => it.id)).toEqual(["a", addedId]);
+    // The stored row wins: it must not be lost.
+    expect(lastSaved()?.[1]?.displayLabel).toBe(`stored-${addedId}`);
+  });
+
+  it("when items are added during the first read", async () => {
+    const load = deferred<QueueItem[]>();
+    mockBackend({ load_ui_queue: () => load.promise });
+    await renderPanel();
+    await addUrl("https://example.com/new");
+    await afterDebounce();
+    expect(saved).toEqual([]);
+
+    load.resolve([storedItem("a")]);
+    await afterDebounce();
+
+    expect(rows()).toHaveLength(2);
+    expect(savedSources()).toEqual(["https://example.com/a", "https://example.com/new"]);
+  });
+
+  it("and saves the added items when the stored queue is empty", async () => {
+    const load = deferred<QueueItem[]>();
+    mockBackend({ load_ui_queue: () => load.promise });
+    await renderPanel();
+    await addUrl("https://example.com/new");
+    await afterDebounce();
+
+    load.resolve([]);
+    await afterDebounce();
+
+    expect(savedSources()).toEqual(["https://example.com/new"]);
+  });
+});
+
+describe("a late read cannot be dropped by work in progress", () => {
+  it("does not start the queue while the first read or a Retry is running", async () => {
+    const first = deferred<QueueItem[]>();
+    const second = deferred<QueueItem[]>();
+    let attempt = 0;
+    mockBackend({
+      load_ui_queue: () => {
+        attempt += 1;
+        return attempt === 1 ? first.promise : second.promise;
+      },
+    });
+    await renderPanel();
+    await addUrl("https://example.com/new");
+    expect(screen.getByTestId("start-queue")).toBeDisabled();
+
+    first.reject(LOAD_ERROR);
+    await settle();
+    expect(screen.getByTestId("start-queue")).toBeEnabled();
+
+    await click(retry());
+    expect(screen.getByTestId("start-queue")).toBeDisabled();
+    expect(retry()).toBeDisabled();
+
+    second.resolve([storedItem("a")]);
+    await settle();
+    expect(screen.getByTestId("start-queue")).toBeEnabled();
+  });
+
+  it("does not offer Retry while the queue is running", async () => {
+    const acquire = deferred<unknown>();
+    let attempt = 0;
+    mockBackend({
+      load_ui_queue: () => {
+        attempt += 1;
+        if (attempt === 1) throw LOAD_ERROR;
+        return [storedItem("a")];
+      },
+      acquire_media_item: () => acquire.promise,
+    });
+    await renderPanel();
+    await addUrl("https://example.com/new");
+    await click(screen.getByTestId("start-queue"));
+
+    expect(retry()).toBeDisabled();
+    await click(retry());
+    expect(attempt).toBe(1);
+
+    acquire.resolve(completed);
+    await settle();
+    expect(retry()).toBeEnabled();
+    await click(retry());
+    await afterDebounce();
+
+    expect(rows()).toHaveLength(2);
+    expect(savedSources()).toEqual(["https://example.com/a", "https://example.com/new"]);
+  });
+
+  it("keeps restored items when Clear all was still discarding temp files", async () => {
+    const discard = deferred<null>();
+    let attempt = 0;
+    mockBackend({
+      load_ui_queue: () => {
+        attempt += 1;
+        if (attempt === 1) throw LOAD_ERROR;
+        return [storedItem("a")];
+      },
+      acquire_media_item: () => ({
+        kind: "ready",
+        workDir: "C:\\Temp\\v2t-work-1",
+        wavPaths: ["C:\\Temp\\v2t-work-1\\a.wav"],
+        sourceMediaFiles: [],
+        sourceMediaFilesAreAudio: false,
+        date: "2026-11-26",
+        displayLabel: "new",
+        nTracks: 1,
+        bytesOnDisk: 4,
+      }),
+      transcribe_artifact: () => {
+        throw "boom";
+      },
+      discard_artifact: () => discard.promise,
+    });
+    await renderPanel();
+    await addUrl("https://example.com/new");
+    await click(screen.getByTestId("start-queue"));
+
+    await click(button("Clear all"));
+    expect(calls).toContain("discard_artifact");
+    await click(retry());
+    discard.resolve(null);
+    await afterDebounce();
+
+    expect(rows()).toHaveLength(1);
+    expect(savedSources()).toEqual(["https://example.com/a"]);
+  });
+});
+
+describe("other outcomes of the read", () => {
+  it("reports in the log how many stored rows could not be read", async () => {
+    mockBackend({
+      load_ui_queue: () => [storedItem("a")],
+      ui_queue_unread_rows: () => 2,
+    });
+    await renderPanel();
+
+    expect(logText()).toContain("2 saved queue row(s) could not be read");
+    expect(screen.queryByTestId("queue-load-error")).not.toBeInTheDocument();
+  });
+
+  it("works without an error outside the Tauri runtime", async () => {
+    // `clearMocks` leaves an empty object behind; a plain browser has none.
+    Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
+    await renderPanel();
+    await addUrl("https://example.com/new");
+
+    expect(screen.queryByTestId("queue-load-error")).not.toBeInTheDocument();
+    expect(rows()).toHaveLength(1);
+    expect(screen.getByTestId("start-queue")).toBeEnabled();
+  });
+});
