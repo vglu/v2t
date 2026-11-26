@@ -1734,6 +1734,29 @@ async fn early_check_keeps_the_edited_subtitles_of_one_video() {
     assert!(events.contains("already done"), "{events}");
 }
 
+#[tokio::test]
+async fn early_check_does_not_finish_a_job_that_has_to_save_media() {
+    for (keep_video, keep_audio) in [(true, false), (false, true)] {
+        let env = Env::new("subs-early-keep-media");
+        let mut settings = env.settings("{title}_{track}.{ext}");
+        settings.use_subtitles_when_available = true;
+        let url = "https://www.youtube.com/watch?v=mine";
+        let first = subtitles(&env, &env.window(), &quiet(), &settings, "Clip", url, "subs text");
+        fs::write(&first, "subs text, corrected by hand").unwrap();
+        let before = snapshot(&env);
+        settings.keep_downloaded_video = keep_video;
+        settings.keep_downloaded_audio = keep_audio;
+
+        let outcome = subs_fast_path(&env, &quiet(), &settings, "Clip", url).await;
+
+        assert!(
+            matches!(outcome, Ok(None)),
+            "keep video={keep_video}, audio={keep_audio}: the media would never be downloaded: {outcome:?}"
+        );
+        assert_eq!(snapshot(&env), before, "the edited transcript changed");
+    }
+}
+
 // ── Rework 2: REST owns only a video it wrote ───────────────────────────────
 
 #[tokio::test]
