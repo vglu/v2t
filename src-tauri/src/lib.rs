@@ -568,9 +568,28 @@ fn api_server_regenerate_token(
     build_api_server_info(&app, &supervisor)
 }
 
+#[cfg(desktop)]
+fn focus_main_window(app: &tauri::AppHandle) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    // Best-effort: each step helps with a different hidden state.
+    let _ = window.unminimize();
+    let _ = window.show();
+    let _ = window.set_focus();
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Must be the first plugin. A second process would overwrite the first one's
+    // queue and settings and sweep its temp files; the plugin ends it before
+    // `setup` runs and brings the running window forward instead.
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        focus_main_window(app);
+    }));
+    builder
         .manage(JobCancelRegistry::default())
         .manage(ApiServerSupervisor::new())
         .manage(HostGate::new())

@@ -51,6 +51,10 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 async-trait = "0.1"
 which = "7"
 
+# Desktop only: a second start focuses the running window.
+[target.'cfg(any(windows, target_os = "macos", target_os = "linux"))'.dependencies]
+tauri-plugin-single-instance = "2"
+
 [dev-dependencies]
 tokio = { version = "1", features = ["time", "process", "macros", "rt-multi-thread", "io-util", "net", "sync", "test-util"] }
 tempfile = "3"
