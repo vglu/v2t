@@ -1753,6 +1753,10 @@ fn build_asr_provenance(
 }
 
 #[cfg(test)]
+#[path = "acquire_wire_tests.rs"]
+mod acquire_wire_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::timed_transcript::{format_webvtt, TimedSegment};
