@@ -8,6 +8,7 @@ use std::path::Path;
 use tokio_util::sync::CancellationToken;
 
 use crate::doc_extract;
+use crate::gemini_http::{header_key, redact_key, API_KEY_HEADER};
 use crate::job::{require_output_dir, ProcessQueueItemOutcome};
 use crate::output_names::{OutputLaw, TranscriptRequest, TranscriptUse};
 use crate::output_template;
@@ -104,9 +105,10 @@ pub(crate) async fn validate_model_at(
     api_key: &str,
     model: &str,
 ) -> ModelValidationResult {
-    let url = format!("{base_url}/models/{model}?key={api_key}");
+    let url = format!("{base_url}/models/{model}");
+    let request = http.get(&url).header(API_KEY_HEADER, header_key(api_key));
 
-    let resp = match http.get(&url).send().await {
+    let resp = match request.send().await {
         Ok(r) => r,
         Err(_) => {
             // Connection error — fail open
@@ -174,14 +176,15 @@ async fn ocr_bytes(
         }]
     });
 
-    let url = format!("{base_url}/models/{model}:generateContent?key={api_key}");
+    let url = format!("{base_url}/models/{model}:generateContent");
 
     let resp = http
         .post(&url)
+        .header(API_KEY_HEADER, header_key(api_key))
         .json(&body)
         .send()
         .await
-        .map_err(|e| format!("Gemini request failed: {e}"))?;
+        .map_err(|e| format!("Gemini request failed: {}", e.without_url()))?;
 
     let status = resp.status();
     if status.as_u16() == 429 {
@@ -190,10 +193,8 @@ async fn ocr_bytes(
         );
     }
     if !status.is_success() {
-        let body_excerpt = resp
-            .text()
-            .await
-            .unwrap_or_default()
+        let error_body = resp.text().await.unwrap_or_default();
+        let body_excerpt = redact_key(&error_body, api_key)
             .chars()
             .take(300)
             .collect::<String>();
@@ -203,7 +204,7 @@ async fn ocr_bytes(
     let json: serde_json::Value = resp
         .json()
         .await
-        .map_err(|e| format!("Failed to parse Gemini response: {e}"))?;
+        .map_err(|e| format!("Failed to parse Gemini response: {}", e.without_url()))?;
 
     let text = json["candidates"][0]["content"]["parts"][0]["text"]
         .as_str()

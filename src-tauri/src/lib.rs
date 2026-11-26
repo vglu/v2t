@@ -16,6 +16,7 @@ pub mod deps;
 mod diarize;
 mod doc_extract;
 mod failed_links;
+mod gemini_http;
 pub mod gemini_key_store;
 #[cfg(test)]
 mod gemini_key_leak_tests;

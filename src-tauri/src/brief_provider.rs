@@ -9,6 +9,7 @@ use base64::Engine;
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
+use crate::gemini_http::{header_key, redact_key, API_KEY_HEADER};
 use crate::settings::BriefDocMode;
 
 const GEMINI_BASE: &str = "https://generativelanguage.googleapis.com/v1beta";
@@ -260,12 +261,16 @@ impl GeminiProvider {
         body: serde_json::Value,
         cancel: &CancellationToken,
     ) -> Result<serde_json::Value, String> {
-        let url = format!("{}/models/{}{endpoint}?key={}", self.base_url, self.model, self.api_key);
-        let req = self.http.post(&url).json(&body);
+        let url = format!("{}/models/{}{endpoint}", self.base_url, self.model);
+        let req = self
+            .http
+            .post(&url)
+            .header(API_KEY_HEADER, header_key(&self.api_key))
+            .json(&body);
 
         let resp = tokio::select! {
             _ = cancel.cancelled() => return Err(crate::pipeline::JOB_CANCELLED_MSG.to_string()),
-            r = req.send() => r.map_err(|e| format!("Gemini request failed: {e}"))?,
+            r = req.send() => r.map_err(|e| format!("Gemini request failed: {}", e.without_url()))?,
         };
 
         let status = resp.status();
@@ -273,10 +278,8 @@ impl GeminiProvider {
             return Err("Gemini rate limit hit. Wait and retry, or enable billing.".to_string());
         }
         if !status.is_success() {
-            let excerpt: String = resp
-                .text()
-                .await
-                .unwrap_or_default()
+            let error_body = resp.text().await.unwrap_or_default();
+            let excerpt: String = redact_key(&error_body, &self.api_key)
                 .chars()
                 .take(400)
                 .collect();
@@ -284,7 +287,7 @@ impl GeminiProvider {
         }
         resp.json::<serde_json::Value>()
             .await
-            .map_err(|e| format!("Failed to parse Gemini response: {e}"))
+            .map_err(|e| format!("Failed to parse Gemini response: {}", e.without_url()))
     }
 
     fn extract_text(resp: &serde_json::Value) -> Result<String, String> {
