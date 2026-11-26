@@ -1,8 +1,9 @@
 //! Regression tests: restoring the UI queue after an app restart.
 //!
-//! Items are built in the exact shape `src/lib/queueRunners.ts` leaves them in,
-//! and travel through `save_queue` -> `load_queue`, which is what the
-//! `save_ui_queue` / `load_ui_queue` commands call.
+//! Items are built in the shape the UI leaves them in (`src/lib/queueRunners.ts`,
+//! `src/components/QueuePanel.tsx`). The tests call `save_queue` / `load_queue`
+//! directly; the `save_ui_queue` / `load_ui_queue` Tauri commands, which wrap
+//! these functions, are not exercised here.
 
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -163,6 +164,108 @@ fn finished_items_stay_done_over_repeated_restarts() {
     }
     let conn = open_db(&db_path(&root)).unwrap();
     assert!(listed_work_dirs(&conn).unwrap().is_empty());
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A row damaged by an older build: a finished item whose `acquire` was demoted
+/// to `pending` on restore (payload dropped) and then saved back to SQLite.
+fn damaged_item(id: &str, acquire: &str) -> Value {
+    let mut item = base_item(id, acquire, "done");
+    item["transcriptPath"] = json!("C:/out/a.txt");
+    item["transcribe"]["detail"] = json!("Saved: C:/out/a.txt");
+    item
+}
+
+fn assert_repaired(loaded: &Value) {
+    assert_stays_done(loaded);
+    let acquire = &loaded["acquire"];
+    assert!(acquire.get("detail").is_none(), "stale detail: {loaded}");
+    assert!(
+        acquire.get("failureKind").is_none(),
+        "stale failureKind: {loaded}"
+    );
+    assert!(
+        acquire.get("nextAttemptAt").is_none(),
+        "stale nextAttemptAt: {loaded}"
+    );
+    assert_eq!(loaded["transcriptPath"], "C:/out/a.txt");
+    assert_eq!(loaded["transcribe"]["detail"], "Saved: C:/out/a.txt");
+}
+
+#[test]
+fn saved_pending_done_item_is_repaired_on_restore() {
+    let root = temp_root("damaged-pending");
+
+    let loaded = restart(&root, &[damaged_item("pending", "pending")]);
+
+    assert_repaired(&loaded[0]);
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Start in the older build picked the damaged row up again: it could then be
+/// saved while held by backpressure, mid-download, stopped, or failed.
+#[test]
+fn damaged_item_restarted_by_older_build_is_repaired_on_restore() {
+    let root = temp_root("damaged-restarted");
+    let mut waiting = damaged_item("waiting", "waiting");
+    waiting["acquire"]["detail"] = json!("transcription is behind");
+    let running = damaged_item("running", "running");
+    let mut cancelled = damaged_item("cancelled", "cancelled");
+    cancelled["acquire"]["detail"] = json!("Cancelled");
+    let mut error = damaged_item("error", "error");
+    error["acquire"]["detail"] = json!("HTTP Error 429: Too Many Requests");
+    error["acquire"]["failureKind"] = json!("rateLimited");
+
+    let loaded = restart(&root, &[waiting, running, cancelled, error]);
+
+    assert_eq!(loaded.len(), 4);
+    for item in &loaded {
+        assert_repaired(item);
+    }
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn unsupported_acquire_is_left_untouched() {
+    let root = temp_root("unsupported");
+    // No UI path pairs `unsupported` with a finished transcription.
+    let item = base_item("unsupported", "unsupported", "done");
+
+    let loaded = restart(&root, &[item.clone()]);
+
+    assert_eq!(loaded[0], item);
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn unfinished_acquire_is_not_marked_done() {
+    let root = temp_root("not-done");
+    let acquire_cases = [
+        ("pending", "pending"),
+        ("waiting", "pending"),
+        ("running", "pending"),
+        ("error", "error"),
+        ("cancelled", "cancelled"),
+    ];
+    let mut items = Vec::new();
+    let mut expected = Vec::new();
+    for transcribe in ["pending", "error", "cancelled"] {
+        for (saved, restored) in acquire_cases {
+            let mut item = base_item(&format!("{saved}-{transcribe}"), saved, transcribe);
+            item["acquire"]["detail"] = json!("keep me");
+            items.push(item.clone());
+            item["acquire"]["status"] = json!(restored);
+            expected.push(item);
+        }
+    }
+
+    let loaded = restart(&root, &items);
+
+    assert_eq!(loaded, expected);
 
     let _ = std::fs::remove_dir_all(&root);
 }
