@@ -459,12 +459,12 @@ struct PreparedJob {
     cancel: CancellationToken,
 }
 
-fn prepare_job(
-    state: &ApiServerState,
-    req: &SubmitJobRequest,
-    batch: Option<&BatchContext>,
-) -> Result<PreparedJob, Response> {
-    let source = req.source.trim().to_string();
+/// The trimmed source and its effective kind (`url` | `file`), or the 400 answer.
+pub(crate) fn validate_job_source(
+    source: &str,
+    source_kind: Option<&str>,
+) -> Result<(String, String), Response> {
+    let source = source.trim().to_string();
     if source.is_empty() {
         return Err(error_response(
             StatusCode::BAD_REQUEST,
@@ -472,7 +472,7 @@ fn prepare_job(
         ));
     }
 
-    let source_kind = match req.source_kind.as_deref().map(str::trim) {
+    let source_kind = match source_kind.map(str::trim) {
         Some("url") => "url".to_string(),
         Some("file") => "file".to_string(),
         Some("auto") | None | Some("") => {
@@ -489,6 +489,18 @@ fn prepare_job(
             ));
         }
     };
+    crate::yt_dlp_args::check_url_source(&source, &source_kind)
+        .map_err(|e| error_response(StatusCode::BAD_REQUEST, e))?;
+
+    Ok((source, source_kind))
+}
+
+fn prepare_job(
+    state: &ApiServerState,
+    req: &SubmitJobRequest,
+    batch: Option<&BatchContext>,
+) -> Result<PreparedJob, Response> {
+    let (source, source_kind) = validate_job_source(&req.source, req.source_kind.as_deref())?;
 
     let display_label = req
         .display_label

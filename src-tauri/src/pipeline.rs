@@ -148,7 +148,7 @@ pub(crate) fn is_tiktok_url(url: &str) -> bool {
     lower.contains("tiktok.com")
 }
 
-fn build_yt_dlp_download_args(
+pub(crate) fn build_yt_dlp_download_args(
     source: &str,
     template: &str,
     js: Option<&str>,
@@ -186,6 +186,33 @@ fn build_yt_dlp_download_args(
     args.push("-o".into());
     args.push(template.to_string());
     args.push(source.to_string());
+    args
+}
+
+/// Arguments of the "save video" request. `dest` is the `-o` value.
+pub(crate) fn build_yt_dlp_video_args(
+    url: &str,
+    dest: &str,
+    format: &str,
+    js: Option<&str>,
+    cookies: Option<&str>,
+) -> Vec<String> {
+    let mut args: Vec<String> = Vec::new();
+    push_yt_dlp_js_runtimes(&mut args, js);
+    push_yt_dlp_cookies(&mut args, cookies);
+    args.extend([
+        "--newline".into(),
+        "--encoding".into(),
+        "utf-8".into(),
+        "--windows-filenames".into(),
+        "-f".into(),
+        format.into(),
+        "--merge-output-format".into(),
+        "mp4".into(),
+        "-o".into(),
+        dest.to_string(),
+        url.trim().to_string(),
+    ]);
     args
 }
 
@@ -874,22 +901,7 @@ pub async fn download_best_video_mp4(
         }
     }
 
-    let mut args: Vec<String> = Vec::new();
-    push_yt_dlp_js_runtimes(&mut args, yt_dlp_js_runtimes);
-    push_yt_dlp_cookies(&mut args, cookies_from_browser);
-    args.extend([
-        "--newline".into(),
-        "--encoding".into(),
-        "utf-8".into(),
-        "--windows-filenames".into(),
-        "-f".into(),
-        format.into(),
-        "--merge-output-format".into(),
-        "mp4".into(),
-        "-o".into(),
-        dest.clone(),
-        url.trim().to_string(),
-    ]);
+    let args = build_yt_dlp_video_args(url, &dest, format, yt_dlp_js_runtimes, cookies_from_browser);
 
     let mut out = run_yt_dlp_maybe_paced(
         gate,
@@ -915,21 +927,7 @@ pub async fn download_best_video_mp4(
                 "Browser cookies failed. Retrying video download without cookies…",
             );
         }
-        let mut retry_args: Vec<String> = Vec::new();
-        push_yt_dlp_js_runtimes(&mut retry_args, yt_dlp_js_runtimes);
-        retry_args.extend([
-            "--newline".into(),
-            "--encoding".into(),
-            "utf-8".into(),
-            "--windows-filenames".into(),
-            "-f".into(),
-            format.into(),
-            "--merge-output-format".into(),
-            "mp4".into(),
-            "-o".into(),
-            dest,
-            url.trim().to_string(),
-        ]);
+        let retry_args = build_yt_dlp_video_args(url, &dest, format, yt_dlp_js_runtimes, None);
         out = run_yt_dlp_maybe_paced(
             gate,
             pacing,
@@ -1289,6 +1287,7 @@ pub async fn prepare_media_audio(
     if source.is_empty() {
         return Err("Empty source".to_string());
     }
+    crate::yt_dlp_args::check_url_source(&source, &source_kind)?;
 
     let ffmpeg = deps::resolve_tool_path(ffmpeg_override.as_deref(), "ffmpeg")
         .ok_or_else(|| "ffmpeg not found (settings or folder next to app)".to_string())?;

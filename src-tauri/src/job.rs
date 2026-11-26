@@ -399,6 +399,20 @@ fn finish_browser_tracks(
     })
 }
 
+/// Command line of the video download Brief takes its frames from.
+pub(crate) fn build_brief_video_args(video_dest: &Path, source: &str) -> Vec<String> {
+    vec![
+        "-f".to_string(),
+        "bv*+ba/b".to_string(),
+        "--merge-output-format".to_string(),
+        "mp4".to_string(),
+        "--no-playlist".to_string(),
+        "-o".to_string(),
+        video_dest.to_string_lossy().into_owned(),
+        source.to_string(),
+    ]
+}
+
 /// Stage A: source URL/file → normalized wav artifact (or Completed / BrowserPrepared).
 /// Does not perform any transcription.
 #[allow(clippy::too_many_arguments)]
@@ -418,6 +432,7 @@ pub async fn run_acquire_stage(
     pacing: Option<&PacingConfig>,
     policy: NamePolicy,
 ) -> Result<AcquireOutcome, String> {
+    crate::yt_dlp_args::check_url_source(&source, &source_kind)?;
     let out_dir = require_output_dir(&settings)?;
     let law = OutputLaw::for_app(&app, policy);
 
@@ -782,13 +797,7 @@ they cannot be downloaded as a single yt-dlp playlist"
                 if let Some(yt_dlp) = deps::resolve_tool_path(yt_dlp_path_override.as_deref(), "yt-dlp") {
                     emit_progress(&sink, &job_id, "brief-video", "Downloading video for Brief frame extraction…");
                     let video_dest = work_dir.join("brief_video.mp4");
-                    let yt_args: Vec<String> = vec![
-                        "-f".to_string(), "bv*+ba/b".to_string(),
-                        "--merge-output-format".to_string(), "mp4".to_string(),
-                        "--no-playlist".to_string(),
-                        "-o".to_string(), video_dest.to_string_lossy().into_owned(),
-                        source.clone(),
-                    ];
+                    let yt_args = build_brief_video_args(&video_dest, &source);
                     // Run yt-dlp; if it fails, Brief will run without screenshots
                     if pipeline::run_cmd(
                         &yt_dlp,

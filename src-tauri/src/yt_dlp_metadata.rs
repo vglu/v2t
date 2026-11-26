@@ -101,29 +101,7 @@ pub async fn resolve_playlist_metadata(
     gate: Option<&HostGate>,
     pacing: Option<&PacingConfig>,
 ) -> Result<PlaylistMetadataResult, String> {
-    let mut args: Vec<String> = Vec::new();
-    if let Some(b) = cookies_from_browser
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        args.push("--cookies-from-browser".into());
-        args.push(b.to_string());
-    }
-    if let Some(j) = yt_dlp_js_runtimes
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        args.push("--js-runtimes".into());
-        args.push(j.to_string());
-    }
-    args.extend([
-        "--flat-playlist".into(),
-        "--dump-single-json".into(),
-        "--encoding".into(),
-        "utf-8".into(),
-        "--no-warnings".into(),
-        url.trim().to_string(),
-    ]);
+    let args = build_metadata_args(url, cookies_from_browser, yt_dlp_js_runtimes);
 
     let out = run_yt_dlp_maybe_paced(
         gate,
@@ -153,6 +131,38 @@ pub async fn resolve_playlist_metadata(
         info,
         raw_json: json.to_string(),
     })
+}
+
+/// Command line of [`resolve_playlist_metadata`].
+pub(crate) fn build_metadata_args(
+    url: &str,
+    cookies_from_browser: Option<&str>,
+    yt_dlp_js_runtimes: Option<&str>,
+) -> Vec<String> {
+    let mut args: Vec<String> = Vec::new();
+    if let Some(b) = cookies_from_browser
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        args.push("--cookies-from-browser".into());
+        args.push(b.to_string());
+    }
+    if let Some(j) = yt_dlp_js_runtimes
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        args.push("--js-runtimes".into());
+        args.push(j.to_string());
+    }
+    args.extend([
+        "--flat-playlist".into(),
+        "--dump-single-json".into(),
+        "--encoding".into(),
+        "utf-8".into(),
+        "--no-warnings".into(),
+        url.trim().to_string(),
+    ]);
+    args
 }
 
 pub fn parse_playlist_info(json: &str) -> Result<PlaylistInfo, String> {

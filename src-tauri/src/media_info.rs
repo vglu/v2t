@@ -229,27 +229,7 @@ pub async fn fetch_remote_facts(
     if subs::is_pure_playlist_url(url) {
         return Err("playlist URL — skip remote media-info dump".into());
     }
-    let mut args: Vec<String> = Vec::new();
-    if let Some(b) = cookies_from_browser
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        args.push("--cookies-from-browser".into());
-        args.push(b.to_string());
-    }
-    if let Some(j) = yt_dlp_js_runtimes.map(str::trim).filter(|s| !s.is_empty()) {
-        args.push("--js-runtimes".into());
-        args.push(j.to_string());
-    }
-    args.extend([
-        "--skip-download".into(),
-        "--dump-json".into(),
-        "--encoding".into(),
-        "utf-8".into(),
-        "--no-warnings".into(),
-        "--no-playlist".into(),
-        url.trim().to_string(),
-    ]);
+    let args = build_info_args(url, cookies_from_browser, yt_dlp_js_runtimes);
 
     let out = run_yt_dlp_maybe_paced(
         gate,
@@ -273,6 +253,36 @@ pub async fn fetch_remote_facts(
     let json = std::str::from_utf8(&out.stdout)
         .map_err(|e| format!("yt-dlp info stdout not UTF-8: {e}"))?;
     parse_remote_facts_from_json(json)
+}
+
+/// Command line of [`fetch_remote_facts`].
+pub(crate) fn build_info_args(
+    url: &str,
+    cookies_from_browser: Option<&str>,
+    yt_dlp_js_runtimes: Option<&str>,
+) -> Vec<String> {
+    let mut args: Vec<String> = Vec::new();
+    if let Some(b) = cookies_from_browser
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        args.push("--cookies-from-browser".into());
+        args.push(b.to_string());
+    }
+    if let Some(j) = yt_dlp_js_runtimes.map(str::trim).filter(|s| !s.is_empty()) {
+        args.push("--js-runtimes".into());
+        args.push(j.to_string());
+    }
+    args.extend([
+        "--skip-download".into(),
+        "--dump-json".into(),
+        "--encoding".into(),
+        "utf-8".into(),
+        "--no-warnings".into(),
+        "--no-playlist".into(),
+        url.trim().to_string(),
+    ]);
+    args
 }
 
 /// Parse `RemoteMediaFacts` from a raw yt-dlp JSON string (output of `--dump-json`

@@ -62,6 +62,9 @@ mod whisper_bottle_macos;
 mod whisper_catalog;
 mod whisper_local;
 mod net_pacing;
+mod yt_dlp_args;
+#[cfg(test)]
+mod yt_dlp_args_tests;
 mod yt_dlp_error;
 mod yt_dlp_metadata;
 mod yt_dlp_progress;
