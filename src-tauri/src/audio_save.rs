@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use tokio_util::sync::CancellationToken;
 
+use crate::output_names::temp_path_in;
 use crate::pipeline::{run_cmd, tail_stderr};
 use crate::settings::DownloadedAudioFormat;
 
@@ -56,45 +57,17 @@ impl FfmpegRun for SystemFfmpeg {
     }
 }
 
-/// Unique temp file next to `dest`. It keeps the extension: ffmpeg picks the output
-/// format by it.
-fn temp_sibling(dest: &Path) -> PathBuf {
-    let nonce = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let stem = dest
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "audio".to_string());
-    let pid = std::process::id();
-    let name = match dest.extension() {
-        Some(ext) => format!(".{stem}.v2t-part-{pid}-{nonce}.{}", ext.to_string_lossy()),
-        None => format!(".{stem}.v2t-part-{pid}-{nonce}"),
-    };
-    dest.with_file_name(name)
-}
-
-/// Move a finished temp file onto `dest`; the temp file is removed on failure.
-fn publish_temp(temp: &Path, dest: &Path) -> Result<(), String> {
-    fs::rename(temp, dest).map_err(|e| {
-        let _ = fs::remove_file(temp);
-        format!("save audio {}: {e}", dest.display())
-    })
-}
-
-/// Copy a file verbatim, creating the destination directory if needed. The copy goes
-/// to a temp file first, so a failure leaves any previous `dest` untouched.
-pub fn copy_downloaded_audio(src: &Path, dest: &Path) -> Result<(), String> {
-    if let Some(parent) = dest.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("create audio dir: {e}"))?;
-    }
-    let temp = temp_sibling(dest);
+/// Copy a file verbatim to a short temp file in `dir` (created if needed) with
+/// extension `ext`. The caller moves it onto its final name, so a failure leaves any
+/// previous file untouched.
+pub fn copy_to_temp(src: &Path, dir: &Path, ext: &str) -> Result<PathBuf, String> {
+    fs::create_dir_all(dir).map_err(|e| format!("create audio dir: {e}"))?;
+    let temp = temp_path_in(dir, ext);
     if let Err(e) = fs::copy(src, &temp) {
         let _ = fs::remove_file(&temp);
         return Err(format!("copy audio: {e}"));
     }
-    publish_temp(&temp, dest)
+    Ok(temp)
 }
 
 /// Container extension for a given audio codec returned by ffprobe. `None` means
@@ -143,9 +116,10 @@ async fn probe_audio_codec(
     Ok(codec)
 }
 
-/// Extract the audio track from a local video file into `dest_dir`; `make_dest(ext)`
-/// gives the destination path. Returns the path actually written (with the ext
-/// chosen by codec / user).
+/// Extract the audio track from a local video file. ffmpeg writes a short temp file
+/// in `dest_dir`; `publish(ext, temp)` then moves it onto its final name (and removes
+/// it on failure). Returns the path actually written (with the ext chosen by codec /
+/// user).
 #[allow(clippy::too_many_arguments)]
 pub async fn extract_audio_from_local_video(
     run: &dyn FfmpegRun,
@@ -154,7 +128,7 @@ pub async fn extract_audio_from_local_video(
     input: &Path,
     dest_dir: &Path,
     format: DownloadedAudioFormat,
-    make_dest: impl FnOnce(&str) -> Result<PathBuf, String>,
+    publish: impl FnOnce(&str, &Path) -> Result<PathBuf, String>,
     cancel: &CancellationToken,
 ) -> Result<PathBuf, String> {
     fs::create_dir_all(dest_dir).map_err(|e| format!("create audio dir: {e}"))?;
@@ -190,9 +164,8 @@ pub async fn extract_audio_from_local_video(
         }
     };
 
-    let dest = make_dest(&ext)?;
-    // ffmpeg writes a temp file; Stop or an error leaves any previous `dest` as it was.
-    let temp = temp_sibling(&dest);
+    // ffmpeg writes a temp file; Stop or an error leaves any previous file as it was.
+    let temp = temp_path_in(dest_dir, &ext);
 
     let mut args: Vec<String> = vec![
         "-y".into(),
@@ -208,10 +181,9 @@ pub async fn extract_audio_from_local_video(
         return Err(e);
     }
     if !temp.is_file() {
-        return Err(format!("ffmpeg did not create {}", dest.display()));
+        return Err(format!("ffmpeg did not create {}", temp.display()));
     }
-    publish_temp(&temp, &dest)?;
-    Ok(dest)
+    publish(&ext, &temp)
 }
 
 #[cfg(test)]
@@ -243,9 +215,10 @@ mod tests {
         let src = tmp.join("src.bin");
         std::fs::create_dir_all(&tmp).unwrap();
         std::fs::write(&src, b"hello").unwrap();
-        let dest = tmp.join("nested").join("out.m4a");
-        copy_downloaded_audio(&src, &dest).unwrap();
-        assert_eq!(std::fs::read(&dest).unwrap(), b"hello");
+        let temp = copy_to_temp(&src, &tmp.join("nested"), "m4a").unwrap();
+        assert_eq!(temp.parent().unwrap(), tmp.join("nested"));
+        assert_eq!(temp.extension().unwrap(), "m4a");
+        assert_eq!(std::fs::read(&temp).unwrap(), b"hello");
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }

@@ -5,26 +5,34 @@
 //! has always had.
 //!
 //! Protect:
-//! - The first candidate is the template name. It is kept when it is free or belongs to
-//!   the same source, so without a collision nobody sees a new name.
+//! - A finished result of this source is looked for first, under every candidate name
+//!   (`<name>`, `<name> (2)`, … — also after free gaps). Found → "already done".
+//! - Otherwise the first candidate whose files are free or belong to this source is
+//!   taken. The first candidate is the template name, so without a collision nobody
+//!   sees a new name.
 //! - A name is taken when any file the job may write or delete there (`.txt`, the sibling
 //!   `.vtt`, and `.srt` / `.info.json` when they will be written) exists and is not owned
-//!   by this source. The next candidates are `<name> (2).txt`, `(3)`, …; they always end in
-//!   `.txt`, so a template without `{ext}` and a title with a dot do not share siblings.
-//! - A name is reserved under one process-wide lock, so two jobs never get the same name.
+//!   by this source, or is held by a running job of another source. The next candidates
+//!   are `<name> (2).txt`, `(3)`, …; they always end in `.txt`, so a template without
+//!   `{ext}` and a title with a dot do not share siblings.
+//! - A planned name is held in memory (a [`Claim`]) until the job writes its files. Only
+//!   then is the owner recorded on disk; a job that fails or stops releases the name and
+//!   records nothing.
 //! - "Same source" comes from the owner registry (a JSON file in the app data folder):
-//!   normalized output path → source (URL or absolute local path) plus track number. If
-//!   the registry cannot be read, every existing file counts as unknown: that is neither a
-//!   job error nor a permission to write over it.
+//!   normalized output path → hash of the source identity plus track number. The
+//!   identity of a link drops tracking parameters, and a YouTube link is the video (and
+//!   list) id. If the registry cannot be read, every existing file counts as unknown:
+//!   that is neither a job error nor a permission to write over it.
 //! - Files without a record are never written over. For an ASR track, a complete old
 //!   result without a record still counts as done (as before), unless its `.info.json`
 //!   names another source. OCR and subtitles never take an unknown file as done.
 //!
-//! Legacy writes the owner records too, so the window can tell REST results apart.
+//! Legacy records the owners too, so the window can tell REST results apart.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use serde::{Deserialize, Serialize};
@@ -35,7 +43,13 @@ use crate::timed_transcript::outputs_complete_for_resume;
 /// File name of the owner registry inside the app data folder.
 pub const REGISTRY_FILE_NAME: &str = "output-owners.json";
 
+/// Registry format: owners are hashes of the source identity.
+const REGISTRY_VERSION: u32 = 2;
+
 const MAX_CANDIDATES: u32 = 999;
+
+/// How often a finished media file is planned again when its name was taken meanwhile.
+const MAX_PUBLISH_ATTEMPTS: u32 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NamePolicy {
@@ -72,21 +86,33 @@ pub struct TranscriptNames {
     pub info: PathBuf,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct TranscriptPlan {
     pub names: TranscriptNames,
     /// A complete result of this source is already there: write nothing.
     pub skip: bool,
-    /// The template name that was taken, when another name was chosen.
+    /// The template name, when another name was chosen.
     pub renamed_from: Option<PathBuf>,
+    /// Held until the files are written; commit it then.
+    pub claim: Claim,
 }
 
-#[derive(Debug, Clone)]
+/// How a finished media file may be moved onto its planned name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WriteMode {
+    /// The name holds a file of this source (or REST): replace it.
+    Replace,
+    /// The name was free: never replace a file that appeared meanwhile.
+    NoClobber,
+}
+
+#[derive(Debug)]
 pub struct MediaPlan {
     pub path: PathBuf,
-    /// `path` relative to the output folder.
-    pub file_name: String,
     pub renamed_from: Option<PathBuf>,
+    pub write_mode: WriteMode,
+    /// Held until the file is written; commit it then.
+    pub claim: Claim,
 }
 
 pub struct TranscriptRequest<'a> {
@@ -121,14 +147,14 @@ fn file_label(path: &Path) -> String {
 }
 
 impl TranscriptPlan {
-    /// Line for the job log when the template name was taken.
+    /// Line for the job log when the template name was not used.
     pub fn journal_line(&self) -> Option<String> {
         let old = self.renamed_from.as_deref()?;
         Some(if self.skip {
             format!(
-                "{} belongs to another file — using the finished {}",
-                file_label(old),
-                file_label(&self.names.txt)
+                "Using the finished {} of this source (not {})",
+                file_label(&self.names.txt),
+                file_label(old)
             )
         } else {
             format!(
@@ -177,14 +203,21 @@ fn strip_txt(name: &str) -> &str {
     name.strip_suffix(".txt").unwrap_or(name)
 }
 
+fn candidate_txt(req: &TranscriptRequest<'_>, k: u32) -> PathBuf {
+    if k == 1 {
+        req.out_dir.join(req.file_name)
+    } else {
+        req.out_dir
+            .join(format!("{} ({k}).txt", strip_txt(req.file_name)))
+    }
+}
+
 /// Candidate `k` (1 = template name; later ones always end in `.txt`).
 fn transcript_candidate(req: &TranscriptRequest<'_>, k: u32) -> TranscriptNames {
     if k == 1 {
         return template_names(req);
     }
-    let txt = req
-        .out_dir
-        .join(format!("{} ({k}).txt", strip_txt(req.file_name)));
+    let txt = candidate_txt(req, k);
     TranscriptNames {
         vtt: txt.with_extension("vtt"),
         srt: txt.with_extension("srt"),
@@ -214,6 +247,40 @@ fn claimed_files<'n>(names: &'n TranscriptNames, req: &TranscriptRequest<'_>) ->
     }
 }
 
+fn exists(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok()
+}
+
+fn fold_case(name: &str) -> String {
+    if cfg!(any(windows, target_os = "macos")) {
+        name.to_lowercase()
+    } else {
+        name.to_string()
+    }
+}
+
+/// Candidates whose transcript file exists (holes between them are fine).
+fn existing_candidates(req: &TranscriptRequest<'_>) -> Vec<u32> {
+    let first = candidate_txt(req, 1);
+    let listed: Option<HashSet<String>> = first.parent().and_then(|dir| {
+        fs::read_dir(dir).ok().map(|entries| {
+            entries
+                .flatten()
+                .map(|e| fold_case(&e.file_name().to_string_lossy()))
+                .collect()
+        })
+    });
+    (1..=MAX_CANDIDATES)
+        .filter(|&k| {
+            let txt = candidate_txt(req, k);
+            match (&listed, txt.file_name()) {
+                (Some(names), Some(name)) => names.contains(&fold_case(&name.to_string_lossy())),
+                _ => exists(&txt),
+            }
+        })
+        .collect()
+}
+
 // ── Identity ────────────────────────────────────────────────────────────────
 
 fn normalize_text(raw: &str) -> String {
@@ -221,10 +288,7 @@ fn normalize_text(raw: &str) -> String {
     if let Some(rest) = s.strip_prefix("//?/") {
         s = rest.to_string();
     }
-    if cfg!(any(windows, target_os = "macos")) {
-        s = s.to_lowercase();
-    }
-    s
+    fold_case(&s)
 }
 
 /// Registry key of an output file: absolute, folder resolved, case-folded on
@@ -246,40 +310,114 @@ fn is_url(source: &str) -> bool {
     lower.starts_with("http://") || lower.starts_with("https://")
 }
 
-/// URL as given (trimmed), or the absolute path of a local file.
+/// Query parameters that only say where a link was shared from.
+fn is_tracking_param(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    matches!(lower.as_str(), "si" | "feature" | "fbclid") || lower.starts_with("utm_")
+}
+
+/// A YouTube link as its video and/or list id; `None` for other links and for
+/// YouTube pages without such an id (channels, search).
+fn youtube_identity(url: &reqwest::Url) -> Option<String> {
+    let host = url
+        .host_str()?
+        .trim_start_matches("www.")
+        .trim_start_matches("m.")
+        .trim_start_matches("music.");
+    let short = host == "youtu.be";
+    if !short && host != "youtube.com" && host != "youtube-nocookie.com" {
+        return None;
+    }
+    let param = |name: &str| {
+        url.query_pairs()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.into_owned())
+            .filter(|v| !v.is_empty())
+    };
+    let segments: Vec<&str> = url
+        .path_segments()
+        .map(|s| s.filter(|seg| !seg.is_empty()).collect())
+        .unwrap_or_default();
+    let video = if short {
+        match segments.as_slice() {
+            [id] => Some((*id).to_string()),
+            _ => None,
+        }
+    } else {
+        match segments.as_slice() {
+            ["watch"] => param("v"),
+            ["shorts", id] | ["embed", id] | ["live", id] | ["v", id] => Some((*id).to_string()),
+            _ => None,
+        }
+    };
+    let list = param("list");
+    match (video, list) {
+        (Some(v), Some(l)) => Some(format!("youtube:v={v}&list={l}")),
+        (Some(v), None) => Some(format!("youtube:v={v}")),
+        (None, Some(l)) if segments.as_slice() == ["playlist"] => Some(format!("youtube:list={l}")),
+        _ => None,
+    }
+}
+
+/// A link without its fragment and tracking parameters; YouTube by video/list id.
+fn link_identity(raw: &str) -> String {
+    let Ok(mut url) = reqwest::Url::parse(raw) else {
+        return raw.to_string();
+    };
+    url.set_fragment(None);
+    if let Some(id) = youtube_identity(&url) {
+        return id;
+    }
+    let kept: Vec<(String, String)> = url
+        .query_pairs()
+        .filter(|(k, _)| !is_tracking_param(k))
+        .map(|(k, v)| (k.into_owned(), v.into_owned()))
+        .collect();
+    if kept.is_empty() {
+        url.set_query(None);
+    } else {
+        url.query_pairs_mut().clear().extend_pairs(kept);
+    }
+    url.to_string()
+}
+
+/// Normalized link, or the absolute path of a local file.
 fn source_identity(source: &str) -> String {
     let trimmed = source.trim();
     if is_url(trimmed) {
-        return trimmed.to_string();
+        return link_identity(trimmed);
     }
     let abs = std::path::absolute(Path::new(trimmed)).unwrap_or_else(|_| PathBuf::from(trimmed));
     normalize_text(&abs.to_string_lossy())
 }
 
+/// Owner value in the registry: a hash, so links (which may carry tokens) are
+/// never stored.
 fn source_key(source: &str, track: u32) -> String {
-    format!("{}#track={track}", source_identity(source))
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(source_identity(source).as_bytes());
+    hasher.update(format!("#track={track}").as_bytes());
+    hex::encode(hasher.finalize())
 }
 
-/// True when an `.info.json` exists and names another source or track.
-fn info_names_other_source(info: &Path, source: &str, track: u32) -> bool {
-    let Ok(raw) = fs::read_to_string(info) else {
-        return false;
-    };
-    let Ok(doc) = serde_json::from_str::<serde_json::Value>(&raw) else {
-        return false;
-    };
-    let Some(recorded) = doc.get("source").and_then(|s| s.as_str()) else {
-        return false;
-    };
+/// Whether an `.info.json` names this source and track: `None` when there is no
+/// readable sidecar with a source.
+fn info_names_this_source(info: &Path, source: &str, track: u32) -> Option<bool> {
+    let raw = fs::read_to_string(info).ok()?;
+    let doc = serde_json::from_str::<serde_json::Value>(&raw).ok()?;
+    let recorded = doc.get("source").and_then(|s| s.as_str())?;
     if source_identity(recorded) != source_identity(source) {
-        return true;
+        return Some(false);
     }
-    doc.get("track")
+    let other_track = doc
+        .get("track")
         .and_then(|t| t.as_u64())
-        .is_some_and(|t| t != u64::from(track))
+        .is_some_and(|t| t != u64::from(track));
+    Some(!other_track)
 }
 
-// ── Registry and reservations ──────────────────────────────────────────────
+// ── Registry ────────────────────────────────────────────────────────────────
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct RegistryFile {
@@ -299,6 +437,8 @@ fn load_owners(file: Option<&Path>) -> Owners {
     };
     match fs::read_to_string(file) {
         Ok(raw) => match serde_json::from_str::<RegistryFile>(&raw) {
+            // Older records (raw links) are not used: those files count as unknown.
+            Ok(registry) if registry.version < REGISTRY_VERSION => Owners::Known(HashMap::new()),
             Ok(registry) => Owners::Known(registry.owners),
             Err(_) => Owners::Unreadable,
         },
@@ -312,8 +452,13 @@ fn record_owners(file: Option<&Path>, entries: &[(String, String)]) {
     let Some(file) = file else {
         return;
     };
+    if entries.is_empty() {
+        return;
+    }
     let mut owners = match fs::read_to_string(file) {
         Ok(raw) => match serde_json::from_str::<RegistryFile>(&raw) {
+            // Drop older records: they hold raw links.
+            Ok(registry) if registry.version < REGISTRY_VERSION => HashMap::new(),
             Ok(registry) => registry.owners,
             Err(_) => {
                 // Keep the damaged file for inspection; start a new registry.
@@ -328,7 +473,10 @@ fn record_owners(file: Option<&Path>, entries: &[(String, String)]) {
     for (key, owner) in entries {
         owners.insert(key.clone(), owner.clone());
     }
-    let Ok(raw) = serde_json::to_string(&RegistryFile { version: 1, owners }) else {
+    let Ok(raw) = serde_json::to_string(&RegistryFile {
+        version: REGISTRY_VERSION,
+        owners,
+    }) else {
         return;
     };
     if let Some(parent) = file.parent() {
@@ -350,11 +498,14 @@ fn record_owners(file: Option<&Path>, entries: &[(String, String)]) {
     }
 }
 
-/// Names reserved by running jobs (path key → source key). The same lock also
-/// serializes registry reads and writes. The app uses one process-wide set
-/// ([`Reservations::process`]); tests use their own set to model a restart.
+// ── Reservations and claims ─────────────────────────────────────────────────
+
+/// Names held by running jobs: path key → (source key, number of holders). The
+/// same lock also serializes registry reads and writes. The app uses one
+/// process-wide set ([`Reservations::process`]); tests use their own set to model
+/// a restart.
 #[derive(Clone, Default)]
-pub struct Reservations(Arc<Mutex<HashMap<String, String>>>);
+pub struct Reservations(Arc<Mutex<HashMap<String, (String, usize)>>>);
 
 impl std::fmt::Debug for Reservations {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -374,12 +525,235 @@ impl Reservations {
         PROCESS.get_or_init(Reservations::new).clone()
     }
 
-    fn lock(&self) -> MutexGuard<'_, HashMap<String, String>> {
+    fn lock(&self) -> MutexGuard<'_, HashMap<String, (String, usize)>> {
         self.0
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
+
+/// A planned name held in memory by a running job. [`Claim::commit`] records the
+/// owner of the files that were written and releases the name; dropping it (the
+/// job failed or stopped) only releases the name.
+#[derive(Debug)]
+pub struct Claim {
+    reserved: Option<Reservations>,
+    registry_file: Option<PathBuf>,
+    owner: String,
+    /// Every claimed file (path key, path).
+    files: Vec<(String, PathBuf)>,
+    /// Keys this claim counted in the reservation set.
+    held: Vec<String>,
+}
+
+impl Claim {
+    /// Nothing held (a skipped track).
+    pub fn none() -> Self {
+        Self {
+            reserved: None,
+            registry_file: None,
+            owner: String::new(),
+            files: Vec::new(),
+            held: Vec::new(),
+        }
+    }
+
+    fn holds_key(&self, key: &str) -> bool {
+        self.files.iter().any(|(k, _)| k == key)
+    }
+
+    fn release(&self, map: &mut HashMap<String, (String, usize)>) {
+        for key in &self.held {
+            if let Some((owner, count)) = map.get_mut(key) {
+                if *owner == self.owner {
+                    *count = count.saturating_sub(1);
+                    if *count == 0 {
+                        map.remove(key);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The job wrote its files: record the owner of every claimed file that now
+    /// exists, then release the name.
+    pub fn commit(mut self) {
+        let Some(reserved) = self.reserved.take() else {
+            return;
+        };
+        let mut map = reserved.lock();
+        let entries: Vec<(String, String)> = self
+            .files
+            .iter()
+            .filter(|(_, path)| exists(path))
+            .map(|(key, _)| (key.clone(), self.owner.clone()))
+            .collect();
+        record_owners(self.registry_file.as_deref(), &entries);
+        self.release(&mut map);
+    }
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        if let Some(reserved) = self.reserved.take() {
+            let mut map = reserved.lock();
+            self.release(&mut map);
+        }
+    }
+}
+
+/// Claims of BrowserWhisper jobs: planned on Acquire, written by the browser.
+fn job_claims() -> MutexGuard<'static, HashMap<String, Vec<Claim>>> {
+    static JOBS: OnceLock<Mutex<HashMap<String, Vec<Claim>>>> = OnceLock::new();
+    JOBS.get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Keep `claims` until the job writes its results or ends.
+pub fn hold_for_job(job_id: &str, claims: Vec<Claim>) {
+    let claims: Vec<Claim> = claims.into_iter().filter(|c| c.reserved.is_some()).collect();
+    if claims.is_empty() {
+        return;
+    }
+    job_claims()
+        .entry(job_id.to_string())
+        .or_default()
+        .extend(claims);
+}
+
+/// The job wrote `written`: commit the claims that hold those files.
+pub fn finish_job_claims(job_id: &str, written: &[PathBuf]) {
+    let keys: Vec<String> = written.iter().map(|p| path_key(p)).collect();
+    let done: Vec<Claim> = {
+        let mut jobs = job_claims();
+        let Some(held) = jobs.get_mut(job_id) else {
+            return;
+        };
+        let (done, rest): (Vec<Claim>, Vec<Claim>) = std::mem::take(held)
+            .into_iter()
+            .partition(|c| keys.iter().any(|k| c.holds_key(k)));
+        if rest.is_empty() {
+            jobs.remove(job_id);
+        } else {
+            *held = rest;
+        }
+        done
+    };
+    for claim in done {
+        claim.commit();
+    }
+}
+
+/// The job ended: release whatever it still holds.
+pub fn release_job_claims(job_id: &str) {
+    let claims = job_claims().remove(job_id);
+    drop(claims);
+}
+
+/// Records the owner of a file written outside a [`Claim`] (REST "save video").
+#[derive(Debug, Clone)]
+pub struct OwnerNote {
+    registry_file: Option<PathBuf>,
+    reserved: Reservations,
+    owner: String,
+}
+
+impl OwnerNote {
+    pub fn record(&self, path: &Path) {
+        if !exists(path) {
+            return;
+        }
+        let _guard = self.reserved.lock();
+        record_owners(
+            self.registry_file.as_deref(),
+            &[(path_key(path), self.owner.clone())],
+        );
+    }
+}
+
+// ── Writing finished files ──────────────────────────────────────────────────
+
+/// Short temp file name in `dir` that keeps `ext` (ffmpeg picks the format by it).
+/// Its length does not depend on the title.
+pub fn temp_path_in(dir: &Path, ext: &str) -> PathBuf {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.subsec_nanos())
+        .unwrap_or(0);
+    let pid = std::process::id();
+    let name = if ext.is_empty() {
+        format!(".v2t-{pid:x}-{seq:x}-{stamp:x}")
+    } else {
+        format!(".v2t-{pid:x}-{seq:x}-{stamp:x}.{ext}")
+    };
+    dir.join(name)
+}
+
+#[derive(Debug)]
+pub enum PublishError {
+    /// A file appeared under the planned name.
+    Taken,
+    Io(String),
+}
+
+/// Move a finished temp file onto `dest`. [`WriteMode::NoClobber`] never replaces
+/// an existing file.
+pub fn publish_file(temp: &Path, dest: &Path, mode: WriteMode) -> Result<(), PublishError> {
+    let io = |e: std::io::Error| PublishError::Io(format!("save {}: {e}", dest.display()));
+    match mode {
+        WriteMode::Replace => fs::rename(temp, dest).map_err(io),
+        WriteMode::NoClobber => match fs::hard_link(temp, dest) {
+            Ok(()) => {
+                let _ = fs::remove_file(temp);
+                Ok(())
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(PublishError::Taken),
+            Err(_) => {
+                // No hard links on this volume (FAT / exFAT): check, then move.
+                if exists(dest) {
+                    return Err(PublishError::Taken);
+                }
+                fs::rename(temp, dest).map_err(io)
+            }
+        },
+    }
+}
+
+/// Move `temp` onto the name `next_plan` gives; when a file appeared under that
+/// name, plan again. The claim is committed after the move; `temp` is removed on
+/// failure.
+pub fn publish_planned(
+    temp: &Path,
+    mut next_plan: impl FnMut() -> Result<MediaPlan, String>,
+) -> Result<PathBuf, String> {
+    for _ in 0..MAX_PUBLISH_ATTEMPTS {
+        let plan = match next_plan() {
+            Ok(plan) => plan,
+            Err(e) => {
+                let _ = fs::remove_file(temp);
+                return Err(e);
+            }
+        };
+        match publish_file(temp, &plan.path, plan.write_mode) {
+            Ok(()) => {
+                plan.claim.commit();
+                return Ok(plan.path);
+            }
+            Err(PublishError::Taken) => continue,
+            Err(PublishError::Io(e)) => {
+                let _ = fs::remove_file(temp);
+                return Err(e);
+            }
+        }
+    }
+    let _ = fs::remove_file(temp);
+    Err("The output name was taken several times while saving".to_string())
+}
+
+// ── The law ─────────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Holder {
@@ -389,22 +763,35 @@ enum Holder {
     Unknown,
 }
 
-fn holder(path: &Path, me: &str, owners: &Owners, reserved: &HashMap<String, String>) -> Holder {
-    let key = path_key(path);
-    if reserved.get(&key).is_some_and(|owner| owner != me) {
-        return Holder::Other;
-    }
-    if fs::symlink_metadata(path).is_err() {
+/// Owner of an existing file by the registry; `Free` when there is no file.
+fn disk_holder(path: &Path, me: &str, owners: &Owners) -> Holder {
+    if !exists(path) {
         return Holder::Free;
     }
     match owners {
-        Owners::Known(map) => match map.get(&key) {
+        Owners::Known(map) => match map.get(&path_key(path)) {
             Some(owner) if owner == me => Holder::Mine,
             Some(_) => Holder::Other,
             None => Holder::Unknown,
         },
         Owners::Unreadable => Holder::Unknown,
     }
+}
+
+/// Like [`disk_holder`], but a name held by a running job of another source is taken.
+fn holder(
+    path: &Path,
+    me: &str,
+    owners: &Owners,
+    reserved: &HashMap<String, (String, usize)>,
+) -> Holder {
+    if reserved
+        .get(&path_key(path))
+        .is_some_and(|(owner, _)| owner != me)
+    {
+        return Holder::Other;
+    }
+    disk_holder(path, me, owners)
 }
 
 impl OutputLaw {
@@ -440,15 +827,109 @@ impl OutputLaw {
         self.policy
     }
 
-    fn claim(&self, reserved: &mut HashMap<String, String>, files: &[&Path], me: &str) {
-        let entries: Vec<(String, String)> = files
-            .iter()
-            .map(|p| (path_key(p), me.to_string()))
-            .collect();
-        for (key, owner) in &entries {
-            reserved.insert(key.clone(), owner.clone());
+    /// Records owners of files this source writes without a plan.
+    pub fn owner_note(&self, source: &str, track: u32) -> OwnerNote {
+        OwnerNote {
+            registry_file: self.registry_file.clone(),
+            reserved: self.reserved.clone(),
+            owner: source_key(source, track),
         }
-        record_owners(self.registry_file.as_deref(), &entries);
+    }
+
+    /// Hold `files` for `me` (in memory only).
+    fn claim(
+        &self,
+        map: &mut HashMap<String, (String, usize)>,
+        files: &[&Path],
+        me: &str,
+    ) -> Claim {
+        let mut claimed: Vec<(String, PathBuf)> = Vec::new();
+        let mut held = Vec::new();
+        for path in files {
+            let key = path_key(path);
+            if claimed.iter().any(|(k, _)| *k == key) {
+                continue;
+            }
+            let entry = map.entry(key.clone()).or_insert_with(|| (me.to_string(), 0));
+            // REST may write a name another job holds; that job keeps its hold.
+            if entry.0 == me {
+                entry.1 += 1;
+                held.push(key.clone());
+            }
+            claimed.push((key, path.to_path_buf()));
+        }
+        Claim {
+            reserved: Some(self.reserved.clone()),
+            registry_file: self.registry_file.clone(),
+            owner: me.to_string(),
+            files: claimed,
+            held,
+        }
+    }
+
+    /// A finished result of this source under any candidate name.
+    fn find_finished(
+        &self,
+        req: &TranscriptRequest<'_>,
+        me: &str,
+        owners: &Owners,
+    ) -> Result<Option<(u32, TranscriptNames)>, String> {
+        if req.purpose == TranscriptUse::Ocr {
+            return Ok(None);
+        }
+        let found = existing_candidates(req);
+        // Own records first, then (ASR only) old results without a record.
+        for own_records in [true, false] {
+            if !own_records && req.purpose != TranscriptUse::Asr {
+                break;
+            }
+            for &k in &found {
+                let names = transcript_candidate(req, k);
+                let accepted = match disk_holder(&names.txt, me, owners) {
+                    Holder::Mine => own_records,
+                    Holder::Unknown if !own_records => {
+                        let info = info_names_this_source(&names.info, req.source, req.track);
+                        if k == 1 {
+                            // As before the owner registry: done unless it names another source.
+                            info != Some(false)
+                        } else {
+                            // Old versions never wrote "(k)" names: only a matching sidecar counts.
+                            info == Some(true)
+                        }
+                    }
+                    _ => false,
+                };
+                if !accepted {
+                    continue;
+                }
+                // Nothing is written on a skip, so only files on disk matter here.
+                if checked_files(&names, req)
+                    .iter()
+                    .skip(1)
+                    .any(|p| disk_holder(p, me, owners) == Holder::Other)
+                {
+                    continue;
+                }
+                if outputs_complete_for_resume(&names.txt, req.export_webvtt)? {
+                    return Ok(Some((k, names)));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    /// A finished result of this source, without planning a name (window only).
+    pub fn find_finished_transcript(
+        &self,
+        req: &TranscriptRequest<'_>,
+    ) -> Result<Option<TranscriptNames>, String> {
+        if self.policy == NamePolicy::Legacy {
+            return Ok(None);
+        }
+        let me = source_key(req.source, req.track);
+        let _guard = self.reserved.lock();
+        let owners = load_owners(self.registry_file.as_deref());
+        Ok(self.find_finished(req, &me, &owners)?.map(|(_, names)| names))
     }
 
     /// Choose the transcript name and decide whether the track is already done.
@@ -461,57 +942,45 @@ impl OutputLaw {
         if self.policy == NamePolicy::Legacy {
             let skip = req.purpose == TranscriptUse::Asr
                 && outputs_complete_for_resume(&first.txt, req.export_webvtt)?;
-            if !skip {
-                self.claim(&mut reserved, &claimed_files(&first, req), &me);
-            }
+            let claim = if skip {
+                Claim::none()
+            } else {
+                self.claim(&mut reserved, &claimed_files(&first, req), &me)
+            };
             return Ok(TranscriptPlan {
                 names: first,
                 skip,
                 renamed_from: None,
+                claim,
             });
         }
 
         let owners = load_owners(self.registry_file.as_deref());
+        if let Some((k, names)) = self.find_finished(req, &me, &owners)? {
+            return Ok(TranscriptPlan {
+                names,
+                skip: true,
+                renamed_from: (k > 1).then(|| first.txt.clone()),
+                claim: Claim::none(),
+            });
+        }
         for k in 1..=MAX_CANDIDATES {
             let names = transcript_candidate(req, k);
-            let holders: Vec<Holder> = checked_files(&names, req)
-                .iter()
-                .map(|p| holder(p, &me, &owners, &reserved))
-                .collect();
-            if holders.contains(&Holder::Other) {
+            let taken = checked_files(&names, req).iter().any(|p| {
+                matches!(
+                    holder(p, &me, &owners, &reserved),
+                    Holder::Other | Holder::Unknown
+                )
+            });
+            if taken {
                 continue;
             }
-            let renamed_from = (k > 1).then(|| first.txt.clone());
-            let txt_holder = holders[0];
-            if req.purpose != TranscriptUse::Ocr
-                && txt_holder != Holder::Free
-                && outputs_complete_for_resume(&names.txt, req.export_webvtt)?
-            {
-                let done = match req.purpose {
-                    TranscriptUse::Asr => {
-                        txt_holder == Holder::Mine
-                            || (txt_holder == Holder::Unknown
-                                && !info_names_other_source(&names.info, req.source, req.track))
-                    }
-                    TranscriptUse::Subtitles => txt_holder == Holder::Mine,
-                    TranscriptUse::Ocr => false,
-                };
-                if done {
-                    return Ok(TranscriptPlan {
-                        names,
-                        skip: true,
-                        renamed_from,
-                    });
-                }
-            }
-            if holders.contains(&Holder::Unknown) {
-                continue;
-            }
-            self.claim(&mut reserved, &claimed_files(&names, req), &me);
+            let claim = self.claim(&mut reserved, &claimed_files(&names, req), &me);
             return Ok(TranscriptPlan {
                 names,
                 skip: false,
-                renamed_from,
+                renamed_from: (k > 1).then(|| first.txt.clone()),
+                claim,
             });
         }
         Err(format!(
@@ -528,11 +997,12 @@ impl OutputLaw {
         let mut reserved = self.reserved.lock();
 
         if self.policy == NamePolicy::Legacy {
-            self.claim(&mut reserved, &[first.as_path()], &me);
+            let claim = self.claim(&mut reserved, &[first.as_path()], &me);
             return Ok(MediaPlan {
                 path: first,
-                file_name: req.file_name.to_string(),
                 renamed_from: None,
+                write_mode: WriteMode::Replace,
+                claim,
             });
         }
 
@@ -544,18 +1014,91 @@ impl OutputLaw {
                 format!("{} ({k}).{}", strip_txt(req.base_name), req.ext)
             };
             let path = req.out_dir.join(&file_name);
-            match holder(&path, &me, &owners, &reserved) {
-                Holder::Free | Holder::Mine => {
-                    self.claim(&mut reserved, &[path.as_path()], &me);
-                    return Ok(MediaPlan {
-                        path,
-                        file_name,
-                        renamed_from: (k > 1).then(|| first.clone()),
-                    });
-                }
-                Holder::Other | Holder::Unknown => {}
-            }
+            let write_mode = match holder(&path, &me, &owners, &reserved) {
+                Holder::Free => WriteMode::NoClobber,
+                Holder::Mine => WriteMode::Replace,
+                Holder::Other | Holder::Unknown => continue,
+            };
+            let claim = self.claim(&mut reserved, &[path.as_path()], &me);
+            return Ok(MediaPlan {
+                path,
+                renamed_from: (k > 1).then(|| first.clone()),
+                write_mode,
+                claim,
+            });
         }
         Err(format!("No free output name next to {}", first.display()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn same(a: &str, b: &str) -> bool {
+        source_identity(a) == source_identity(b)
+    }
+
+    #[test]
+    fn youtube_links_of_one_video_are_one_source() {
+        let id = "dQw4w9WgXcQ";
+        for link in [
+            format!("https://youtu.be/{id}?si=abc"),
+            format!("https://www.youtube.com/watch?v={id}&feature=share"),
+            format!("https://youtube.com/shorts/{id}"),
+            format!("https://m.youtube.com/watch?v={id}&t=42s#frag"),
+            format!("https://music.youtube.com/watch?v={id}"),
+        ] {
+            assert!(same(&link, &format!("https://www.youtube.com/watch?v={id}")), "{link}");
+        }
+        assert!(!same(
+            &format!("https://youtu.be/{id}"),
+            "https://youtu.be/dQw4w9WgXcq"
+        ));
+        assert!(!same(
+            &format!("https://www.youtube.com/watch?v={id}"),
+            &format!("https://www.youtube.com/watch?v={id}&list=PL1")
+        ));
+        assert!(!same(
+            "https://www.youtube.com/playlist?list=PL1",
+            "https://www.youtube.com/playlist?list=PL2"
+        ));
+        assert!(!same(
+            "https://www.youtube.com/@channel/videos",
+            "https://www.youtube.com/@other/videos"
+        ));
+    }
+
+    #[test]
+    fn other_links_lose_only_tracking_parameters_and_fragment() {
+        assert!(same(
+            "https://vimeo.com/123?utm_source=x&UTM_medium=y&fbclid=z&si=1#t=5",
+            "https://vimeo.com/123"
+        ));
+        assert!(same(
+            "https://example.com/v?id=7&feature=share",
+            "https://example.com/v?id=7"
+        ));
+        assert!(!same("https://example.com/v?id=7", "https://example.com/v?id=8"));
+        assert!(!same("https://example.com/a", "https://example.com/b"));
+        assert!(!same("https://example.com/v?t=1", "https://example.com/v"));
+    }
+
+    #[test]
+    fn owner_is_a_hash_without_the_link() {
+        let key = source_key("https://example.com/v?token=SECRET", 1);
+        assert_eq!(key.len(), 64);
+        assert!(!key.contains("SECRET") && !key.contains("example"));
+        assert_ne!(key, source_key("https://example.com/v?token=SECRET", 2));
+    }
+
+    #[test]
+    fn temp_name_is_short_and_keeps_the_extension() {
+        let dir = Path::new("out");
+        let a = temp_path_in(dir, "mp3");
+        let b = temp_path_in(dir, "mp3");
+        assert_ne!(a, b);
+        assert_eq!(a.extension().unwrap(), "mp3");
+        assert!(file_label(&a).len() < 40, "{}", file_label(&a));
     }
 }

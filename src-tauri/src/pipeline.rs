@@ -9,6 +9,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::deps;
 use crate::net_pacing::{extract_host, HostGate, PacingConfig, PacingOutcome};
+use crate::output_names::{self, MediaPlan, OwnerNote};
 use crate::process_kill;
 use crate::progress::{JobEvent, PipelineLogEvent, QueueJobProgressEvent, SinkHandle};
 use crate::settings::DownloadedAudioFormat;
@@ -953,9 +954,26 @@ pub async fn download_best_video_mp4(
 
 /// Where the optional "save video" step writes.
 pub enum VideoTarget {
-    /// yt-dlp `-o` value. Playlist URLs must include placeholders like
+    /// yt-dlp `-o` value, used as always (REST, YouTube playlists, the bare
+    /// `prepare_media_audio` command). Playlist URLs must include placeholders like
     /// `%(playlist_index)s` / `%(id)s` so entries do not overwrite one file.
-    Template(String),
+    Template {
+        template: String,
+        /// Records the owner of the single file written (REST).
+        owner: Option<OwnerNote>,
+    },
+    /// Window: the first yt-dlp pass decides. One file → it is copied (or, when it
+    /// is audio, the video is downloaded) to the name `namer` picks for its real
+    /// extension; several files → the `per_entry` template.
+    Decide {
+        namer: Arc<dyn VideoNamer>,
+        per_entry: String,
+    },
+}
+
+/// Picks the name of the single saved video under the output name law.
+pub trait VideoNamer: Send + Sync {
+    fn plan(&self, ext: &str) -> Result<MediaPlan, String>;
 }
 
 /// The second yt-dlp request of the "save video" step. Production uses
@@ -1021,7 +1039,54 @@ pub async fn save_kept_video(
     cancel: &CancellationToken,
     downloader: &dyn VideoDownloader,
 ) {
-    let VideoTarget::Template(vp) = target;
+    match target {
+        VideoTarget::Template { template, owner } => {
+            save_video_by_template(
+                maybe_log,
+                template,
+                owner.as_ref(),
+                source,
+                media,
+                media_are_audio,
+                cancel,
+                downloader,
+            )
+            .await
+        }
+        VideoTarget::Decide { namer, per_entry } => {
+            if media.len() > 1 {
+                // Several entries: one file each (the second request names them).
+                download_kept_video(maybe_log, downloader, source, per_entry, cancel).await;
+            } else if let Some(src_file) = media.first().filter(|_| !media_are_audio) {
+                // One video: reuse it, no second request (TikTok: -f h264, no -x).
+                match copy_first_pass_video(maybe_log, namer.as_ref(), src_file) {
+                    Ok(_) => log_video(maybe_log, "Reused downloaded video (no second request)."),
+                    Err(e) => log_video(
+                        maybe_log,
+                        &format!("Could not save video (continuing with transcript): {e}"),
+                    ),
+                }
+            } else {
+                // One audio file: download the video once, to one free name.
+                download_single_video(maybe_log, namer.as_ref(), downloader, source, cancel)
+                    .await;
+            }
+        }
+    }
+}
+
+/// The "save video" step as it always was (REST, YouTube playlists).
+#[allow(clippy::too_many_arguments)]
+async fn save_video_by_template(
+    maybe_log: Option<(&SinkHandle, &str)>,
+    vp: &str,
+    owner: Option<&OwnerNote>,
+    source: &str,
+    media: &[PathBuf],
+    media_are_audio: bool,
+    cancel: &CancellationToken,
+    downloader: &dyn VideoDownloader,
+) {
     // When the first pass already produced a video file (TikTok: -f h264,
     // no -x), copy it to the output folder instead of downloading a second
     // time.  The template contains `%(` only for playlist URLs, where each
@@ -1038,20 +1103,118 @@ pub async fn save_kept_video(
             let _ = fs::create_dir_all(parent);
         }
         match fs::copy(src_file, &dest_path) {
-            Ok(_) => log_video(maybe_log, "Reused downloaded video (no second request)."),
+            Ok(_) => {
+                if let Some(owner) = owner {
+                    owner.record(&dest_path);
+                }
+                log_video(maybe_log, "Reused downloaded video (no second request).")
+            }
             Err(e) => log_video(
                 maybe_log,
                 &format!("Could not copy video (continuing with transcript): {e}"),
             ),
         }
-    } else {
-        match downloader.download(maybe_log, source, vp, cancel).await {
-            Ok(()) => log_video(maybe_log, "Saved video file(s) to the output folder."),
-            Err(e) => log_video(
+    } else if download_kept_video(maybe_log, downloader, source, vp, cancel).await {
+        if let Some(owner) = owner.filter(|_| !vp.contains("%(")) {
+            owner.record(Path::new(vp));
+        }
+    }
+}
+
+/// Second yt-dlp request; `true` on success. A failure is only logged.
+async fn download_kept_video(
+    maybe_log: Option<(&SinkHandle, &str)>,
+    downloader: &dyn VideoDownloader,
+    source: &str,
+    output_template: &str,
+    cancel: &CancellationToken,
+) -> bool {
+    match downloader
+        .download(maybe_log, source, output_template, cancel)
+        .await
+    {
+        Ok(()) => {
+            log_video(maybe_log, "Saved video file(s) to the output folder.");
+            true
+        }
+        Err(e) => {
+            log_video(
                 maybe_log,
                 &format!("Could not save video (continuing with transcript): {e}"),
-            ),
+            );
+            false
         }
+    }
+}
+
+fn plan_logged(
+    maybe_log: Option<(&SinkHandle, &str)>,
+    namer: &dyn VideoNamer,
+    ext: &str,
+) -> Result<MediaPlan, String> {
+    let plan = namer.plan(ext)?;
+    if let Some(line) = plan.journal_line() {
+        log_video(maybe_log, &line);
+    }
+    Ok(plan)
+}
+
+/// Copy the first pass's video onto a free name for its real extension. The copy
+/// goes to a temp file next to it and is moved there without replacing a file that
+/// is not this source's (also one that appeared meanwhile).
+fn copy_first_pass_video(
+    maybe_log: Option<(&SinkHandle, &str)>,
+    namer: &dyn VideoNamer,
+    src_file: &Path,
+) -> Result<PathBuf, String> {
+    let ext = src_file
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("mp4");
+    let first = plan_logged(maybe_log, namer, ext)?;
+    let dir = first
+        .path
+        .parent()
+        .map(Path::to_path_buf)
+        .ok_or_else(|| "Video path has no folder".to_string())?;
+    let temp = output_names::temp_path_in(&dir, ext);
+    if let Err(e) = fs::copy(src_file, &temp) {
+        let _ = fs::remove_file(&temp);
+        return Err(format!("copy video: {e}"));
+    }
+    let mut first = Some(first);
+    output_names::publish_planned(&temp, || match first.take() {
+        Some(plan) => Ok(plan),
+        None => plan_logged(maybe_log, namer, ext),
+    })
+}
+
+/// The first pass gave audio: download the video once, to the name the law picks.
+async fn download_single_video(
+    maybe_log: Option<(&SinkHandle, &str)>,
+    namer: &dyn VideoNamer,
+    downloader: &dyn VideoDownloader,
+    source: &str,
+    cancel: &CancellationToken,
+) {
+    let plan = match plan_logged(maybe_log, namer, "mp4") {
+        Ok(plan) => plan,
+        Err(e) => {
+            log_video(
+                maybe_log,
+                &format!("Could not save video (continuing with transcript): {e}"),
+            );
+            return;
+        }
+    };
+    // yt-dlp does not overwrite an existing video file. Record the owner only when
+    // the file did not exist before this request (or was already this source's).
+    let was_there = plan.path.exists();
+    let template = plan.path.to_string_lossy().replace('\\', "/");
+    if download_kept_video(maybe_log, downloader, source, &template, cancel).await
+        && (!was_there || plan.write_mode == output_names::WriteMode::Replace)
+    {
+        plan.claim.commit();
     }
 }
 

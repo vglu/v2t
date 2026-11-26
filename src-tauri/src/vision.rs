@@ -318,6 +318,8 @@ pub(crate) fn publish_ocr_text(
     let dest_path = plan.names.txt;
     fs::write(&dest_path, text.as_bytes())
         .map_err(|e| format!("Failed to write transcript: {e}"))?;
+    // Written: only now does the name belong to this source.
+    plan.claim.commit();
 
     let transcript_path = dest_path
         .canonicalize()

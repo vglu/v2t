@@ -194,7 +194,10 @@ async fn process_queue_item(
     )
     .await;
     match &out {
-        Ok(ProcessQueueItemOutcome::Done { .. }) | Err(_) => registry.finish_job(&job_id),
+        Ok(ProcessQueueItemOutcome::Done { .. }) | Err(_) => {
+            registry.finish_job(&job_id);
+            output_names::release_job_claims(&job_id);
+        }
         Ok(ProcessQueueItemOutcome::BrowserPrepared { .. }) => {}
     }
     out
@@ -229,6 +232,8 @@ fn browser_queue_job_finish(
         export_web_vtt,
     );
     registry.finish_job(&job_id);
+    // Names of tracks that were not written are free again.
+    output_names::release_job_claims(&job_id);
     res
 }
 
@@ -236,6 +241,7 @@ fn browser_queue_job_finish(
 #[tauri::command]
 fn release_queue_job_slot(registry: tauri::State<'_, JobCancelRegistry>, job_id: String) {
     registry.finish_job(&job_id);
+    output_names::release_job_claims(&job_id);
 }
 
 #[tauri::command]
@@ -262,6 +268,7 @@ async fn acquire_media_item(
     settings: AppSettings,
 ) -> Result<AcquireOutcome, String> {
     let stage_key = format!("{job_id}:acquire");
+    let job_id_for_claims = job_id.clone();
     let cancel = registry.register_job(&stage_key);
     let sink: SinkHandle = TauriSink::handle(app.clone());
     let pacing_cfg = net_pacing::PacingConfig::from_settings(&settings);
@@ -283,6 +290,10 @@ async fn acquire_media_item(
     )
     .await;
     registry.finish_job(&stage_key);
+    if !matches!(result, Ok(job::AcquireOutcome::BrowserPrepared { .. })) {
+        // Only a browser job keeps names past Acquire (until its results are written).
+        output_names::release_job_claims(&job_id_for_claims);
+    }
     result
 }
 

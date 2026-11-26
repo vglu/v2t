@@ -14,7 +14,8 @@ use crate::media_info;
 use crate::model_download;
 use crate::net_pacing::{HostGate, PacingConfig};
 use crate::output_names::{
-    MediaRequest, NamePolicy, OutputLaw, TranscriptPlan, TranscriptRequest, TranscriptUse,
+    self, MediaPlan, MediaRequest, NamePolicy, OutputLaw, TranscriptPlan, TranscriptRequest,
+    TranscriptUse,
 };
 use crate::output_template;
 use crate::pipeline;
@@ -357,6 +358,10 @@ fn finish_browser_tracks(
             );
         }
         write_browser_track_result(t, result, export_webvtt)?;
+        if !t.skip_transcribe {
+            // Written: the name chosen on Acquire now belongs to this source.
+            output_names::finish_job_claims(job_id, &[PathBuf::from(&t.transcript_path)]);
+        }
     }
 
     let last_transcript = tracks
@@ -457,7 +462,6 @@ pub async fn run_acquire_stage(
     // When pre-resolve succeeds on a single-video URL (no entries), the raw JSON
     // is stashed for reuse by the media-info step below.
     let mut pre_resolve_single_json: Option<String> = None;
-    let mut pre_resolved_entries = false;
     if (source_kind == "url" || pipeline::is_http_url(&source))
         && !yt_dlp_metadata::is_single_item_url(&source)
         && !cancel.is_cancelled()
@@ -477,7 +481,6 @@ pub async fn run_acquire_stage(
                 Ok(result) => {
                     let subtasks = yt_dlp_metadata::entries_to_subtasks(&result.info);
                     if !subtasks.is_empty() {
-                        pre_resolved_entries = true;
                         let payload = yt_dlp_metadata::PlaylistResolvedPayload {
                             job_id: job_id.clone(),
                             playlist_title: result.info.title.clone(),
@@ -514,19 +517,8 @@ pub async fn run_acquire_stage(
         }
     }
 
-    let playlist_hint = if yt_dlp_metadata::is_single_item_url(&source) {
-        PlaylistHint::Single
-    } else if pre_resolved_entries {
-        PlaylistHint::Multi
-    } else if pre_resolve_single_json.is_some() {
-        PlaylistHint::Single
-    } else {
-        PlaylistHint::Unknown
-    };
     let video_target = video_target_for_job(
         &law,
-        &sink,
-        &job_id,
         &settings,
         &out_dir,
         &display_label,
@@ -534,7 +526,6 @@ pub async fn run_acquire_stage(
         job_index,
         &source,
         &source_kind,
-        playlist_hint,
     )?;
 
     // K (Wave 5): YouTube subtitle fast-path. When the user has opted in and the
@@ -1381,7 +1372,8 @@ async fn save_downloaded_audio(
             return;
         }
         let track = (ti + 1) as u32;
-        let plan_dest = |ext: &str| -> Result<PathBuf, String> {
+        // Move a finished temp file onto the name the law picks for `ext`.
+        let publish = |ext: &str, temp: &Path| -> Result<PathBuf, String> {
             let name = output_template::audio_filename_for_job(
                 &settings.filename_template,
                 display_label,
@@ -1402,18 +1394,21 @@ async fn save_downloaded_audio(
                 source,
                 "txt",
             );
-            let plan = law.plan_media(&MediaRequest {
+            let request = MediaRequest {
                 out_dir,
                 file_name: &name,
                 base_name: &base_name,
                 ext,
                 source,
                 track,
-            })?;
-            if let Some(line) = plan.journal_line() {
-                pipeline::emit_pipeline_text(sink, job_id, "audio-save", &line);
-            }
-            Ok(plan.path)
+            };
+            output_names::publish_planned(temp, || {
+                let plan = law.plan_media(&request)?;
+                if let Some(line) = plan.journal_line() {
+                    pipeline::emit_pipeline_text(sink, job_id, "audio-save", &line);
+                }
+                Ok(plan)
+            })
         };
 
         let save_result: Result<PathBuf, String> = if is_url && source_media_files_are_audio {
@@ -1424,9 +1419,8 @@ async fn save_downloaded_audio(
                 .and_then(|e| e.to_str())
                 .unwrap_or("m4a")
                 .to_string();
-            plan_dest(&ext).and_then(|dest| {
-                audio_save::copy_downloaded_audio(src_media, &dest).map(|_| dest)
-            })
+            audio_save::copy_to_temp(src_media, out_dir, &ext)
+                .and_then(|temp| publish(&ext, &temp))
         } else if pipeline::is_probably_video(src_media) {
             let Some(ffmpeg) = deps::resolve_tool_path(ffmpeg_override, "ffmpeg") else {
                 pipeline::emit_pipeline_text(
@@ -1445,7 +1439,7 @@ async fn save_downloaded_audio(
                 src_media,
                 out_dir,
                 settings.downloaded_audio_format,
-                plan_dest,
+                &publish,
                 cancel,
             )
             .await
@@ -1455,9 +1449,8 @@ async fn save_downloaded_audio(
                 .and_then(|e| e.to_str())
                 .unwrap_or("m4a")
                 .to_string();
-            plan_dest(&ext).and_then(|dest| {
-                audio_save::copy_downloaded_audio(src_media, &dest).map(|_| dest)
-            })
+            audio_save::copy_to_temp(src_media, out_dir, &ext)
+                .and_then(|temp| publish(&ext, &temp))
         } else {
             // Local audio source — file is already audio, no point copying. Emit a note once.
             if ti == 0 {
@@ -1514,6 +1507,19 @@ async fn try_subs_fast_path(
 ) -> Result<Option<ProcessQueueItemOutcome>, String> {
     let cookies = settings.cookies_from_browser.yt_dlp_arg();
     let js = settings.yt_dlp_js_runtimes.as_deref();
+
+    // A finished result of this source (under any name): no probe, no download.
+    let (filename, srt_filename) =
+        subs_file_names(settings, display_label, date, job_index, source);
+    if let Some(names) = law.find_finished_transcript(&subs_request(
+        settings,
+        out_dir,
+        source,
+        &filename,
+        srt_filename.as_deref(),
+    ))? {
+        return subs_already_done(sink, job_id, &names.txt, None).map(Some);
+    }
 
     emit_progress(sink, job_id, "subs", "Probing subtitles…");
     let probe = match subs::probe_subs(yt_dlp, source, cookies, js, cancel, gate, pacing).await {
@@ -1662,62 +1668,20 @@ fn publish_subs_result(
     probe: &subs::SubsProbe,
 ) -> Result<ProcessQueueItemOutcome, String> {
     let track = 1u32;
-    let filename = output_template::format_output_filename(
-        &settings.filename_template,
-        display_label,
-        date,
-        job_index,
-        track,
-        source,
-        "txt",
-    );
-    let srt_filename = settings.keep_srt.then(|| {
-        output_template::format_output_filename(
-            &settings.filename_template,
-            display_label,
-            date,
-            job_index,
-            track,
-            source,
-            "srt",
-        )
-    });
-    let plan = law.plan_transcript(&TranscriptRequest {
+    let (filename, srt_filename) =
+        subs_file_names(settings, display_label, date, job_index, source);
+    let plan = law.plan_transcript(&subs_request(
+        settings,
         out_dir,
-        file_name: &filename,
-        srt_file_name: srt_filename.as_deref(),
         source,
-        track,
-        purpose: TranscriptUse::Subtitles,
-        export_webvtt: settings.export_webvtt,
-        writes_info: settings.keep_media_info,
-    })?;
+        &filename,
+        srt_filename.as_deref(),
+    ))?;
     if let Some(line) = plan.journal_line() {
         pipeline::emit_pipeline_text(sink, job_id, "names", &line);
     }
     if plan.skip {
-        // Same source, complete result: keep it as is (it may have been edited).
-        emit_subtask_status(
-            sink,
-            job_id,
-            track,
-            "skipped",
-            Some("already done".to_string()),
-        );
-        let transcript_path = plan
-            .names
-            .txt
-            .canonicalize()
-            .map_err(|e| e.to_string())?
-            .to_str()
-            .ok_or("Transcript path UTF-8")?
-            .to_string();
-        let summary = format!("Already done (subs {lang}): {transcript_path}");
-        emit_progress(sink, job_id, "done", &summary);
-        return Ok(ProcessQueueItemOutcome::Done {
-            transcript_path,
-            summary,
-        });
+        return subs_already_done(sink, job_id, &plan.names.txt, Some(lang));
     }
     let dest_path = plan.names.txt.clone();
     if let Err(e) = write_transcript_pair(&dest_path, timed, settings.export_webvtt) {
@@ -1772,6 +1736,9 @@ fn publish_subs_result(
         }
     }
 
+    // Written: only now does the name belong to this source.
+    plan.claim.commit();
+
     emit_subtask_status(
         sink,
         job_id,
@@ -1796,23 +1763,113 @@ fn publish_subs_result(
     })
 }
 
-/// Where the optional "save video" pass may write, per playlist knowledge.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PlaylistHint {
-    /// The URL is a single item (by URL shape or by pre-resolve).
-    Single,
-    /// Pre-resolve listed several entries.
-    Multi,
-    /// Pre-resolve failed or did not run.
-    Unknown,
+/// Template names of the subtitle transcript and of its optional `.srt` copy.
+fn subs_file_names(
+    settings: &AppSettings,
+    display_label: &str,
+    date: &str,
+    job_index: u32,
+    source: &str,
+) -> (String, Option<String>) {
+    let name = |ext: &str| {
+        output_template::format_output_filename(
+            &settings.filename_template,
+            display_label,
+            date,
+            job_index,
+            1,
+            source,
+            ext,
+        )
+    };
+    (name("txt"), settings.keep_srt.then(|| name("srt")))
 }
 
-/// Target of the optional "save video" step, or `None` when off.
+fn subs_request<'a>(
+    settings: &AppSettings,
+    out_dir: &'a Path,
+    source: &'a str,
+    filename: &'a str,
+    srt_filename: Option<&'a str>,
+) -> TranscriptRequest<'a> {
+    TranscriptRequest {
+        out_dir,
+        file_name: filename,
+        srt_file_name: srt_filename,
+        source,
+        track: 1,
+        purpose: TranscriptUse::Subtitles,
+        export_webvtt: settings.export_webvtt,
+        writes_info: settings.keep_media_info,
+    }
+}
+
+/// Same source, complete result: keep it as is (it may have been edited).
+fn subs_already_done(
+    sink: &SinkHandle,
+    job_id: &str,
+    txt: &Path,
+    lang: Option<&str>,
+) -> Result<ProcessQueueItemOutcome, String> {
+    emit_subtask_status(
+        sink,
+        job_id,
+        1,
+        "skipped",
+        Some("already done".to_string()),
+    );
+    let transcript_path = txt
+        .canonicalize()
+        .map_err(|e| e.to_string())?
+        .to_str()
+        .ok_or("Transcript path UTF-8")?
+        .to_string();
+    let summary = match lang {
+        Some(lang) => format!("Already done (subs {lang}): {transcript_path}"),
+        None => format!("Already done: {transcript_path}"),
+    };
+    emit_progress(sink, job_id, "done", &summary);
+    Ok(ProcessQueueItemOutcome::Done {
+        transcript_path,
+        summary,
+    })
+}
+
+/// Names the single saved video of a window job, for the extension it really has.
+struct JobVideoNamer {
+    law: OutputLaw,
+    out_dir: PathBuf,
+    /// Template name with `.mp4`.
+    video_name: String,
+    /// Template name of the transcript.
+    base_name: String,
+    source: String,
+}
+
+impl pipeline::VideoNamer for JobVideoNamer {
+    fn plan(&self, ext: &str) -> Result<MediaPlan, String> {
+        // Same name as before for the first pass's extension (`with_extension`).
+        let file_name = Path::new(&self.video_name)
+            .with_extension(ext)
+            .to_string_lossy()
+            .into_owned();
+        self.law.plan_media(&MediaRequest {
+            out_dir: &self.out_dir,
+            file_name: &file_name,
+            base_name: &self.base_name,
+            ext,
+            source: &self.source,
+            track: 1,
+        })
+    }
+}
+
+/// Target of the optional "save video" step, or `None` when off. Nothing is
+/// planned here: the window picks the name after the first yt-dlp pass, from what
+/// that pass produced.
 #[allow(clippy::too_many_arguments)]
 fn video_target_for_job(
     law: &OutputLaw,
-    sink: &SinkHandle,
-    job_id: &str,
     settings: &AppSettings,
     out_dir: &Path,
     display_label: &str,
@@ -1820,45 +1877,13 @@ fn video_target_for_job(
     job_index: u32,
     source: &str,
     source_kind: &str,
-    hint: PlaylistHint,
 ) -> Result<Option<pipeline::VideoTarget>, String> {
-    Ok(video_output_template_for_job(
-        law,
-        sink,
-        job_id,
-        settings,
-        out_dir,
-        display_label,
-        date,
-        job_index,
-        source,
-        source_kind,
-        hint,
-    )?
-    .map(pipeline::VideoTarget::Template))
-}
-
-/// yt-dlp `-o` value for the optional "save video" pass, or `None` when off.
-#[allow(clippy::too_many_arguments)]
-fn video_output_template_for_job(
-    law: &OutputLaw,
-    sink: &SinkHandle,
-    job_id: &str,
-    settings: &AppSettings,
-    out_dir: &Path,
-    display_label: &str,
-    date: &str,
-    job_index: u32,
-    source: &str,
-    source_kind: &str,
-    hint: PlaylistHint,
-) -> Result<Option<String>, String> {
     if !(settings.keep_downloaded_video && (source_kind == "url" || pipeline::is_http_url(source)))
     {
         return Ok(None);
     }
     let is_youtube_playlist = subs::is_pure_playlist_url(source);
-    let template_path = || {
+    let yt_dlp_template = |per_entry: bool| {
         output_template::video_yt_dlp_output_template(
             out_dir,
             &settings.filename_template,
@@ -1866,77 +1891,44 @@ fn video_output_template_for_job(
             date,
             job_index,
             source,
-            is_youtube_playlist,
+            per_entry,
         )
-    };
-    let file_name = output_template::video_filename_from_transcript_template(
-        &settings.filename_template,
-        display_label,
-        date,
-        job_index,
-        1,
-        source,
-    );
-    let base_name = output_template::format_output_filename(
-        &settings.filename_template,
-        display_label,
-        date,
-        job_index,
-        1,
-        source,
-        "txt",
-    );
-    let request = MediaRequest {
-        out_dir,
-        file_name: &file_name,
-        base_name: &base_name,
-        ext: "mp4",
-        source,
-        track: 1,
     };
 
     if law.policy() == NamePolicy::Legacy || is_youtube_playlist {
-        if !is_youtube_playlist {
-            // Record the owner only; the name and any failure stay as before.
-            let _ = law.plan_media(&request);
-        }
-        return template_path().map(Some);
+        // The old `-o`; REST records the owner of the single file it writes.
+        let owner = (!is_youtube_playlist).then(|| law.owner_note(source, 1));
+        return Ok(Some(pipeline::VideoTarget::Template {
+            template: yt_dlp_template(is_youtube_playlist)?,
+            owner,
+        }));
     }
-    match hint {
-        // Several entries: one file per entry, as for YouTube playlists.
-        PlaylistHint::Multi => output_template::video_yt_dlp_output_template(
-            out_dir,
+    let namer = JobVideoNamer {
+        law: law.clone(),
+        out_dir: out_dir.to_path_buf(),
+        video_name: output_template::video_filename_from_transcript_template(
             &settings.filename_template,
             display_label,
             date,
             job_index,
+            1,
             source,
-            true,
-        )
-        .map(Some),
-        PlaylistHint::Single | PlaylistHint::Unknown => {
-            let plan = law.plan_media(&request)?;
-            if let Some(line) = plan.journal_line() {
-                pipeline::emit_pipeline_text(sink, job_id, "yt-dlp-video", &line);
-            }
-            let dir = out_dir
-                .to_str()
-                .ok_or_else(|| "Output directory path must be UTF-8".to_string())?
-                .trim_end_matches(['/', '\\'])
-                .replace('\\', "/");
-            let mut name = plan.file_name.replace('\\', "/");
-            if hint == PlaylistHint::Unknown {
-                // Playlist or not is unknown: a single video keeps the name, each
-                // entry of a list gets its index (yt-dlp `&` replacement).
-                const PER_ENTRY: &str = "%(playlist_index&_{}|)s";
-                name = match name.strip_suffix(".mp4") {
-                    Some(stem) => format!("{stem}{PER_ENTRY}.mp4"),
-                    None => format!("{name}{PER_ENTRY}"),
-                };
-            }
-            Ok(Some(format!("{dir}/{name}")))
-        }
-    }
+        ),
+        base_name: output_template::format_output_filename(
+            &settings.filename_template,
+            display_label,
+            date,
+            job_index,
+            1,
+            source,
+            "txt",
+        ),
+        source: source.to_string(),
+    };
+    Ok(Some(pipeline::VideoTarget::Decide {
+        namer: std::sync::Arc::new(namer),
+        per_entry: yt_dlp_template(true)?,
+    }))
 }
 
 /// Pick the transcript name of one ASR track and report a resume skip.
@@ -2002,7 +1994,8 @@ fn plan_transcript_track(
 }
 
 /// Write one ASR track to its planned name: the transcript pair (an error fails the
-/// track) and the optional `.info.json` (an error is only logged).
+/// track) and the optional `.info.json` (an error is only logged). The owner is
+/// recorded only after the pair is written.
 fn write_planned_track(
     sink: &SinkHandle,
     job_id: &str,
@@ -2012,7 +2005,8 @@ fn write_planned_track(
     export_webvtt: bool,
     info_doc: Option<&media_info::MediaInfoDocument>,
 ) -> Result<PathBuf, String> {
-    let dest_path = plan.names.txt;
+    let TranscriptPlan { names, claim, .. } = plan;
+    let dest_path = names.txt;
     if let Err(e) = write_transcript_pair(&dest_path, transcript, export_webvtt) {
         let msg = format!("Failed to write transcript pair: {e}");
         emit_subtask_status(sink, job_id, track, "error", Some(msg.clone()));
@@ -2028,6 +2022,7 @@ fn write_planned_track(
             );
         }
     }
+    claim.commit();
     Ok(dest_path)
 }
 
@@ -2049,6 +2044,9 @@ fn prepare_browser_tracks(
 ) -> Result<Vec<BrowserTrackInfo>, String> {
     let n_tracks = wav_paths.len() as u32;
     let mut tracks: Vec<BrowserTrackInfo> = Vec::new();
+    // Held until the browser writes the results (or the job ends); a failure here
+    // drops them.
+    let mut claims = Vec::new();
     for (ti, wav_s) in wav_paths.iter().enumerate() {
         if cancel.is_cancelled() {
             return Err(pipeline::JOB_CANCELLED_MSG.to_string());
@@ -2074,7 +2072,9 @@ fn prepare_browser_tracks(
             transcript_path: plan.names.txt.to_string_lossy().into_owned(),
             skip_transcribe: plan.skip,
         });
+        claims.push(plan.claim);
     }
+    output_names::hold_for_job(job_id, claims);
     Ok(tracks)
 }
 

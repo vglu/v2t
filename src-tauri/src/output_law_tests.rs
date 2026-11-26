@@ -3,8 +3,9 @@
 //! Every test drives the functions the app calls (`plan_transcript_track`,
 //! `prepare_browser_tracks`, `finish_browser_tracks`, `publish_subs_result`,
 //! `vision::publish_ocr_text`, `save_downloaded_audio`,
-//! `video_output_template_for_job`). Nothing starts yt-dlp, ffmpeg, whisper or the
-//! network: ffmpeg is replaced through `audio_save::FfmpegRun`. Files live in a
+//! `video_target_for_job`, `pipeline::save_kept_video`). Nothing starts yt-dlp,
+//! ffmpeg, whisper or the network: ffmpeg is replaced through `audio_save::FfmpegRun`,
+//! the second yt-dlp request through `pipeline::VideoDownloader`. Files live in a
 //! fresh temp folder; the owner registry is a temp file, never the app data folder.
 //!
 //! "Window" is `NamePolicy::Protect` (lib.rs commands); "REST" is
@@ -767,32 +768,15 @@ impl VideoDownloader for FakeDownloader {
     }
 }
 
-/// Video target as `run_acquire_stage` builds it when pre-resolve listed no
-/// entries (it failed, or did not run for a single-item URL).
+/// Video target as `run_acquire_stage` builds it (the pre-resolve result no longer
+/// matters: the first pass decides).
 fn video_target(
     env: &Env,
     law: &OutputLaw,
     settings: &AppSettings,
     source: &str,
 ) -> Result<Option<VideoTarget>, String> {
-    let hint = if yt_dlp_metadata::is_single_item_url(source) {
-        PlaylistHint::Single
-    } else {
-        PlaylistHint::Unknown
-    };
-    video_target_for_job(
-        law,
-        &quiet(),
-        "job",
-        settings,
-        &env.out,
-        "Channel",
-        DATE,
-        1,
-        source,
-        "url",
-        hint,
-    )
+    video_target_for_job(law, settings, &env.out, "Channel", DATE, 1, source, "url")
 }
 
 fn kept_video_target(env: &Env, law: &OutputLaw, source: &str) -> VideoTarget {
