@@ -750,9 +750,13 @@ fn video_settings(env: &Env) -> AppSettings {
     s
 }
 
-/// Stands in for the second yt-dlp request: records its `-o` value.
+/// Stands in for the second yt-dlp request: records its `-o` and `-f` values.
+/// Writes nothing (yt-dlp leaves an existing file as it is).
 #[derive(Default)]
-struct FakeDownloader(Mutex<Vec<String>>);
+struct FakeDownloader {
+    outputs: Mutex<Vec<String>>,
+    formats: Mutex<Vec<String>>,
+}
 
 #[async_trait::async_trait]
 impl VideoDownloader for FakeDownloader {
@@ -761,9 +765,11 @@ impl VideoDownloader for FakeDownloader {
         _: Option<(&SinkHandle, &str)>,
         _: &str,
         output_template: &str,
+        format: &str,
         _: &CancellationToken,
     ) -> Result<(), String> {
-        self.0.lock().unwrap().push(output_template.to_string());
+        self.outputs.lock().unwrap().push(output_template.to_string());
+        self.formats.lock().unwrap().push(format.to_string());
         Ok(())
     }
 }
@@ -788,6 +794,8 @@ fn kept_video_target(env: &Env, law: &OutputLaw, source: &str) -> VideoTarget {
 struct KeptVideo {
     /// `-o` of every second yt-dlp request.
     downloads: Vec<String>,
+    /// `-f` of every second yt-dlp request.
+    formats: Vec<String>,
     events: String,
 }
 
@@ -827,7 +835,8 @@ async fn keep_video(
     .await;
     let events = rec.0.lock().unwrap().join("\n");
     KeptVideo {
-        downloads: downloader.0.into_inner().unwrap(),
+        downloads: downloader.outputs.into_inner().unwrap(),
+        formats: downloader.formats.into_inner().unwrap(),
         events,
     }
 }

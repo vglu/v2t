@@ -140,7 +140,7 @@ const YT_DLP_RETRY_BEST_AUDIO_FORMAT: &str = "ba/b";
 /// Last resort for DASH sources: merge best video + best audio.
 const YT_DLP_RETRY_MERGE_FORMAT: &str = "bv*+ba/b";
 /// TikTok HEVC (bytevc1) downloads often mux without a playable audio track; prefer H.264 + AAC.
-const YT_DLP_TIKTOK_H264_FORMAT: &str =
+pub(crate) const YT_DLP_TIKTOK_H264_FORMAT: &str =
     "b[vcodec^=avc1][acodec!=none]/b[vcodec^=h264][acodec!=none]/download/b";
 
 pub(crate) fn is_tiktok_url(url: &str) -> bool {
@@ -840,17 +840,20 @@ pub(crate) async fn run_yt_dlp_maybe_paced(
 }
 
 /// Prefer ≤720p video+audio (mp4 merge); fall back to best available.
-const YT_DLP_VIDEO_FORMAT_720: &str = "bv*[height<=720]+ba/b[height<=720]/bv*+ba/b";
+pub(crate) const YT_DLP_VIDEO_FORMAT_720: &str = "bv*[height<=720]+ba/b[height<=720]/bv*+ba/b";
 
-/// Second yt-dlp pass: best video+audio merged to mp4 (URL jobs only; used when user opts in).
+/// Second yt-dlp pass: video+audio by `format` (`-f`), merged to mp4 (URL jobs only; used
+/// when user opts in).
 /// `output_template` is passed to yt-dlp `-o` as-is. For a single video use a concrete `.mp4`
 /// path; for playlists use yt-dlp placeholders (e.g. `%(playlist_title)s/%(playlist_index)03d_%(id)s.%(ext)s`)
 /// so each entry gets its own file under a playlist folder instead of overwriting one path.
+#[allow(clippy::too_many_arguments)]
 pub async fn download_best_video_mp4(
     maybe_log: Option<(&SinkHandle, &str)>,
     yt_dlp: &Path,
     url: &str,
     output_template: &str,
+    format: &str,
     cancel: &CancellationToken,
     yt_dlp_js_runtimes: Option<&str>,
     cookies_from_browser: Option<&str>,
@@ -880,7 +883,7 @@ pub async fn download_best_video_mp4(
         "utf-8".into(),
         "--windows-filenames".into(),
         "-f".into(),
-        YT_DLP_VIDEO_FORMAT_720.into(),
+        format.into(),
         "--merge-output-format".into(),
         "mp4".into(),
         "-o".into(),
@@ -920,7 +923,7 @@ pub async fn download_best_video_mp4(
             "utf-8".into(),
             "--windows-filenames".into(),
             "-f".into(),
-            YT_DLP_VIDEO_FORMAT_720.into(),
+            format.into(),
             "--merge-output-format".into(),
             "mp4".into(),
             "-o".into(),
@@ -980,11 +983,13 @@ pub trait VideoNamer: Send + Sync {
 /// [`YtDlpVideoDownloader`].
 #[async_trait::async_trait]
 pub trait VideoDownloader: Send + Sync {
+    /// `format` is the yt-dlp `-f` selector.
     async fn download(
         &self,
         maybe_log: Option<(&SinkHandle, &str)>,
         url: &str,
         output_template: &str,
+        format: &str,
         cancel: &CancellationToken,
     ) -> Result<(), String>;
 }
@@ -1005,6 +1010,7 @@ impl VideoDownloader for YtDlpVideoDownloader<'_> {
         maybe_log: Option<(&SinkHandle, &str)>,
         url: &str,
         output_template: &str,
+        format: &str,
         cancel: &CancellationToken,
     ) -> Result<(), String> {
         download_best_video_mp4(
@@ -1012,6 +1018,7 @@ impl VideoDownloader for YtDlpVideoDownloader<'_> {
             self.yt_dlp,
             url,
             output_template,
+            format,
             cancel,
             self.js,
             self.cookies,
@@ -1056,7 +1063,15 @@ pub async fn save_kept_video(
         VideoTarget::Decide { namer, per_entry } => {
             if media.len() > 1 {
                 // Several entries: one file each (the second request names them).
-                download_kept_video(maybe_log, downloader, source, per_entry, cancel).await;
+                download_kept_video(
+                    maybe_log,
+                    downloader,
+                    source,
+                    per_entry,
+                    YT_DLP_VIDEO_FORMAT_720,
+                    cancel,
+                )
+                .await;
             } else if let Some(src_file) = media.first().filter(|_| !media_are_audio) {
                 // One video: reuse it, no second request (TikTok: -f h264, no -x).
                 match copy_first_pass_video(maybe_log, namer.as_ref(), src_file) {
@@ -1114,7 +1129,16 @@ async fn save_video_by_template(
                 &format!("Could not copy video (continuing with transcript): {e}"),
             ),
         }
-    } else if download_kept_video(maybe_log, downloader, source, vp, cancel).await {
+    } else if download_kept_video(
+        maybe_log,
+        downloader,
+        source,
+        vp,
+        YT_DLP_VIDEO_FORMAT_720,
+        cancel,
+    )
+    .await
+    {
         if let Some(owner) = owner.filter(|_| !vp.contains("%(")) {
             owner.record(Path::new(vp));
         }
@@ -1127,10 +1151,11 @@ async fn download_kept_video(
     downloader: &dyn VideoDownloader,
     source: &str,
     output_template: &str,
+    format: &str,
     cancel: &CancellationToken,
 ) -> bool {
     match downloader
-        .download(maybe_log, source, output_template, cancel)
+        .download(maybe_log, source, output_template, format, cancel)
         .await
     {
         Ok(()) => {
@@ -1211,7 +1236,15 @@ async fn download_single_video(
     // the file did not exist before this request (or was already this source's).
     let was_there = plan.path.exists();
     let template = plan.path.to_string_lossy().replace('\\', "/");
-    if download_kept_video(maybe_log, downloader, source, &template, cancel).await
+    if download_kept_video(
+        maybe_log,
+        downloader,
+        source,
+        &template,
+        YT_DLP_VIDEO_FORMAT_720,
+        cancel,
+    )
+    .await
         && (!was_there || plan.write_mode == output_names::WriteMode::Replace)
     {
         plan.claim.commit();
