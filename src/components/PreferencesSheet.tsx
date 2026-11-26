@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
 import { useTranslation } from "react-i18next";
 import {
   applyPreset,
@@ -9,6 +9,7 @@ import {
 } from "../lib/profiles";
 import type { PrefsDepth, PrefsFocus } from "../types/preferences";
 import type { AppSettings, UiLanguage } from "../types/settings";
+import { UnreadSecretsNotice } from "./SettingsNotices";
 import { SettingsPanel } from "./SettingsPanel";
 
 type Props = {
@@ -20,9 +21,10 @@ type Props = {
   onDiscard: () => void;
   dirty: boolean;
   settings: AppSettings;
-  onChange: (s: AppSettings) => void;
+  onChange: Dispatch<SetStateAction<AppSettings>>;
   onSave: () => Promise<boolean>;
   onPersistSettings: (s: AppSettings) => Promise<void>;
+  onPersistChange: (change: (fresh: AppSettings) => AppSettings) => Promise<void>;
   onRefreshReadiness?: () => void;
   onLanguageChange: (lang: UiLanguage) => void;
   saving: boolean;
@@ -40,6 +42,7 @@ export function PreferencesSheet({
   onChange,
   onSave,
   onPersistSettings,
+  onPersistChange,
   onRefreshReadiness,
   onLanguageChange,
   saving,
@@ -210,11 +213,16 @@ export function PreferencesSheet({
           </nav>
 
           <div className="preferences-modal-body">
+            <UnreadSecretsNotice secrets={settings.unreadSecrets} />
             <SettingsPanel
               settings={settings}
               onChange={(next) => onChange(reconcileProfileId(next))}
               onSave={onSave}
               onPersistSettings={onPersistSettings}
+              onPersistChange={onPersistChange}
+              onChangeAfterWait={(change) =>
+                onChange((draft) => reconcileProfileId(change(draft)))
+              }
               onRefreshReadiness={onRefreshReadiness}
               onLanguageChange={onLanguageChange}
               saving={saving}

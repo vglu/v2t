@@ -16,5 +16,19 @@
   "toast": {
     "saved": "Ustawienia zapisane.",
     "save_failed": "Nie udało się zapisać ustawień."
+  },
+  "settings_load": {
+    "error_title": "Nie udało się odczytać ustawień",
+    "error_body": "Dopóki nie zostaną odczytane, nic nie zostanie zapisane: plik ustawień i klucze pozostaną bez zmian. Plik ustawień i kopia poprzedniej wersji są wskazane poniżej. Napraw lub przywróć plik i naciśnij „Spróbuj ponownie”. Ponowna próba odrzuca zmiany wprowadzone w międzyczasie.",
+    "retry": "Spróbuj ponownie",
+    "retrying": "Odczytywanie…",
+    "save_blocked": "Nie zapisano: ustawienia nie zostały jeszcze odczytane.",
+    "unread_title": "Nie udało się odczytać niektórych kluczy z systemowego magazynu poświadczeń",
+    "unread_body": "{{keys}}. Puste pole nie zmieni ani nie usunie zapisanego klucza. Wpisany klucz zostanie zapisany jak zwykle. Uruchom aplikację ponownie, aby spróbować je odczytać.",
+    "secret": {
+      "apiKey": "Klucz API",
+      "geminiApiKey": "Klucz API Gemini",
+      "hfToken": "Token Hugging Face"
+    }
   }
 }

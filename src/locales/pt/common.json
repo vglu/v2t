@@ -16,5 +16,19 @@
   "toast": {
     "saved": "Configurações salvas.",
     "save_failed": "Não foi possível salvar as configurações."
+  },
+  "settings_load": {
+    "error_title": "Não foi possível ler suas configurações",
+    "error_body": "Enquanto não forem lidas, nada será salvo: o arquivo de configurações e as chaves ficam como estão. O arquivo de configurações e a cópia da versão anterior são indicados abaixo. Corrija ou restaure o arquivo e clique em “Tentar novamente”. A nova tentativa descarta as alterações feitas nesse intervalo.",
+    "retry": "Tentar novamente",
+    "retrying": "Lendo…",
+    "save_blocked": "Não salvo: suas configurações ainda não foram lidas.",
+    "unread_title": "Não foi possível ler algumas chaves do cofre de credenciais do sistema",
+    "unread_body": "{{keys}}. Deixar o campo vazio não altera nem exclui a chave salva. A chave que você digitar é salva normalmente. Reinicie o aplicativo para tentar lê-las novamente.",
+    "secret": {
+      "apiKey": "Chave de API",
+      "geminiApiKey": "Chave de API do Gemini",
+      "hfToken": "Token do Hugging Face"
+    }
   }
 }

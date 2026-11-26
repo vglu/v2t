@@ -1998,6 +1998,32 @@ button.queue-table-action-btn--brief {
   background: #fffaf1;
 }
 
+.settings-alert {
+  margin: 0 0 1.5rem;
+  padding: 0.9rem 1rem;
+  border: 1px solid #e4cda9;
+  border-radius: 10px;
+  color: #242521;
+  background: #fffaf1;
+}
+
+.settings-alert p {
+  margin: 0.35rem 0 0;
+}
+
+.settings-alert--error {
+  border-color: #d99a92;
+  background: #fdf3f1;
+}
+
+.settings-alert-details {
+  margin: 0.6rem 0;
+  font-size: 0.8rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
 .setup-notice-main {
   display: flex;
   align-items: center;

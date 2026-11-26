@@ -58,7 +58,13 @@ export type ProfileId = "simple" | "quality" | "power" | "custom";
 export type GpuKind = "nvidia" | "amd" | "intel" | "none";
 export type GpuInfo = { kind: GpuKind; names: string[] };
 
+/** Secrets kept in the OS credential store. Mirror of Rust `SecretSlot`. */
+export type SecretSlot = "apiKey" | "geminiApiKey" | "hfToken";
+
 export type AppSettings = {
+  /** Set by `load_settings` for secrets the credential store failed to read; send it
+   * back unchanged, so that saving an empty value does not delete the stored one. */
+  unreadSecrets?: SecretSlot[];
   outputDir: string | null;
   filenameTemplate: string;
   ffmpegPath: string | null;

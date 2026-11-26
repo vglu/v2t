@@ -16,5 +16,19 @@
   "toast": {
     "saved": "Paramètres enregistrés.",
     "save_failed": "Impossible de sauvegarder les paramètres."
+  },
+  "settings_load": {
+    "error_title": "Impossible de lire vos paramètres",
+    "error_body": "Tant qu'ils ne sont pas lus, rien ne sera enregistré : le fichier de paramètres et les clés restent tels quels. Le fichier de paramètres et la copie de la version précédente sont indiqués ci-dessous. Réparez ou restaurez le fichier, puis cliquez sur « Réessayer ». Un nouvel essai annule les modifications faites entre-temps.",
+    "retry": "Réessayer",
+    "retrying": "Lecture…",
+    "save_blocked": "Non enregistré : vos paramètres n'ont pas encore été lus.",
+    "unread_title": "Certaines clés n'ont pas pu être lues dans le coffre d'identifiants du système",
+    "unread_body": "{{keys}}. Un champ laissé vide ne modifie ni ne supprime la clé enregistrée. Une clé saisie est enregistrée comme d'habitude. Redémarrez l'application pour réessayer de les lire.",
+    "secret": {
+      "apiKey": "Clé d'API",
+      "geminiApiKey": "Clé d'API Gemini",
+      "hfToken": "Jeton Hugging Face"
+    }
   }
 }

@@ -34,6 +34,9 @@ mod queue_restore_tests;
 mod scan;
 mod session_log;
 pub mod settings;
+mod settings_file;
+#[cfg(test)]
+mod settings_persist_tests;
 mod subs;
 mod temp_cleanup;
 pub mod timed_transcript;
@@ -71,7 +74,7 @@ pub use timed_transcript::{TimedSegment, TimedTranscript};
 
 #[tauri::command]
 fn load_settings(app: tauri::AppHandle) -> Result<AppSettings, String> {
-    settings::load(&app)
+    settings::load(&app).map_err(|e| settings::describe_load_error(&app, e))
 }
 
 #[tauri::command]

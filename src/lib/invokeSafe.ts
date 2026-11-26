@@ -21,12 +21,20 @@ import type {
 import type { QueueItem as PersistedQueueItem } from "../types/queue";
 import type { TimedTranscript } from "../types/timedTranscript";
 
-export async function loadSettings(): Promise<AppSettings | null> {
+export type LoadSettingsResult =
+  | { status: "loaded"; settings: AppSettings }
+  /** Not running inside Tauri (vite dev, e2e): there are no stored settings. */
+  | { status: "unavailable" }
+  /** Stored settings exist but were not read: they must not be overwritten. */
+  | { status: "failed"; error: string };
+
+export async function loadSettings(): Promise<LoadSettingsResult> {
   try {
     const { invoke } = await import("@tauri-apps/api/core");
-    return await invoke<AppSettings>("load_settings");
-  } catch {
-    return null;
+    return { status: "loaded", settings: await invoke<AppSettings>("load_settings") };
+  } catch (e) {
+    if (!("__TAURI_INTERNALS__" in window)) return { status: "unavailable" };
+    return { status: "failed", error: e instanceof Error ? e.message : String(e) };
   }
 }
 
