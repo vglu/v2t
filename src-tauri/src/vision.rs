@@ -312,6 +312,9 @@ pub(crate) fn publish_ocr_text(
         export_webvtt: false,
         writes_info: false,
     })?;
+    if let Some(line) = plan.journal_line() {
+        crate::pipeline::emit_pipeline_text(sink, job_id, "names", &line);
+    }
     let dest_path = plan.names.txt;
     fs::write(&dest_path, text.as_bytes())
         .map_err(|e| format!("Failed to write transcript: {e}"))?;

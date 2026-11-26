@@ -674,6 +674,8 @@ fn video_settings(env: &Env) -> AppSettings {
 fn video_template(env: &Env, law: &OutputLaw, source: &str, hint: PlaylistHint) -> String {
     video_output_template_for_job(
         law,
+        &quiet(),
+        "job",
         &video_settings(env),
         &env.out,
         "Channel",

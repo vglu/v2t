@@ -525,6 +525,8 @@ pub async fn run_acquire_stage(
     };
     let video_output_template = video_output_template_for_job(
         &law,
+        &sink,
+        &job_id,
         &settings,
         &out_dir,
         &display_label,
@@ -1411,6 +1413,9 @@ async fn save_downloaded_audio(
                 source,
                 track,
             })?;
+            if let Some(line) = plan.journal_line() {
+                pipeline::emit_pipeline_text(sink, job_id, "audio-save", &line);
+            }
             Ok(plan.path)
         };
 
@@ -1690,6 +1695,33 @@ fn publish_subs_result(
         export_webvtt: settings.export_webvtt,
         writes_info: settings.keep_media_info,
     })?;
+    if let Some(line) = plan.journal_line() {
+        pipeline::emit_pipeline_text(sink, job_id, "names", &line);
+    }
+    if plan.skip {
+        // Same source, complete result: keep it as is (it may have been edited).
+        emit_subtask_status(
+            sink,
+            job_id,
+            track,
+            "skipped",
+            Some("already done".to_string()),
+        );
+        let transcript_path = plan
+            .names
+            .txt
+            .canonicalize()
+            .map_err(|e| e.to_string())?
+            .to_str()
+            .ok_or("Transcript path UTF-8")?
+            .to_string();
+        let summary = format!("Already done (subs {lang}): {transcript_path}");
+        emit_progress(sink, job_id, "done", &summary);
+        return Ok(ProcessQueueItemOutcome::Done {
+            transcript_path,
+            summary,
+        });
+    }
     let dest_path = plan.names.txt.clone();
     if let Err(e) = write_transcript_pair(&dest_path, timed, settings.export_webvtt) {
         return Err(format!("Failed to write transcript pair: {e}"));
@@ -1782,6 +1814,8 @@ enum PlaylistHint {
 #[allow(clippy::too_many_arguments)]
 fn video_output_template_for_job(
     law: &OutputLaw,
+    sink: &SinkHandle,
+    job_id: &str,
     settings: &AppSettings,
     out_dir: &Path,
     display_label: &str,
@@ -1795,18 +1829,86 @@ fn video_output_template_for_job(
     {
         return Ok(None);
     }
-    // The name law only applies the playlist knowledge under the protect policy.
-    let _ = (law, hint);
-    output_template::video_yt_dlp_output_template(
-        out_dir,
+    let is_youtube_playlist = subs::is_pure_playlist_url(source);
+    let template_path = || {
+        output_template::video_yt_dlp_output_template(
+            out_dir,
+            &settings.filename_template,
+            display_label,
+            date,
+            job_index,
+            source,
+            is_youtube_playlist,
+        )
+    };
+    let file_name = output_template::video_filename_from_transcript_template(
         &settings.filename_template,
         display_label,
         date,
         job_index,
+        1,
         source,
-        subs::is_pure_playlist_url(source),
-    )
-    .map(Some)
+    );
+    let base_name = output_template::format_output_filename(
+        &settings.filename_template,
+        display_label,
+        date,
+        job_index,
+        1,
+        source,
+        "txt",
+    );
+    let request = MediaRequest {
+        out_dir,
+        file_name: &file_name,
+        base_name: &base_name,
+        ext: "mp4",
+        source,
+        track: 1,
+    };
+
+    if law.policy() == NamePolicy::Legacy || is_youtube_playlist {
+        if !is_youtube_playlist {
+            // Record the owner only; the name and any failure stay as before.
+            let _ = law.plan_media(&request);
+        }
+        return template_path().map(Some);
+    }
+    match hint {
+        // Several entries: one file per entry, as for YouTube playlists.
+        PlaylistHint::Multi => output_template::video_yt_dlp_output_template(
+            out_dir,
+            &settings.filename_template,
+            display_label,
+            date,
+            job_index,
+            source,
+            true,
+        )
+        .map(Some),
+        PlaylistHint::Single | PlaylistHint::Unknown => {
+            let plan = law.plan_media(&request)?;
+            if let Some(line) = plan.journal_line() {
+                pipeline::emit_pipeline_text(sink, job_id, "yt-dlp-video", &line);
+            }
+            let dir = out_dir
+                .to_str()
+                .ok_or_else(|| "Output directory path must be UTF-8".to_string())?
+                .trim_end_matches(['/', '\\'])
+                .replace('\\', "/");
+            let mut name = plan.file_name.replace('\\', "/");
+            if hint == PlaylistHint::Unknown {
+                // Playlist or not is unknown: a single video keeps the name, each
+                // entry of a list gets its index (yt-dlp `&` replacement).
+                const PER_ENTRY: &str = "%(playlist_index&_{}|)s";
+                name = match name.strip_suffix(".mp4") {
+                    Some(stem) => format!("{stem}{PER_ENTRY}.mp4"),
+                    None => format!("{name}{PER_ENTRY}"),
+                };
+            }
+            Ok(Some(format!("{dir}/{name}")))
+        }
+    }
 }
 
 /// Pick the transcript name of one ASR track and report a resume skip.
@@ -1845,6 +1947,14 @@ fn plan_transcript_track(
         export_webvtt: settings.export_webvtt,
         writes_info,
     })?;
+    if let Some(line) = plan.journal_line() {
+        pipeline::emit_pipeline_text(
+            sink,
+            job_id,
+            "names",
+            &format!("Track {track}/{n_tracks}: {line}"),
+        );
+    }
     if plan.skip {
         emit_progress(
             sink,

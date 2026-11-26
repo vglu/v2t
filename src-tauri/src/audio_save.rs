@@ -56,13 +56,45 @@ impl FfmpegRun for SystemFfmpeg {
     }
 }
 
-/// Copy a file verbatim, creating the destination directory if needed.
+/// Unique temp file next to `dest`. It keeps the extension: ffmpeg picks the output
+/// format by it.
+fn temp_sibling(dest: &Path) -> PathBuf {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let stem = dest
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "audio".to_string());
+    let pid = std::process::id();
+    let name = match dest.extension() {
+        Some(ext) => format!(".{stem}.v2t-part-{pid}-{nonce}.{}", ext.to_string_lossy()),
+        None => format!(".{stem}.v2t-part-{pid}-{nonce}"),
+    };
+    dest.with_file_name(name)
+}
+
+/// Move a finished temp file onto `dest`; the temp file is removed on failure.
+fn publish_temp(temp: &Path, dest: &Path) -> Result<(), String> {
+    fs::rename(temp, dest).map_err(|e| {
+        let _ = fs::remove_file(temp);
+        format!("save audio {}: {e}", dest.display())
+    })
+}
+
+/// Copy a file verbatim, creating the destination directory if needed. The copy goes
+/// to a temp file first, so a failure leaves any previous `dest` untouched.
 pub fn copy_downloaded_audio(src: &Path, dest: &Path) -> Result<(), String> {
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("create audio dir: {e}"))?;
     }
-    fs::copy(src, dest).map_err(|e| format!("copy audio: {e}"))?;
-    Ok(())
+    let temp = temp_sibling(dest);
+    if let Err(e) = fs::copy(src, &temp) {
+        let _ = fs::remove_file(&temp);
+        return Err(format!("copy audio: {e}"));
+    }
+    publish_temp(&temp, dest)
 }
 
 /// Container extension for a given audio codec returned by ffprobe. `None` means
@@ -159,6 +191,8 @@ pub async fn extract_audio_from_local_video(
     };
 
     let dest = make_dest(&ext)?;
+    // ffmpeg writes a temp file; Stop or an error leaves any previous `dest` as it was.
+    let temp = temp_sibling(&dest);
 
     let mut args: Vec<String> = vec![
         "-y".into(),
@@ -167,12 +201,16 @@ pub async fn extract_audio_from_local_video(
         "-vn".into(),
     ];
     args.extend(codec_args);
-    args.push(dest.to_string_lossy().into_owned());
+    args.push(temp.to_string_lossy().into_owned());
 
-    run.run(ffmpeg, &args, cancel).await?;
-    if !dest.is_file() {
+    if let Err(e) = run.run(ffmpeg, &args, cancel).await {
+        let _ = fs::remove_file(&temp);
+        return Err(e);
+    }
+    if !temp.is_file() {
         return Err(format!("ffmpeg did not create {}", dest.display()));
     }
+    publish_temp(&temp, &dest)?;
     Ok(dest)
 }
 
