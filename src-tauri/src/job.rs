@@ -29,6 +29,7 @@ use crate::timed_transcript::{
 use crate::transcribe;
 use crate::whisper_catalog;
 use crate::whisper_local;
+use crate::yt_dlp_args::YtDlpArgs;
 use crate::yt_dlp_error;
 use crate::yt_dlp_metadata;
 use tauri::Manager;
@@ -400,8 +401,8 @@ fn finish_browser_tracks(
 }
 
 /// Command line of the video download Brief takes its frames from.
-pub(crate) fn build_brief_video_args(video_dest: &Path, source: &str) -> Vec<String> {
-    vec![
+pub(crate) fn build_brief_video_args(video_dest: &Path, source: &str) -> YtDlpArgs {
+    let options = vec![
         "-f".to_string(),
         "bv*+ba/b".to_string(),
         "--merge-output-format".to_string(),
@@ -409,8 +410,8 @@ pub(crate) fn build_brief_video_args(video_dest: &Path, source: &str) -> Vec<Str
         "--no-playlist".to_string(),
         "-o".to_string(),
         video_dest.to_string_lossy().into_owned(),
-        source.to_string(),
-    ]
+    ];
+    YtDlpArgs::for_source(options, source)
 }
 
 /// Stage A: source URL/file → normalized wav artifact (or Completed / BrowserPrepared).
@@ -799,7 +800,7 @@ they cannot be downloaded as a single yt-dlp playlist"
                     let video_dest = work_dir.join("brief_video.mp4");
                     let yt_args = build_brief_video_args(&video_dest, &source);
                     // Run yt-dlp; if it fails, Brief will run without screenshots
-                    if pipeline::run_cmd(
+                    if pipeline::run_yt_dlp_with_timeout(
                         &yt_dlp,
                         &yt_args,
                         std::time::Duration::from_secs(600),

@@ -13,6 +13,7 @@ use crate::output_names::{self, MediaPlan, OwnerNote};
 use crate::process_kill;
 use crate::progress::{JobEvent, PipelineLogEvent, QueueJobProgressEvent, SinkHandle};
 use crate::settings::DownloadedAudioFormat;
+use crate::yt_dlp_args::YtDlpArgs;
 use crate::yt_dlp_error::{self, DownloadFailureKind};
 use crate::yt_dlp_progress::{self, YtDlpEvent};
 
@@ -157,7 +158,7 @@ pub(crate) fn build_yt_dlp_download_args(
     audio_format_for_yt_dlp: Option<DownloadedAudioFormat>,
     format_selector: Option<&str>,
     merge_output_format: Option<&str>,
-) -> Vec<String> {
+) -> YtDlpArgs {
     let mut args: Vec<String> = Vec::new();
     push_yt_dlp_js_runtimes(&mut args, js);
     push_yt_dlp_cookies(&mut args, cookies);
@@ -185,8 +186,7 @@ pub(crate) fn build_yt_dlp_download_args(
     }
     args.push("-o".into());
     args.push(template.to_string());
-    args.push(source.to_string());
-    args
+    YtDlpArgs::for_source(args, source)
 }
 
 /// Arguments of the "save video" request. `dest` is the `-o` value.
@@ -196,7 +196,7 @@ pub(crate) fn build_yt_dlp_video_args(
     format: &str,
     js: Option<&str>,
     cookies: Option<&str>,
-) -> Vec<String> {
+) -> YtDlpArgs {
     let mut args: Vec<String> = Vec::new();
     push_yt_dlp_js_runtimes(&mut args, js);
     push_yt_dlp_cookies(&mut args, cookies);
@@ -211,9 +211,8 @@ pub(crate) fn build_yt_dlp_video_args(
         "mp4".into(),
         "-o".into(),
         dest.to_string(),
-        url.trim().to_string(),
     ]);
-    args
+    YtDlpArgs::for_source(args, url.trim())
 }
 
 fn yt_dlp_extract_audio_probe_failed(stderr: &[u8]) -> bool {
@@ -348,7 +347,7 @@ async fn any_media_lacks_audio(
 
 async fn download_yt_dlp_with_args(
     yt_dlp: &Path,
-    args: &[String],
+    args: &YtDlpArgs,
     cancel: &CancellationToken,
     maybe_log: Option<(&SinkHandle, &str)>,
     log_label: &str,
@@ -693,14 +692,14 @@ where
 /// keep using `tail_stderr` for failure messages.
 pub(crate) async fn run_yt_dlp_streaming(
     program: &Path,
-    args: &[String],
+    args: &YtDlpArgs,
     heartbeat: Duration,
     cancel: &CancellationToken,
     maybe_log: Option<(&SinkHandle, &str)>,
     phase_label: &str,
 ) -> Result<std::process::Output, String> {
     let mut cmd = Command::new(program);
-    cmd.args(args);
+    cmd.args(args.iter());
     cmd.stdout(std::process::Stdio::piped());
     cmd.stderr(std::process::Stdio::piped());
 
@@ -815,7 +814,7 @@ pub(crate) async fn run_yt_dlp_paced(
     cfg: &PacingConfig,
     source_url: &str,
     program: &Path,
-    args: &[String],
+    args: &YtDlpArgs,
     heartbeat: Duration,
     cancel: &CancellationToken,
     maybe_log: Option<(&SinkHandle, &str)>,
@@ -852,7 +851,7 @@ pub(crate) async fn run_yt_dlp_maybe_paced(
     pacing: Option<&PacingConfig>,
     source_url: &str,
     program: &Path,
-    args: &[String],
+    args: &YtDlpArgs,
     heartbeat: Duration,
     cancel: &CancellationToken,
     maybe_log: Option<(&SinkHandle, &str)>,
@@ -864,6 +863,16 @@ pub(crate) async fn run_yt_dlp_maybe_paced(
         }
         _ => run_yt_dlp_streaming(program, args, heartbeat, cancel, maybe_log, phase_label).await,
     }
+}
+
+/// yt-dlp with a wall-clock timeout and no progress stream (the Brief video).
+pub(crate) async fn run_yt_dlp_with_timeout(
+    program: &Path,
+    args: &YtDlpArgs,
+    timeout: Duration,
+    cancel: &CancellationToken,
+) -> Result<std::process::Output, String> {
+    run_cmd(program, args, timeout, cancel).await
 }
 
 /// Prefer ≤720p video+audio (mp4 merge); fall back to best available.

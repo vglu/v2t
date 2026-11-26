@@ -10,6 +10,7 @@ use tokio_util::sync::CancellationToken;
 use crate::net_pacing::{HostGate, PacingConfig};
 use crate::pipeline::{run_yt_dlp_maybe_paced, tail_stderr};
 use crate::subs;
+use crate::yt_dlp_args::YtDlpArgs;
 use crate::timed_transcript::{
     AsrCueQuality, AsrLoopQuality, AsrProvenance, AsrVadQuality,
 };
@@ -260,7 +261,7 @@ pub(crate) fn build_info_args(
     url: &str,
     cookies_from_browser: Option<&str>,
     yt_dlp_js_runtimes: Option<&str>,
-) -> Vec<String> {
+) -> YtDlpArgs {
     let mut args: Vec<String> = Vec::new();
     if let Some(b) = cookies_from_browser
         .map(str::trim)
@@ -280,9 +281,8 @@ pub(crate) fn build_info_args(
         "utf-8".into(),
         "--no-warnings".into(),
         "--no-playlist".into(),
-        url.trim().to_string(),
     ]);
-    args
+    YtDlpArgs::for_source(args, url.trim())
 }
 
 /// Parse `RemoteMediaFacts` from a raw yt-dlp JSON string (output of `--dump-json`
