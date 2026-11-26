@@ -20,6 +20,8 @@ pub mod gemini_key_store;
 mod hf_token_store;
 mod gpu_detect;
 mod job;
+#[cfg(test)]
+mod lost_marker_offset_tests;
 mod media_info;
 mod model_download;
 mod output_template;

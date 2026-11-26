@@ -554,6 +554,27 @@ fn sanitize_voice_name(voice_name: &str) -> Option<String> {
     Some(sanitized)
 }
 
+/// Move the times written inside a lost-span marker together with its cue.
+///
+/// `end_ms` is the cue end before the move: a marker cue cut to the chunk
+/// duration must not claim audio past it. Only the exact wording produced by
+/// [`lost_loop_marker`] / [`unrecoverable_loop_marker`] is rewritten; any other
+/// text is returned unchanged.
+fn shift_marker_text(text: &str, end_ms: u64, offset_ms: u64) -> String {
+    if let Some(span) = parse_lost_marker_span(text) {
+        for build in [lost_loop_marker, unrecoverable_loop_marker] {
+            if build(span.from_ms, span.to_ms) == text {
+                let to_ms = span.to_ms.min(end_ms).max(span.from_ms);
+                return build(
+                    span.from_ms.saturating_add(offset_ms),
+                    to_ms.saturating_add(offset_ms),
+                );
+            }
+        }
+    }
+    text.to_string()
+}
+
 /// Shift chunk-relative segments onto a track timeline with checked arithmetic.
 pub fn offset_segments(
     segments: &[TimedSegment],
@@ -574,7 +595,7 @@ pub fn offset_segments(
             Ok(TimedSegment {
                 start_ms,
                 end_ms,
-                text: segment.text.clone(),
+                text: shift_marker_text(&segment.text, segment.end_ms, offset_ms),
                 speaker: segment.speaker.clone(),
             })
         })
@@ -1290,6 +1311,7 @@ fn merge_overlapping_spans(mut spans: Vec<LoopSpan>) -> Vec<LoopSpan> {
 /// Shift every segment by `offset_ms` (clip-local → source timeline).
 pub fn shift_segments_by_ms(mut segments: Vec<TimedSegment>, offset_ms: u64) -> Vec<TimedSegment> {
     for seg in &mut segments {
+        seg.text = shift_marker_text(&seg.text, seg.end_ms, offset_ms);
         seg.start_ms = seg.start_ms.saturating_add(offset_ms);
         seg.end_ms = seg.end_ms.saturating_add(offset_ms).max(seg.start_ms);
     }
