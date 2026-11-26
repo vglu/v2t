@@ -27,6 +27,8 @@ mod pipeline;
 mod process_kill;
 pub mod progress;
 mod queue_persist;
+#[cfg(test)]
+mod queue_restore_tests;
 mod scan;
 mod session_log;
 pub mod settings;

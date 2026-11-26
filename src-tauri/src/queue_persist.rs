@@ -4,8 +4,9 @@
 //! the app does not drop hundreds of pending URLs. On load:
 //! - stages left `running` become `pending` (the process is gone);
 //! - `waiting` with an expired `nextAttemptAt` becomes `pending`;
-//! - `acquire=done` artifacts are checked on disk; missing files demote acquire
-//!   back to `pending` and clear the artifact / browserPrepared payload.
+//! - `acquire=done` artifacts are checked on disk; missing files clear the
+//!   artifact / browserPrepared payload and demote acquire back to `pending`,
+//!   unless `transcribe=done` (a successful job removes its own work dir).
 
 use std::path::{Path, PathBuf};
 
@@ -128,7 +129,18 @@ fn sanitize_item(mut item: Value) -> Value {
     if acquire_done {
         let artifact_ok = artifact_present(item.get("artifact"));
         let browser_ok = browser_prepared_present(item.get("browserPrepared"));
-        if !artifact_ok && !browser_ok {
+        // A successful job deletes its work dir, so a finished item has no files.
+        let transcribe_done = item
+            .pointer("/transcribe/status")
+            .and_then(|v| v.as_str())
+            == Some("done");
+        if !artifact_ok && !browser_ok && transcribe_done {
+            // Nothing left to acquire; only drop stale payloads.
+            if let Some(obj) = item.as_object_mut() {
+                obj.remove("artifact");
+                obj.remove("browserPrepared");
+            }
+        } else if !artifact_ok && !browser_ok {
             // Re-acquire from source; drop stale payloads.
             if let Some(acq) = item.get_mut("acquire") {
                 set_status(acq, "pending");
