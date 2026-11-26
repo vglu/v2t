@@ -103,6 +103,7 @@ pub enum AcquireOutcome {
     /// Transcript already written (subtitle fast-path or vision OCR) — skip stage B.
     #[serde(rename = "completed")]
     Completed {
+        #[serde(rename = "transcriptPath")]
         transcript_path: String,
         summary: String,
     },
@@ -1751,6 +1752,10 @@ fn build_asr_provenance(
         export_webvtt: settings.export_webvtt,
     }
 }
+
+#[cfg(test)]
+#[path = "acquire_wire_tests.rs"]
+mod acquire_wire_tests;
 
 #[cfg(test)]
 mod tests {
