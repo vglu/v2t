@@ -1956,6 +1956,10 @@ fn build_asr_provenance(
 mod acquire_wire_tests;
 
 #[cfg(test)]
+#[path = "output_law_tests.rs"]
+mod output_law_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::timed_transcript::{format_webvtt, outputs_complete_for_resume, TimedSegment};
