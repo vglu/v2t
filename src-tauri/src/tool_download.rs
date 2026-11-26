@@ -16,7 +16,11 @@ use tauri::Manager;
 use crate::deps;
 
 #[cfg(any(windows, target_os = "macos"))]
-use crate::tool_manifest::tools_manifest;
+use crate::tool_manifest::{tools_manifest, ToolDownloadEntry};
+
+#[cfg(all(test, windows))]
+#[path = "tool_download_tests.rs"]
+mod tests;
 
 pub(crate) use crate::progress::ToolDownloadEvent as ToolDownloadProgress;
 use crate::progress::{JobEvent, SinkHandle};
@@ -102,11 +106,35 @@ pub async fn download_managed_media_tools(
 ) -> Result<DownloadedMediaTools, String> {
     #[cfg(windows)]
     {
-        return download_media_tools_inner(_app, _sink).await;
+        let m = tools_manifest();
+        return download_media_tools_inner(
+            &managed_bin_dir(_app)?,
+            &std::env::temp_dir(),
+            _sink,
+            &m.windows_yt_dlp_exe,
+            &m.windows_ffmpeg_zip,
+        )
+        .await;
     }
     #[cfg(target_os = "macos")]
     {
-        return download_media_tools_inner(_app, _sink).await;
+        let m = tools_manifest();
+        let ff_entry = match std::env::consts::ARCH {
+            "aarch64" => &m.macos_ffmpeg_darwin_arm64,
+            "x86_64" => &m.macos_ffmpeg_darwin_x64,
+            other => {
+                return Err(format!(
+                    "Unsupported macOS CPU architecture for bundled FFmpeg: {other}"
+                ));
+            }
+        };
+        return download_media_tools_inner(
+            &managed_bin_dir(_app)?,
+            _sink,
+            &m.macos_yt_dlp,
+            ff_entry,
+        )
+        .await;
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
@@ -139,7 +167,20 @@ pub async fn download_whisper_cli_managed(
     #[cfg(windows)]
     {
         let resolved = resolve_whisper_acceleration(_acceleration);
-        return download_whisper_cli_windows(_app, _sink, resolved).await;
+        let m = tools_manifest();
+        let entry = match resolved {
+            WhisperAcceleration::Cuda | WhisperAcceleration::Auto => &m.windows_whisper_zip_cublas,
+            WhisperAcceleration::Vulkan => &m.windows_whisper_zip_vulkan,
+            WhisperAcceleration::Cpu => &m.windows_whisper_zip_cpu,
+        };
+        return download_whisper_cli_windows(
+            &managed_bin_dir(_app)?,
+            &std::env::temp_dir(),
+            _sink,
+            resolved,
+            entry,
+        )
+        .await;
     }
     #[cfg(target_os = "macos")]
     {
@@ -196,7 +237,25 @@ pub async fn install_deno_managed(
 ) -> Result<InstalledDeno, String> {
     #[cfg(any(windows, target_os = "macos"))]
     {
-        return install_deno_inner(_app, _sink).await;
+        let zip_url = if cfg!(windows) {
+            "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip"
+        } else if cfg!(target_arch = "aarch64") {
+            "https://github.com/denoland/deno/releases/latest/download/deno-aarch64-apple-darwin.zip"
+        } else {
+            "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-apple-darwin.zip"
+        };
+        // No SHA check — using HTTPS redirect to latest release.
+        let source = ToolDownloadEntry {
+            url: zip_url.to_string(),
+            sha256: String::new(),
+        };
+        return install_deno_inner(
+            &managed_bin_dir(_app)?,
+            &std::env::temp_dir(),
+            _sink,
+            &source,
+        )
+        .await;
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
@@ -208,22 +267,18 @@ pub async fn install_deno_managed(
 }
 
 #[cfg(any(windows, target_os = "macos"))]
-async fn install_deno_inner(app: &AppHandle, sink: &SinkHandle) -> Result<InstalledDeno, String> {
-    let base = managed_bin_dir(app)?;
-    std::fs::create_dir_all(&base).map_err(|e| format!("create bin dir: {e}"))?;
+async fn install_deno_inner(
+    base: &Path,
+    temp_dir: &Path,
+    sink: &SinkHandle,
+    source: &ToolDownloadEntry,
+) -> Result<InstalledDeno, String> {
+    std::fs::create_dir_all(base).map_err(|e| format!("create bin dir: {e}"))?;
 
     let deno_exe_name = if cfg!(windows) { "deno.exe" } else { "deno" };
     let deno_dest = base.join(deno_exe_name);
 
-    let zip_url = if cfg!(windows) {
-        "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip"
-    } else if cfg!(target_arch = "aarch64") {
-        "https://github.com/denoland/deno/releases/latest/download/deno-aarch64-apple-darwin.zip"
-    } else {
-        "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-apple-darwin.zip"
-    };
-
-    let tmp_zip = std::env::temp_dir().join(format!(
+    let tmp_zip = temp_dir.join(format!(
         "v2t-deno-{}.zip",
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -242,8 +297,7 @@ async fn install_deno_inner(app: &AppHandle, sink: &SinkHandle) -> Result<Instal
         },
     );
 
-    // No SHA check — using HTTPS redirect to latest release.
-    download_file_streaming(sink, zip_url, &tmp_zip, "deno", "").await?;
+    download_file_streaming(sink, &source.url, &tmp_zip, "deno", &source.sha256).await?;
 
     emit(
         sink,
@@ -315,12 +369,13 @@ async fn install_deno_inner(app: &AppHandle, sink: &SinkHandle) -> Result<Instal
 
 #[cfg(windows)]
 async fn download_whisper_cli_windows(
-    app: &AppHandle,
+    base: &Path,
+    temp_dir: &Path,
     sink: &SinkHandle,
     acceleration: WhisperAcceleration,
+    entry: &ToolDownloadEntry,
 ) -> Result<DownloadedWhisperCli, String> {
-    let base = managed_bin_dir(app)?;
-    std::fs::create_dir_all(&base).map_err(|e| format!("create bin dir: {e}"))?;
+    std::fs::create_dir_all(base).map_err(|e| format!("create bin dir: {e}"))?;
     let subdir = whisper_variant_subdir(acceleration);
     let dest_dir = base.join(subdir);
     if dest_dir.exists() {
@@ -328,7 +383,7 @@ async fn download_whisper_cli_windows(
     }
     std::fs::create_dir_all(&dest_dir).map_err(|e| format!("create {subdir} dir: {e}"))?;
 
-    let tmp_zip = std::env::temp_dir().join(format!(
+    let tmp_zip = temp_dir.join(format!(
         "v2t-whisper-{subdir}-{}.zip",
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -336,13 +391,10 @@ async fn download_whisper_cli_windows(
             .unwrap_or(0)
     ));
 
-    let m = tools_manifest();
-    let (entry, label) = match acceleration {
-        WhisperAcceleration::Cuda | WhisperAcceleration::Auto => {
-            (&m.windows_whisper_zip_cublas, "CUDA / cuBLAS")
-        }
-        WhisperAcceleration::Vulkan => (&m.windows_whisper_zip_vulkan, "Vulkan"),
-        WhisperAcceleration::Cpu => (&m.windows_whisper_zip_cpu, "CPU"),
+    let label = match acceleration {
+        WhisperAcceleration::Cuda | WhisperAcceleration::Auto => "CUDA / cuBLAS",
+        WhisperAcceleration::Vulkan => "Vulkan",
+        WhisperAcceleration::Cpu => "CPU",
     };
 
     emit(
@@ -512,11 +564,13 @@ fn locate_whisper_cli_macos(sink: &SinkHandle) -> Result<DownloadedWhisperCli, S
 
 #[cfg(windows)]
 async fn download_media_tools_inner(
-    app: &AppHandle,
+    dir: &Path,
+    temp_dir: &Path,
     sink: &SinkHandle,
+    yt_source: &ToolDownloadEntry,
+    ff_source: &ToolDownloadEntry,
 ) -> Result<DownloadedMediaTools, String> {
-    let dir = managed_bin_dir(app)?;
-    std::fs::create_dir_all(&dir).map_err(|e| format!("create bin dir: {e}"))?;
+    std::fs::create_dir_all(dir).map_err(|e| format!("create bin dir: {e}"))?;
 
     let yt_dest = dir.join("yt-dlp.exe");
     let ff_dest = dir.join("ffmpeg.exe");
@@ -532,15 +586,7 @@ async fn download_media_tools_inner(
         },
     );
 
-    let m = tools_manifest();
-    download_file_streaming(
-        sink,
-        &m.windows_yt_dlp_exe.url,
-        &yt_dest,
-        "yt-dlp",
-        &m.windows_yt_dlp_exe.sha256,
-    )
-    .await?;
+    download_file_streaming(sink, &yt_source.url, &yt_dest, "yt-dlp", &yt_source.sha256).await?;
 
     emit(
         sink,
@@ -556,7 +602,7 @@ async fn download_media_tools_inner(
         },
     );
 
-    let tmp_zip = std::env::temp_dir().join(format!(
+    let tmp_zip = temp_dir.join(format!(
         "v2t-ffmpeg-{}.zip",
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -575,14 +621,7 @@ async fn download_media_tools_inner(
         },
     );
 
-    download_file_streaming(
-        sink,
-        &m.windows_ffmpeg_zip.url,
-        &tmp_zip,
-        "ffmpeg",
-        &m.windows_ffmpeg_zip.sha256,
-    )
-    .await?;
+    download_file_streaming(sink, &ff_source.url, &tmp_zip, "ffmpeg", &ff_source.sha256).await?;
 
     emit(
         sink,
@@ -625,24 +664,15 @@ async fn download_media_tools_inner(
 
 #[cfg(target_os = "macos")]
 async fn download_media_tools_inner(
-    app: &AppHandle,
+    dir: &Path,
     sink: &SinkHandle,
+    yt_source: &ToolDownloadEntry,
+    ff_source: &ToolDownloadEntry,
 ) -> Result<DownloadedMediaTools, String> {
-    let dir = managed_bin_dir(app)?;
-    std::fs::create_dir_all(&dir).map_err(|e| format!("create bin dir: {e}"))?;
+    std::fs::create_dir_all(dir).map_err(|e| format!("create bin dir: {e}"))?;
 
     let yt_dest = dir.join("yt-dlp");
     let ff_dest = dir.join("ffmpeg");
-    let m = tools_manifest();
-    let ff_entry = match std::env::consts::ARCH {
-        "aarch64" => &m.macos_ffmpeg_darwin_arm64,
-        "x86_64" => &m.macos_ffmpeg_darwin_x64,
-        other => {
-            return Err(format!(
-                "Unsupported macOS CPU architecture for bundled FFmpeg: {other}"
-            ));
-        }
-    };
 
     emit(
         sink,
@@ -655,14 +685,7 @@ async fn download_media_tools_inner(
         },
     );
 
-    download_file_streaming(
-        sink,
-        &m.macos_yt_dlp.url,
-        &yt_dest,
-        "yt-dlp",
-        &m.macos_yt_dlp.sha256,
-    )
-    .await?;
+    download_file_streaming(sink, &yt_source.url, &yt_dest, "yt-dlp", &yt_source.sha256).await?;
     make_executable(&yt_dest)?;
 
     emit(
@@ -690,14 +713,7 @@ async fn download_media_tools_inner(
         },
     );
 
-    download_file_streaming(
-        sink,
-        &ff_entry.url,
-        &ff_dest,
-        "ffmpeg",
-        &ff_entry.sha256,
-    )
-    .await?;
+    download_file_streaming(sink, &ff_source.url, &ff_dest, "ffmpeg", &ff_source.sha256).await?;
     make_executable(&ff_dest)?;
 
     emit(
