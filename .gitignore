@@ -46,6 +46,7 @@ test-results/
 # (skills, BA tasks, personal notes, machine-local agent copies)
 # -----------------------------------------------------------------------------
 .claude/worktrees/
+.claude/agents/
 .cursor/agents/
 .cursor/skills/
 .cursor/tasks/
