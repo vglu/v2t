@@ -103,6 +103,7 @@ pub enum AcquireOutcome {
     /// Transcript already written (subtitle fast-path or vision OCR) — skip stage B.
     #[serde(rename = "completed")]
     Completed {
+        #[serde(rename = "transcriptPath")]
         transcript_path: String,
         summary: String,
     },
