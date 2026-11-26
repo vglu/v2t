@@ -12,6 +12,7 @@ use tar::Archive;
 use crate::progress::SinkHandle;
 use crate::tool_download::{emit, ToolDownloadProgress};
 use crate::tool_install::Staging;
+use crate::tool_manifest::require_sha256;
 
 const FORMULA_API: &str = "https://formulae.brew.sh/api/formula/whisper-cpp.json";
 const GHCR_TOKEN_URL: &str = "https://ghcr.io/token?service=ghcr.io&scope=";
@@ -39,8 +40,9 @@ fn pick_bottle(files: &Value) -> Result<(String, String), String> {
             let sha = entry
                 .get("sha256")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| format!("bottle {key}: missing sha256"))?;
-            return Ok((url.to_string(), sha.to_lowercase()));
+                .ok_or_else(|| format!("bottle {key}: missing SHA-256"))?;
+            // Checked here, before the pull token and the bottle are requested.
+            return Ok((url.to_string(), require_sha256("whisper-cli", sha)?));
         }
     }
     Err(
@@ -49,9 +51,9 @@ fn pick_bottle(files: &Value) -> Result<(String, String), String> {
     )
 }
 
-async fn ghcr_anonymous_token(scope: &str) -> Result<String, String> {
+async fn ghcr_anonymous_token(token_url: &str, scope: &str) -> Result<String, String> {
     let enc = urlencoding::encode(scope);
-    let url = format!("{GHCR_TOKEN_URL}{enc}");
+    let url = format!("{token_url}{enc}");
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(120))
         .build()
@@ -144,6 +146,8 @@ async fn download_bottle_file(
     Ok(())
 }
 
+/// Takes the content of one entry and writes it to `dest_cli`. Names from the archive are only
+/// compared, never used as paths, so no entry can write anywhere else.
 fn extract_whisper_cli_from_bottle_tar_gz(archive_path: &Path, dest_cli: &Path) -> Result<(), String> {
     let f = std::fs::File::open(archive_path).map_err(|e| format!("open bottle: {e}"))?;
     let dec = GzDecoder::new(f);
@@ -151,6 +155,10 @@ fn extract_whisper_cli_from_bottle_tar_gz(archive_path: &Path, dest_cli: &Path) 
     let mut extracted = false;
     for entry in archive.entries().map_err(|e| format!("tar entries: {e}"))? {
         let mut entry = entry.map_err(|e| format!("tar entry: {e}"))?;
+        // A link or a folder has no content of its own: copying it would give an empty file.
+        if !entry.header().entry_type().is_file() {
+            continue;
+        }
         let path = entry.path().map_err(|e| format!("tar path: {e}"))?;
         let path_s = path.to_string_lossy();
         if path_s.ends_with("/bin/whisper-cli") || path.file_name().and_then(|n| n.to_str()) == Some("whisper-cli")
@@ -160,8 +168,12 @@ fn extract_whisper_cli_from_bottle_tar_gz(archive_path: &Path, dest_cli: &Path) 
             }
             let mut out = std::fs::File::create(dest_cli)
                 .map_err(|e| format!("create {}: {e}", dest_cli.display()))?;
-            std::io::copy(&mut entry, &mut out).map_err(|e| format!("copy whisper-cli: {e}"))?;
+            let written = std::io::copy(&mut entry, &mut out)
+                .map_err(|e| format!("copy whisper-cli: {e}"))?;
             out.sync_all().map_err(|e| format!("sync whisper-cli: {e}"))?;
+            if written == 0 {
+                return Err("whisper-cli in the Homebrew bottle is empty".to_string());
+            }
             extracted = true;
             break;
         }
@@ -189,6 +201,16 @@ pub async fn download_whisper_cli_from_homebrew_bottle(
     sink: &SinkHandle,
     dest_dir: &Path,
 ) -> Result<PathBuf, String> {
+    download_whisper_cli_from_bottle(sink, dest_dir, FORMULA_API, GHCR_TOKEN_URL).await
+}
+
+/// The same chain with the two service addresses as parameters, so tests can use 127.0.0.1.
+pub(crate) async fn download_whisper_cli_from_bottle(
+    sink: &SinkHandle,
+    dest_dir: &Path,
+    formula_api: &str,
+    token_url: &str,
+) -> Result<PathBuf, String> {
     std::fs::create_dir_all(dest_dir).map_err(|e| format!("mkdir: {e}"))?;
 
     emit(
@@ -207,7 +229,7 @@ pub async fn download_whisper_cli_from_homebrew_bottle(
         .build()
         .map_err(|e| format!("HTTP client: {e}"))?;
     let resp = client
-        .get(FORMULA_API)
+        .get(formula_api)
         .send()
         .await
         .map_err(|e| format!("formula GET: {e}"))?;
@@ -233,7 +255,7 @@ pub async fn download_whisper_cli_from_homebrew_bottle(
         ),
     );
     let scope = "repository:homebrew/core/whisper-cpp:pull";
-    let token = ghcr_anonymous_token(scope).await?;
+    let token = ghcr_anonymous_token(token_url, scope).await?;
 
     let parent = dest_dir
         .parent()

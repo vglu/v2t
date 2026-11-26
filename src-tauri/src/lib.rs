@@ -55,7 +55,9 @@ mod transcribe;
 pub mod utf8_zip;
 mod vision;
 mod webhook;
-#[cfg(target_os = "macos")]
+// Also built for Windows tests: the bottle chain is plain Rust and is verified there.
+#[cfg(any(target_os = "macos", all(test, windows)))]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod whisper_bottle_macos;
 mod whisper_catalog;
 mod whisper_local;
