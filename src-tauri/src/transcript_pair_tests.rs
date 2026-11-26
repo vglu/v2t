@@ -156,6 +156,41 @@ fn failure_with_only_a_previous_vtt_restores_it_and_keeps_the_new_text() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+/// Segments that WebVTT rejects (empty interval); the text itself is still good.
+fn transcript_rejected_by_webvtt() -> TimedTranscript {
+    let mut transcript = new_transcript();
+    transcript.segments[0].end_ms = transcript.segments[0].start_ms;
+    transcript
+}
+
+#[test]
+fn webvtt_format_error_keeps_the_new_text_when_there_is_no_previous_txt() {
+    let dir = test_dir("format-error");
+    let txt = dir.join("a.txt");
+
+    let error = write_transcript_pair(&txt, &transcript_rejected_by_webvtt(), true).unwrap_err();
+
+    assert!(!txt.exists());
+    assert_eq!(entries(&dir).len(), 1, "{:?}", entries(&dir));
+    assert_new_text_reported(&dir, &error, NEW_STAMPED_TXT);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn webvtt_format_error_leaves_the_previous_pair_alone() {
+    let dir = test_dir("format-error-old-pair");
+    let txt = dir.join("a.txt");
+    fs::write(&txt, OLD_TXT).unwrap();
+    fs::write(dir.join("a.vtt"), OLD_VTT).unwrap();
+
+    write_transcript_pair(&txt, &transcript_rejected_by_webvtt(), true).unwrap_err();
+
+    assert_eq!(entries(&dir), ["a.txt", "a.vtt"]);
+    assert_eq!(fs::read_to_string(&txt).unwrap(), OLD_TXT);
+    assert_eq!(fs::read_to_string(dir.join("a.vtt")).unwrap(), OLD_VTT);
+    fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn non_empty_directory_at_vtt_keeps_the_previous_txt() {
     for export_webvtt in [true, false] {
