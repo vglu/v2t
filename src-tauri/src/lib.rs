@@ -28,6 +28,8 @@ mod output_template;
 mod pipeline;
 mod process_kill;
 pub mod progress;
+#[cfg(test)]
+mod queue_keep_rows_tests;
 mod queue_persist;
 #[cfg(test)]
 mod queue_restore_tests;
