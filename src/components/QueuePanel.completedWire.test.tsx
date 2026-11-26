@@ -9,7 +9,14 @@
  * file and the serialized `AcquireOutcome::Completed` differ.
  */
 import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import completedWire from "../test-fixtures/acquire-outcome-completed.json?raw";
 import { defaultAppSettings } from "../types/settings";
@@ -18,8 +25,7 @@ import { QueuePanel } from "./QueuePanel";
 
 const PATH = "C:\\Out\\a.txt";
 
-/** Longer than the 400 ms save debounce. */
-const AFTER_DEBOUNCE_MS = 600;
+const WAIT_MS = 3000;
 
 const settings = { ...defaultAppSettings, outputDir: "C:\\Out" };
 
@@ -47,7 +53,12 @@ async function runOneUrl() {
   });
   await click(screen.getByTestId("add-urls"));
   await click(screen.getByTestId("start-queue"));
-  expect(screen.getByTestId(/^job-status-/)).toHaveTextContent("done");
+  // The first run loads the runners with a dynamic import, which can be slow
+  // when the whole suite runs in parallel: wait for the state, not for a delay.
+  await waitFor(
+    () => expect(screen.getByTestId(/^job-status-/)).toHaveTextContent("done"),
+    { timeout: WAIT_MS },
+  );
 }
 
 beforeEach(() => {
@@ -93,8 +104,11 @@ describe("a completed Acquire answer keeps the transcript path", () => {
 
   it("saves the path with the queue row", async () => {
     await runOneUrl();
-    await settle(AFTER_DEBOUNCE_MS);
 
-    expect(saved[saved.length - 1]?.[0]?.transcriptPath).toBe(PATH);
+    // The save is debounced.
+    await waitFor(
+      () => expect(saved[saved.length - 1]?.[0]?.transcriptPath).toBe(PATH),
+      { timeout: WAIT_MS },
+    );
   });
 });
