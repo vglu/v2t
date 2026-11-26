@@ -1659,3 +1659,157 @@ fn registry_does_not_store_links() {
         "the registry keeps the link: {text}"
     );
 }
+
+// ── Rework 2: early "already done" only for a source that is one track ──────
+
+/// Runs the subtitle fast path as `run_acquire_stage` does; yt-dlp does not
+/// exist, so anything past the early check falls through (`Ok(None)`).
+async fn subs_fast_path(
+    env: &Env,
+    sink: &SinkHandle,
+    settings: &AppSettings,
+    label: &str,
+    source: &str,
+) -> Result<Option<ProcessQueueItemOutcome>, String> {
+    let missing_yt_dlp = env.root.join("tools").join("no-such-yt-dlp.exe");
+    try_subs_fast_path(
+        &env.window(),
+        sink,
+        "job",
+        1,
+        source,
+        label,
+        DATE,
+        settings,
+        &env.out,
+        &missing_yt_dlp,
+        &CancellationToken::new(),
+        None,
+        None,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn early_check_does_not_finish_a_list_with_only_track_one_done() {
+    for source in [
+        "https://vimeo.com/showcase/1",
+        "https://www.tiktok.com/@user",
+        "https://www.youtube.com/watch?v=abc&list=PL1",
+        "https://www.youtube.com/watch_videos?video_ids=abc,abd",
+    ] {
+        let env = Env::new("subs-early-list");
+        let mut settings = env.settings("{title}_{track}.{ext}");
+        settings.use_subtitles_when_available = true;
+        let one = asr_track(&env, &env.window(), &settings, "Show", source, 1, 3, "track one");
+        assert!(!one.skip);
+
+        let outcome = subs_fast_path(&env, &quiet(), &settings, "Show", source).await;
+
+        assert!(
+            matches!(outcome, Ok(None)),
+            "{source}: tracks 2..3 would never be transcribed: {outcome:?}"
+        );
+        assert_eq!(read(&one.names.txt), "[00:00:00] track one");
+    }
+}
+
+#[tokio::test]
+async fn early_check_keeps_the_edited_subtitles_of_one_video() {
+    let env = Env::new("subs-early-single");
+    let mut settings = env.settings("{title}_{track}.{ext}");
+    settings.use_subtitles_when_available = true;
+    settings.export_webvtt = true;
+    let url = "https://www.youtube.com/watch?v=mine";
+    let first = subtitles(&env, &env.window(), &quiet(), &settings, "Clip", url, "subs text");
+    fs::write(&first, "subs text, corrected by hand").unwrap();
+    let before = snapshot(&env);
+
+    let (rec, sink) = recorder();
+    let outcome = subs_fast_path(&env, &sink, &settings, "Clip", url).await;
+
+    assert!(matches!(outcome, Ok(Some(ProcessQueueItemOutcome::Done { .. }))), "{outcome:?}");
+    assert_eq!(snapshot(&env), before, "subtitles written again");
+    let events = rec.0.lock().unwrap().join("\n");
+    assert!(events.contains("already done"), "{events}");
+}
+
+// ── Rework 2: REST owns only a video it wrote ───────────────────────────────
+
+#[tokio::test]
+async fn rest_does_not_own_a_video_that_was_already_there() {
+    let env = Env::new("video-rest-owner");
+    let a = "https://vimeo.com/111";
+    let b = "https://vimeo.com/222";
+    let window_a = kept_video_target(&env, &env.window(), a);
+    keep_video(&env, &window_a, a, &["v2t-a.mp4"], false).await;
+    let video = env.out_file("Channel_2026-11-26.mp4");
+    let of_a = read(&video);
+
+    // REST job B: the first pass gave audio; yt-dlp keeps the existing file.
+    let rest_b = kept_video_target(&env, &env.rest(), b);
+    let kept = keep_video(&env, &rest_b, b, &["v2t-b.m4a"], true).await;
+    assert_eq!(
+        kept.downloads,
+        [format!("{}/Channel_2026-11-26.mp4", out_slash(&env))],
+        "REST request changed"
+    );
+    assert_eq!(read(&video), of_a);
+
+    // Window job B later: the video of A is not B's.
+    let window_b = kept_video_target(&env, &env.window(), b);
+    keep_video(&env, &window_b, b, &["v2t-b.mp4"], false).await;
+
+    assert_eq!(read(&video), of_a, "the video of source A was overwritten");
+    assert_eq!(
+        read(&env.out_file("Channel_2026-11-26 (2).mp4")),
+        "first pass v2t-b.mp4"
+    );
+}
+
+// ── Rework 2: links that differ stay different ──────────────────────────────
+
+#[test]
+fn different_links_outside_youtube_stay_different_sources() {
+    for (a, b) in [
+        ("https://example.com/#/video/1", "https://example.com/#/video/2"),
+        (
+            "https://www.youtube.com/embed/live_stream?channel=A",
+            "https://www.youtube.com/embed/live_stream?channel=B",
+        ),
+        ("https://example.com/watch?si=1", "https://example.com/watch?si=2"),
+        ("https://example.com/watch?feature=1", "https://example.com/watch?feature=2"),
+    ] {
+        let env = Env::new("different-links");
+        let settings = env.settings("{title}_{date}.{ext}");
+        let first = asr_track(&env, &env.window(), &settings, "Talk", a, 1, 1, "text A");
+
+        let second = asr_track(&env, &env.window(), &settings, "Talk", b, 1, 1, "text B");
+
+        assert!(!second.skip, "{b} reported as done with the text of {a}");
+        assert_ne!(second.names, first.names, "{a} / {b}");
+        assert_eq!(read(&first.names.txt), "[00:00:00] text A");
+    }
+}
+
+// ── Rework 2: TikTok entries keep the TikTok format ─────────────────────────
+
+#[tokio::test]
+async fn tiktok_entries_are_downloaded_in_the_tiktok_format() {
+    let env = Env::new("video-tiktok");
+    let channel = "https://www.tiktok.com/@user";
+    let target = kept_video_target(&env, &env.window(), channel);
+
+    let kept = keep_video(&env, &target, channel, &["v2t-1.mp4", "v2t-2.mp4"], false).await;
+
+    assert_eq!(kept.formats, [pipeline::YT_DLP_TIKTOK_H264_FORMAT]);
+
+    // Other sites and REST keep the general format.
+    let vimeo = "https://vimeo.com/channels/staffpicks";
+    let target = kept_video_target(&env, &env.window(), vimeo);
+    let kept = keep_video(&env, &target, vimeo, &["v2t-1.mp4", "v2t-2.mp4"], false).await;
+    assert_eq!(kept.formats, [pipeline::YT_DLP_VIDEO_FORMAT_720]);
+    let target = kept_video_target(&env, &env.rest(), channel);
+    let kept = keep_video(&env, &target, channel, &["v2t-1.m4a"], true).await;
+    assert_eq!(kept.formats, [pipeline::YT_DLP_VIDEO_FORMAT_720]);
+}
