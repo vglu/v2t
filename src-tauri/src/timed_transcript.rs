@@ -2061,6 +2061,10 @@ pub fn write_transcript_pair(
 }
 
 #[cfg(test)]
+#[path = "transcript_pair_tests.rs"]
+mod pair_write_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;
@@ -2492,8 +2496,13 @@ mod tests {
         test_set_fail_pair_publish_after_vtt(false);
 
         assert!(err.contains("injected"));
-        // Must not look like a successful mismatched pair.
-        assert!(!outputs_complete_for_resume(&txt, true).unwrap());
+        // Must not look like a successful mismatched pair: the previous pair is
+        // back, byte for byte (so resume sees the old, matching pair).
+        assert_eq!(fs::read_to_string(&txt).unwrap(), "old text");
+        assert_eq!(
+            fs::read_to_string(&vtt).unwrap(),
+            "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nold cue\n"
+        );
         let _ = fs::remove_file(&txt);
         let _ = fs::remove_file(&vtt);
     }
