@@ -8,6 +8,7 @@ use std::path::Path;
 use tokio_util::sync::CancellationToken;
 
 use crate::doc_extract;
+use crate::gemini_http::{redact_key, with_key};
 use crate::job::{require_output_dir, ProcessQueueItemOutcome};
 use crate::output_names::{OutputLaw, TranscriptRequest, TranscriptUse};
 use crate::output_template;
@@ -94,9 +95,20 @@ pub async fn validate_model(
     api_key: &str,
     model: &str,
 ) -> ModelValidationResult {
-    let url = format!("{GEMINI_BASE}/models/{model}?key={api_key}");
+    validate_model_at(GEMINI_BASE, http, api_key, model).await
+}
 
-    let resp = match http.get(&url).send().await {
+/// `validate_model` against an explicit base URL (tests point it at a local address).
+pub(crate) async fn validate_model_at(
+    base_url: &str,
+    http: &reqwest::Client,
+    api_key: &str,
+    model: &str,
+) -> ModelValidationResult {
+    let url = format!("{base_url}/models/{model}");
+    let request = with_key(http.get(&url), api_key);
+
+    let resp = match request.send().await {
         Ok(r) => r,
         Err(_) => {
             // Connection error — fail open
@@ -138,6 +150,7 @@ pub async fn validate_model(
 
 /// Send bytes to Gemini Vision API and return extracted text.
 async fn ocr_bytes(
+    base_url: &str,
     http: &reqwest::Client,
     api_key: &str,
     model: &str,
@@ -163,14 +176,13 @@ async fn ocr_bytes(
         }]
     });
 
-    let url = format!("{GEMINI_BASE}/models/{model}:generateContent?key={api_key}");
+    let url = format!("{base_url}/models/{model}:generateContent");
 
-    let resp = http
-        .post(&url)
+    let resp = with_key(http.post(&url), api_key)
         .json(&body)
         .send()
         .await
-        .map_err(|e| format!("Gemini request failed: {e}"))?;
+        .map_err(|e| format!("Gemini request failed: {}", e.without_url()))?;
 
     let status = resp.status();
     if status.as_u16() == 429 {
@@ -179,10 +191,8 @@ async fn ocr_bytes(
         );
     }
     if !status.is_success() {
-        let body_excerpt = resp
-            .text()
-            .await
-            .unwrap_or_default()
+        let error_body = resp.text().await.unwrap_or_default();
+        let body_excerpt = redact_key(&error_body, api_key)
             .chars()
             .take(300)
             .collect::<String>();
@@ -192,7 +202,7 @@ async fn ocr_bytes(
     let json: serde_json::Value = resp
         .json()
         .await
-        .map_err(|e| format!("Failed to parse Gemini response: {e}"))?;
+        .map_err(|e| format!("Failed to parse Gemini response: {}", e.without_url()))?;
 
     let text = json["candidates"][0]["content"]["parts"][0]["text"]
         .as_str()
@@ -252,13 +262,14 @@ pub async fn run_vision_job(
                 Some(t) => t,
                 None => {
                     // Scanned PDF — fall through to Gemini OCR
-                    ocr_via_gemini(sink, job_id, source, path, settings, cancel).await?
+                    ocr_via_gemini(GEMINI_BASE, sink, job_id, source, path, settings, cancel)
+                        .await?
                 }
             }
         }
         _ => {
             // Image file — Gemini OCR
-            ocr_via_gemini(sink, job_id, source, path, settings, cancel).await?
+            ocr_via_gemini(GEMINI_BASE, sink, job_id, source, path, settings, cancel).await?
         }
     };
 
@@ -338,7 +349,8 @@ pub(crate) fn publish_ocr_text(
 }
 
 /// Internal helper: check settings, read file bytes, call Gemini OCR.
-async fn ocr_via_gemini(
+pub(crate) async fn ocr_via_gemini(
+    base_url: &str,
     sink: &SinkHandle,
     job_id: &str,
     source: &str,
@@ -370,8 +382,9 @@ async fn ocr_via_gemini(
 
     let bytes = fs::read(path).map_err(|e| format!("Failed to read file: {e}"))?;
 
-    let http = reqwest::Client::new();
+    let http = crate::gemini_http::client();
     ocr_bytes(
+        base_url,
         &http,
         &settings.gemini_api_key,
         &settings.gemini_model,

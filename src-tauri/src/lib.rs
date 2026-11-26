@@ -16,7 +16,10 @@ pub mod deps;
 mod diarize;
 mod doc_extract;
 mod failed_links;
+mod gemini_http;
 pub mod gemini_key_store;
+#[cfg(test)]
+mod gemini_key_leak_tests;
 mod hf_token_store;
 mod gpu_detect;
 mod job;
@@ -483,7 +486,7 @@ struct ApiServerInfo {
 
 #[tauri::command]
 async fn validate_gemini_model(api_key: String, model: String) -> vision::ModelValidationResult {
-    let http = reqwest::Client::new();
+    let http = gemini_http::client();
     vision::validate_model(&http, &api_key, &model).await
 }
 
