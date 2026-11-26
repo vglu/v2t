@@ -91,3 +91,9 @@ scripts/translation-bot/state/
 scripts/translation-bot/output/
 scripts/translation-bot/logs/
 scripts/translation-bot/node_modules/
+
+hf-key.txt
+
+
+# Local markdown issue tracker
+.scratch/

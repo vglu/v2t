@@ -18,6 +18,7 @@ import type {
   WhisperAcceleration,
   WhisperModelMeta,
 } from "../types/settings";
+import type { QueueItem as PersistedQueueItem } from "../types/queue";
 import type { TimedTranscript } from "../types/timedTranscript";
 
 export async function loadSettings(): Promise<AppSettings | null> {
@@ -481,6 +482,28 @@ export type CastboxChannel = {
 export async function resolveCastboxChannel(url: string): Promise<CastboxChannel> {
   const { invoke } = await import("@tauri-apps/api/core");
   return await invoke<CastboxChannel>("resolve_castbox_channel", { url });
+}
+
+/** Load persisted UI queue from SQLite (empty when none / outside Tauri). */
+export async function loadUiQueue(): Promise<PersistedQueueItem[]> {
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const items = await invoke<PersistedQueueItem[]>("load_ui_queue");
+    return Array.isArray(items) ? items : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Persist the full UI queue snapshot (empty clears). Best-effort. */
+export async function saveUiQueue(items: PersistedQueueItem[]): Promise<boolean> {
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("save_ui_queue", { items });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**

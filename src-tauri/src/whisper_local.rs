@@ -12,10 +12,14 @@ use crate::pipeline::{self, JOB_CANCELLED_MSG};
 use crate::process_kill;
 use crate::progress::{JobEvent, QueueJobProgressEvent, SinkHandle};
 use crate::timed_transcript::{
-    build_cues_from_words, collapse_hallucination_loops, has_hallucination_loops,
+    build_cues_from_words, clip_segments_to_range, collapse_hallucination_loops,
+    collect_loop_recovery_targets, compute_asr_vad_quality, has_hallucination_loops,
     merge_overlapping_chunk_transcripts, plain_text_from_segments, read_timed_checkpoint,
-    require_timed_segments_for_export, secs_to_ms, validate_segments_against_media_duration,
-    write_timed_checkpoint, TimedSegment, TimedTranscript, TimedWord, CHUNK_OVERLAP_SECS,
+    replace_time_range, require_timed_segments_for_export, secs_to_ms, shift_segments_by_ms,
+    summarize_cue_quality, text_compression_ratio, unrecoverable_span_segments,
+    validate_segments_against_media_duration, write_timed_checkpoint, AsrLoopQuality,
+    SegmentQualitySample, TimedSegment, TimedTranscript, TimedWord,
+    CHUNK_OVERLAP_SECS, LOOP_RETRY_MARGIN_MS, LOOP_SPAN_MAX_RETRIES,
 };
 use crate::transcribe::{
     pcm_payload_bytes, TimedTranscribeOutcome, CHUNK_SECS, FFMPEG_CHUNK_TIMEOUT, MAX_UPLOAD_BYTES,
@@ -282,7 +286,40 @@ async fn transcribe_one_wav(
     sink: &SinkHandle,
     app: &tauri::AppHandle,
     job_id: &str,
-) -> Result<TimedTranscript, String> {
+) -> Result<(TimedTranscript, Vec<SegmentQualitySample>), String> {
+    transcribe_one_wav_opts(
+        wav_path,
+        cli,
+        model_path,
+        language,
+        out_base,
+        export_webvtt,
+        label_speakers,
+        false,
+        cancel,
+        sink,
+        app,
+        job_id,
+    )
+    .await
+}
+
+/// `force_no_vad`: surgical span clips — VAD has hung on short noisy windows in production.
+#[allow(clippy::too_many_arguments)]
+async fn transcribe_one_wav_opts(
+    wav_path: &Path,
+    cli: &Path,
+    model_path: &Path,
+    language: Option<&str>,
+    out_base: &Path,
+    export_webvtt: bool,
+    label_speakers: bool,
+    force_no_vad: bool,
+    cancel: &CancellationToken,
+    sink: &SinkHandle,
+    app: &tauri::AppHandle,
+    job_id: &str,
+) -> Result<(TimedTranscript, Vec<SegmentQualitySample>), String> {
     let use_tdrz = export_webvtt && label_speakers;
     let lang = if use_tdrz {
         "en".to_string()
@@ -318,12 +355,14 @@ async fn transcribe_one_wav(
             args.push("-dtw".into());
             args.push(preset.into());
         }
-        if let Some(vad_model) = locate_vad_model(app) {
-            args.push("--vad".into());
-            args.push("--vad-model".into());
-            args.push(vad_model.to_string_lossy().into_owned());
-            args.push("-vsd".into());
-            args.push("300".into());
+        if !force_no_vad {
+            if let Some(vad_model) = locate_vad_model(app) {
+                args.push("--vad".into());
+                args.push("--vad-model".into());
+                args.push(vad_model.to_string_lossy().into_owned());
+                args.push("-vsd".into());
+                args.push("300".into());
+            }
         }
     } else {
         args.push("-otxt".into());
@@ -370,7 +409,8 @@ async fn transcribe_one_wav(
         }
     }
 
-    let mut transcript = read_whisper_transcript(out_base, export_webvtt, label_speakers)?;
+    let (mut transcript, mut quality_samples) =
+        read_whisper_transcript(out_base, export_webvtt, label_speakers)?;
 
     // One anti-loop retry: temperature bump + VAD (if not already) when the first
     // pass produced consecutive identical cues (classic silence hallucination).
@@ -401,7 +441,7 @@ async fn transcribe_one_wav(
             retry_args.push("-of".into());
             retry_args.push(retry_base.to_string_lossy().into_owned());
         }
-        if !retry_args.iter().any(|a| a == "--vad") {
+        if !force_no_vad && !retry_args.iter().any(|a| a == "--vad") {
             if let Some(vad_model) = locate_vad_model(app) {
                 retry_args.push("--vad".into());
                 retry_args.push("--vad-model".into());
@@ -416,10 +456,11 @@ async fn transcribe_one_wav(
             .await
         {
             Ok(retry_out) if retry_out.status.success() => {
-                if let Ok(retried) =
+                if let Ok((retried, retried_samples)) =
                     read_whisper_transcript(&retry_base, export_webvtt, label_speakers)
                 {
                     transcript = retried;
+                    quality_samples = retried_samples;
                 }
             }
             _ => {}
@@ -447,14 +488,14 @@ async fn transcribe_one_wav(
     if export_webvtt {
         require_timed_segments_for_export(&transcript, true, "Local Whisper")?;
     }
-    Ok(transcript)
+    Ok((transcript, quality_samples))
 }
 
 fn read_whisper_transcript(
     out_base: &Path,
     export_webvtt: bool,
     label_speakers: bool,
-) -> Result<TimedTranscript, String> {
+) -> Result<(TimedTranscript, Vec<SegmentQualitySample>), String> {
     if export_webvtt {
         let json_path = out_base.with_extension("json");
         let json = match read_text_file_lossy(&json_path) {
@@ -467,9 +508,9 @@ fn read_whisper_transcript(
             }
             Err(e) => return Err(format!("read whisper json: {e}")),
         };
-        let transcript = parse_whisper_json(&json, label_speakers)?;
+        let (transcript, samples) = parse_whisper_json_with_quality(&json, label_speakers)?;
         let _ = std::fs::remove_file(&json_path);
-        Ok(transcript)
+        Ok((transcript, samples))
     } else {
         let read_path = out_base.with_extension("txt");
         let text = match read_text_file_lossy(&read_path) {
@@ -484,7 +525,7 @@ fn read_whisper_transcript(
         };
         let transcript = TimedTranscript::plain_text_only(text.trim().to_string());
         let _ = std::fs::remove_file(&read_path);
-        Ok(transcript)
+        Ok((transcript, Vec::new()))
     }
 }
 
@@ -522,6 +563,9 @@ struct WhisperJsonToken {
     offsets: Option<WhisperJsonOffsets>,
     #[serde(default)]
     t_dtw: Option<f64>,
+    /// Token probability from whisper.cpp `-ojf` (0..1).
+    #[serde(default)]
+    p: Option<f64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -541,6 +585,13 @@ struct WhisperJsonSegment {
     /// tinydiarize: when true, the next segment belongs to the other speaker.
     #[serde(default)]
     speaker_turn_next: Option<bool>,
+    /// Present on some OpenAI-compatible / newer dumps (not always in whisper.cpp).
+    #[serde(default)]
+    avg_logprob: Option<f64>,
+    #[serde(default)]
+    compression_ratio: Option<f64>,
+    #[serde(default)]
+    no_speech_prob: Option<f64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -566,6 +617,14 @@ struct WhisperJsonRoot {
 /// Word-cue rebuild failures do **not** fail the job: fall back to segment-level
 /// cues, then to plain text without segments (caller writes a VTT-skipped stub).
 pub fn parse_whisper_json(body: &str, label_speakers: bool) -> Result<TimedTranscript, String> {
+    Ok(parse_whisper_json_with_quality(body, label_speakers)?.0)
+}
+
+/// Like [`parse_whisper_json`], also returns decoder quality samples for TASK-ASR-L4.
+pub fn parse_whisper_json_with_quality(
+    body: &str,
+    label_speakers: bool,
+) -> Result<(TimedTranscript, Vec<SegmentQualitySample>), String> {
     let root: WhisperJsonRoot = serde_json::from_str(body)
         .map_err(|e| format!("Local Whisper WebVTT export failed: invalid JSON ({e})"))?;
 
@@ -635,7 +694,85 @@ pub fn parse_whisper_json(body: &str, label_speakers: bool) -> Result<TimedTrans
         plain_text_from_segments(&segments)
     };
 
-    Ok(TimedTranscript { text, segments })
+    let samples = quality_samples_from_whisper_segments(raw_segments);
+    Ok((TimedTranscript { text, segments }, samples))
+}
+
+fn quality_samples_from_whisper_segments(
+    raw_segments: &[WhisperJsonSegment],
+) -> Vec<SegmentQualitySample> {
+    let mut out = Vec::new();
+    for (index, segment) in raw_segments.iter().enumerate() {
+        let Ok((start_ms, end_ms)) = segment_bounds_ms(segment, index) else {
+            continue;
+        };
+        if end_ms <= start_ms {
+            continue;
+        }
+        let text = strip_speaker_turn_markers(segment.text.as_deref().unwrap_or(""));
+        let avg_logprob = segment
+            .avg_logprob
+            .or_else(|| avg_logprob_from_token_probs(segment.tokens.as_deref().unwrap_or(&[])));
+        let compression_ratio = segment
+            .compression_ratio
+            .or_else(|| {
+                let cleaned = text.trim();
+                if cleaned.is_empty() {
+                    None
+                } else {
+                    Some(text_compression_ratio(cleaned))
+                }
+            });
+        let no_speech_prob = segment.no_speech_prob;
+        if avg_logprob.is_none() && compression_ratio.is_none() && no_speech_prob.is_none() {
+            continue;
+        }
+        out.push(SegmentQualitySample {
+            start_ms,
+            end_ms,
+            avg_logprob,
+            compression_ratio,
+            no_speech_prob,
+        });
+    }
+    out
+}
+
+fn avg_logprob_from_token_probs(tokens: &[WhisperJsonToken]) -> Option<f64> {
+    let mut sum = 0.0;
+    let mut n = 0u32;
+    for token in tokens {
+        let raw = token.text.as_deref().unwrap_or("");
+        if raw.is_empty() || is_whisper_special_token(raw) {
+            continue;
+        }
+        let Some(p) = token.p else {
+            continue;
+        };
+        if p <= 0.0 {
+            continue;
+        }
+        sum += p.ln();
+        n += 1;
+    }
+    if n == 0 {
+        None
+    } else {
+        Some(sum / f64::from(n))
+    }
+}
+
+fn shift_quality_samples(samples: &[SegmentQualitySample], offset_ms: u64) -> Vec<SegmentQualitySample> {
+    samples
+        .iter()
+        .map(|s| SegmentQualitySample {
+            start_ms: s.start_ms.saturating_add(offset_ms),
+            end_ms: s.end_ms.saturating_add(offset_ms),
+            avg_logprob: s.avg_logprob,
+            compression_ratio: s.compression_ratio,
+            no_speech_prob: s.no_speech_prob,
+        })
+        .collect()
 }
 
 fn strip_speaker_turn_markers(text: &str) -> String {
@@ -1014,7 +1151,7 @@ pub async fn transcribe_wav_maybe_split_whisper(
         payload > MAX_UPLOAD_BYTES || (export_webvtt && duration_sec > CHUNK_SECS + 0.5);
     if !must_split {
         let out_base = work_dir.join(format!("v2t-whisper-{token}-0"));
-        let transcript = transcribe_one_wav(
+        let (transcript, quality_samples) = transcribe_one_wav(
             wav_path,
             cli,
             model_path,
@@ -1033,9 +1170,46 @@ pub async fn transcribe_wav_maybe_split_whisper(
         } else {
             transcript
         };
+        let (transcript, asr_loop_quality) = if export_webvtt {
+            recover_loop_spans_with_clip_retry(
+                transcript,
+                wav_path,
+                cli,
+                model_path,
+                ffmpeg,
+                work_dir,
+                language,
+                label_speakers,
+                cancel,
+                sink,
+                app,
+                job_id,
+                &token,
+            )
+            .await?
+        } else {
+            (transcript, AsrLoopQuality::default())
+        };
+        let vad_model = locate_vad_model(app);
+        let vad_enabled = export_webvtt && vad_model.is_some();
+        let vad_file = vad_model
+            .as_ref()
+            .and_then(|p| p.file_name().and_then(|n| n.to_str()).map(str::to_string));
+        let asr_vad = Some(compute_asr_vad_quality(
+            &transcript,
+            secs_to_ms(duration_sec),
+            vad_enabled,
+            vad_file,
+        ))
+        .filter(|q| !q.is_empty());
+        let asr_cue_quality = Some(summarize_cue_quality(&transcript, &quality_samples))
+            .filter(|q| !q.is_empty());
         return Ok(TimedTranscribeOutcome {
             transcript,
             chunk_checkpoint_dir: None,
+            asr_loop_quality: Some(asr_loop_quality).filter(|q| !q.is_empty()),
+            asr_vad,
+            asr_cue_quality,
         });
     }
 
@@ -1043,6 +1217,7 @@ pub async fn transcribe_wav_maybe_split_whisper(
     let mut start = 0.0f64;
     let mut i = 0u32;
     let mut chunks: Vec<(u64, TimedTranscript)> = Vec::new();
+    let mut quality_samples: Vec<SegmentQualitySample> = Vec::new();
     let chunk_step = if export_webvtt {
         CHUNK_SECS - CHUNK_OVERLAP_SECS
     } else {
@@ -1111,7 +1286,7 @@ pub async fn transcribe_wav_maybe_split_whisper(
         }
 
         let out_base = work_dir.join(format!("v2t-whisper-{token}-out-{i}"));
-        let piece = transcribe_one_wav(
+        let (piece, piece_samples) = transcribe_one_wav(
             &chunk_path,
             cli,
             model_path,
@@ -1130,6 +1305,7 @@ pub async fn transcribe_wav_maybe_split_whisper(
         } else {
             piece
         };
+        quality_samples.extend(shift_quality_samples(&piece_samples, chunk_start_ms));
 
         if export_webvtt {
             write_timed_checkpoint(&checkpoint, &piece, chunk_start_ms)?;
@@ -1172,10 +1348,263 @@ pub async fn transcribe_wav_maybe_split_whisper(
         }));
     }
 
+    let (transcript, asr_loop_quality) = if export_webvtt {
+        recover_loop_spans_with_clip_retry(
+            transcript,
+            wav_path,
+            cli,
+            model_path,
+            ffmpeg,
+            work_dir,
+            language,
+            label_speakers,
+            cancel,
+            sink,
+            app,
+            job_id,
+            &token,
+        )
+        .await?
+    } else {
+        (transcript, AsrLoopQuality::default())
+    };
+
+    let vad_model = locate_vad_model(app);
+    let vad_enabled = export_webvtt && vad_model.is_some();
+    let vad_file = vad_model
+        .as_ref()
+        .and_then(|p| p.file_name().and_then(|n| n.to_str()).map(str::to_string));
+    let asr_vad = Some(compute_asr_vad_quality(
+        &transcript,
+        secs_to_ms(duration_sec),
+        vad_enabled,
+        vad_file,
+    ))
+    .filter(|q| !q.is_empty());
+    let asr_cue_quality = Some(summarize_cue_quality(&transcript, &quality_samples))
+        .filter(|q| !q.is_empty());
+
     Ok(TimedTranscribeOutcome {
         transcript,
         chunk_checkpoint_dir: Some(checkpoint_dir.to_path_buf()),
+        asr_loop_quality: Some(asr_loop_quality).filter(|q| !q.is_empty()),
+        asr_vad,
+        asr_cue_quality,
     })
+}
+
+/// After the file (or merge) finishes: for each loop / `[lost]` span, clip
+/// `[from−60s, to+60s]`, re-ASR on an isolated WAV (no previous-text carry),
+/// splice by timestamp. Cap [`LOOP_SPAN_MAX_RETRIES`]; then mark unrecoverable.
+#[allow(clippy::too_many_arguments)]
+async fn recover_loop_spans_with_clip_retry(
+    mut transcript: TimedTranscript,
+    wav_path: &Path,
+    cli: &Path,
+    model_path: &Path,
+    ffmpeg: &Path,
+    work_dir: &Path,
+    language: Option<&str>,
+    label_speakers: bool,
+    cancel: &CancellationToken,
+    sink: &SinkHandle,
+    app: &tauri::AppHandle,
+    job_id: &str,
+    token: &str,
+) -> Result<(TimedTranscript, AsrLoopQuality), String> {
+    let targets = collect_loop_recovery_targets(&transcript);
+    if targets.is_empty() {
+        return Ok((transcript, AsrLoopQuality::default()));
+    }
+
+    let payload = pcm_payload_bytes(wav_path)?;
+    let media_end_ms = secs_to_ms((payload as f64 / PCM_BYTES_PER_SEC as f64).max(0.001));
+
+    let mut quality = AsrLoopQuality {
+        loop_spans_found: targets.len() as u32,
+        ..Default::default()
+    };
+
+    sink.emit(JobEvent::QueueJobProgress(QueueJobProgressEvent {
+        job_id: job_id.to_string(),
+        phase: "whisper".to_string(),
+        message: format!(
+            "ASR loop recovery: {} span(s) — re-decoding ±{}s clips…",
+            targets.len(),
+            LOOP_RETRY_MARGIN_MS / 1000
+        ),
+        subtask_index: None,
+        subtask_total: None,
+        subtask_percent: None,
+    }));
+
+    for (span_i, span) in targets.into_iter().enumerate() {
+        if cancel.is_cancelled() {
+            return Err(JOB_CANCELLED_MSG.to_string());
+        }
+        let clip_from = span.from_ms.saturating_sub(LOOP_RETRY_MARGIN_MS);
+        let clip_to = (span.to_ms.saturating_add(LOOP_RETRY_MARGIN_MS)).min(media_end_ms);
+        if clip_to <= clip_from + 500 {
+            continue;
+        }
+        let clip_dur_ms = clip_to.saturating_sub(clip_from);
+        quality.minutes_retried += clip_dur_ms as f64 / 60_000.0;
+
+        let mut recovered: Option<Vec<TimedSegment>> = None;
+        for attempt in 1..=LOOP_SPAN_MAX_RETRIES {
+            if cancel.is_cancelled() {
+                return Err(JOB_CANCELLED_MSG.to_string());
+            }
+            sink.emit(JobEvent::QueueJobProgress(QueueJobProgressEvent {
+                job_id: job_id.to_string(),
+                phase: "whisper".to_string(),
+                message: format!(
+                    "Span {} retry {}/{}: {}–{} (±margin)",
+                    span_i + 1,
+                    attempt,
+                    LOOP_SPAN_MAX_RETRIES,
+                    crate::timed_transcript::format_hms_secs(span.from_ms),
+                    crate::timed_transcript::format_hms_secs(span.to_ms),
+                ),
+                subtask_index: None,
+                subtask_total: None,
+                subtask_percent: None,
+            }));
+
+            let clip_path = work_dir.join(format!(
+                "v2t-whisper-{token}-loop-{span_i}-a{attempt}.wav"
+            ));
+            let ss = clip_from as f64 / 1000.0;
+            let dur = clip_dur_ms as f64 / 1000.0;
+            let args = vec![
+                "-y".into(),
+                "-ss".into(),
+                format!("{ss:.3}"),
+                "-i".into(),
+                wav_path.to_string_lossy().into_owned(),
+                "-t".into(),
+                format!("{dur:.3}"),
+                "-ac".into(),
+                "1".into(),
+                "-ar".into(),
+                "16000".into(),
+                "-c:a".into(),
+                "pcm_s16le".into(),
+                "-f".into(),
+                "wav".into(),
+                clip_path.to_string_lossy().into_owned(),
+            ];
+            let out = pipeline::run_cmd(ffmpeg, &args, FFMPEG_CHUNK_TIMEOUT, cancel).await?;
+            if !out.status.success() {
+                let _ = std::fs::remove_file(&clip_path);
+                continue;
+            }
+
+            let out_base = work_dir.join(format!(
+                "v2t-whisper-{token}-loop-{span_i}-a{attempt}-out"
+            ));
+            // Isolated clip WAV ⇒ whisper has no previous-text context from the
+            // rest of the file (H2: conditioning off across the surgical window).
+            // No VAD on short clips (production hang on noisy/silent loop windows).
+            let piece = match transcribe_one_wav_opts(
+                &clip_path,
+                cli,
+                model_path,
+                language,
+                &out_base,
+                true,
+                label_speakers,
+                true,
+                cancel,
+                sink,
+                app,
+                job_id,
+            )
+            .await
+            {
+                Ok((t, _)) => t,
+                Err(_) => {
+                    let _ = std::fs::remove_file(&clip_path);
+                    continue;
+                }
+            };
+            let _ = std::fs::remove_file(&clip_path);
+
+            let shifted = shift_segments_by_ms(piece.segments, clip_from);
+            let clipped = clip_segments_to_range(shifted, span.from_ms, span.to_ms);
+            if clipped.is_empty() {
+                continue;
+            }
+            let marker_ms: u64 = clipped
+                .iter()
+                .filter(|s| {
+                    let t = s.text.trim_start();
+                    t.starts_with("[lost ") || t.starts_with("[unrecoverable ")
+                })
+                .map(|s| s.end_ms.saturating_sub(s.start_ms))
+                .sum();
+            if marker_ms >= span.duration_ms() / 2 {
+                continue;
+            }
+            let candidate = TimedTranscript::from_segments(clipped.clone());
+            if has_hallucination_loops(&candidate) {
+                continue;
+            }
+            let (collapsed, stats) = collapse_hallucination_loops(candidate);
+            if stats.had_loops() && stats.lost_ms >= span.duration_ms() / 2 {
+                continue;
+            }
+            let final_segs: Vec<TimedSegment> = if stats.had_loops() {
+                collapsed
+                    .segments
+                    .into_iter()
+                    .filter(|s| {
+                        let t = s.text.trim_start();
+                        !t.starts_with("[lost ") && !t.starts_with("[unrecoverable ")
+                    })
+                    .collect()
+            } else {
+                clipped
+            };
+            if final_segs.is_empty() {
+                continue;
+            }
+            recovered = Some(final_segs);
+            break;
+        }
+
+        let span_min = span.duration_ms() as f64 / 60_000.0;
+        if let Some(segs) = recovered {
+            quality.minutes_recovered += span_min;
+            transcript = replace_time_range(transcript, span.from_ms, span.to_ms, segs);
+        } else {
+            quality.minutes_unrecoverable += span_min;
+            transcript = replace_time_range(
+                transcript,
+                span.from_ms,
+                span.to_ms,
+                unrecoverable_span_segments(span.from_ms, span.to_ms),
+            );
+        }
+    }
+
+    // Final honesty pass: never leave raw loops in the artefact.
+    let (transcript, final_stats) = collapse_hallucination_loops(transcript);
+    if final_stats.had_loops() {
+        sink.emit(JobEvent::QueueJobProgress(QueueJobProgressEvent {
+            job_id: job_id.to_string(),
+            phase: "whisper".to_string(),
+            message: format!(
+                "Post-recovery collapse: {} remaining loop(s) marked lost",
+                final_stats.collapsed_runs
+            ),
+            subtask_index: None,
+            subtask_total: None,
+            subtask_percent: None,
+        }));
+    }
+
+    Ok((transcript, quality))
 }
 
 fn whisper_chunk_checkpoint_path(checkpoint_dir: &Path, i: u32, timed: bool) -> PathBuf {

@@ -8,10 +8,10 @@ use tokio_util::sync::CancellationToken;
 use crate::pipeline::{self, JOB_CANCELLED_MSG};
 use crate::timed_transcript::{
     build_cues_from_words, chunk_checkpoint_set_key, merge_overlapping_chunk_transcripts,
-    plain_text_from_segments,
-    read_timed_checkpoint, require_timed_segments_for_export, secs_to_ms, sha256_file_hex,
-    validate_segments_against_media_duration, write_timed_checkpoint, TimedSegment,
-    TimedTranscript, TimedWord, CHUNK_OVERLAP_SECS, SEGMENT_END_DURATION_TOLERANCE_MS,
+    plain_text_from_segments, read_timed_checkpoint, require_timed_segments_for_export, secs_to_ms,
+    sha256_file_hex, summarize_cue_quality, text_compression_ratio,
+    validate_segments_against_media_duration, write_timed_checkpoint, SegmentQualitySample,
+    TimedSegment, TimedTranscript, TimedWord, CHUNK_OVERLAP_SECS, SEGMENT_END_DURATION_TOLERANCE_MS,
 };
 
 const HTTP_RETRY_DELAYS: [Duration; 2] = [Duration::from_secs(1), Duration::from_secs(2)];
@@ -43,6 +43,12 @@ struct VerboseSegment {
     start: f64,
     end: f64,
     text: String,
+    #[serde(default)]
+    avg_logprob: Option<f64>,
+    #[serde(default)]
+    compression_ratio: Option<f64>,
+    #[serde(default)]
+    no_speech_prob: Option<f64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -71,6 +77,12 @@ pub struct TimedTranscribeOutcome {
     pub transcript: TimedTranscript,
     /// Stable checkpoint directory used for resume; caller cleans up after pair save.
     pub chunk_checkpoint_dir: Option<PathBuf>,
+    /// Loop detection / span-retry stats for `.info.json` (local Whisper L2).
+    pub asr_loop_quality: Option<crate::timed_transcript::AsrLoopQuality>,
+    /// VAD gating + speech/total minutes for `.info.json` (TASK-ASR-L3).
+    pub asr_vad: Option<crate::timed_transcript::AsrVadQuality>,
+    /// Per-cue logprob/compression/no-speech summary (TASK-ASR-L4).
+    pub asr_cue_quality: Option<crate::timed_transcript::AsrCueQuality>,
 }
 
 pub fn parse_transcription_json(body: &str) -> Result<String, String> {
@@ -91,6 +103,15 @@ pub fn parse_verbose_transcription_json(
     model: &str,
     media_duration_ms: Option<u64>,
 ) -> Result<TimedTranscript, String> {
+    Ok(parse_verbose_transcription_json_with_quality(body, base_url, model, media_duration_ms)?.0)
+}
+
+pub fn parse_verbose_transcription_json_with_quality(
+    body: &str,
+    base_url: &str,
+    model: &str,
+    media_duration_ms: Option<u64>,
+) -> Result<(TimedTranscript, Vec<SegmentQualitySample>), String> {
     let parsed: VerboseTranscriptionResponse = serde_json::from_str(body).map_err(|e| {
         http_timestamp_incompatibility_error(base_url, model, &format!("invalid JSON ({e})"))
     })?;
@@ -98,6 +119,7 @@ pub fn parse_verbose_transcription_json(
     let text_from_root = parsed.text.as_deref().unwrap_or("").trim().to_string();
     let words_raw = parsed.words.unwrap_or_default();
     let segments_raw = parsed.segments.unwrap_or_default();
+    let quality_samples = quality_samples_from_verbose_segments(&segments_raw);
 
     let segments =
         if let Some(from_words) = try_segments_from_verbose_words(&words_raw, base_url, model)? {
@@ -105,7 +127,7 @@ pub fn parse_verbose_transcription_json(
         } else if !segments_raw.is_empty() {
             parse_verbose_segments(&segments_raw, base_url, model)?
         } else if text_from_root.is_empty() {
-            return Ok(TimedTranscript::plain_text_only(String::new()));
+            return Ok((TimedTranscript::plain_text_only(String::new()), Vec::new()));
         } else {
             return Err(http_timestamp_incompatibility_error(
                 base_url,
@@ -137,7 +159,43 @@ pub fn parse_verbose_transcription_json(
         .map_err(|detail| http_timestamp_incompatibility_error(base_url, model, &detail))?;
     }
 
-    Ok(TimedTranscript { text, segments })
+    Ok((TimedTranscript { text, segments }, quality_samples))
+}
+
+fn quality_samples_from_verbose_segments(segments: &[VerboseSegment]) -> Vec<SegmentQualitySample> {
+    let mut out = Vec::new();
+    for segment in segments {
+        if !segment.start.is_finite() || !segment.end.is_finite() {
+            continue;
+        }
+        let start_ms = secs_to_ms(segment.start);
+        let end_ms = secs_to_ms(segment.end);
+        if end_ms <= start_ms {
+            continue;
+        }
+        let text = segment.text.trim();
+        let compression_ratio = segment.compression_ratio.or_else(|| {
+            if text.is_empty() {
+                None
+            } else {
+                Some(text_compression_ratio(text))
+            }
+        });
+        if segment.avg_logprob.is_none()
+            && compression_ratio.is_none()
+            && segment.no_speech_prob.is_none()
+        {
+            continue;
+        }
+        out.push(SegmentQualitySample {
+            start_ms,
+            end_ms,
+            avg_logprob: segment.avg_logprob,
+            compression_ratio,
+            no_speech_prob: segment.no_speech_prob,
+        });
+    }
+    out
 }
 
 fn try_segments_from_verbose_words(
@@ -544,9 +602,23 @@ pub async fn transcribe_wav_maybe_split(
         )
         .await?;
         require_timed_segments_for_export(&transcript, export_webvtt, "HTTP API")?;
+        let total_ms = secs_to_ms(duration_sec);
+        let asr_vad = Some(crate::timed_transcript::compute_asr_vad_quality(
+            &transcript,
+            total_ms,
+            false,
+            None,
+        ))
+        .filter(|q| !q.is_empty());
+        // HTTP verbose_json metrics are optional; compression_ratio still comes from cue text.
+        let asr_cue_quality = Some(summarize_cue_quality(&transcript, &[]))
+            .filter(|q| !q.is_empty());
         return Ok(TimedTranscribeOutcome {
             transcript,
             chunk_checkpoint_dir: None,
+            asr_loop_quality: None,
+            asr_vad,
+            asr_cue_quality,
         });
     }
 
@@ -656,9 +728,22 @@ pub async fn transcribe_wav_maybe_split(
         )
     };
 
+    let total_ms = secs_to_ms(duration_sec);
+    let asr_vad = Some(crate::timed_transcript::compute_asr_vad_quality(
+        &transcript,
+        total_ms,
+        false,
+        None,
+    ))
+    .filter(|q| !q.is_empty());
+    let asr_cue_quality = Some(summarize_cue_quality(&transcript, &[]))
+        .filter(|q| !q.is_empty());
     Ok(TimedTranscribeOutcome {
         transcript,
         chunk_checkpoint_dir: Some(checkpoint_dir.to_path_buf()),
+        asr_loop_quality: None,
+        asr_vad,
+        asr_cue_quality,
     })
 }
 

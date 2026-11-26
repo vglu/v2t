@@ -157,6 +157,7 @@
     "log_copied": "Скопировано в буфер обмена",
     "cleared_done": "Очищено завершенные задания",
     "cleared_all": "Очищенная очередь",
+    "queue_restored": "Восстановлено {{count}} элемент(ов) из прошлой сессии",
     "running": "Запустить: {{label}}",
     "stopped_label": "Остановлено: {{label}}",
     "error_label": "Ошибка: {{detail}} — {{label}}",

@@ -42,6 +42,8 @@ vi.mock("../lib/invokeSafe", () => ({
   saveFailedLinks: vi.fn().mockResolvedValue(0),
   runBriefForItem: vi.fn().mockResolvedValue("/tmp/brief.pdf"),
   resolveCastboxChannel: vi.fn(),
+  loadUiQueue: vi.fn().mockResolvedValue([]),
+  saveUiQueue: vi.fn().mockResolvedValue(true),
 }));
 
 import { transcribeBrowserTracks } from "../lib/browserWhisper";
@@ -50,7 +52,9 @@ import {
   browserQueueJobFinish,
   cancelQueueJob,
   discardArtifact,
+  loadUiQueue,
   releaseQueueJobSlot,
+  saveUiQueue,
   transcribeArtifact,
 } from "../lib/invokeSafe";
 
@@ -93,6 +97,28 @@ describe("QueuePanel", () => {
     vi.mocked(releaseQueueJobSlot).mockResolvedValue(undefined);
     vi.mocked(transcribeBrowserTracks).mockResolvedValue([makeTimedTranscript("hello")]);
     vi.mocked(discardArtifact).mockResolvedValue(undefined);
+    vi.mocked(loadUiQueue).mockResolvedValue([]);
+    vi.mocked(saveUiQueue).mockResolvedValue(true);
+  });
+
+  it("restores persisted queue items on mount", async () => {
+    vi.mocked(loadUiQueue).mockResolvedValue([
+      {
+        id: "restored-1",
+        kind: "url",
+        source: "https://example.com/a",
+        displayLabel: "restored-clip",
+        language: null,
+        acquire: { status: "pending", attempts: 0 },
+        transcribe: { status: "pending", attempts: 0 },
+      },
+    ]);
+
+    render(<QueuePanel settings={settingsFixture} readinessComplete={true} />);
+
+    await waitFor(() => {
+      expect(screen.getByText("restored-clip")).toBeInTheDocument();
+    });
   });
 
   it("hides stop buttons while idle", () => {

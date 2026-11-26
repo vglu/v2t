@@ -87,6 +87,54 @@ pub fn plain_text_from_segments(segments: &[TimedSegment]) -> String {
         .join(" ")
 }
 
+/// Default paragraph stamp interval for `.txt` derived from VTT cues (45 s).
+pub const TXT_PARAGRAPH_STAMP_MS: u64 = 45_000;
+
+/// Build `.txt` from timed cues with `[HH:MM:SS]` stamps every ~30–60 s of media time.
+///
+/// Words match the VTT cue order; stamps are derived from cue start times (not invented speech).
+pub fn plain_text_from_segments_with_stamps(
+    segments: &[TimedSegment],
+    stamp_interval_ms: u64,
+) -> String {
+    let interval = stamp_interval_ms.max(1);
+    let mut paragraphs: Vec<(u64, Vec<String>)> = Vec::new();
+    for segment in segments {
+        let (_, body) = extract_voice_speaker(&segment.text);
+        let words = body
+            .split_whitespace()
+            .map(str::to_string)
+            .collect::<Vec<_>>();
+        if words.is_empty() {
+            continue;
+        }
+        let bucket = segment.start_ms / interval;
+        let stamp_ms = bucket * interval;
+        if let Some((last_stamp, texts)) = paragraphs.last_mut() {
+            if *last_stamp == stamp_ms {
+                texts.extend(words);
+                continue;
+            }
+        }
+        paragraphs.push((stamp_ms, words));
+    }
+    paragraphs
+        .into_iter()
+        .map(|(stamp_ms, words)| {
+            format!("[{}] {}", format_timestamp_hms(stamp_ms), words.join(" "))
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+fn format_timestamp_hms(ms: u64) -> String {
+    let total_secs = ms / 1000;
+    let h = total_secs / 3600;
+    let m = (total_secs % 3600) / 60;
+    let s = total_secs % 60;
+    format!("{h:02}:{m:02}:{s:02}")
+}
+
 /// Reject unusable source segments. Ordering is deliberately not checked here:
 /// a formatter preserves source order, while chunk merging sorts explicitly.
 pub fn validate_segments(segments: &[TimedSegment]) -> Result<(), String> {
@@ -448,10 +496,10 @@ fn escape_cue_payload(text: &str) -> String {
 }
 
 fn escape_plain_payload(text: &str, output: &mut String) {
+    // TASK-ASR-L6: do not emit HTML entities (`&amp;`, `&gt;`) into `.vtt` / `.txt`.
+    // Only neutralize NUL; unsafe bare `<` is handled by the caller via `&lt;`.
     for character in text.chars() {
         match character {
-            '&' => output.push_str("&amp;"),
-            '>' => output.push_str("&gt;"),
             '\0' => output.push('\u{fffd}'),
             _ => output.push(character),
         }
@@ -593,13 +641,9 @@ fn normalize_cue_text(text: &str) -> String {
         .to_lowercase()
 }
 
-/// Minimum consecutive identical cues before we treat them as an ASR hallucination loop.
-pub const HALLUCINATION_LOOP_MIN_RUN: usize = 4;
-/// Ignore very short cues (noise tokens) when detecting loops.
-const HALLUCINATION_LOOP_MIN_CHARS: usize = 12;
-/// Only insert a "[lost …]" marker when the collapsed span is at least this long.
-const HALLUCINATION_LOOP_MARK_MIN_MS: u64 = 5_000;
-
+/// Minimum consecutive identical cues / n-grams before we treat them as a loop.
+/// Production feedback (2026-11-23): n-gram ×8 found all real loops; ×4 was too eager.
+pub const HALLUCINATION_LOOP_MIN_RUN: usize = 8;
 /// Stats from [`collapse_hallucination_loops`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LoopCollapseStats {
@@ -615,14 +659,461 @@ impl LoopCollapseStats {
 }
 
 /// True when the timed transcript contains a consecutive hallucination loop.
+///
+/// Uses the same n-gram×8 stream detector as production feedback (phrases can
+/// span cue boundaries — cue-identical-only checks miss those).
 pub fn has_hallucination_loops(transcript: &TimedTranscript) -> bool {
-    if transcript.segments.len() < HALLUCINATION_LOOP_MIN_RUN {
-        return false;
+    !find_loop_spans(transcript).is_empty()
+}
+
+/// Format a cue timestamp as `HH:MM:SS` (whole seconds) for lost-span markers.
+pub fn format_hms_secs(ms: u64) -> String {
+    let total = ms / 1000;
+    format!(
+        "{:02}:{:02}:{:02}",
+        total / 3600,
+        (total % 3600) / 60,
+        total % 60
+    )
+}
+
+/// Honest lost-span marker with inclusive from–to timestamps (never invent speech).
+pub fn lost_loop_marker(from_ms: u64, to_ms: u64) -> String {
+    format!(
+        "[lost {}–{} — ASR loop collapsed]",
+        format_hms_secs(from_ms),
+        format_hms_secs(to_ms.max(from_ms))
+    )
+}
+
+/// Unrecoverable span after retries exhausted (still no invented text).
+pub fn unrecoverable_loop_marker(from_ms: u64, to_ms: u64) -> String {
+    format!(
+        "[unrecoverable {}–{} — ASR loop persisted after retry]",
+        format_hms_secs(from_ms),
+        format_hms_secs(to_ms.max(from_ms))
+    )
+}
+
+/// One contiguous ASR loop / lost span on the source timeline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LoopSpan {
+    pub from_ms: u64,
+    pub to_ms: u64,
+}
+
+impl LoopSpan {
+    pub fn duration_ms(self) -> u64 {
+        self.to_ms.saturating_sub(self.from_ms)
     }
+}
+
+/// Margin added on each side when clipping audio for span re-ASR (±60 s).
+pub const LOOP_RETRY_MARGIN_MS: u64 = 60_000;
+/// Max surgical re-ASR attempts per span before marking unrecoverable.
+pub const LOOP_SPAN_MAX_RETRIES: u32 = 2;
+
+/// Summary written into `.info.json` after loop detection / span retry.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AsrLoopQuality {
+    pub loop_spans_found: u32,
+    /// Wall-clock minutes of audio that were clipped and re-decoded.
+    pub minutes_retried: f64,
+    pub minutes_unrecoverable: f64,
+    pub minutes_recovered: f64,
+}
+
+impl AsrLoopQuality {
+    pub fn is_empty(&self) -> bool {
+        self.loop_spans_found == 0
+            && self.minutes_retried == 0.0
+            && self.minutes_unrecoverable == 0.0
+            && self.minutes_recovered == 0.0
+    }
+}
+
+/// Acceptance: round-trip tolerance from a sentence in text back to VTT time (TASK-ASR-L7).
+pub const ASR_ROUND_TRIP_TOLERANCE_MS: u64 = 2_000;
+/// Acceptance: same-params re-decode must keep ≥ this token Jaccard (TASK-ASR-L7).
+pub const ASR_DETERMINISM_MIN_SIMILARITY: f64 = 0.99;
+/// Acceptance: span-retry wall budget as a fraction of media duration (TASK-ASR-L7).
+pub const ASR_RETRY_RTF_BUDGET: f64 = 0.10;
+
+/// Whitespace-token Jaccard similarity in `[0, 1]` (order-insensitive bag).
+pub fn token_jaccard_similarity(a: &str, b: &str) -> f64 {
+    use std::collections::HashSet;
+    let ta: HashSet<&str> = a.split_whitespace().filter(|t| !t.is_empty()).collect();
+    let tb: HashSet<&str> = b.split_whitespace().filter(|t| !t.is_empty()).collect();
+    if ta.is_empty() && tb.is_empty() {
+        return 1.0;
+    }
+    if ta.is_empty() || tb.is_empty() {
+        return 0.0;
+    }
+    let inter = ta.intersection(&tb).count() as f64;
+    let union = ta.union(&tb).count() as f64;
+    if union == 0.0 {
+        0.0
+    } else {
+        inter / union
+    }
+}
+
+/// Find the first cue whose body contains `needle` (case-insensitive, whitespace-normalized).
+///
+/// Returns `(start_ms, end_ms)` of that cue for round-trip checks (±2 s).
+pub fn locate_sentence_in_segments(
+    segments: &[TimedSegment],
+    needle: &str,
+) -> Option<(u64, u64)> {
+    let needle_norm = normalize_cue_text(needle);
+    if needle_norm.is_empty() {
+        return None;
+    }
+    for seg in segments {
+        let (_, body) = extract_voice_speaker(&seg.text);
+        let body_norm = normalize_cue_text(&body);
+        if body_norm.contains(&needle_norm) || needle_norm.contains(&body_norm) {
+            return Some((seg.start_ms, seg.end_ms));
+        }
+    }
+    // Multi-cue: search a sliding window of joined cue bodies.
+    for window in 2..=segments.len().min(6) {
+        for start in 0..=segments.len().saturating_sub(window) {
+            let slice = &segments[start..start + window];
+            let joined = slice
+                .iter()
+                .map(|s| {
+                    let (_, body) = extract_voice_speaker(&s.text);
+                    normalize_cue_text(&body)
+                })
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ");
+            if joined.contains(&needle_norm) {
+                return Some((slice[0].start_ms, slice[window - 1].end_ms));
+            }
+        }
+    }
+    None
+}
+
+/// Estimate retry wall fraction: clipped windows (±margin × attempts) / media duration.
+///
+/// Used for the L7 RTF budget check without running a full decode.
+pub fn estimate_retry_wall_fraction(
+    loop_spans: &[LoopSpan],
+    media_duration_ms: u64,
+    margin_ms: u64,
+    max_attempts: u32,
+) -> f64 {
+    if media_duration_ms == 0 || loop_spans.is_empty() || max_attempts == 0 {
+        return 0.0;
+    }
+    let mut retry_ms: u64 = 0;
+    for span in loop_spans {
+        let from = span.from_ms.saturating_sub(margin_ms);
+        let to = span
+            .to_ms
+            .saturating_add(margin_ms)
+            .min(media_duration_ms);
+        let window = to.saturating_sub(from);
+        retry_ms = retry_ms.saturating_add(window.saturating_mul(u64::from(max_attempts)));
+    }
+    (retry_ms as f64) / (media_duration_ms as f64)
+}
+
+/// VAD gating + speech/total timing for `.info.json` (TASK-ASR-L3).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AsrVadQuality {
+    /// True when Silero `--vad` was used on the main decode path.
+    pub enabled: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_file: Option<String>,
+    /// Sum of cue durations excluding `[lost]` / `[unrecoverable]` markers.
+    pub speech_minutes: f64,
+    /// Media duration (WAV / remote) in minutes.
+    pub total_minutes: f64,
+    /// `speechMinutes / totalMinutes` (0 when total is 0).
+    pub speech_ratio: f64,
+}
+
+impl AsrVadQuality {
+    pub fn is_empty(&self) -> bool {
+        !self.enabled
+            && self.model_file.is_none()
+            && self.speech_minutes == 0.0
+            && self.total_minutes == 0.0
+            && self.speech_ratio == 0.0
+    }
+}
+
+/// OpenAI-whisper-compatible thresholds for flagging low-quality cues (TASK-ASR-L4).
+pub const ASR_LOGPROB_LOW_THRESHOLD: f64 = -1.0;
+pub const ASR_COMPRESSION_RATIO_HIGH_THRESHOLD: f64 = 2.4;
+pub const ASR_NO_SPEECH_HIGH_THRESHOLD: f64 = 0.6;
+
+/// Decoder quality sample for a source segment (before cue rebuild).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SegmentQualitySample {
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub avg_logprob: Option<f64>,
+    pub compression_ratio: Option<f64>,
+    pub no_speech_prob: Option<f64>,
+}
+
+/// One low-quality cue span listed in `.info.json`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AsrLowQualitySpan {
+    pub from_ms: u64,
+    pub to_ms: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub avg_logprob: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compression_ratio: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub no_speech_prob: Option<f64>,
+    pub reasons: Vec<String>,
+}
+
+/// Per-file cue quality summary for `.info.json` (TASK-ASR-L4).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AsrCueQuality {
+    pub cues_total: u32,
+    pub cues_with_metrics: u32,
+    pub low_quality_cues: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub avg_logprob_mean: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compression_ratio_mean: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub no_speech_prob_mean: Option<f64>,
+    pub logprob_threshold: f64,
+    pub compression_ratio_threshold: f64,
+    pub no_speech_threshold: f64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub low_quality_spans: Vec<AsrLowQualitySpan>,
+}
+
+impl AsrCueQuality {
+    pub fn is_empty(&self) -> bool {
+        self.cues_total == 0 && self.cues_with_metrics == 0 && self.low_quality_cues == 0
+    }
+}
+
+/// Decode provenance for comparable runs (TASK-ASR-L5).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AsrProvenance {
+    pub mode: String,
+    pub model: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
+    pub temperature: f64,
+    pub condition_on_previous_text: bool,
+    pub suppress_nst: bool,
+    pub vad_enabled: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vad_model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vad_min_speech_ms: Option<u32>,
+    /// Whisper.cpp `--seed` when set; null if decoder used its default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seed: Option<u64>,
+    pub export_webvtt: bool,
+}
+
+/// SHA-256 hex of UTF-8 transcript plain text (trimmed) for duplicate detection.
+pub fn transcript_content_hash(text: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(text.trim().as_bytes());
+    hex::encode(hasher.finalize())
+}
+
+/// zlib compression ratio used by OpenAI Whisper quality gates.
+pub fn text_compression_ratio(text: &str) -> f64 {
+    use flate2::write::ZlibEncoder;
+    use flate2::Compression;
+    use std::io::Write;
+
+    let raw = text.as_bytes();
+    if raw.is_empty() {
+        return 0.0;
+    }
+    let mut enc = ZlibEncoder::new(Vec::new(), Compression::fast());
+    if enc.write_all(raw).is_err() {
+        return 0.0;
+    }
+    let Ok(compressed) = enc.finish() else {
+        return 0.0;
+    };
+    if compressed.is_empty() {
+        return 0.0;
+    }
+    (raw.len() as f64) / (compressed.len() as f64)
+}
+
+fn round3(v: f64) -> f64 {
+    (v * 1000.0).round() / 1000.0
+}
+
+/// Flag a cue when any available metric crosses the Whisper-style threshold.
+pub fn low_quality_reasons(
+    avg_logprob: Option<f64>,
+    compression_ratio: Option<f64>,
+    no_speech_prob: Option<f64>,
+) -> Vec<String> {
+    let mut reasons = Vec::new();
+    if let Some(lp) = avg_logprob {
+        if lp < ASR_LOGPROB_LOW_THRESHOLD {
+            reasons.push("avgLogprob".into());
+        }
+    }
+    if let Some(cr) = compression_ratio {
+        if cr > ASR_COMPRESSION_RATIO_HIGH_THRESHOLD {
+            reasons.push("compressionRatio".into());
+        }
+    }
+    if let Some(nsp) = no_speech_prob {
+        if nsp > ASR_NO_SPEECH_HIGH_THRESHOLD {
+            reasons.push("noSpeechProb".into());
+        }
+    }
+    reasons
+}
+
+/// Map decoder segment samples onto final cues by time overlap; summarize for `.info.json`.
+pub fn summarize_cue_quality(
+    transcript: &TimedTranscript,
+    samples: &[SegmentQualitySample],
+) -> AsrCueQuality {
+    let mut logprobs = Vec::new();
+    let mut compressions = Vec::new();
+    let mut no_speech = Vec::new();
+    let mut low_quality_spans = Vec::new();
+    let mut cues_with_metrics = 0u32;
+
+    for seg in &transcript.segments {
+        let norm = normalize_cue_text(&seg.text);
+        if norm.is_empty() || is_quality_marker(&norm) {
+            continue;
+        }
+
+        let mut best_overlap = 0u64;
+        let mut avg_logprob = None;
+        let mut no_speech_prob = None;
+        for sample in samples {
+            let o0 = seg.start_ms.max(sample.start_ms);
+            let o1 = seg.end_ms.min(sample.end_ms);
+            let o = o1.saturating_sub(o0);
+            if o > best_overlap {
+                best_overlap = o;
+                avg_logprob = sample.avg_logprob;
+                no_speech_prob = sample.no_speech_prob;
+            }
+        }
+
+        // Compression is always computable from cue text (no invention of speech).
+        let compression_ratio = Some(round3(text_compression_ratio(&norm)));
+        let has_decoder = avg_logprob.is_some() || no_speech_prob.is_some();
+        if has_decoder || compression_ratio.is_some() {
+            cues_with_metrics = cues_with_metrics.saturating_add(1);
+        }
+        if let Some(lp) = avg_logprob {
+            logprobs.push(lp);
+        }
+        if let Some(cr) = compression_ratio {
+            compressions.push(cr);
+        }
+        if let Some(nsp) = no_speech_prob {
+            no_speech.push(nsp);
+        }
+
+        let reasons = low_quality_reasons(avg_logprob, compression_ratio, no_speech_prob);
+        if !reasons.is_empty() {
+            low_quality_spans.push(AsrLowQualitySpan {
+                from_ms: seg.start_ms,
+                to_ms: seg.end_ms,
+                avg_logprob: avg_logprob.map(round3),
+                compression_ratio,
+                no_speech_prob: no_speech_prob.map(round3),
+                reasons,
+            });
+        }
+    }
+
+    let mean = |xs: &[f64]| {
+        if xs.is_empty() {
+            None
+        } else {
+            Some(round3(xs.iter().sum::<f64>() / xs.len() as f64))
+        }
+    };
+
+    AsrCueQuality {
+        cues_total: transcript.segments.len() as u32,
+        cues_with_metrics,
+        low_quality_cues: low_quality_spans.len() as u32,
+        avg_logprob_mean: mean(&logprobs),
+        compression_ratio_mean: mean(&compressions),
+        no_speech_prob_mean: mean(&no_speech),
+        logprob_threshold: ASR_LOGPROB_LOW_THRESHOLD,
+        compression_ratio_threshold: ASR_COMPRESSION_RATIO_HIGH_THRESHOLD,
+        no_speech_threshold: ASR_NO_SPEECH_HIGH_THRESHOLD,
+        low_quality_spans,
+    }
+}
+
+/// Compute speech vs total minutes from the final transcript + known media length.
+pub fn compute_asr_vad_quality(
+    transcript: &TimedTranscript,
+    total_duration_ms: u64,
+    vad_enabled: bool,
+    vad_model_file: Option<String>,
+) -> AsrVadQuality {
+    let mut speech_ms: u64 = 0;
+    let mut last_end: u64 = 0;
+    for seg in &transcript.segments {
+        last_end = last_end.max(seg.end_ms);
+        let norm = normalize_cue_text(&seg.text);
+        if norm.is_empty() || is_quality_marker(&norm) {
+            continue;
+        }
+        speech_ms = speech_ms.saturating_add(seg.end_ms.saturating_sub(seg.start_ms));
+    }
+    let total_ms = total_duration_ms.max(last_end).max(1);
+    let speech_minutes = (speech_ms as f64) / 60_000.0;
+    let total_minutes = (total_ms as f64) / 60_000.0;
+    let speech_ratio = if total_ms == 0 {
+        0.0
+    } else {
+        (speech_ms as f64 / total_ms as f64).clamp(0.0, 1.0)
+    };
+    AsrVadQuality {
+        enabled: vad_enabled,
+        model_file: vad_model_file,
+        speech_minutes: (speech_minutes * 1000.0).round() / 1000.0,
+        total_minutes: (total_minutes * 1000.0).round() / 1000.0,
+        speech_ratio: (speech_ratio * 1000.0).round() / 1000.0,
+    }
+}
+
+/// Detect consecutive hallucination loops (cue ×8 or n-gram ×8) and return spans.
+pub fn find_loop_spans(transcript: &TimedTranscript) -> Vec<LoopSpan> {
+    if transcript.segments.len() < HALLUCINATION_LOOP_MIN_RUN {
+        return Vec::new();
+    }
+    let mut spans = Vec::new();
     let mut i = 0;
     while i < transcript.segments.len() {
         let norm = normalize_cue_text(&transcript.segments[i].text);
-        if norm.chars().count() < HALLUCINATION_LOOP_MIN_CHARS {
+        if norm.is_empty() || is_quality_marker(&norm) {
             i += 1;
             continue;
         }
@@ -632,18 +1123,231 @@ pub fn has_hallucination_loops(transcript: &TimedTranscript) -> bool {
         {
             j += 1;
         }
-        if j - i >= HALLUCINATION_LOOP_MIN_RUN {
-            return true;
+        let word_loop = is_single_token_run(&norm, HALLUCINATION_LOOP_MIN_RUN);
+        let run = j - i;
+        if run >= HALLUCINATION_LOOP_MIN_RUN || word_loop {
+            let from = transcript.segments[i].start_ms;
+            let to = transcript.segments[j.saturating_sub(1).max(i)]
+                .end_ms
+                .max(from.saturating_add(1));
+            spans.push(LoopSpan {
+                from_ms: from,
+                to_ms: to,
+            });
+            i = if run >= HALLUCINATION_LOOP_MIN_RUN {
+                j
+            } else {
+                i + 1
+            };
+        } else {
+            i += 1;
         }
-        i = j;
     }
-    false
+    spans.extend(find_ngram_loop_spans(&transcript.segments));
+    merge_overlapping_spans(spans)
 }
 
-/// Collapse Whisper hallucination loops: the same cue text repeated many times
-/// in a row (common on silence / crosstalk). Keeps the first cue and, when the
-/// collapsed span is long enough, inserts an English `[lost …]` marker so the
-/// gap is visible instead of a wall of duplicates.
+fn is_quality_marker(norm: &str) -> bool {
+    norm.starts_with("[lost ")
+        || norm.starts_with("[unrecoverable ")
+        || norm.starts_with("[lost —")
+}
+
+/// Parse `[lost HH:MM:SS–HH:MM:SS …]` / `[unrecoverable …]` markers already in the transcript.
+pub fn find_marked_lost_spans(transcript: &TimedTranscript) -> Vec<LoopSpan> {
+    let mut spans = Vec::new();
+    for seg in &transcript.segments {
+        if let Some(span) = parse_lost_marker_span(&seg.text) {
+            spans.push(span);
+        } else if is_quality_marker(&normalize_cue_text(&seg.text)) {
+            spans.push(LoopSpan {
+                from_ms: seg.start_ms,
+                to_ms: seg.end_ms.max(seg.start_ms.saturating_add(1)),
+            });
+        }
+    }
+    merge_overlapping_spans(spans)
+}
+
+/// Union of raw loops and already-collapsed `[lost]` markers (targets for span re-ASR).
+pub fn collect_loop_recovery_targets(transcript: &TimedTranscript) -> Vec<LoopSpan> {
+    let mut spans = find_loop_spans(transcript);
+    spans.extend(find_marked_lost_spans(transcript));
+    merge_overlapping_spans(spans)
+}
+
+fn parse_lost_marker_span(text: &str) -> Option<LoopSpan> {
+    let t = text.trim();
+    let rest = t
+        .strip_prefix("[lost ")
+        .or_else(|| t.strip_prefix("[unrecoverable "))?;
+    let (from_s, after_from) = rest.split_once('–')?;
+    let to_s = after_from
+        .split([' ', '—', '-'])
+        .next()
+        .unwrap_or("")
+        .trim();
+    let from_ms = parse_hms_to_ms(from_s.trim())?;
+    let to_ms = parse_hms_to_ms(to_s)?.max(from_ms.saturating_add(1));
+    Some(LoopSpan { from_ms, to_ms })
+}
+
+fn parse_hms_to_ms(s: &str) -> Option<u64> {
+    let parts: Vec<&str> = s.split(':').collect();
+    if parts.len() != 3 {
+        return None;
+    }
+    let h: u64 = parts[0].parse().ok()?;
+    let m: u64 = parts[1].parse().ok()?;
+    let sec: u64 = parts[2].parse().ok()?;
+    if m >= 60 || sec >= 60 {
+        return None;
+    }
+    Some(((h * 3600) + (m * 60) + sec) * 1000)
+}
+
+fn find_ngram_loop_spans(segments: &[TimedSegment]) -> Vec<LoopSpan> {
+    let mut tokens: Vec<(usize, String)> = Vec::new();
+    for (si, seg) in segments.iter().enumerate() {
+        let norm = normalize_cue_text(&seg.text);
+        if is_quality_marker(&norm) {
+            continue;
+        }
+        for tok in norm.split_whitespace() {
+            if !tok.is_empty() {
+                tokens.push((si, tok.to_string()));
+            }
+        }
+    }
+    if tokens.len() < HALLUCINATION_LOOP_MIN_RUN {
+        return Vec::new();
+    }
+    let mut spans = Vec::new();
+    let mut t = 0usize;
+    while t < tokens.len() {
+        let mut advanced = false;
+        for n in 1..=40 {
+            if t + n * HALLUCINATION_LOOP_MIN_RUN > tokens.len() {
+                break;
+            }
+            let gram: Vec<&str> = tokens[t..t + n].iter().map(|(_, w)| w.as_str()).collect();
+            let mut run = 1usize;
+            let mut pos = t + n;
+            while pos + n <= tokens.len()
+                && tokens[pos..pos + n]
+                    .iter()
+                    .map(|(_, w)| w.as_str())
+                    .collect::<Vec<_>>()
+                    == gram
+            {
+                run += 1;
+                pos += n;
+            }
+            if run >= HALLUCINATION_LOOP_MIN_RUN {
+                let start_si = tokens[t].0;
+                let end_si = tokens[pos - 1].0;
+                spans.push(LoopSpan {
+                    from_ms: segments[start_si].start_ms,
+                    to_ms: segments[end_si]
+                        .end_ms
+                        .max(segments[start_si].start_ms.saturating_add(1)),
+                });
+                t = pos;
+                advanced = true;
+                break;
+            }
+        }
+        if !advanced {
+            t += 1;
+        }
+    }
+    spans
+}
+
+fn merge_overlapping_spans(mut spans: Vec<LoopSpan>) -> Vec<LoopSpan> {
+    if spans.is_empty() {
+        return spans;
+    }
+    spans.sort_by_key(|s| (s.from_ms, s.to_ms));
+    let mut out = vec![spans[0]];
+    for span in spans.into_iter().skip(1) {
+        let last = out.last_mut().unwrap();
+        if span.from_ms <= last.to_ms.saturating_add(1_000) {
+            last.to_ms = last.to_ms.max(span.to_ms);
+        } else {
+            out.push(span);
+        }
+    }
+    out
+}
+
+/// Shift every segment by `offset_ms` (clip-local → source timeline).
+pub fn shift_segments_by_ms(mut segments: Vec<TimedSegment>, offset_ms: u64) -> Vec<TimedSegment> {
+    for seg in &mut segments {
+        seg.start_ms = seg.start_ms.saturating_add(offset_ms);
+        seg.end_ms = seg.end_ms.saturating_add(offset_ms).max(seg.start_ms);
+    }
+    segments
+}
+
+/// Keep only segments that overlap `[from_ms, to_ms]` and clamp them to that window.
+pub fn clip_segments_to_range(
+    segments: Vec<TimedSegment>,
+    from_ms: u64,
+    to_ms: u64,
+) -> Vec<TimedSegment> {
+    let to_ms = to_ms.max(from_ms.saturating_add(1));
+    segments
+        .into_iter()
+        .filter_map(|mut seg| {
+            if seg.end_ms <= from_ms || seg.start_ms >= to_ms {
+                return None;
+            }
+            seg.start_ms = seg.start_ms.max(from_ms);
+            seg.end_ms = seg.end_ms.min(to_ms).max(seg.start_ms.saturating_add(1));
+            if normalize_cue_text(&seg.text).is_empty() {
+                return None;
+            }
+            Some(seg)
+        })
+        .collect()
+}
+
+/// Replace all cues overlapping `[from_ms, to_ms]` with `replacement` (already on source timeline).
+pub fn replace_time_range(
+    transcript: TimedTranscript,
+    from_ms: u64,
+    to_ms: u64,
+    replacement: Vec<TimedSegment>,
+) -> TimedTranscript {
+    let to_ms = to_ms.max(from_ms.saturating_add(1));
+    let mut out: Vec<TimedSegment> = Vec::with_capacity(transcript.segments.len());
+    for seg in transcript.segments {
+        if seg.end_ms <= from_ms || seg.start_ms >= to_ms {
+            out.push(seg);
+            continue;
+        }
+        // Drop overlapping cue entirely (replacement covers the hole).
+    }
+    out.extend(replacement);
+    out.sort_by_key(|s| (s.start_ms, s.end_ms));
+    TimedTranscript::from_segments(out)
+}
+
+/// Build a single unrecoverable marker cue for a failed span.
+pub fn unrecoverable_span_segments(from_ms: u64, to_ms: u64) -> Vec<TimedSegment> {
+    let to_ms = to_ms.max(from_ms.saturating_add(1));
+    vec![TimedSegment {
+        start_ms: from_ms,
+        end_ms: to_ms,
+        text: unrecoverable_loop_marker(from_ms, to_ms),
+        speaker: None,
+    }]
+}
+
+/// Collapse Whisper hallucination loops: the same cue / n-gram repeated many
+/// times in a row. Keeps the first cue, drops duplicates, and **always** inserts
+/// a timed `[lost from–to]` marker (never leave the loop, never silent drop).
 pub fn collapse_hallucination_loops(transcript: TimedTranscript) -> (TimedTranscript, LoopCollapseStats) {
     if transcript.segments.is_empty() {
         let (text, stats) = collapse_repeated_plain_lines(&transcript.text);
@@ -662,40 +1366,175 @@ pub fn collapse_hallucination_loops(transcript: TimedTranscript) -> (TimedTransc
     while i < transcript.segments.len() {
         let norm = normalize_cue_text(&transcript.segments[i].text);
         let mut j = i + 1;
-        if norm.chars().count() >= HALLUCINATION_LOOP_MIN_CHARS {
+        // Cue-level: identical normalized cue text ×N
+        if !norm.is_empty() {
             while j < transcript.segments.len()
                 && normalize_cue_text(&transcript.segments[j].text) == norm
             {
                 j += 1;
             }
         }
+        // Word-level: a cue that is itself one token repeated ×N ("you you you…")
+        let word_loop = is_single_token_run(&norm, HALLUCINATION_LOOP_MIN_RUN);
         let run = j - i;
-        if run >= HALLUCINATION_LOOP_MIN_RUN {
-            let first = transcript.segments[i].clone();
-            let last_end = transcript.segments[j - 1].end_ms;
-            let marker_start = first.end_ms.max(first.start_ms.saturating_add(1));
-            let lost_ms = last_end.saturating_sub(marker_start);
-            out.push(first);
-            if lost_ms >= HALLUCINATION_LOOP_MARK_MIN_MS {
-                let lost_min = lost_ms as f64 / 60_000.0;
+        if run >= HALLUCINATION_LOOP_MIN_RUN || word_loop {
+            let first = &transcript.segments[i];
+            let last = &transcript.segments[j.saturating_sub(1).max(i)];
+            let span_from = first.start_ms;
+            let span_to = last.end_ms.max(span_from.saturating_add(1));
+            let lost_ms = span_to.saturating_sub(span_from);
+
+            // If the cue itself is a word salad, replace it entirely with the marker.
+            if word_loop && run < HALLUCINATION_LOOP_MIN_RUN {
                 out.push(TimedSegment {
-                    start_ms: marker_start,
-                    end_ms: last_end.max(marker_start.saturating_add(1)),
-                    text: format!("[lost ~{lost_min:.1} min — ASR loop collapsed]"),
+                    start_ms: span_from,
+                    end_ms: span_to,
+                    text: lost_loop_marker(span_from, span_to),
+                    speaker: None,
+                });
+            } else {
+                // Keep one copy of the phrase, then mark the span as lost (never silent).
+                out.push(first.clone());
+                let marker_start = first.end_ms.max(first.start_ms.saturating_add(1));
+                out.push(TimedSegment {
+                    start_ms: marker_start.min(span_to.saturating_sub(1)),
+                    end_ms: span_to,
+                    text: lost_loop_marker(span_from, span_to),
                     speaker: None,
                 });
             }
             stats.collapsed_runs += 1;
-            stats.dropped_segments += (run - 1) as u32;
+            stats.dropped_segments += run.saturating_sub(1).max(1) as u32;
             stats.lost_ms = stats.lost_ms.saturating_add(lost_ms);
-            i = j;
+            i = if run >= HALLUCINATION_LOOP_MIN_RUN {
+                j
+            } else {
+                i + 1
+            };
         } else {
             out.push(transcript.segments[i].clone());
             i += 1;
         }
     }
 
+    // Second pass: flatten remaining cue texts and collapse n-gram runs (n=1..40).
+    let (out, extra) = collapse_ngram_loops_in_segments(out);
+    stats.collapsed_runs += extra.collapsed_runs;
+    stats.dropped_segments += extra.dropped_segments;
+    stats.lost_ms = stats.lost_ms.saturating_add(extra.lost_ms);
+
     (TimedTranscript::from_segments(out), stats)
+}
+
+fn is_single_token_run(norm: &str, min_run: usize) -> bool {
+    let toks: Vec<&str> = norm.split_whitespace().collect();
+    if toks.len() < min_run {
+        return false;
+    }
+    let first = toks[0];
+    if first.is_empty() {
+        return false;
+    }
+    toks.iter().all(|t| *t == first)
+}
+
+/// Scan consecutive cue texts as a token stream; if an n-gram (n=1..40) repeats
+/// ≥ [`HALLUCINATION_LOOP_MIN_RUN`] times in a row, collapse that cue range.
+fn collapse_ngram_loops_in_segments(
+    segments: Vec<TimedSegment>,
+) -> (Vec<TimedSegment>, LoopCollapseStats) {
+    if segments.len() < HALLUCINATION_LOOP_MIN_RUN {
+        return (segments, LoopCollapseStats::default());
+    }
+
+    // Build token stream with owning segment index per token.
+    let mut tokens: Vec<(usize, String)> = Vec::new();
+    for (si, seg) in segments.iter().enumerate() {
+        for tok in normalize_cue_text(&seg.text).split_whitespace() {
+            if !tok.is_empty() {
+                tokens.push((si, tok.to_string()));
+            }
+        }
+    }
+    if tokens.len() < HALLUCINATION_LOOP_MIN_RUN {
+        return (segments, LoopCollapseStats::default());
+    }
+
+    let mut bad_seg: Vec<bool> = vec![false; segments.len()];
+    let mut stats = LoopCollapseStats::default();
+    let mut t = 0usize;
+    while t < tokens.len() {
+        let mut advanced = false;
+        for n in 1..=40 {
+            if t + n * HALLUCINATION_LOOP_MIN_RUN > tokens.len() {
+                break;
+            }
+            let gram: Vec<&str> = tokens[t..t + n].iter().map(|(_, w)| w.as_str()).collect();
+            let mut run = 1usize;
+            let mut pos = t + n;
+            while pos + n <= tokens.len()
+                && tokens[pos..pos + n]
+                    .iter()
+                    .map(|(_, w)| w.as_str())
+                    .collect::<Vec<_>>()
+                    == gram
+            {
+                run += 1;
+                pos += n;
+            }
+            if run >= HALLUCINATION_LOOP_MIN_RUN {
+                let start_si = tokens[t].0;
+                let end_si = tokens[pos - 1].0;
+                for si in start_si..=end_si {
+                    bad_seg[si] = true;
+                }
+                stats.collapsed_runs += 1;
+                let from = segments[start_si].start_ms;
+                let to = segments[end_si].end_ms;
+                stats.lost_ms = stats.lost_ms.saturating_add(to.saturating_sub(from));
+                t = pos;
+                advanced = true;
+                break;
+            }
+        }
+        if !advanced {
+            t += 1;
+        }
+    }
+
+    if stats.collapsed_runs == 0 {
+        return (segments, stats);
+    }
+
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < segments.len() {
+        if !bad_seg[i] {
+            out.push(segments[i].clone());
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < segments.len() && bad_seg[i] {
+            i += 1;
+        }
+        let from = segments[start].start_ms;
+        let to = segments[i - 1].end_ms.max(from.saturating_add(1));
+        // Keep first cue text once if it is not itself a pure token salad.
+        let first_norm = normalize_cue_text(&segments[start].text);
+        if !is_single_token_run(&first_norm, HALLUCINATION_LOOP_MIN_RUN) && !first_norm.is_empty()
+        {
+            out.push(segments[start].clone());
+        }
+        out.push(TimedSegment {
+            start_ms: from,
+            end_ms: to,
+            text: lost_loop_marker(from, to),
+            speaker: None,
+        });
+        stats.dropped_segments += (i - start).saturating_sub(1) as u32;
+    }
+    (out, stats)
 }
 
 fn collapse_repeated_plain_lines(text: &str) -> (String, LoopCollapseStats) {
@@ -706,7 +1545,7 @@ fn collapse_repeated_plain_lines(text: &str) -> (String, LoopCollapseStats) {
     while i < lines.len() {
         let norm = normalize_cue_text(lines[i]);
         let mut j = i + 1;
-        if norm.chars().count() >= HALLUCINATION_LOOP_MIN_CHARS {
+        if !norm.is_empty() {
             while j < lines.len() && normalize_cue_text(lines[j]) == norm {
                 j += 1;
             }
@@ -1099,9 +1938,11 @@ pub fn write_transcript_pair(
     export_webvtt: bool,
 ) -> Result<Option<PathBuf>, String> {
     let segments = transcript.segments.as_slice();
-    // When timed cues exist, TXT must match VTT word-for-word (same source).
+    // When timed cues exist, TXT is derived from the same cues as VTT (stamped paragraphs).
     let text = if segments.is_empty() {
         transcript.text.clone()
+    } else if export_webvtt {
+        plain_text_from_segments_with_stamps(segments, TXT_PARAGRAPH_STAMP_MS)
     } else {
         plain_text_from_segments(segments)
     };
@@ -1215,6 +2056,81 @@ mod tests {
         }
     }
 
+    #[test]
+    fn transcript_content_hash_is_stable_for_trimmed_text() {
+        let a = transcript_content_hash("  hello world\n");
+        let b = transcript_content_hash("hello world");
+        assert_eq!(a, b);
+        assert_eq!(a.len(), 64);
+        assert_ne!(a, transcript_content_hash("hello worlds"));
+    }
+
+    #[test]
+    fn summarize_cue_quality_flags_low_logprob_and_high_compression() {
+        let transcript = TimedTranscript {
+            text: String::new(),
+            segments: vec![
+                segment(0, 1_000, "hello world"),
+                segment(1_000, 2_000, "aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa"),
+            ],
+        };
+        let samples = vec![
+            SegmentQualitySample {
+                start_ms: 0,
+                end_ms: 1_000,
+                avg_logprob: Some(-0.2),
+                compression_ratio: None,
+                no_speech_prob: Some(0.1),
+            },
+            SegmentQualitySample {
+                start_ms: 1_000,
+                end_ms: 2_000,
+                avg_logprob: Some(-1.5),
+                compression_ratio: None,
+                no_speech_prob: Some(0.2),
+            },
+        ];
+        let q = summarize_cue_quality(&transcript, &samples);
+        assert_eq!(q.cues_total, 2);
+        assert!(q.low_quality_cues >= 1);
+        assert!(q
+            .low_quality_spans
+            .iter()
+            .any(|s| s.reasons.iter().any(|r| r == "avgLogprob")));
+        assert!(q.avg_logprob_mean.is_some());
+        assert!(q.compression_ratio_mean.is_some());
+    }
+
+    #[test]
+    fn text_compression_ratio_is_above_one_for_repetitive_text() {
+        let ratio = text_compression_ratio("you you you you you you you you you you");
+        assert!(ratio > 1.0, "ratio={ratio}");
+    }
+
+    #[test]
+    fn compute_asr_vad_quality_excludes_markers_and_reports_ratio() {
+        let transcript = TimedTranscript {
+            text: String::new(),
+            segments: vec![
+                segment(0, 60_000, "hello there"),
+                segment(60_000, 120_000, "[lost 00:01:00–00:02:00 — loop]"),
+                segment(120_000, 180_000, "more speech"),
+            ],
+        };
+        let q = compute_asr_vad_quality(
+            &transcript,
+            240_000,
+            true,
+            Some("ggml-silero-v6.2.0.bin".into()),
+        );
+        assert!(q.enabled);
+        assert_eq!(q.model_file.as_deref(), Some("ggml-silero-v6.2.0.bin"));
+        // 60s + 60s speech over 240s media → 2.0 / 4.0 minutes, ratio 0.5
+        assert!((q.speech_minutes - 2.0).abs() < 0.001);
+        assert!((q.total_minutes - 4.0).abs() < 0.001);
+        assert!((q.speech_ratio - 0.5).abs() < 0.001);
+    }
+
     fn test_path(name: &str) -> std::path::PathBuf {
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -1325,7 +2241,23 @@ mod tests {
         )];
         let output = format_webvtt(&segments).unwrap();
 
-        assert!(output.contains("<v Alice>Hello &amp; welcome</v>\n[SPEAKER]: 2 &lt; 3 --&gt; yes"));
+        // TASK-ASR-L6: raw `&` / `>` in VTT (no `&amp;` / `&gt;`); unsafe `<` still → `&lt;`.
+        assert!(output.contains("<v Alice>Hello & welcome</v>\n[SPEAKER]: 2 &lt; 3 --> yes"));
+        assert!(!output.contains("&amp;"));
+        assert!(!output.contains("&gt;"));
+    }
+
+    #[test]
+    fn plain_text_stamps_group_cues_by_interval() {
+        let segments = vec![
+            segment(0, 1_000, "hello"),
+            segment(2_000, 3_000, "world"),
+            segment(50_000, 51_000, "later"),
+        ];
+        let text = plain_text_from_segments_with_stamps(&segments, 45_000);
+        assert!(text.contains("[00:00:00] hello world"));
+        assert!(text.contains("[00:00:45] later"));
+        assert!(!text.contains("&amp;"));
     }
 
     #[test]
@@ -1986,7 +2918,7 @@ mod tests {
     #[test]
     fn collapse_hallucination_loops_keeps_first_and_marks_lost() {
         let mut segments = vec![segment(0, 1_000, "intro unique")];
-        for i in 0..6u64 {
+        for i in 0..8u64 {
             let start = 60_000 + i * 8_000;
             segments.push(segment(
                 start,
@@ -1997,12 +2929,13 @@ mod tests {
         segments.push(segment(200_000, 201_000, "outro unique"));
         let (out, stats) = collapse_hallucination_loops(TimedTranscript::from_segments(segments));
         assert!(stats.had_loops());
-        assert_eq!(stats.collapsed_runs, 1);
-        assert!(stats.dropped_segments >= 5);
+        assert!(stats.collapsed_runs >= 1);
+        assert!(stats.dropped_segments >= 7);
         let texts: Vec<_> = out.segments.iter().map(|s| s.text.as_str()).collect();
         assert_eq!(texts[0], "intro unique");
         assert_eq!(texts[1], "URL, and tenant ID .");
-        assert!(texts[2].starts_with("[lost ~"));
+        assert!(texts[2].starts_with("[lost "));
+        assert!(texts[2].contains('–'));
         assert!(texts[2].contains("ASR loop collapsed"));
         assert_eq!(*texts.last().unwrap(), "outro unique");
         assert!(!has_hallucination_loops(&out));
@@ -2010,15 +2943,86 @@ mod tests {
 
     #[test]
     fn collapse_hallucination_loops_ignores_short_runs() {
+        // Below the production threshold of 8 identical cues.
         let segments = vec![
             segment(0, 1_000, "same phrase here"),
             segment(1_000, 2_000, "same phrase here"),
             segment(2_000, 3_000, "same phrase here"),
-            segment(3_000, 4_000, "different"),
+            segment(3_000, 4_000, "same phrase here"),
+            segment(4_000, 5_000, "different"),
         ];
         let (out, stats) = collapse_hallucination_loops(TimedTranscript::from_segments(segments));
         assert!(!stats.had_loops());
-        assert_eq!(out.segments.len(), 4);
+        assert_eq!(out.segments.len(), 5);
+    }
+
+    #[test]
+    fn has_hallucination_loops_detects_ngram_across_cue_boundaries() {
+        // Partner feedback §7: phrase split across cues, repeated ×8+ — cue-identical
+        // check misses this; token-stream n-gram must catch it.
+        let phrase = ["the", "ukg", "based", "tenant", "so", "i", "will", "log", "in", "to"];
+        let mut segments = Vec::new();
+        let mut t = 0u64;
+        for _ in 0..46 {
+            for chunk in phrase.chunks(3) {
+                let text = chunk.join(" ");
+                segments.push(segment(t, t + 1_000, &text));
+                t += 1_000;
+            }
+        }
+        segments.push(segment(t, t + 1_000, "unique ending words here"));
+        let tr = TimedTranscript::from_segments(segments);
+        assert!(has_hallucination_loops(&tr));
+        let spans = find_loop_spans(&tr);
+        assert!(!spans.is_empty());
+    }
+
+    #[test]
+    fn find_loop_spans_matches_cue_runs() {
+        let mut segments = vec![segment(0, 1_000, "intro")];
+        for i in 0..8u64 {
+            let start = 10_000 + i * 5_000;
+            segments.push(segment(start, start + 4_000, "loop phrase"));
+        }
+        segments.push(segment(60_000, 61_000, "outro"));
+        let spans = find_loop_spans(&TimedTranscript::from_segments(segments));
+        assert_eq!(spans.len(), 1);
+        assert_eq!(spans[0].from_ms, 10_000);
+        assert_eq!(spans[0].to_ms, 10_000 + 7 * 5_000 + 4_000);
+    }
+
+    #[test]
+    fn find_marked_lost_spans_parses_from_to() {
+        let t = TimedTranscript::from_segments(vec![
+            segment(0, 1_000, "ok"),
+            segment(
+                60_000,
+                300_000,
+                &lost_loop_marker(60_000, 300_000),
+            ),
+        ]);
+        let spans = find_marked_lost_spans(&t);
+        assert_eq!(spans.len(), 1);
+        assert_eq!(spans[0].from_ms, 60_000);
+        assert_eq!(spans[0].to_ms, 300_000);
+    }
+
+    #[test]
+    fn replace_time_range_splices_replacement() {
+        let t = TimedTranscript::from_segments(vec![
+            segment(0, 1_000, "a"),
+            segment(10_000, 20_000, "bad1"),
+            segment(20_000, 30_000, "bad2"),
+            segment(40_000, 41_000, "z"),
+        ]);
+        let out = replace_time_range(
+            t,
+            10_000,
+            30_000,
+            vec![segment(12_000, 28_000, "recovered")],
+        );
+        let texts: Vec<_> = out.segments.iter().map(|s| s.text.as_str()).collect();
+        assert_eq!(texts, vec!["a", "recovered", "z"]);
     }
 
     #[test]

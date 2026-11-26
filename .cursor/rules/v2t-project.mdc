@@ -68,4 +68,12 @@ npm run e2e               # Playwright
 
 - `AGENTS.md` — роли и правила агентов
 - `docs/TASKS.md` — актуальные задачи для реализации
+- `docs/ASR-FEEDBACK-20261123.md` — production feedback: ASR loops, chunk retry, acceptance
 - `docs/PLAN.md` — история фаз (выполнено)
+
+## ASR output rules (from production feedback)
+
+- Never leave decoder loops in final `.txt`/`.vtt`
+- Never silently delete loops — collapse and mark `[lost HH:MM:SS–HH:MM:SS — …]`
+- Never invent speech to fill gaps
+- Do not re-run whole files hoping for a different result; retry **spans** (±60s)

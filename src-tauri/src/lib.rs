@@ -1,3 +1,4 @@
+mod asr_acceptance;
 mod api_job_registry;
 mod api_key_store;
 mod api_server;
@@ -25,6 +26,7 @@ mod output_template;
 mod pipeline;
 mod process_kill;
 pub mod progress;
+mod queue_persist;
 mod scan;
 mod session_log;
 pub mod settings;
@@ -35,6 +37,7 @@ mod tool_download;
 #[cfg(any(windows, target_os = "macos"))]
 mod tool_manifest;
 mod transcribe;
+pub mod utf8_zip;
 mod vision;
 mod webhook;
 #[cfg(target_os = "macos")]
@@ -52,6 +55,7 @@ use net_pacing::HostGate;
 use job::{AcquiredArtifact, AcquireOutcome, BrowserTrackInfo, ProcessQueueItemOutcome, ProcessQueueItemResult};
 use progress::{SinkHandle, TauriSink};
 use serde::Serialize;
+use serde_json::Value as JsonValue;
 use session_log::SessionLog;
 use settings::{AppSettings, WhisperAcceleration};
 use std::path::PathBuf;
@@ -323,6 +327,33 @@ fn discard_artifact(artifact: AcquiredArtifact) -> Result<(), String> {
     std::fs::remove_dir_all(work_dir).map_err(|e| e.to_string())
 }
 
+fn queue_db_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("app_data_dir: {e}"))?;
+    Ok(queue_persist::db_path(&dir))
+}
+
+/// Load the persisted UI queue (running→pending, missing artifacts demoted).
+#[tauri::command]
+fn load_ui_queue(app: tauri::AppHandle) -> Result<Vec<JsonValue>, String> {
+    let path = queue_db_path(&app)?;
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
+    let conn = queue_persist::open_db(&path)?;
+    queue_persist::load_queue(&conn)
+}
+
+/// Replace the persisted UI queue snapshot (empty clears).
+#[tauri::command]
+fn save_ui_queue(app: tauri::AppHandle, items: Vec<JsonValue>) -> Result<(), String> {
+    let path = queue_db_path(&app)?;
+    let conn = queue_persist::open_db(&path)?;
+    queue_persist::save_queue(&conn, &items)
+}
+
 /// Expand a Castbox channel URL into episode media URLs (playlist-like ingest).
 #[tauri::command]
 async fn resolve_castbox_channel(url: String) -> Result<castbox::CastboxChannel, String> {
@@ -526,14 +557,35 @@ pub fn run() {
             if let Some(log) = SessionLog::try_init(app.handle()) {
                 app.manage(log);
             }
-            // Sweep orphaned v2t-work-* / v2t-subs-* dirs older than 2 h. Off the
-            // main thread — the scan touches the temp dir but does not block UI.
-            std::thread::spawn(|| {
-                let report = temp_cleanup::run_cleanup(temp_cleanup::DEFAULT_MAX_AGE);
-                if report.removed > 0 || report.errors > 0 {
+            // Sweep orphaned v2t-work-* / v2t-subs-* dirs older than 2 h, but keep
+            // work dirs still referenced by the persisted UI queue (TASK-Q2-6).
+            // Off the main thread — does not block UI.
+            let protect_dirs = app
+                .handle()
+                .path()
+                .app_data_dir()
+                .ok()
+                .and_then(|dir| {
+                    let db = queue_persist::db_path(&dir);
+                    if !db.exists() {
+                        return None;
+                    }
+                    let conn = queue_persist::open_db(&db).ok()?;
+                    queue_persist::listed_work_dirs(&conn).ok()
+                })
+                .unwrap_or_default();
+            std::thread::spawn(move || {
+                let report = temp_cleanup::run_cleanup_protected(
+                    temp_cleanup::DEFAULT_MAX_AGE,
+                    &protect_dirs,
+                );
+                if report.removed > 0 || report.errors > 0 || report.skipped_protected > 0 {
                     eprintln!(
-                        "[v2t] temp cleanup: removed={} bytes_freed={} errors={}",
-                        report.removed, report.bytes_freed, report.errors
+                        "[v2t] temp cleanup: removed={} bytes_freed={} errors={} skipped_protected={}",
+                        report.removed,
+                        report.bytes_freed,
+                        report.errors,
+                        report.skipped_protected
                     );
                 }
             });
@@ -584,6 +636,8 @@ pub fn run() {
             acquire_media_item,
             transcribe_artifact,
             discard_artifact,
+            load_ui_queue,
+            save_ui_queue,
             resolve_castbox_channel,
             run_brief_for_item
         ])

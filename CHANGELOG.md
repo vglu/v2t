@@ -2,6 +2,19 @@
 
 Формат основан на [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/).
 
+## [2.0.26] - 2026-11-26
+
+### Added
+
+- **Queue persistence:** the workbench queue is saved to SQLite (`v2t-queue.db`) and restored on next launch. In-flight stages become pending; missing temp WAV artifacts are demoted for re-download. Temp cleanup skips work dirs still referenced by the saved queue.
+- **ASR quality metadata (L3–L7):** `.info.json` now includes VAD speech ratio, cue quality (logprob / compression / no-speech), decode provenance, and content hashes; duplicate sources with the same media hash can skip re-ASR.
+- **ASR acceptance tests** for loop collapse, determinism, retry RTF budget, and ±2s round-trip helpers.
+- Output hygiene: `&amp;` only in HTML; zip names UTF-8; `.txt` derived from VTT cues when WebVTT is on.
+
+### Fixed
+
+- Span retry after loop collapse (±60s) remains the recovery path; full-file “luck” re-runs are not used.
+
 ## [2.0.25] - 2026-11-23
 
 ### Fixed
@@ -481,6 +494,7 @@ Domain spot-check (opening phrase “bulk upload”): Teams / OpenAI / `large-v3
 [1.1.1]: https://github.com/vglu/v2t/releases/tag/v1.1.1
 [1.1.0]: https://github.com/vglu/v2t/releases/tag/v1.1.0
 [1.0.0]: https://github.com/vglu/v2t/releases/tag/v1.0.0
+[2.0.26]: https://github.com/vglu/v2t/releases/tag/v2.0.26
 [2.0.25]: https://github.com/vglu/v2t/releases/tag/v2.0.25
 [2.0.24]: https://github.com/vglu/v2t/releases/tag/v2.0.24
 [2.0.23]: https://github.com/vglu/v2t/releases/tag/v2.0.23

@@ -157,6 +157,7 @@
     "log_copied": "Log copied to clipboard",
     "cleared_done": "Cleared finished jobs",
     "cleared_all": "Cleared queue",
+    "queue_restored": "Restored {{count}} item(s) from last session",
     "running": "Run: {{label}}",
     "stopped_label": "Stopped: {{label}}",
     "error_label": "Error: {{detail}} — {{label}}",

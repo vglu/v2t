@@ -6,7 +6,8 @@
 //! false` left directories behind. This module scans on app startup and removes
 //! anything older than `max_age` (default: 2 hours).
 
-use std::path::Path;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 const WORK_DIR_PREFIXES: &[&str] = &["v2t-work-", "v2t-subs-"];
@@ -19,16 +20,32 @@ pub struct CleanupReport {
     pub removed: u32,
     pub bytes_freed: u64,
     pub errors: u32,
+    pub skipped_protected: u32,
 }
 
 /// Scan the system temp dir and remove orphaned v2t temp directories older than `max_age`.
+#[allow(dead_code)] // public helper; startup uses `run_cleanup_protected`
 pub fn run_cleanup(max_age: Duration) -> CleanupReport {
-    run_cleanup_at(max_age, SystemTime::now(), &std::env::temp_dir())
+    run_cleanup_protected(max_age, &[])
+}
+
+/// Like [`run_cleanup`], but never deletes paths listed in `protect` (queue artifacts).
+pub fn run_cleanup_protected(max_age: Duration, protect: &[PathBuf]) -> CleanupReport {
+    run_cleanup_at(max_age, SystemTime::now(), &std::env::temp_dir(), protect)
 }
 
 /// Testable core: cleanup against an explicit `now` and `root`.
-pub(crate) fn run_cleanup_at(max_age: Duration, now: SystemTime, root: &Path) -> CleanupReport {
+pub(crate) fn run_cleanup_at(
+    max_age: Duration,
+    now: SystemTime,
+    root: &Path,
+    protect: &[PathBuf],
+) -> CleanupReport {
     let mut report = CleanupReport::default();
+    let protect_set: HashSet<PathBuf> = protect
+        .iter()
+        .filter_map(|p| p.canonicalize().ok().or_else(|| Some(p.clone())))
+        .collect();
     let entries = match std::fs::read_dir(root) {
         Ok(e) => e,
         Err(_) => return report,
@@ -45,6 +62,11 @@ pub(crate) fn run_cleanup_at(max_age: Duration, now: SystemTime, root: &Path) ->
             .iter()
             .any(|prefix| name.starts_with(prefix))
         {
+            continue;
+        }
+        let canon = path.canonicalize().unwrap_or_else(|_| path.clone());
+        if protect_set.contains(&canon) || protect_set.contains(&path) {
+            report.skipped_protected = report.skipped_protected.saturating_add(1);
             continue;
         }
         let modified = match entry.metadata().and_then(|m| m.modified()) {
@@ -121,7 +143,7 @@ mod tests {
 
         // Force "now" 48h in the future → all dirs appear ancient.
         let future = SystemTime::now() + Duration::from_secs(48 * 3600);
-        let report = run_cleanup_at(Duration::from_secs(2 * 3600), future, &root);
+        let report = run_cleanup_at(Duration::from_secs(2 * 3600), future, &root, &[]);
 
         assert_eq!(report.removed, 3);
         assert!(report.bytes_freed >= 4096 + 8192 + 2048);
@@ -142,10 +164,36 @@ mod tests {
         fs::create_dir_all(&work).unwrap();
         fs::write(work.join("data"), vec![0u8; 100]).unwrap();
 
-        let report = run_cleanup_at(Duration::from_secs(2 * 3600), SystemTime::now(), &root);
+        let report = run_cleanup_at(Duration::from_secs(2 * 3600), SystemTime::now(), &root, &[]);
 
         assert_eq!(report.removed, 0);
         assert!(work.exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn protects_listed_work_dirs() {
+        let root = fresh_dir();
+        let keep = root.join("v2t-work-keep");
+        let drop = root.join("v2t-work-drop");
+        fs::create_dir_all(&keep).unwrap();
+        fs::create_dir_all(&drop).unwrap();
+        fs::write(keep.join("a"), b"1").unwrap();
+        fs::write(drop.join("b"), b"2").unwrap();
+
+        let future = SystemTime::now() + Duration::from_secs(48 * 3600);
+        let report = run_cleanup_at(
+            Duration::from_secs(2 * 3600),
+            future,
+            &root,
+            &[keep.clone()],
+        );
+
+        assert_eq!(report.removed, 1);
+        assert_eq!(report.skipped_protected, 1);
+        assert!(keep.exists());
+        assert!(!drop.exists());
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -157,6 +205,7 @@ mod tests {
             Duration::from_secs(60),
             SystemTime::now(),
             &nonexistent,
+            &[],
         );
         assert_eq!(report.removed, 0);
         assert_eq!(report.errors, 0);

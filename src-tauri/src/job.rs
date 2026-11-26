@@ -19,7 +19,8 @@ use crate::progress::{JobEvent, QueueJobProgressEvent, SinkHandle, SubtaskStatus
 use crate::settings::{AppSettings, TranscriptionMode};
 use crate::subs;
 use crate::timed_transcript::{
-    outputs_complete_for_resume, write_transcript_pair, TimedTranscript,
+    outputs_complete_for_resume, sha256_file_hex, transcript_content_hash, write_transcript_pair,
+    AsrProvenance, TimedTranscript,
 };
 use crate::transcribe;
 use crate::whisper_catalog;
@@ -900,6 +901,34 @@ pub async fn run_transcribe_stage(
             continue;
         }
 
+        // TASK-ASR-L5: skip when another output already covers the same source media bytes.
+        let source_hash = sha256_file_hex(wav_path).ok();
+        if let Some(hash) = source_hash.as_deref() {
+            if let Some(existing) = media_info::find_transcript_by_source_hash(&out_dir, hash) {
+                emit_progress(
+                    &sink,
+                    &job_id,
+                    "transcribe",
+                    &format!(
+                        "Track {track}/{n_tracks}: duplicate source media — using {}",
+                        existing
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or("existing transcript")
+                    ),
+                );
+                emit_subtask_status(
+                    &sink,
+                    &job_id,
+                    track,
+                    "skipped",
+                    Some("duplicate sourceContentHash".to_string()),
+                );
+                last_transcript = Some(existing);
+                continue;
+            }
+        }
+
         emit_progress(
             &sink,
             &job_id,
@@ -1113,7 +1142,8 @@ pub async fn run_transcribe_stage(
                 .and_then(|r| r.original_title.as_deref())
                 .filter(|s| !s.is_empty())
                 .unwrap_or(display_label.as_str());
-            let doc = media_info::build_document(
+            let provenance = build_asr_provenance(&settings, lang, outcome.asr_vad.as_ref());
+            let doc = media_info::build_document_with_asr(
                 title_for_info,
                 &source,
                 &source_kind,
@@ -1126,6 +1156,12 @@ pub async fn run_transcribe_stage(
                 settings.export_webvtt,
                 local,
                 remote_media_info.clone(),
+                outcome.asr_loop_quality.clone(),
+                outcome.asr_vad.clone(),
+                outcome.asr_cue_quality.clone(),
+                Some(provenance),
+                Some(transcript_content_hash(&transcript.text)),
+                source_hash.clone(),
             );
             if let Err(e) = media_info::write_media_info(&dest_path, &doc) {
                 pipeline::emit_pipeline_text(
@@ -1673,6 +1709,47 @@ stop the queue for several hours, or try VPN / another network.",
         transcript_path,
         summary,
     }))
+}
+
+fn build_asr_provenance(
+    settings: &AppSettings,
+    language: Option<&str>,
+    asr_vad: Option<&crate::timed_transcript::AsrVadQuality>,
+) -> AsrProvenance {
+    let (mode, model) = match settings.transcription_mode {
+        TranscriptionMode::LocalWhisper => (
+            "localWhisper".to_string(),
+            settings.whisper_model.trim().to_string(),
+        ),
+        TranscriptionMode::HttpApi => (
+            "httpApi".to_string(),
+            settings.api_model.trim().to_string(),
+        ),
+        TranscriptionMode::BrowserWhisper => (
+            "browserWhisper".to_string(),
+            settings.whisper_model.trim().to_string(),
+        ),
+    };
+    let vad_enabled = asr_vad.map(|v| v.enabled).unwrap_or(false);
+    let vad_model = asr_vad.and_then(|v| v.model_file.clone());
+    AsrProvenance {
+        mode,
+        model,
+        language: language
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string),
+        // Main whisper.cpp / API decode uses temperature 0 unless anti-loop retry bumps it.
+        temperature: 0.0,
+        // Isolated span retries turn conditioning off; primary pass keeps whisper default on.
+        condition_on_previous_text: true,
+        suppress_nst: settings.export_webvtt,
+        vad_enabled,
+        vad_model,
+        vad_min_speech_ms: if vad_enabled { Some(300) } else { None },
+        seed: None,
+        export_webvtt: settings.export_webvtt,
+    }
 }
 
 #[cfg(test)]

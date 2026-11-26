@@ -10,6 +10,9 @@ use tokio_util::sync::CancellationToken;
 use crate::net_pacing::{HostGate, PacingConfig};
 use crate::pipeline::{run_yt_dlp_maybe_paced, tail_stderr};
 use crate::subs;
+use crate::timed_transcript::{
+    AsrCueQuality, AsrLoopQuality, AsrProvenance, AsrVadQuality,
+};
 
 const DUMP_HEARTBEAT: Duration = Duration::from_secs(60);
 
@@ -38,6 +41,24 @@ pub struct MediaInfoDocument {
     pub local_media: Option<LocalMediaFacts>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub remote: Option<RemoteMediaFacts>,
+    /// Loop detection / span-retry summary (ASR quality).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asr_loop_quality: Option<AsrLoopQuality>,
+    /// VAD gating + speechMinutes / totalMinutes (TASK-ASR-L3).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asr_vad: Option<AsrVadQuality>,
+    /// Per-cue logprob/compression/no-speech summary (TASK-ASR-L4).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asr_cue_quality: Option<AsrCueQuality>,
+    /// Decode parameters for comparable re-runs (TASK-ASR-L5).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asr_provenance: Option<AsrProvenance>,
+    /// SHA-256 of transcript plain text (trimmed).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content_hash: Option<String>,
+    /// SHA-256 of source media / WAV when available.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_content_hash: Option<String>,
     /// Short English note for humans opening the file in a text editor.
     pub notes: String,
 }
@@ -318,6 +339,48 @@ pub fn build_document(
     local_media: Option<LocalMediaFacts>,
     remote: Option<RemoteMediaFacts>,
 ) -> MediaInfoDocument {
+    build_document_with_asr(
+        title,
+        source,
+        source_kind,
+        transcription_date,
+        language,
+        job_id,
+        track,
+        track_total,
+        transcript_txt,
+        export_webvtt,
+        local_media,
+        remote,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+    )
+}
+
+pub fn build_document_with_asr(
+    title: &str,
+    source: &str,
+    source_kind: &str,
+    transcription_date: &str,
+    language: Option<&str>,
+    job_id: &str,
+    track: u32,
+    track_total: u32,
+    transcript_txt: &Path,
+    export_webvtt: bool,
+    local_media: Option<LocalMediaFacts>,
+    remote: Option<RemoteMediaFacts>,
+    asr_loop_quality: Option<AsrLoopQuality>,
+    asr_vad: Option<AsrVadQuality>,
+    asr_cue_quality: Option<AsrCueQuality>,
+    asr_provenance: Option<AsrProvenance>,
+    content_hash: Option<String>,
+    source_content_hash: Option<String>,
+) -> MediaInfoDocument {
     let vtt = if export_webvtt {
         Some(
             transcript_txt
@@ -350,8 +413,54 @@ pub fn build_document(
         transcript_vtt: vtt,
         local_media,
         remote,
+        asr_loop_quality: asr_loop_quality.filter(|q| !q.is_empty()),
+        asr_vad: asr_vad.filter(|q| !q.is_empty()),
+        asr_cue_quality: asr_cue_quality.filter(|q| !q.is_empty()),
+        asr_provenance,
+        content_hash: content_hash.filter(|s| !s.is_empty()),
+        source_content_hash: source_content_hash.filter(|s| !s.is_empty()),
         notes: "Sidecar written by Video to Text (v2t). Contains source title/URL, timestamps, and optional yt-dlp fields when available.".into(),
     }
+}
+
+/// Scan `out_dir` for an existing `*.info.json` with the same `sourceContentHash`.
+pub fn find_transcript_by_source_hash(out_dir: &Path, source_hash: &str) -> Option<PathBuf> {
+    let want = source_hash.trim().to_ascii_lowercase();
+    if want.is_empty() || !out_dir.is_dir() {
+        return None;
+    }
+    let rd = fs::read_dir(out_dir).ok()?;
+    for entry in rd.flatten() {
+        let path = entry.path();
+        if path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_none_or(|e| !e.eq_ignore_ascii_case("json"))
+        {
+            continue;
+        }
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if !name.ends_with(".info.json") {
+            continue;
+        }
+        let Ok(raw) = fs::read_to_string(&path) else {
+            continue;
+        };
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) else {
+            continue;
+        };
+        let Some(existing) = v.get("sourceContentHash").and_then(|x| x.as_str()) else {
+            continue;
+        };
+        if existing.trim().to_ascii_lowercase() == want {
+            let stem = name.trim_end_matches(".info.json");
+            let txt = out_dir.join(format!("{stem}.txt"));
+            if txt.is_file() {
+                return Some(txt);
+            }
+        }
+    }
+    None
 }
 
 #[cfg(test)]

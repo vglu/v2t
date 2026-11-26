@@ -54,6 +54,7 @@
     "log_copied": "Лог скопійовано в буфер обміну",
     "cleared_done": "Очищені завдання",
     "cleared_all": "Очищено чергу",
+    "queue_restored": "Відновлено {{count}} елемент(ів) з попередньої сесії",
     "running": "Виконати: {{label}}",
     "stopped_label": "Зупинено: {{label}}",
     "error_label": "Помилка: {{detail}} — {{label}}",

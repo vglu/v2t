@@ -8,11 +8,13 @@ import {
   transcribeArtifact,
   discardArtifact,
   estimateOcrBatch,
+  loadUiQueue,
   openSessionLog,
   releaseQueueJobSlot,
   resolveCastboxChannel,
   runBriefForItem,
   saveFailedLinks,
+  saveUiQueue,
   expandMediaPaths,
   scanMediaFolder,
   sessionLogAppendUi,
@@ -139,6 +141,7 @@ export function QueuePanel({
   const [queueRunning, setQueueRunning] = useState(false);
   const [ocrEstimate, setOcrEstimate] = useState<CostEstimate | null>(null);
   const [brokenLinksPath, setBrokenLinksPath] = useState("");
+  const queueHydratedRef = useRef(false);
 
   const setQueueActive = useCallback((active: boolean) => {
     setQueueRunning(active);
@@ -171,6 +174,33 @@ export function QueuePanel({
     });
     void sessionLogAppendUi(line);
   }, []);
+
+  // TASK-Q2-6: restore queue from SQLite once on mount.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const restored = await loadUiQueue();
+      if (cancelled) return;
+      queueHydratedRef.current = true;
+      if (restored.length > 0) {
+        setItems((prev) => (prev.length > 0 ? prev : restored));
+        appendLog(t("msg.queue_restored", { count: restored.length }));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- mount-only hydrate
+  }, []);
+
+  // Debounced write-through of the full queue snapshot.
+  useEffect(() => {
+    if (!queueHydratedRef.current) return;
+    const handle = window.setTimeout(() => {
+      void saveUiQueue(items);
+    }, 400);
+    return () => window.clearTimeout(handle);
+  }, [items]);
 
   useEffect(() => {
     setBatchLanguage(settings.language);

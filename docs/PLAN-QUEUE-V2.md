@@ -605,18 +605,20 @@ impl DownloadFailureKind {
 
 ---
 
-### TASK-Q2-6 — Персистентность очереди (опционально, решает PO)
+### TASK-Q2-6 — Персистентность очереди ✅
+
+**Статус:** ✅ done (2026-11-25). PO: да.
 
 **Приоритет:** средний. **Зависит от:** TASK-Q2-5.
 
 **Проблема:** при 590 элементах закрытие приложения теряет прогресс, а wav-артефакты
-остаются в temp до суточной уборки (`src-tauri/src/temp_cleanup.rs:28`).
+остаются в temp до суточной уборки (`src-tauri/src/temp_cleanup.rs`).
 
-**Что сделать:** сохранять реестр элементов и пути артефактов в SQLite, переиспользуя
-существующую инфраструктуру (`src-tauri/src/api_job_registry.rs` уже работает с `rusqlite`).
-При старте — восстановить, элементы `running` перевести в `pending`, артефакты сверить с диском.
-
-**Решение по включению в скоуп принимает PO.** До решения задачу не начинать.
+**Сделано:**
+1. `src-tauri/src/queue_persist.rs` — SQLite `app_data/v2t-queue.db`, полный snapshot очереди.
+2. Команды `load_ui_queue` / `save_ui_queue`; FE debounce 400 ms в `QueuePanel`.
+3. При загрузке: `running` → `pending`; истёкший `waiting` → `pending`; отсутствие wav/workDir → demote acquire + clear artifact.
+4. `temp_cleanup` пропускает work dirs, перечисленные в сохранённой очереди.
 
 ---
 

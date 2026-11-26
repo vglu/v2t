@@ -5,6 +5,94 @@
 
 ---
 
+## Актуальный пакет (2026-11-23): ASR loop quality (production feedback)
+
+**PO:** по приоритету из `docs/ASR-FEEDBACK-20261123.md`.  
+**Правила вывода:** петли в финале = 0; молча вырезать нельзя; только схлопывание с меткой `[lost HH:MM:SS–HH:MM:SS — …]`; не выдумывать речь.  
+**Не делать:** полный перегон файла «на удачу» (diff 0.93–1.00).
+
+| ID | Задача | Статус |
+|----|--------|--------|
+| TASK-ASR-L1 | Детектор n-gram×8 + collapse с from–to + suppress-nst/retry chunk | ✅ |
+| TASK-ASR-L2 | После файла: найти loop spans → re-ASR ±60s (max 2) → merge; иначе `[unrecoverable …]` | ✅ |
+| TASK-ASR-L3 | VAD gating + speechMinutes/totalMinutes в `.info.json` | ✅ |
+| TASK-ASR-L4 | Quality metadata (logprob/compression/no-speech) + loop summary в `.info.json` | ✅ |
+| TASK-ASR-L5 | Decode provenance (model, temp, VAD, seed) + contentHash / skip dup | ✅ |
+| TASK-ASR-L6 | `&amp;` только в HTML; zip UTF-8 names; txt derived from VTT | ✅ |
+| TASK-ASR-L7 | Acceptance: loop corpus, determinism ≥0.99, RTF retry <10%, ±2s round-trip | ✅ |
+
+### TASK-ASR-L2 — Span retry after merge (±60s) ✅
+
+**Статус:** ✅ done (2026-11-23)  
+**Агент:** Auto  
+**Файлы:** `whisper_local.rs`, `timed_transcript.rs`, `job.rs`, `media_info.rs`, `transcribe.rs`  
+**Контекст:** short-chunk re-runs recovered ~43/65 lost minutes; full re-run did not.
+
+#### Сделано
+
+1. `collect_loop_recovery_targets` = raw n-gram×8 + `[lost]` markers.
+2. Clip `[from−60s, to+60s]`, whisper on isolated WAV (no previous-text carry, no VAD), max 2 retries.
+3. Splice by timestamp; else `[unrecoverable from–to — …]`.
+4. `.info.json` → `asrLoopQuality`: loopSpansFound, minutesRetried, minutesUnrecoverable, minutesRecovered.
+
+### TASK-ASR-L3 — VAD gating + speechMinutes/totalMinutes ✅
+
+**Статус:** ✅ done (2026-11-25)  
+**Файлы:** `timed_transcript.rs`, `whisper_local.rs`, `transcribe.rs`, `media_info.rs`, `job.rs`
+
+#### Сделано
+
+1. Main WebVTT path already gates with Silero `--vad` / `-vsd 300` when model present.
+2. `.info.json` → `asrVad`: `{ enabled, modelFile?, speechMinutes, totalMinutes, speechRatio }`.
+3. `speechMinutes` = sum of cue durations excluding `[lost]` / `[unrecoverable]` markers; `totalMinutes` from WAV duration.
+
+### TASK-ASR-L4 — Cue quality metadata ✅
+
+**Статус:** ✅ done (2026-11-25)  
+**Файлы:** `timed_transcript.rs`, `whisper_local.rs`, `transcribe.rs`, `media_info.rs`, `job.rs`
+
+#### Сделано
+
+1. Local whisper.cpp `-ojf`: `avgLogprob` from token `p` (mean ln p); `compressionRatio` via zlib; `noSpeechProb` when present.
+2. Map decoder segment samples onto final cues by time overlap; flag with Whisper thresholds (−1.0 / 2.4 / 0.6).
+3. `.info.json` → `asrCueQuality` summary + `lowQualitySpans[]` (reasons). Loop summary remains in `asrLoopQuality` (L2).
+
+### TASK-ASR-L5 — Provenance + contentHash / skip dup ✅
+
+**Статус:** ✅ done (2026-11-25)  
+**Файлы:** `timed_transcript.rs`, `media_info.rs`, `job.rs`
+
+#### Сделано
+
+1. `.info.json` → `asrProvenance` (mode, model, language, temperature, VAD, suppressNst, seed?, conditionOnPreviousText).
+2. `contentHash` = SHA-256 of trimmed transcript text; `sourceContentHash` = SHA-256 of WAV/source media.
+3. Before ASR: if another `*.info.json` in out dir has the same `sourceContentHash`, skip and reuse that transcript.
+
+### TASK-ASR-L6 — Output format hygiene ✅
+
+**Статус:** ✅ done (2026-11-25)  
+**Файлы:** `timed_transcript.rs`, `utf8_zip.rs`
+
+#### Сделано
+
+1. `.vtt` / `.txt` no longer emit `&amp;` / `&gt;` (raw `&` / `>`; unsafe `<` still escaped as `&lt;`).
+2. When WebVTT is on, `.txt` is derived from the same cues with `[HH:MM:SS]` stamps every 45 s.
+3. `utf8_zip` helper writes ZIPs with UTF-8 names (zip crate sets the flag for non-ASCII); `ascii_safe_slug` for archive-safe names + original title stays in `.info.json`.
+
+### TASK-ASR-L7 — Acceptance checks ✅
+
+**Статус:** ✅ done (2026-11-25)  
+**Файлы:** `timed_transcript.rs` (helpers), `asr_acceptance.rs` (corpus tests)
+
+#### Сделано
+
+1. Loop corpus: identical-cue + n-gram-across-cues fixtures → collapse → 0 loops + `[lost]`/`[unrecoverable]` markers.
+2. Determinism: `token_jaccard_similarity` ≥ 0.99 + stable `contentHash` for same text.
+3. RTF: `estimate_retry_wall_fraction` for ~4% loops / ±60s × 2 attempts stays < 10%.
+4. Round-trip: `locate_sentence_in_segments` within ±2 s; stamped `.txt` bucket ≤ 45 s.
+
+---
+
 ## Актуальный пакет (2026-11-20): FDD quality → video-to-spec parity
 
 **PO:** делать по очереди, одна задача за раз. Оркестратор: **Анатолий**.  
@@ -88,7 +176,8 @@ Parse fixture test с известными ids из ARB transcript.
 
 **Актуальный пакет (2026-07-29):** очередь v2 — троттлинг сети + разделение Download / Transcribe.
 Полная спецификация и задачи: **`docs/PLAN-QUEUE-V2.md`** (самодостаточна).
-Порядок: TASK-Q2-1 → Q2-2 → Q2-3 → Q2-4 → Q2-5. TASK-Q2-6 ждёт решения PO.
+Порядок: TASK-Q2-1 → Q2-2 → Q2-3 → Q2-4 → Q2-5 → Q2-6.  
+TASK-Q2-6 ✅ done (2026-11-25) — UI queue → SQLite `v2t-queue.db`; running→pending; artifact disk check; temp protect.
 
 **Предыдущий пакет (2026-07-25):** speakers / multilingual diarization — BA `.cursor/tasks/BA-20260725-114105-alice.md`. ✅ done (v2.0.15).
 
