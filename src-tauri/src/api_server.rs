@@ -688,6 +688,8 @@ fn spawn_api_job(state: Arc<ApiServerState>, prepared: PreparedJob) {
             cancel,
             Some(&gate),
             Some(&pacing_cfg),
+            // REST keeps the template names and resume decisions it always had.
+            crate::output_names::NamePolicy::Legacy,
         )
         .await;
 
