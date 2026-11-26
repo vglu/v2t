@@ -308,6 +308,133 @@ fn replace_file_keeps_the_destination_when_publish_fails() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+const NEW_VTT: &str = "WEBVTT\n\n00:00:00.010 --> 00:00:00.020\nnew text\n";
+
+fn file_bodies(dir: &Path) -> Vec<(PathBuf, String)> {
+    fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.is_file())
+        .map(|path| {
+            let body = fs::read_to_string(&path).unwrap();
+            (path, body)
+        })
+        .collect()
+}
+
+/// What must hold wherever the process may die: nothing previous exists only in
+/// memory, and a txt+vtt pair that is present is never a mix of old and new.
+fn assert_crash_safe(dir: &Path, previous: &[(&str, &str)], export_webvtt: bool, at: &str) {
+    let files = file_bodies(dir);
+    for (name, body) in previous {
+        assert!(
+            files.iter().any(|(_, found)| found == body),
+            "previous {name} is not on disk {at}: {files:?}"
+        );
+    }
+    let txt = fs::read_to_string(dir.join("a.txt")).ok();
+    let vtt = fs::read_to_string(dir.join("a.vtt")).ok();
+    if let (Some(txt), Some(vtt)) = (txt, vtt) {
+        let old_pair = txt == OLD_TXT && vtt == OLD_VTT;
+        let new_pair = export_webvtt && txt == NEW_STAMPED_TXT && vtt == NEW_VTT;
+        assert!(old_pair || new_pair, "mismatched pair {at}: {files:?}");
+    }
+}
+
+/// Fail the N-th rename (only that one, or it and every later one) and check every
+/// intermediate state as well as the final one.
+#[test]
+fn any_failed_rename_stays_crash_safe_and_loses_nothing() {
+    let previous_sets: [&[(&str, &str)]; 4] = [
+        &[("a.txt", OLD_TXT), ("a.vtt", OLD_VTT)],
+        &[("a.txt", OLD_TXT)],
+        &[("a.vtt", OLD_VTT)],
+        &[],
+    ];
+    for export_webvtt in [true, false] {
+        for previous in previous_sets {
+            for persistent in [false, true] {
+                for fail_at in 0..8 {
+                    check_rename_failure(export_webvtt, previous, fail_at, persistent);
+                }
+            }
+        }
+    }
+}
+
+fn check_rename_failure(
+    export_webvtt: bool,
+    previous: &'static [(&'static str, &'static str)],
+    fail_at: usize,
+    persistent: bool,
+) {
+    let case = format!(
+        "export={export_webvtt} previous={:?} fail_at={fail_at} persistent={persistent}",
+        previous.iter().map(|(name, _)| *name).collect::<Vec<_>>()
+    );
+    let dir = test_dir("rename-fault");
+    let txt = dir.join("a.txt");
+    for (name, body) in previous {
+        fs::write(dir.join(name), body).unwrap();
+    }
+
+    let probe_dir = dir.clone();
+    let probe_case = case.clone();
+    let mut calls = 0usize;
+    test_set_rename_probe(Some(Box::new(move |_, _| {
+        let at = format!("before rename {calls} ({probe_case})");
+        assert_crash_safe(&probe_dir, previous, export_webvtt, &at);
+        let fail = calls == fail_at || (persistent && calls > fail_at);
+        calls += 1;
+        fail
+    })));
+    let result = write_transcript_pair(&txt, &new_transcript(), export_webvtt);
+    test_set_rename_probe(None);
+
+    let files = file_bodies(&dir);
+    let new_txt = expected_new_txt(export_webvtt);
+    match result {
+        Ok(_) => {
+            let expected: &[&str] = if export_webvtt {
+                &["a.txt", "a.vtt"]
+            } else {
+                &["a.txt"]
+            };
+            assert_eq!(entries(&dir), expected, "{case}");
+            assert_eq!(fs::read_to_string(&txt).unwrap(), new_txt, "{case}");
+            if export_webvtt {
+                assert_eq!(
+                    fs::read_to_string(dir.join("a.vtt")).unwrap(),
+                    NEW_VTT,
+                    "{case}"
+                );
+            }
+        }
+        Err(error) => {
+            assert_crash_safe(&dir, previous, export_webvtt, &case);
+            // Whatever is not back under its own name is named in the error.
+            for (name, body) in previous {
+                if fs::read_to_string(dir.join(name)).ok().as_deref() != Some(*body) {
+                    let (path, _) = files.iter().find(|(_, found)| found == body).unwrap();
+                    assert!(
+                        error.contains(&path.display().to_string()),
+                        "stranded {name} is not named ({case}): {error}"
+                    );
+                }
+            }
+            let restored = previous.iter().any(|(name, _)| *name == "a.txt")
+                && previous.iter().all(|(name, body)| {
+                    fs::read_to_string(dir.join(name)).ok().as_deref() == Some(*body)
+                })
+                && files.len() == previous.len();
+            if !restored {
+                assert_new_text_reported(&dir, &error, new_txt);
+            }
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn successful_writes_leave_no_temporary_or_backup_files() {
     let dir = test_dir("clean-success");
