@@ -27,7 +27,9 @@ type Props = {
   settings: AppSettings;
   documentsPath: string | null;
   patchSettings: (partial: Partial<AppSettings>) => void;
-  persistSettings: (next: AppSettings) => Promise<void>;
+  /** Apply `change` to the latest settings and save them. Never pass a snapshot
+   * taken from props: downloads outlive it. */
+  persistSettings: (change: (fresh: AppSettings) => AppSettings) => Promise<void>;
   /** After model download — refresh checklist (ggml row). */
   refreshReadiness: () => void;
   onOpenSettings: () => void;
@@ -311,8 +313,7 @@ export function OnboardingWizard({
   async function useDocumentsAsOutput() {
     const doc = await defaultDocumentsDir();
     if (!doc?.trim()) return;
-    const next = { ...settings, outputDir: doc };
-    await persistSettings(next);
+    await persistSettings((fresh) => ({ ...fresh, outputDir: doc }));
   }
 
   async function pickOutputFolder() {
@@ -330,8 +331,11 @@ export function OnboardingWizard({
     setToolDlProgress(null);
     try {
       const p = await downloadMediaTools();
-      const next = { ...settings, ffmpegPath: p.ffmpegPath, ytDlpPath: p.ytDlpPath };
-      await persistSettings(next);
+      await persistSettings((fresh) => ({
+        ...fresh,
+        ffmpegPath: p.ffmpegPath,
+        ytDlpPath: p.ytDlpPath,
+      }));
       refreshReadiness();
       setToolsInstallSuccess(true);
       setToolDlMsg(null);
@@ -397,9 +401,7 @@ export function OnboardingWizard({
     setDenoDlProgress(null);
     try {
       const res = await installDeno();
-      const next = { ...settings, ytDlpJsRuntimes: res.jsRuntimes };
-      await persistSettings(next);
-      patchSettings({ ytDlpJsRuntimes: res.jsRuntimes });
+      await persistSettings((fresh) => ({ ...fresh, ytDlpJsRuntimes: res.jsRuntimes }));
       setDenoInstallSuccess(true);
     } catch (e) {
       const msg =
@@ -423,8 +425,7 @@ export function OnboardingWizard({
     setWhisperCliProgress(null);
     try {
       const p = await downloadWhisperCli(isWin ? settings.whisperAcceleration : undefined);
-      await persistSettings({ ...settings, whisperCliPath: p.whisperCliPath });
-      patchSettings({ whisperCliPath: p.whisperCliPath });
+      await persistSettings((fresh) => ({ ...fresh, whisperCliPath: p.whisperCliPath }));
       setWhisperCliSuccess(true);
       refreshReadiness();
     } catch (e) {
@@ -444,13 +445,15 @@ export function OnboardingWizard({
   async function goNext() {
     switch (currentStep) {
       case "profile": {
-        const withPreset = applyPreset(settings, intentChoice);
         const mode = defaultModeForProfile(intentChoice);
         const tm: TranscriptionMode = mode === "browser" ? "browserWhisper" : "localWhisper";
         setModeChoice(mode);
         setBusy(true);
         try {
-          await persistSettings({ ...withPreset, transcriptionMode: tm });
+          await persistSettings((fresh) => ({
+            ...applyPreset(fresh, intentChoice),
+            transcriptionMode: tm,
+          }));
         } finally {
           setBusy(false);
         }
@@ -465,7 +468,7 @@ export function OnboardingWizard({
         setOutputError(null);
         setBusy(true);
         try {
-          await persistSettings(settings);
+          await persistSettings((fresh) => fresh);
         } finally {
           setBusy(false);
         }
@@ -473,18 +476,17 @@ export function OnboardingWizard({
         return;
       }
       case "mode": {
-        const tm: TranscriptionMode =
+        const tm: TranscriptionMode | null =
           modeChoice === "local"
             ? "localWhisper"
             : modeChoice === "browser"
               ? "browserWhisper"
               : modeChoice === "cloud"
                 ? "httpApi"
-                : settings.transcriptionMode;
-        const next = modeChoice === "later" ? { ...settings } : { ...settings, transcriptionMode: tm };
+                : null;
         setBusy(true);
         try {
-          await persistSettings(next);
+          await persistSettings((fresh) => (tm ? { ...fresh, transcriptionMode: tm } : fresh));
         } finally {
           setBusy(false);
         }
@@ -507,7 +509,7 @@ export function OnboardingWizard({
                 : null;
         setBusy(true);
         try {
-          await persistSettings(tm ? { ...settings, transcriptionMode: tm } : settings);
+          await persistSettings((fresh) => (tm ? { ...fresh, transcriptionMode: tm } : fresh));
         } finally {
           setBusy(false);
         }

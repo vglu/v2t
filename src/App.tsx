@@ -6,6 +6,7 @@ import { HelpSheet } from "./components/HelpSheet";
 import { PreferencesSheet } from "./components/PreferencesSheet";
 import { QueuePanel } from "./components/QueuePanel";
 import { ReadinessPanel } from "./components/ReadinessPanel";
+import { SettingsLoadError, UnreadSecretsNotice } from "./components/SettingsNotices";
 import { SUPPORTED_LANGUAGES, type SupportedLanguage } from "./i18n";
 import {
   apiServerApply,
@@ -71,8 +72,22 @@ export default function App() {
   const [documentsPath, setDocumentsPath] = useState<string | null>(null);
   const [appVersion, setAppVersion] = useState<string | null>(null);
   const [apiInfo, setApiInfo] = useState<ApiServerInfo | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [retryingLoad, setRetryingLoad] = useState(false);
+  /** Latest settings, also for callbacks that outlive the render that made them.
+   * Change settings only through `applySettings`, which keeps both in step. */
   const settingsRef = useRef(settings);
-  settingsRef.current = settings;
+  const applySettings = useCallback((next: AppSettings) => {
+    settingsRef.current = next;
+    setSettings(next);
+  }, []);
+  /** False until the stored settings are known. Until then the state holds
+   * defaults, and saving them would overwrite the user's file and keys. */
+  const canSaveRef = useRef(false);
+  const writeSettings = useCallback(
+    async (next: AppSettings) => canSaveRef.current && (await saveSettings(next)),
+    [],
+  );
   const prefsDirty = useMemo(
     () => JSON.stringify(prefsDraft) !== JSON.stringify(settings),
     [prefsDraft, settings],
@@ -90,36 +105,63 @@ export default function App() {
     setDeps(r);
   }, []);
 
+  /** Read the stored settings. Resolves to false when they could not be read. */
+  const hydrate = useCallback(async (): Promise<boolean> => {
+    const result = await loadSettings();
+    const docDir = await defaultDocumentsDir();
+    if (docDir?.trim()) setDocumentsPath(docDir);
+    if (result.status === "failed") {
+      if (!canSaveRef.current) {
+        setLoadError(result.error);
+        await refreshDeps(settingsRef.current);
+      }
+      return false;
+    }
+    const next: AppSettings = {
+      ...defaultAppSettings,
+      ...(result.status === "loaded" ? result.settings : {}),
+    };
+    if (
+      next.profileId !== "simple" &&
+      next.profileId !== "quality" &&
+      next.profileId !== "power" &&
+      next.profileId !== "custom"
+    ) {
+      next.profileId = "custom";
+    }
+    if (
+      !next.outputDir?.trim() &&
+      docDir?.trim() &&
+      next.onboardingCompleted === false
+    ) {
+      next.outputDir = docDir;
+    }
+    canSaveRef.current = true;
+    setLoadError(null);
+    applySettings(next);
+    setPrefsDraft(next);
+    await refreshDeps(next);
+    setSettingsHydrated(true);
+    return true;
+  }, [applySettings, refreshDeps]);
+
   useEffect(() => {
-    void (async () => {
-      const loaded = await loadSettings();
-      const docDir = await defaultDocumentsDir();
-      if (docDir?.trim()) setDocumentsPath(docDir);
-      const next: AppSettings = {
-        ...defaultAppSettings,
-        ...(loaded ?? {}),
-      };
-      if (
-        next.profileId !== "simple" &&
-        next.profileId !== "quality" &&
-        next.profileId !== "power" &&
-        next.profileId !== "custom"
-      ) {
-        next.profileId = "custom";
-      }
-      if (
-        !next.outputDir?.trim() &&
-        docDir?.trim() &&
-        next.onboardingCompleted === false
-      ) {
-        next.outputDir = docDir;
-      }
-      setSettings(next);
-      setPrefsDraft(next);
-      await refreshDeps(next);
-      setSettingsHydrated(true);
-    })();
-  }, [refreshDeps]);
+    void hydrate();
+  }, [hydrate]);
+
+  async function retryLoad() {
+    setRetryingLoad(true);
+    setToast(null);
+    const ok = await hydrate();
+    setRetryingLoad(false);
+    if (!ok) return;
+    // The REST server could not start at launch without settings.
+    try {
+      setApiInfo(await apiServerApply());
+    } catch {
+      // Best-effort, as after a save.
+    }
+  }
 
   useEffect(() => {
     if (!settingsHydrated) return;
@@ -141,8 +183,8 @@ export default function App() {
           const oldModel = settings.geminiModel;
           const newModel = result.suggestedReplacement;
           const updated = { ...settingsRef.current, geminiModel: newModel };
-          setSettings(updated);
-          saveSettings(updated);
+          applySettings(updated);
+          void writeSettings(updated);
           setToast(
             `Gemini model "${oldModel}" is deprecated → switched to "${newModel}". Check Settings → Vision.`,
           );
@@ -180,14 +222,14 @@ export default function App() {
   // (so the very first render already uses the persisted language) and on
   // any subsequent change from either switcher.
   useEffect(() => {
-    if (!settingsHydrated) return;
+    if (!settingsHydrated && loadError === null) return;
     const lang = settings.uiLanguage;
     globalThis.__v2tUiLanguage = lang === "auto" ? undefined : lang;
     const target = lang === "auto" ? resolveAutoLanguage() : lang;
     if (i18next.language !== target) {
       void i18next.changeLanguage(target);
     }
-  }, [settingsHydrated, settings.uiLanguage]);
+  }, [settingsHydrated, loadError, settings.uiLanguage]);
 
   // Persist immediately when language changes — both switchers (header +
   // Settings) call this. Language is a meta-setting, sticky-on-click feels
@@ -199,15 +241,19 @@ export default function App() {
     [],
   );
 
+  function saveToast(ok: boolean): string {
+    if (ok) return t("toast.saved");
+    return canSaveRef.current ? t("toast.save_failed") : t("settings_load.save_blocked");
+  }
+
   async function handleSave(): Promise<boolean> {
     setSaving(true);
     setToast(null);
-    const ok = await saveSettings(prefsDraft);
+    const ok = await writeSettings(prefsDraft);
     setSaving(false);
-    setToast(ok ? t("toast.saved") : t("toast.save_failed"));
+    setToast(saveToast(ok));
     if (ok) {
-      settingsRef.current = prefsDraft;
-      setSettings(prefsDraft);
+      applySettings(prefsDraft);
       await refreshDeps(prefsDraft);
       // Preferences Save must also start/stop the REST server — otherwise
       // enabling the checkbox and pressing Save leaves the API off until
@@ -222,13 +268,12 @@ export default function App() {
   }
 
   async function persistSettings(next: AppSettings) {
-    settingsRef.current = next;
-    setSettings(next);
+    applySettings(next);
     setSaving(true);
     setToast(null);
-    const ok = await saveSettings(next);
+    const ok = await writeSettings(next);
     setSaving(false);
-    setToast(ok ? t("toast.saved") : t("toast.save_failed"));
+    setToast(saveToast(ok));
     if (ok) {
       await refreshDeps(next);
       try {
@@ -239,14 +284,22 @@ export default function App() {
     }
   }
 
+  /** The setup guide says what it changes instead of handing over a snapshot: its
+   * downloads end long after the render that started them. The change also goes
+   * into the Preferences draft, keeping the user's unsaved edits there. */
+  async function persistWizardChange(change: (fresh: AppSettings) => AppSettings) {
+    setPrefsDraft(change);
+    await persistSettings(change(settingsRef.current));
+  }
+
   async function finishOnboarding() {
-    const next = { ...settings, onboardingCompleted: true };
-    setSettings(next);
+    const next = { ...settingsRef.current, onboardingCompleted: true };
+    applySettings(next);
     setSaving(true);
     setToast(null);
-    const ok = await saveSettings(next);
+    const ok = await writeSettings(next);
     setSaving(false);
-    setToast(ok ? t("toast.saved") : t("toast.save_failed"));
+    setToast(saveToast(ok));
     if (ok) await refreshDeps(next);
     setWizardOpen(false);
   }
@@ -352,6 +405,15 @@ export default function App() {
         </div>
       </header>
 
+      {loadError !== null ? (
+        <SettingsLoadError
+          details={loadError}
+          retrying={retryingLoad}
+          onRetry={() => void retryLoad()}
+        />
+      ) : null}
+      <UnreadSecretsNotice secrets={settings.unreadSecrets} />
+
       <ReadinessPanel
         report={deps}
         documentsPath={documentsPath}
@@ -425,8 +487,8 @@ export default function App() {
         open={wizardOpen}
         settings={settings}
         documentsPath={documentsPath}
-        patchSettings={(partial) => setSettings((s) => ({ ...s, ...partial }))}
-        persistSettings={(next) => persistSettings(next)}
+        patchSettings={(partial) => applySettings({ ...settingsRef.current, ...partial })}
+        persistSettings={persistWizardChange}
         refreshReadiness={() => void refreshDeps(settingsRef.current)}
         onOpenSettings={() => openPreferences()}
         onFinish={() => void finishOnboarding()}

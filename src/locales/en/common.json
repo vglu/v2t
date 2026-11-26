@@ -68,5 +68,19 @@
   "toast": {
     "saved": "Settings saved.",
     "save_failed": "Could not save settings."
+  },
+  "settings_load": {
+    "error_title": "Your settings could not be read",
+    "error_body": "Nothing will be saved until they are read, so your settings file and keys stay as they are. The settings file and the copy of its previous version are named below. Fix or restore the file, then press Retry. Retry discards any changes made meanwhile.",
+    "retry": "Retry",
+    "retrying": "Reading…",
+    "save_blocked": "Not saved: your settings have not been read yet.",
+    "unread_title": "Some keys could not be read from the system credential store",
+    "unread_body": "{{keys}}. Leaving such a field empty will not change or delete the stored key. A key you type is saved as usual. Restart the app to try reading them again.",
+    "secret": {
+      "apiKey": "API key",
+      "geminiApiKey": "Gemini API key",
+      "hfToken": "Hugging Face token"
+    }
   }
 }

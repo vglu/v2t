@@ -9,6 +9,7 @@ import {
 } from "../lib/profiles";
 import type { PrefsDepth, PrefsFocus } from "../types/preferences";
 import type { AppSettings, UiLanguage } from "../types/settings";
+import { UnreadSecretsNotice } from "./SettingsNotices";
 import { SettingsPanel } from "./SettingsPanel";
 
 type Props = {
@@ -210,6 +211,7 @@ export function PreferencesSheet({
           </nav>
 
           <div className="preferences-modal-body">
+            <UnreadSecretsNotice secrets={settings.unreadSecrets} />
             <SettingsPanel
               settings={settings}
               onChange={(next) => onChange(reconcileProfileId(next))}

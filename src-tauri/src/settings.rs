@@ -1,10 +1,13 @@
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use tauri::Manager;
 use utoipa::ToSchema;
 
 use crate::api_key_store;
+use crate::settings_file;
 
 const SETTINGS_FILE: &str = "settings.json";
 
@@ -396,6 +399,12 @@ pub struct AppSettings {
     /// Gemini model used when `brief_model_profile` = Accurate (default: gemini-3.1-flash).
     #[serde(default = "default_brief_model_accurate")]
     pub brief_model_accurate: String,
+
+    /// Secrets the credential store failed to read at load time. An empty value
+    /// for such a secret means "unknown", not "delete". Travels to the webview
+    /// and back; never written to the file.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unread_secrets: Vec<SecretSlot>,
 }
 
 /// Behavior when the pyannote diarize sidecar fails.
@@ -537,6 +546,7 @@ impl Default for AppSettings {
             brief_fail_policy: BriefFailPolicy::KeepTranscript,
             brief_model_profile: BriefModelProfile::Fast,
             brief_model_accurate: default_brief_model_accurate(),
+            unread_secrets: Vec::new(),
         }
     }
 }
@@ -573,11 +583,41 @@ fn settings_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 }
 
 /// Secrets that live in the OS credential store rather than in `settings.json`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub enum SecretSlot {
     ApiKey,
     GeminiApiKey,
     HfToken,
+}
+
+impl SecretSlot {
+    const ALL: [SecretSlot; 3] = [Self::ApiKey, Self::GeminiApiKey, Self::HfToken];
+
+    /// Field name of the secret in `settings.json`.
+    fn field(self) -> &'static str {
+        match self {
+            Self::ApiKey => "apiKey",
+            Self::GeminiApiKey => "geminiApiKey",
+            Self::HfToken => "hfToken",
+        }
+    }
+
+    fn value(self, s: &AppSettings) -> &str {
+        match self {
+            Self::ApiKey => &s.api_key,
+            Self::GeminiApiKey => &s.gemini_api_key,
+            Self::HfToken => &s.hf_token,
+        }
+    }
+
+    fn value_mut(self, s: &mut AppSettings) -> &mut String {
+        match self {
+            Self::ApiKey => &mut s.api_key,
+            Self::GeminiApiKey => &mut s.gemini_api_key,
+            Self::HfToken => &mut s.hf_token,
+        }
+    }
 }
 
 /// Credential store behind settings persistence; tests substitute an in-memory one.
@@ -616,51 +656,115 @@ pub fn save(app: &tauri::AppHandle, settings: &AppSettings) -> Result<(), String
     save_to(&settings_path(app)?, &OsSecretStore, settings)
 }
 
-/// Read settings from `path` and overlay the secrets held by `store`.
-pub fn load_from(path: &Path, store: &dyn SecretStore) -> Result<AppSettings, String> {
-    let mut s = if !path.exists() {
-        AppSettings::default()
-    } else {
-        let raw = fs::read_to_string(path).map_err(|e| format!("Failed to read settings: {e}"))?;
-        serde_json::from_str(&raw).map_err(|e| format!("Invalid settings JSON: {e}"))?
+/// Serialises every read-then-write of the settings file within the process
+/// (UI commands and REST handlers run on different threads).
+static SETTINGS_IO: Mutex<()> = Mutex::new(());
+
+fn lock_settings_io() -> MutexGuard<'static, ()> {
+    SETTINGS_IO.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Whether `value` can be read back from the store.
+fn reads_back(store: &dyn SecretStore, slot: SecretSlot, value: &str) -> bool {
+    matches!(store.get(slot), Ok(Some(stored)) if stored == value)
+}
+
+fn secret_in<'a>(doc: Option<&'a Value>, slot: SecretSlot) -> &'a str {
+    doc.and_then(|d| d.get(slot.field()))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+}
+
+/// Empty the given secrets in a settings document. Returns whether it changed.
+fn blank_secrets(doc: &mut Value, slots: &[SecretSlot]) -> bool {
+    let mut changed = false;
+    for slot in slots {
+        if secret_in(Some(doc), *slot).is_empty() {
+            continue;
+        }
+        doc[slot.field()] = Value::String(String::new());
+        changed = true;
+    }
+    changed
+}
+
+fn to_file_bytes<T: Serialize>(value: &T) -> Result<Vec<u8>, String> {
+    serde_json::to_vec_pretty(value).map_err(|e| format!("Failed to serialize settings: {e}"))
+}
+
+fn write_settings_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    settings_file::write_atomic(path, bytes).map_err(|e| format!("Failed to write settings: {e}"))
+}
+
+/// Remove secrets from the existing backup so that it never outlives them in plaintext.
+fn scrub_backup(path: &Path, slots: &[SecretSlot]) -> Result<(), String> {
+    let backup = settings_file::backup_path(path);
+    let Ok(Some(bytes)) = settings_file::read_optional(&backup) else {
+        return Ok(());
     };
+    let Ok(mut doc) = serde_json::from_slice::<Value>(&bytes) else {
+        return Ok(());
+    };
+    if blank_secrets(&mut doc, slots) {
+        write_settings_file(&backup, &to_file_bytes(&doc)?)?;
+    }
+    Ok(())
+}
 
-    match store.get(SecretSlot::ApiKey) {
-        Ok(Some(k)) => s.api_key = k,
-        Ok(None) => {
-            if !s.api_key.is_empty() {
-                let k = std::mem::take(&mut s.api_key);
-                let _ = store.set(SecretSlot::ApiKey, &k);
-                s.api_key = k;
-            }
+/// Drop secrets that now live in the store from the file, leaving everything else
+/// (including fields this build does not know) as it is.
+fn remove_from_file(path: &Path, current: &[u8], slots: &[SecretSlot]) -> Result<(), String> {
+    let mut doc: Value =
+        serde_json::from_slice(current).map_err(|e| format!("Invalid settings JSON: {e}"))?;
+    blank_secrets(&mut doc, slots);
+    let bytes = to_file_bytes(&doc)?;
+    // Backup first: if it cannot be written, the file keeps the keys and the
+    // next load tries again.
+    write_settings_file(&settings_file::backup_path(path), &bytes)?;
+    write_settings_file(path, &bytes)
+}
+
+/// Read settings from `path` and overlay the secrets held by `store`.
+///
+/// Defaults are returned only when the file does not exist. A secret the store
+/// fails to read is listed in `unread_secrets`. A plaintext secret leaves the
+/// file once the store is known to hold one.
+pub fn load_from(path: &Path, store: &dyn SecretStore) -> Result<AppSettings, String> {
+    let _guard = lock_settings_io();
+    let bytes =
+        settings_file::read_optional(path).map_err(|e| format!("Failed to read settings: {e}"))?;
+    let mut s: AppSettings = match &bytes {
+        None => AppSettings::default(),
+        Some(raw) => {
+            serde_json::from_slice(raw).map_err(|e| format!("Invalid settings JSON: {e}"))?
         }
-        Err(_) => {
-            // Headless / no credential store: keep key from JSON if present.
+    };
+    s.unread_secrets.clear();
+
+    let mut redundant_in_file = Vec::new();
+    for slot in SecretSlot::ALL {
+        let in_file = !slot.value(&s).trim().is_empty();
+        match store.get(slot) {
+            Ok(Some(stored)) => {
+                *slot.value_mut(&mut s) = stored;
+                if in_file {
+                    redundant_in_file.push(slot);
+                }
+            }
+            Ok(None) => {
+                let value = slot.value(&s);
+                if in_file && store.set(slot, value).is_ok() && reads_back(store, slot, value) {
+                    redundant_in_file.push(slot);
+                }
+            }
+            // Headless / no credential store: keep the key from the file if present.
+            Err(_) => s.unread_secrets.push(slot),
         }
     }
-
-    match store.get(SecretSlot::GeminiApiKey) {
-        Ok(Some(k)) => s.gemini_api_key = k,
-        Ok(None) => {
-            if !s.gemini_api_key.is_empty() {
-                let k = std::mem::take(&mut s.gemini_api_key);
-                let _ = store.set(SecretSlot::GeminiApiKey, &k);
-                s.gemini_api_key = k;
-            }
+    if let Some(current) = bytes.as_deref().filter(|_| !redundant_in_file.is_empty()) {
+        if let Err(e) = remove_from_file(path, current, &redundant_in_file) {
+            eprintln!("[v2t] could not remove migrated keys from the settings file: {e}");
         }
-        Err(_) => {}
-    }
-
-    match store.get(SecretSlot::HfToken) {
-        Ok(Some(k)) => s.hf_token = k,
-        Ok(None) => {
-            if !s.hf_token.is_empty() {
-                let k = std::mem::take(&mut s.hf_token);
-                let _ = store.set(SecretSlot::HfToken, &k);
-                s.hf_token = k;
-            }
-        }
-        Err(_) => {}
     }
 
     // One-shot bump of the pre-2.0.17 pacing default (1.5s) that burned TikTok IPs.
@@ -674,27 +778,111 @@ pub fn load_from(path: &Path, store: &dyn SecretStore) -> Result<AppSettings, St
     Ok(s)
 }
 
-/// Persist `settings` to `path`; secrets go to `store`, never to the file.
+/// Persist `settings` to `path`; secrets go to `store`.
+///
+/// The file keeps a secret only when it already held it and the store cannot
+/// take it: a new key is never written to disk in plaintext. An empty secret
+/// deletes the stored entry unless `unread_secrets` lists it. The previous
+/// version is kept as a backup, or as a byte copy if it cannot be parsed.
 pub fn save_to(
     path: &Path,
     store: &dyn SecretStore,
     settings: &AppSettings,
 ) -> Result<(), String> {
-    store.set(SecretSlot::ApiKey, &settings.api_key)?;
-    store.set(SecretSlot::GeminiApiKey, &settings.gemini_api_key)?;
-    store.set(SecretSlot::HfToken, &settings.hf_token)?;
+    let _guard = lock_settings_io();
+    let previous = settings_file::read_optional(path)
+        .map_err(|e| format!("Failed to read settings before saving: {e}"))?;
+    let previous_doc: Option<Value> = previous
+        .as_deref()
+        .and_then(|raw| serde_json::from_slice(raw).ok());
+    let previous_is_broken = previous
+        .as_deref()
+        .is_some_and(|raw| serde_json::from_slice::<AppSettings>(raw).is_err());
+
     let mut for_disk = settings.clone();
-    for_disk.gemini_api_key.clear();
-    for_disk.api_key.clear();
-    for_disk.hf_token.clear();
-    let raw = serde_json::to_string_pretty(&for_disk)
-        .map_err(|e| format!("Failed to serialize settings: {e}"))?;
-    fs::write(path, raw).map_err(|e| format!("Failed to write settings: {e}"))
+    for_disk.unread_secrets.clear();
+    let mut not_on_disk = Vec::new();
+    for slot in SecretSlot::ALL {
+        let value = slot.value(settings);
+        let on_disk = secret_in(previous_doc.as_ref(), slot);
+        let keep = if value.trim().is_empty() {
+            if settings.unread_secrets.contains(&slot) {
+                // "Not read" is not "delete".
+                on_disk.to_string()
+            } else {
+                store.set(slot, value)?;
+                String::new()
+            }
+        } else {
+            match store.set(slot, value) {
+                Ok(()) if on_disk == value && !reads_back(store, slot, value) => value.to_string(),
+                Ok(()) => String::new(),
+                Err(_) if on_disk == value => value.to_string(),
+                Err(e) => return Err(e),
+            }
+        };
+        if keep.is_empty() {
+            not_on_disk.push(slot);
+        }
+        *slot.value_mut(&mut for_disk) = keep;
+    }
+    let raw = to_file_bytes(&for_disk)?;
+
+    match (previous, previous_doc) {
+        (Some(bytes), _) if previous_is_broken => {
+            settings_file::keep_broken_copy(path, &bytes)
+                .map_err(|e| format!("Failed to keep a copy of the broken settings file: {e}"))?;
+            // The backup stays the last good version.
+            scrub_backup(path, &not_on_disk)?;
+        }
+        (Some(_), Some(mut doc)) => {
+            blank_secrets(&mut doc, &not_on_disk);
+            write_settings_file(&settings_file::backup_path(path), &to_file_bytes(&doc)?)?;
+        }
+        _ => scrub_backup(path, &not_on_disk)?,
+    }
+    write_settings_file(path, &raw)
+}
+
+/// What the UI shows when settings cannot be read: the cause and where to look.
+/// Kept out of `load` so that REST error bodies stay as they were.
+pub fn load_error_details(path: &Path, error: &str) -> String {
+    let backup = settings_file::backup_path(path);
+    let copy = if backup.is_file() {
+        backup.display().to_string()
+    } else {
+        "none yet".to_string()
+    };
+    format!(
+        "{error}\nSettings file: {}\nCopy of the previous version: {copy}",
+        path.display()
+    )
+}
+
+pub fn describe_load_error(app: &tauri::AppHandle, error: String) -> String {
+    match settings_path(app) {
+        Ok(path) => load_error_details(&path, &error),
+        Err(_) => error,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn load_error_details_name_the_file_and_the_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let without_copy = load_error_details(&path, "boom");
+        assert!(without_copy.contains("boom"));
+        assert!(without_copy.contains(&path.display().to_string()));
+        assert!(without_copy.contains("none yet"));
+
+        let backup = settings_file::backup_path(&path);
+        fs::write(&backup, "{}").unwrap();
+        assert!(load_error_details(&path, "boom").contains(&backup.display().to_string()));
+    }
 
     #[test]
     fn default_settings_roundtrip_json() {

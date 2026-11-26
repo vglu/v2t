@@ -37,5 +37,19 @@
   "toast": {
     "saved": "Einstellungen gespeichert.",
     "save_failed": "Konnte Einstellungen nicht speichern."
+  },
+  "settings_load": {
+    "error_title": "Ihre Einstellungen konnten nicht gelesen werden",
+    "error_body": "Solange sie nicht gelesen sind, wird nichts gespeichert: Einstellungsdatei und Schlüssel bleiben unverändert. Die Einstellungsdatei und die Kopie der vorherigen Version sind unten genannt. Reparieren oder stellen Sie die Datei wieder her und klicken Sie auf „Erneut versuchen“. Dabei werden zwischenzeitliche Änderungen verworfen.",
+    "retry": "Erneut versuchen",
+    "retrying": "Wird gelesen…",
+    "save_blocked": "Nicht gespeichert: Ihre Einstellungen wurden noch nicht gelesen.",
+    "unread_title": "Einige Schlüssel konnten nicht aus dem Anmeldeinformationsspeicher des Systems gelesen werden",
+    "unread_body": "{{keys}}. Ein leer gelassenes Feld ändert oder löscht den gespeicherten Schlüssel nicht. Ein eingegebener Schlüssel wird wie gewohnt gespeichert. Starten Sie die App neu, um das Lesen erneut zu versuchen.",
+    "secret": {
+      "apiKey": "API-Schlüssel",
+      "geminiApiKey": "Gemini-API-Schlüssel",
+      "hfToken": "Hugging-Face-Token"
+    }
   }
 }

@@ -16,5 +16,19 @@
   "toast": {
     "saved": "Configuraciones guardadas.",
     "save_failed": "No se pudo guardar la configuración."
+  },
+  "settings_load": {
+    "error_title": "No se pudo leer su configuración",
+    "error_body": "Hasta que se lea no se guardará nada: el archivo de configuración y las claves quedan como están. Abajo se indican el archivo de configuración y la copia de la versión anterior. Repare o restaure el archivo y pulse «Reintentar». Al reintentar se descartan los cambios hechos mientras tanto.",
+    "retry": "Reintentar",
+    "retrying": "Leyendo…",
+    "save_blocked": "No se ha guardado: su configuración aún no se ha leído.",
+    "unread_title": "No se pudieron leer algunas claves del almacén de credenciales del sistema",
+    "unread_body": "{{keys}}. Si deja el campo vacío, la clave guardada no se cambiará ni se eliminará. La clave que escriba se guarda como siempre. Reinicie la aplicación para intentar leerlas de nuevo.",
+    "secret": {
+      "apiKey": "Clave de API",
+      "geminiApiKey": "Clave de API de Gemini",
+      "hfToken": "Token de Hugging Face"
+    }
   }
 }
