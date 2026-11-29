@@ -127,6 +127,38 @@ fn through_webview(s: &AppSettings) -> AppSettings {
     serde_json::from_value(serde_json::to_value(s).unwrap()).unwrap()
 }
 
+// ── yt-dlp configuration files (card 70) ─────────────────────────────────────
+
+#[test]
+fn a_stored_file_without_the_ignore_config_field_loads_as_enabled() {
+    let fx = Fixture::new();
+    fx.write_plaintext(["", "", ""]);
+    let mut doc = json_at(&fx.path());
+    doc.as_object_mut().unwrap().remove("ytDlpIgnoreConfig");
+    fs::write(fx.path(), serde_json::to_vec_pretty(&doc).unwrap()).unwrap();
+
+    let loaded = load_from(&fx.path(), &FakeStore::default()).unwrap();
+
+    assert!(loaded.yt_dlp_ignore_config);
+}
+
+#[test]
+fn a_disabled_ignore_config_survives_saves_of_other_settings() {
+    let fx = Fixture::new();
+    let store = FakeStore::default();
+    let mut s = AppSettings::default();
+    s.yt_dlp_ignore_config = false;
+    save_to(&fx.path(), &store, &s).unwrap();
+
+    let mut loaded = load_from(&fx.path(), &store).unwrap();
+    assert!(!loaded.yt_dlp_ignore_config);
+    loaded.filename_template = "other-{title}.{ext}".into();
+    save_to(&fx.path(), &store, &through_webview(&loaded)).unwrap();
+
+    assert_eq!(json_at(&fx.path())["ytDlpIgnoreConfig"], false);
+    assert!(!load_from(&fx.path(), &store).unwrap().yt_dlp_ignore_config);
+}
+
 // ── "key was not read" is not "delete the key" ───────────────────────────────
 
 #[test]

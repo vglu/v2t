@@ -243,6 +243,10 @@ pub struct AppSettings {
     /// Passed to yt-dlp as `--js-runtimes` when non-empty (YouTube EJS).
     #[serde(default)]
     pub yt_dlp_js_runtimes: Option<String>,
+    /// Pass `--ignore-config` to yt-dlp, so that no configuration file on this
+    /// computer adds options to a request.
+    #[serde(default)]
+    pub yt_dlp_ignore_config: bool,
     pub delete_audio_after: bool,
     /// After URL download + transcribe, also save best merged video (mp4) to the output folder.
     #[serde(default)]
@@ -495,6 +499,7 @@ impl Default for AppSettings {
             ffmpeg_path: None,
             yt_dlp_path: None,
             yt_dlp_js_runtimes: None,
+            yt_dlp_ignore_config: false,
             delete_audio_after: true,
             keep_downloaded_video: false,
             keep_downloaded_audio: false,
@@ -552,6 +557,11 @@ impl Default for AppSettings {
 }
 
 impl AppSettings {
+    /// What every yt-dlp request built for these settings must be told.
+    pub(crate) fn yt_dlp_config_files(&self) -> crate::yt_dlp_args::YtDlpConfigFiles {
+        crate::yt_dlp_args::YtDlpConfigFiles::from_ignore_setting(self.yt_dlp_ignore_config)
+    }
+
     /// Returns the Gemini model to use for Brief / FDD generation.
     ///
     /// - `Accurate` profile + FDD mode → `brief_model_accurate` (stronger Flash)

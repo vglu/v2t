@@ -3,6 +3,28 @@
 //! A source is outside data (REST, the interface, a stored queue). yt-dlp reads
 //! any argument that starts with `-` as an option unless it follows `--`.
 
+/// Whether yt-dlp may read its own configuration files during a request.
+///
+/// Every command line for a source needs this value, so a request cannot be
+/// built without deciding it. It comes from the settings
+/// (`AppSettings::yt_dlp_config_files`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum YtDlpConfigFiles {
+    Ignore,
+    Read,
+}
+
+impl YtDlpConfigFiles {
+    /// From the stored "ignore yt-dlp configuration files" setting.
+    pub(crate) fn from_ignore_setting(ignore: bool) -> Self {
+        if ignore {
+            Self::Ignore
+        } else {
+            Self::Read
+        }
+    }
+}
+
 /// Arguments of one yt-dlp request for a source: the options, then `--`, then
 /// the source and nothing else.
 ///
@@ -13,7 +35,11 @@
 pub(crate) struct YtDlpArgs(Vec<String>);
 
 impl YtDlpArgs {
-    pub(crate) fn for_source(mut options: Vec<String>, source: &str) -> Self {
+    pub(crate) fn for_source(
+        mut options: Vec<String>,
+        _config_files: YtDlpConfigFiles,
+        source: &str,
+    ) -> Self {
         options.push("--".to_string());
         options.push(source.to_string());
         Self(options)

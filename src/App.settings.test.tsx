@@ -758,6 +758,92 @@ describe("a deprecated Gemini model replaced at startup", () => {
   });
 });
 
+/** Card 70: "do not use yt-dlp settings files" is on unless the user turned it off. */
+describe("the yt-dlp settings files option", () => {
+  beforeEach(mockWindowsUserAgent);
+
+  const ignoreConfigBox = () =>
+    screen.getByRole<HTMLInputElement>("checkbox", { name: /yt-dlp settings files/i });
+
+  async function openAdvancedPreferences() {
+    await click(screen.getByTestId("open-preferences-header"));
+    await showDepth("advanced");
+  }
+
+  it("is ticked for stored settings that do not have the field", async () => {
+    mockBackend({
+      load_settings: () => {
+        const stored: Partial<AppSettings> = settingsWith({});
+        delete stored.ytDlpIgnoreConfig;
+        return stored;
+      },
+    });
+    render(<App />);
+    await settle();
+    await openAdvancedPreferences();
+
+    expect(ignoreConfigBox()).toBeChecked();
+    expect(ignoreConfigBox()).toHaveAccessibleDescription(/other programs/i);
+    await click(screen.getByTestId("preferences-close"));
+    await switchLanguage("en");
+    expect(lastSaved()?.ytDlpIgnoreConfig).toBe(true);
+  });
+
+  it("is saved when the user unticks it", async () => {
+    mockBackend({ load_settings: () => settingsWith({ ytDlpIgnoreConfig: true }) });
+    render(<App />);
+    await settle();
+    await openAdvancedPreferences();
+
+    await click(ignoreConfigBox());
+    expect(saved).toEqual([]);
+    await click(button("Save changes"));
+
+    expect(lastSaved()?.ytDlpIgnoreConfig).toBe(false);
+  });
+
+  it("stays off when other settings are saved", async () => {
+    mockBackend({ load_settings: () => settingsWith({ ytDlpIgnoreConfig: false }) });
+    render(<App />);
+    await settle();
+
+    await switchLanguage("en");
+    await click(button(/^VTT/));
+    await openAdvancedPreferences();
+    expect(ignoreConfigBox()).not.toBeChecked();
+    await showDepth("essentials");
+    fireEvent.change(screen.getByLabelText("Filename template"), {
+      target: { value: "{title}-x" },
+    });
+    await click(button("Save changes"));
+
+    expect(saved).toHaveLength(3);
+    expect(saved.map((s) => s.ytDlpIgnoreConfig)).toEqual([false, false, false]);
+  });
+
+  it("stays off when a download started earlier ends", async () => {
+    const download = deferred<unknown>();
+    mockBackend({
+      load_settings: () => settingsWith({ ytDlpIgnoreConfig: true }),
+      download_media_tools: () => download.promise,
+    });
+    render(<App />);
+    await settle();
+    await click(screen.getByTestId("open-preferences-header"));
+    await mediaTools.start();
+
+    await click(ignoreConfigBox());
+    await click(button("Save changes"));
+    download.resolve(mediaTools.result);
+    await settle();
+
+    expect(lastSaved()).toMatchObject({
+      ...mediaTools.expected,
+      ytDlpIgnoreConfig: false,
+    });
+  });
+});
+
 describe("the unread mark ends once the key is saved again", () => {
   async function openWithUnreadKey(handlers: Record<string, Handler> = {}) {
     mockBackend({

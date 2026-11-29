@@ -14,13 +14,15 @@ use crate::media_info::build_info_args;
 use crate::pipeline::{build_yt_dlp_download_args, build_yt_dlp_video_args};
 use crate::settings::DownloadedAudioFormat;
 use crate::subs::{build_probe_args, build_srt_args};
-use crate::yt_dlp_args::check_url_source;
+use crate::yt_dlp_args::{check_url_source, YtDlpConfigFiles};
 use crate::yt_dlp_metadata::build_metadata_args;
 
 /// A "source" that yt-dlp would obey if it were read as an option.
 const HOSTILE: &str = "--exec=calc";
 const COOKIES: Option<&str> = Some("firefox");
 const JS: Option<&str> = Some("deno");
+/// The guard of the source does not depend on this choice (card 70 tests it).
+const CONFIG: YtDlpConfigFiles = YtDlpConfigFiles::Ignore;
 
 /// The command line ends with `--` and the source; every option is before it.
 fn assert_source_is_last_and_guarded(args: &[String], source: &str) {
@@ -60,6 +62,7 @@ fn download_args_guard_the_source() {
             Some(DownloadedAudioFormat::M4a),
             selector,
             merge,
+            CONFIG,
         );
         assert_source_is_last_and_guarded(&args, HOSTILE);
         assert_cookies_and_js_are_options(&args);
@@ -68,49 +71,49 @@ fn download_args_guard_the_source() {
 
 #[test]
 fn saved_video_args_guard_the_source() {
-    let args = build_yt_dlp_video_args(HOSTILE, "C:/out/a.mp4", "b", JS, COOKIES);
+    let args = build_yt_dlp_video_args(HOSTILE, "C:/out/a.mp4", "b", JS, COOKIES, CONFIG);
     assert_source_is_last_and_guarded(&args, HOSTILE);
     assert_cookies_and_js_are_options(&args);
 }
 
 #[test]
 fn saved_video_retry_without_cookies_guards_the_source() {
-    let args = build_yt_dlp_video_args(HOSTILE, "C:/out/a.mp4", "b", JS, None);
+    let args = build_yt_dlp_video_args(HOSTILE, "C:/out/a.mp4", "b", JS, None, CONFIG);
     assert_source_is_last_and_guarded(&args, HOSTILE);
     assert!(!args.iter().any(|a| a == "--cookies-from-browser"), "{args:?}");
 }
 
 #[test]
 fn subtitle_probe_args_guard_the_source() {
-    let args = build_probe_args(HOSTILE, COOKIES, JS);
+    let args = build_probe_args(HOSTILE, COOKIES, JS, CONFIG);
     assert_source_is_last_and_guarded(&args, HOSTILE);
     assert_cookies_and_js_are_options(&args);
 }
 
 #[test]
 fn subtitle_download_args_guard_the_source() {
-    let args = build_srt_args(HOSTILE, "uk", "C:/tmp/v2t-subs.%(ext)s", COOKIES, JS);
+    let args = build_srt_args(HOSTILE, "uk", "C:/tmp/v2t-subs.%(ext)s", COOKIES, JS, CONFIG);
     assert_source_is_last_and_guarded(&args, HOSTILE);
     assert_cookies_and_js_are_options(&args);
 }
 
 #[test]
 fn playlist_metadata_args_guard_the_source() {
-    let args = build_metadata_args(HOSTILE, COOKIES, JS);
+    let args = build_metadata_args(HOSTILE, COOKIES, JS, CONFIG);
     assert_source_is_last_and_guarded(&args, HOSTILE);
     assert_cookies_and_js_are_options(&args);
 }
 
 #[test]
 fn media_info_args_guard_the_source() {
-    let args = build_info_args(HOSTILE, COOKIES, JS);
+    let args = build_info_args(HOSTILE, COOKIES, JS, CONFIG);
     assert_source_is_last_and_guarded(&args, HOSTILE);
     assert_cookies_and_js_are_options(&args);
 }
 
 #[test]
 fn brief_video_args_guard_the_source() {
-    let args = build_brief_video_args(Path::new("C:/tmp/brief_video.mp4"), HOSTILE);
+    let args = build_brief_video_args(Path::new("C:/tmp/brief_video.mp4"), HOSTILE, CONFIG);
     assert_source_is_last_and_guarded(&args, HOSTILE);
 }
 
@@ -121,7 +124,7 @@ fn ordinary_links_reach_yt_dlp_unchanged() {
         "https://www.youtube.com/playlist?list=PL123",
         "ytsearch1:some words",
     ] {
-        assert_source_is_last_and_guarded(&build_metadata_args(url, None, None), url);
+        assert_source_is_last_and_guarded(&build_metadata_args(url, None, None, CONFIG), url);
         assert_eq!(check_url_source(url, "url"), Ok(()));
     }
 }
@@ -206,6 +209,7 @@ async fn interface_command_refuses_a_url_source_starting_with_dash() {
     let error = crate::prepare_media_audio(
         "  --exec=calc".to_string(),
         "url".to_string(),
+        None,
         None,
         None,
         None,
