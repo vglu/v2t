@@ -105,6 +105,8 @@
     "self_install_intro": "Coloca <strong>ffmpeg</strong> y <strong>yt-dlp</strong> junto a <code>v2t.exe</code> (o en una subcarpeta <code>bin</code>), o introduce las rutas completas aquí.",
     "ffmpeg_path_label": "Ruta de ffmpeg (opcional)",
     "ytdlp_path_label": "Ruta de yt-dlp (opcional)",
+    "ytdlp_ignore_config_label": "No usar los archivos de configuración de yt-dlp (recomendado)",
+    "ytdlp_ignore_config_hint": "yt-dlp puede tomar instrucciones adicionales de sus propios archivos de configuración en este equipo, y un archivo así puede incluso iniciar otros programas. Mientras la casilla esté marcada, esos archivos se ignoran. Desmárcala solo si tú mismo creaste ese archivo y quieres que funcione.",
     "auto_detect_placeholder": "Detectar automáticamente si está junto a la aplicación",
     "js_runtimes_label": "yt-dlp JS ejecuciones (opcional)",
     "js_runtimes_aria": "Runtimes de JavaScript para EJS",

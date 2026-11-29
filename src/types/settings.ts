@@ -190,7 +190,7 @@ export const defaultAppSettings: AppSettings = {
   ffmpegPath: null,
   ytDlpPath: null,
   ytDlpJsRuntimes: null,
-  ytDlpIgnoreConfig: false,
+  ytDlpIgnoreConfig: true,
   cookiesFromBrowser: "auto",
   deleteAudioAfter: true,
   keepDownloadedVideo: false,

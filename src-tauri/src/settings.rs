@@ -16,6 +16,10 @@ fn default_onboarding_completed_for_serde() -> bool {
     true
 }
 
+fn default_yt_dlp_ignore_config() -> bool {
+    true
+}
+
 fn default_whisper_model_id() -> String {
     "base".to_string()
 }
@@ -244,8 +248,9 @@ pub struct AppSettings {
     #[serde(default)]
     pub yt_dlp_js_runtimes: Option<String>,
     /// Pass `--ignore-config` to yt-dlp, so that no configuration file on this
-    /// computer adds options to a request.
-    #[serde(default)]
+    /// computer adds options to a request. On unless the user turns it off, also
+    /// for settings saved before the field existed.
+    #[serde(default = "default_yt_dlp_ignore_config")]
     pub yt_dlp_ignore_config: bool,
     pub delete_audio_after: bool,
     /// After URL download + transcribe, also save best merged video (mp4) to the output folder.
@@ -499,7 +504,7 @@ impl Default for AppSettings {
             ffmpeg_path: None,
             yt_dlp_path: None,
             yt_dlp_js_runtimes: None,
-            yt_dlp_ignore_config: false,
+            yt_dlp_ignore_config: default_yt_dlp_ignore_config(),
             delete_audio_after: true,
             keep_downloaded_video: false,
             keep_downloaded_audio: false,

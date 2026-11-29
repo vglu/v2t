@@ -1524,6 +1524,20 @@ export function SettingsPanel({
               }}
             />
           </p>
+          <label className="field checkbox">
+            <input
+              type="checkbox"
+              checked={settings.ytDlpIgnoreConfig}
+              aria-describedby="ytdlp-ignore-config-hint"
+              onChange={(e) =>
+                onChange({ ...settings, ytDlpIgnoreConfig: e.target.checked })
+              }
+            />
+            <span>{t("media_tools.ytdlp_ignore_config_label")}</span>
+          </label>
+          <p className="hint" id="ytdlp-ignore-config-hint">
+            {t("media_tools.ytdlp_ignore_config_hint")}
+          </p>
           <label className="field" data-prefs-focus="download-interval">
             <span>{t("media_tools.download_interval_label")}</span>
             <input
