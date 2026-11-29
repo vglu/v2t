@@ -2207,6 +2207,10 @@ mod acquire_wire_tests;
 mod output_law_tests;
 
 #[cfg(test)]
+#[path = "rest_names_tests.rs"]
+mod rest_names_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::timed_transcript::{format_webvtt, outputs_complete_for_resume, TimedSegment};
