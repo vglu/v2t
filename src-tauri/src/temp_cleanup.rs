@@ -10,6 +10,8 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+use crate::queue_persist;
+
 const WORK_DIR_PREFIXES: &[&str] = &["v2t-work-", "v2t-subs-"];
 
 /// Default orphan age before startup sweep removes a temp work dir.
@@ -23,15 +25,33 @@ pub struct CleanupReport {
     pub skipped_protected: u32,
 }
 
-/// Scan the system temp dir and remove orphaned v2t temp directories older than `max_age`.
-#[allow(dead_code)] // public helper; startup uses `run_cleanup_protected`
-pub fn run_cleanup(max_age: Duration) -> CleanupReport {
-    run_cleanup_protected(max_age, &[])
+/// The startup sweep in two steps: what to keep is read at once, before the UI
+/// can save the queue again; the deletion may then run off the main thread.
+pub struct StartupCleanup {
+    root: PathBuf,
+    protect: Vec<PathBuf>,
 }
 
-/// Like [`run_cleanup`], but never deletes paths listed in `protect` (queue artifacts).
-pub fn run_cleanup_protected(max_age: Duration, protect: &[PathBuf]) -> CleanupReport {
-    run_cleanup_at(max_age, SystemTime::now(), &std::env::temp_dir(), protect)
+/// `app_data` is the folder of the queue database, `None` if it is unknown.
+pub fn prepare_startup_cleanup(app_data: Option<&Path>, root: PathBuf) -> StartupCleanup {
+    let protect = app_data
+        .and_then(|dir| {
+            let db = queue_persist::db_path(dir);
+            if !db.exists() {
+                return None;
+            }
+            let conn = queue_persist::open_db(&db).ok()?;
+            queue_persist::listed_work_dirs(&conn).ok()
+        })
+        .unwrap_or_default();
+    StartupCleanup { root, protect }
+}
+
+impl StartupCleanup {
+    /// Remove orphaned v2t temp directories older than [`DEFAULT_MAX_AGE`].
+    pub fn run(&self, now: SystemTime) -> CleanupReport {
+        run_cleanup_at(DEFAULT_MAX_AGE, now, &self.root, &self.protect)
+    }
 }
 
 /// Testable core: cleanup against an explicit `now` and `root`.

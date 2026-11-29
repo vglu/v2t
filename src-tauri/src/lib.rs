@@ -47,6 +47,8 @@ mod settings_file;
 mod settings_persist_tests;
 mod subs;
 mod temp_cleanup;
+#[cfg(test)]
+mod temp_cleanup_queue_tests;
 pub mod timed_transcript;
 mod tool_download;
 #[cfg(any(windows, target_os = "macos"))]
@@ -639,25 +641,13 @@ pub fn run() {
             // Sweep orphaned v2t-work-* / v2t-subs-* dirs older than 2 h, but keep
             // work dirs still referenced by the persisted UI queue (TASK-Q2-6).
             // Off the main thread — does not block UI.
-            let protect_dirs = app
-                .handle()
-                .path()
-                .app_data_dir()
-                .ok()
-                .and_then(|dir| {
-                    let db = queue_persist::db_path(&dir);
-                    if !db.exists() {
-                        return None;
-                    }
-                    let conn = queue_persist::open_db(&db).ok()?;
-                    queue_persist::listed_work_dirs(&conn).ok()
-                })
-                .unwrap_or_default();
+            let app_data = app.handle().path().app_data_dir().ok();
+            let cleanup = temp_cleanup::prepare_startup_cleanup(
+                app_data.as_deref(),
+                std::env::temp_dir(),
+            );
             std::thread::spawn(move || {
-                let report = temp_cleanup::run_cleanup_protected(
-                    temp_cleanup::DEFAULT_MAX_AGE,
-                    &protect_dirs,
-                );
+                let report = cleanup.run(std::time::SystemTime::now());
                 if report.removed > 0 || report.errors > 0 || report.skipped_protected > 0 {
                     eprintln!(
                         "[v2t] temp cleanup: removed={} bytes_freed={} errors={} skipped_protected={}",
