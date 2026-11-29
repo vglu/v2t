@@ -58,10 +58,6 @@ use crate::webhook::{self, WebhookTarget};
 use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityScheme};
 use utoipa_swagger_ui::SwaggerUi;
 
-/// Output name policy of REST jobs.
-pub(crate) const REST_NAME_POLICY: crate::output_names::NamePolicy =
-    crate::output_names::NamePolicy::Legacy;
-
 #[derive(Clone)]
 pub struct ApiServerState {
     pub host: Arc<dyn ApiHost>,
@@ -150,8 +146,6 @@ impl ApiHost for TauriApiHost {
             run.cancel,
             Some(&gate),
             Some(&pacing_cfg),
-            // REST keeps the template names and resume decisions it always had.
-            REST_NAME_POLICY,
         )
         .await
     }

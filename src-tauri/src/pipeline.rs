@@ -9,7 +9,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::deps;
 use crate::net_pacing::{extract_host, HostGate, PacingConfig, PacingOutcome};
-use crate::output_names::{self, MediaPlan, OwnerNote};
+use crate::output_names::{self, MediaPlan};
 use crate::process_kill;
 use crate::progress::{JobEvent, PipelineLogEvent, QueueJobProgressEvent, SinkHandle};
 use crate::settings::DownloadedAudioFormat;
@@ -979,16 +979,12 @@ pub async fn download_best_video_mp4(
 
 /// Where the optional "save video" step writes.
 pub enum VideoTarget {
-    /// yt-dlp `-o` value, used as always (REST, YouTube playlists, the bare
-    /// `prepare_media_audio` command). Playlist URLs must include placeholders like
-    /// `%(playlist_index)s` / `%(id)s` so entries do not overwrite one file.
-    Template {
-        template: String,
-        /// Records the owner of the single file written (REST).
-        owner: Option<OwnerNote>,
-    },
-    /// Window: the first yt-dlp pass decides. One file → it is copied (or, when it
-    /// is audio, the video is downloaded) to the name `namer` picks for its real
+    /// yt-dlp `-o` value with one file per entry (YouTube playlists). It must
+    /// include placeholders like `%(playlist_index)s` / `%(id)s` so entries do not
+    /// overwrite one file.
+    Template { template: String },
+    /// The first yt-dlp pass decides. One file → it is copied (or, when it is
+    /// audio, the video is downloaded) to the name `namer` picks for its real
     /// extension; several files → the `per_entry` template.
     Decide {
         namer: Arc<dyn VideoNamer>,
@@ -1053,7 +1049,7 @@ impl VideoDownloader for YtDlpVideoDownloader<'_> {
     }
 }
 
-/// `-f` of the window's second request: TikTok only downloads (with sound, not
+/// `-f` of the second request: TikTok only downloads (with sound, not
 /// HEVC) in the format of its first pass.
 fn window_video_format(source: &str) -> &'static str {
     if is_tiktok_url(source) {
@@ -1081,18 +1077,16 @@ pub async fn save_kept_video(
     downloader: &dyn VideoDownloader,
 ) {
     match target {
-        VideoTarget::Template { template, owner } => {
-            save_video_by_template(
+        VideoTarget::Template { template } => {
+            download_kept_video(
                 maybe_log,
-                template,
-                owner.as_ref(),
-                source,
-                media,
-                media_are_audio,
-                cancel,
                 downloader,
+                source,
+                template,
+                YT_DLP_VIDEO_FORMAT_720,
+                cancel,
             )
-            .await
+            .await;
         }
         VideoTarget::Decide { namer, per_entry } => {
             if media.len() > 1 {
@@ -1119,67 +1113,6 @@ pub async fn save_kept_video(
                 // One audio file: download the video once, to one free name.
                 download_single_video(maybe_log, namer.as_ref(), downloader, source, cancel)
                     .await;
-            }
-        }
-    }
-}
-
-/// The "save video" step as it always was (REST, YouTube playlists).
-#[allow(clippy::too_many_arguments)]
-async fn save_video_by_template(
-    maybe_log: Option<(&SinkHandle, &str)>,
-    vp: &str,
-    owner: Option<&OwnerNote>,
-    source: &str,
-    media: &[PathBuf],
-    media_are_audio: bool,
-    cancel: &CancellationToken,
-    downloader: &dyn VideoDownloader,
-) {
-    // When the first pass already produced a video file (TikTok: -f h264,
-    // no -x), copy it to the output folder instead of downloading a second
-    // time.  The template contains `%(` only for playlist URLs, where each
-    // entry would need its own yt-dlp call anyway — so the copy path is
-    // single-video only.
-    if !media_are_audio && !vp.contains("%(") && !media.is_empty() {
-        let src_file = &media[0];
-        let src_ext = src_file
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("mp4");
-        let dest_path = Path::new(vp).with_extension(src_ext);
-        if let Some(parent) = dest_path.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        match fs::copy(src_file, &dest_path) {
-            Ok(_) => {
-                if let Some(owner) = owner {
-                    owner.record(&dest_path);
-                }
-                log_video(maybe_log, "Reused downloaded video (no second request).")
-            }
-            Err(e) => log_video(
-                maybe_log,
-                &format!("Could not copy video (continuing with transcript): {e}"),
-            ),
-        }
-    } else {
-        // yt-dlp does not overwrite an existing video file: own it only when this
-        // request created it.
-        let was_there = Path::new(vp).exists();
-        if download_kept_video(
-            maybe_log,
-            downloader,
-            source,
-            vp,
-            YT_DLP_VIDEO_FORMAT_720,
-            cancel,
-        )
-        .await
-            && !was_there
-        {
-            if let Some(owner) = owner.filter(|_| !vp.contains("%(")) {
-                owner.record(Path::new(vp));
             }
         }
     }

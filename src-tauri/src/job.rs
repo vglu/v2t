@@ -14,8 +14,7 @@ use crate::media_info;
 use crate::model_download;
 use crate::net_pacing::{HostGate, PacingConfig};
 use crate::output_names::{
-    self, MediaPlan, MediaRequest, NamePolicy, OutputLaw, TranscriptPlan, TranscriptRequest,
-    TranscriptUse,
+    self, MediaPlan, MediaRequest, OutputLaw, TranscriptPlan, TranscriptRequest, TranscriptUse,
 };
 use crate::output_template;
 use crate::pipeline;
@@ -435,11 +434,10 @@ pub async fn run_acquire_stage(
     cancel: CancellationToken,
     gate: Option<&HostGate>,
     pacing: Option<&PacingConfig>,
-    policy: NamePolicy,
 ) -> Result<AcquireOutcome, String> {
     crate::yt_dlp_args::check_url_source(&source, &source_kind)?;
     let out_dir = require_output_dir(&settings)?;
-    let law = OutputLaw::for_app(&app, policy);
+    let law = OutputLaw::for_app(&app);
 
     // Vision fast-path: route image/document files before the audio pipeline.
     if crate::vision::is_vision_input(&source) {
@@ -874,10 +872,9 @@ pub async fn run_transcribe_stage(
     settings: AppSettings,
     ffmpeg_path_override: Option<String>,
     cancel: CancellationToken,
-    policy: NamePolicy,
 ) -> Result<ProcessQueueItemResult, String> {
     let out_dir = require_output_dir(&settings)?;
-    let law = OutputLaw::for_app(&app, policy);
+    let law = OutputLaw::for_app(&app);
     let ffmpeg_pb = deps::resolve_tool_path(ffmpeg_path_override.as_deref(), "ffmpeg")
         .ok_or_else(|| "ffmpeg not found (settings or folder next to app)".to_string())?;
 
@@ -1297,7 +1294,6 @@ pub async fn run_process_queue_item(
     cancel: CancellationToken,
     gate: Option<&HostGate>,
     pacing: Option<&PacingConfig>,
-    policy: NamePolicy,
 ) -> Result<ProcessQueueItemOutcome, String> {
     let acquire_outcome = run_acquire_stage(
         app.clone(),
@@ -1313,7 +1309,6 @@ pub async fn run_process_queue_item(
         cancel.clone(),
         gate,
         pacing,
-        policy,
     )
     .await?;
 
@@ -1330,7 +1325,6 @@ pub async fn run_process_queue_item(
                 settings,
                 ffmpeg_path_override,
                 cancel,
-                policy,
             )
             .await?;
             Ok(ProcessQueueItemOutcome::Done {
@@ -1914,7 +1908,7 @@ fn subs_already_done(
     })
 }
 
-/// Names the single saved video of a window job, for the extension it really has.
+/// Names the single saved video of a job, for the extension it really has.
 struct JobVideoNamer {
     law: OutputLaw,
     out_dir: PathBuf,
@@ -1944,8 +1938,8 @@ impl pipeline::VideoNamer for JobVideoNamer {
 }
 
 /// Target of the optional "save video" step, or `None` when off. Nothing is
-/// planned here: the window picks the name after the first yt-dlp pass, from what
-/// that pass produced.
+/// planned here: the name is picked after the first yt-dlp pass, from what that
+/// pass produced.
 #[allow(clippy::too_many_arguments)]
 fn video_target_for_job(
     law: &OutputLaw,
@@ -1974,12 +1968,9 @@ fn video_target_for_job(
         )
     };
 
-    if law.policy() == NamePolicy::Legacy || is_youtube_playlist {
-        // The old `-o`; REST records the owner of the single file it writes.
-        let owner = (!is_youtube_playlist).then(|| law.owner_note(source, 1));
+    if is_youtube_playlist {
         return Ok(Some(pipeline::VideoTarget::Template {
-            template: yt_dlp_template(is_youtube_playlist)?,
-            owner,
+            template: yt_dlp_template(true)?,
         }));
     }
     let namer = JobVideoNamer {

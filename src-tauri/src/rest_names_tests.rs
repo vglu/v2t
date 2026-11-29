@@ -4,13 +4,13 @@
 //! → `ApiHost::run_job` → job registry → `GET /v1/jobs/{id}`, `/transcript`,
 //! SSE and the webhook. The production host needs a running app, so [`Pipeline`]
 //! stands in for `run_process_queue_item`: it calls the same publishing functions
-//! of `job.rs` / `vision.rs` / `pipeline.rs` with the REST output law. Nothing
+//! of `job.rs` / `vision.rs` / `pipeline.rs` with the output law. Nothing
 //! starts yt-dlp, ffmpeg or whisper. Settings are in memory, the outputs and the
 //! owner registry are in a temp folder, and the only sockets are on 127.0.0.1.
 
 use super::*;
 use crate::api_job_registry::ApiJobRegistry;
-use crate::api_server::{router, ApiHost, ApiJobRun, ApiServerState, REST_NAME_POLICY};
+use crate::api_server::{router, ApiHost, ApiJobRun, ApiServerState};
 use crate::audio_save::FfmpegRun;
 use crate::output_names::{Reservations, REGISTRY_FILE_NAME};
 use crate::pipeline::VideoDownloader;
@@ -136,22 +136,9 @@ fn done(txt: &Path, summary_prefix: &str) -> Result<ProcessQueueItemOutcome, Str
 }
 
 impl Pipeline {
-    /// The output law REST jobs run under.
-    fn rest_law(&self) -> OutputLaw {
-        OutputLaw::with_reservations(
-            REST_NAME_POLICY,
-            Some(self.registry_file.clone()),
-            self.reserved.clone(),
-        )
-    }
-
-    /// The law of a window job in the same process.
-    fn window_law(&self) -> OutputLaw {
-        OutputLaw::with_reservations(
-            NamePolicy::Protect,
-            Some(self.registry_file.clone()),
-            self.reserved.clone(),
-        )
+    /// The output law of every job of this process, REST and window alike.
+    fn law(&self) -> OutputLaw {
+        OutputLaw::with_reservations(Some(self.registry_file.clone()), self.reserved.clone())
     }
 
     async fn transcribe(
@@ -161,7 +148,7 @@ impl Pipeline {
         tracks: &[&'static str],
         after_plan: AfterPlan,
     ) -> Result<ProcessQueueItemOutcome, String> {
-        let law = self.rest_law();
+        let law = self.law();
         let n_tracks = tracks.len() as u32;
         let mut last = None;
         for (ti, text) in tracks.iter().enumerate() {
@@ -235,7 +222,7 @@ impl Pipeline {
         out_dir: &Path,
         text: &str,
     ) -> Result<ProcessQueueItemOutcome, String> {
-        let law = self.rest_law();
+        let law = self.law();
         // The early "already done" check; yt-dlp does not exist, so everything
         // past it falls through.
         let missing_yt_dlp = self.root.join("tools").join("no-such-yt-dlp.exe");
@@ -287,7 +274,7 @@ impl Pipeline {
     /// "Save audio" and "save video" of a URL job. The first yt-dlp pass left one
     /// audio file, or the video files when only the video is kept.
     async fn save_media(&self, run: &ApiJobRun, out_dir: &Path) -> Result<(), String> {
-        let law = self.rest_law();
+        let law = self.law();
         let target = video_target_for_job(
             &law,
             &run.settings,
@@ -373,7 +360,7 @@ impl ApiHost for Pipeline {
                 self.transcribe(&run, &out_dir, &tracks, after_plan).await
             }
             Work::Ocr(text) => crate::vision::publish_ocr_text(
-                &self.rest_law(),
+                &self.law(),
                 &run.sink,
                 &run.job_id,
                 run.job_index,
@@ -565,7 +552,7 @@ impl Rest {
     fn window_plan(&self, source: &str, label: &str) -> TranscriptPlan {
         let settings = self.host.load_settings().unwrap();
         plan_transcript_track(
-            &self.host.window_law(),
+            &self.host.law(),
             &(Arc::new(Silent) as SinkHandle),
             "window-job",
             &settings,

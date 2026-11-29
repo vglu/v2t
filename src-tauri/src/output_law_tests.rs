@@ -8,8 +8,8 @@
 //! the second yt-dlp request through `pipeline::VideoDownloader`. Files live in a
 //! fresh temp folder; the owner registry is a temp file, never the app data folder.
 //!
-//! "Window" is `NamePolicy::Protect` (lib.rs commands); "REST" is
-//! `NamePolicy::Legacy` (api_server.rs).
+//! The same law serves window commands and REST jobs; the REST chain itself is
+//! covered by `rest_names_tests.rs` (card 73).
 
 use super::*;
 use crate::audio_save::FfmpegRun;
@@ -17,7 +17,7 @@ use crate::output_names::{Reservations, TranscriptNames, REGISTRY_FILE_NAME};
 use crate::pipeline::{VideoDownloader, VideoTarget};
 use crate::progress::ProgressSink;
 use crate::settings::DownloadedAudioFormat;
-use crate::timed_transcript::{outputs_complete_for_resume, TimedSegment};
+use crate::timed_transcript::TimedSegment;
 use std::collections::HashMap;
 use std::sync::{Arc, Barrier, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -69,20 +69,11 @@ impl Env {
         }
     }
 
-    fn law(&self, policy: NamePolicy) -> OutputLaw {
+    fn window(&self) -> OutputLaw {
         OutputLaw::with_reservations(
-            policy,
             Some(self.registry.clone()),
             self.reserved.lock().unwrap().clone(),
         )
-    }
-
-    fn window(&self) -> OutputLaw {
-        self.law(NamePolicy::Protect)
-    }
-
-    fn rest(&self) -> OutputLaw {
-        self.law(NamePolicy::Legacy)
     }
 
     /// The app is closed and opened again: only what is on disk is left.
@@ -545,25 +536,6 @@ async fn ffmpeg_error_while_saving_audio_keeps_the_previous_file() {
     assert_eq!(env.out_names(), ["talk_2026-11-26.mp3"]);
 }
 
-#[tokio::test]
-async fn rest_stop_while_saving_audio_also_keeps_the_previous_file() {
-    let env = Env::new("audio-stop-rest");
-    let ok = FakeFfmpeg {
-        body: b"complete audio",
-        outcome: Ok(()),
-    };
-    save_local_video_audio(&env, &env.rest(), &ok).await;
-    let stopped = FakeFfmpeg {
-        body: b"frag",
-        outcome: Err(pipeline::JOB_CANCELLED_MSG.to_string()),
-    };
-    save_local_video_audio(&env, &env.rest(), &stopped).await;
-
-    let saved = env.out_file("talk_2026-11-26.mp3");
-    assert_eq!(read(&saved), "complete audio", "Stop left a fragment (REST)");
-    assert_eq!(env.out_names(), ["talk_2026-11-26.mp3"]);
-}
-
 // ── Problem 3: subtitle fast-path overwrites and deletes ────────────────────
 
 #[test]
@@ -972,44 +944,30 @@ async fn video_name_failure_does_not_fail_the_job() {
 }
 
 #[tokio::test]
-async fn rest_video_template_is_unchanged() {
-    for source in [
-        "https://vimeo.com/channels/staffpicks",
-        "https://vimeo.com/123",
-        "https://www.youtube.com/playlist?list=PL1",
-        "https://www.youtube.com/watch?v=abc",
-    ] {
-        let env = Env::new("video-rest");
-        fs::write(env.out_file("Channel_2026-11-26.mp4"), b"their video").unwrap();
-        let expected = output_template::video_yt_dlp_output_template(
-            &env.out,
-            "{title}_{date}.{ext}",
-            "Channel",
-            DATE,
-            1,
-            source,
-            subs::is_pure_playlist_url(source),
-        )
-        .unwrap();
-        let target = kept_video_target(&env, &env.rest(), source);
+async fn youtube_playlist_video_keeps_the_per_entry_template() {
+    let env = Env::new("video-yt-playlist");
+    let source = "https://www.youtube.com/playlist?list=PL1";
+    let expected = output_template::video_yt_dlp_output_template(
+        &env.out,
+        "{title}_{date}.{ext}",
+        "Channel",
+        DATE,
+        1,
+        source,
+        true,
+    )
+    .unwrap();
+    let target = kept_video_target(&env, &env.window(), source);
 
-        // First pass gave audio: the second request gets the old `-o`.
-        let kept = keep_video(&env, &target, source, &["v2t-1.m4a"], true).await;
-        assert_eq!(kept.downloads, [expected.clone()], "{source}");
-
-        // First pass gave a video: copied to the old path (as before), or the old
-        // per-entry request for YouTube playlists.
-        let kept = keep_video(&env, &target, source, &["v2t-1.mp4"], false).await;
-        if expected.contains("%(") {
-            assert_eq!(kept.downloads, [expected.clone()], "{source}");
-        } else {
-            assert!(kept.downloads.is_empty(), "{source}: {:?}", kept.downloads);
-            assert_eq!(read(Path::new(&expected)), "first pass v2t-1.mp4", "{source}");
-        }
+    // One request with a path per entry, whatever the first pass produced.
+    for (files, are_audio) in [(["v2t-1.m4a"], true), (["v2t-1.mp4"], false)] {
+        let kept = keep_video(&env, &target, source, &files, are_audio).await;
+        assert_eq!(kept.downloads, [expected.clone()]);
+        assert_eq!(kept.formats, [pipeline::YT_DLP_VIDEO_FORMAT_720]);
     }
 }
 
-// ── Required: resume, no new names, REST unchanged ──────────────────────────
+// ── Required: resume, no new names ──────────────────────────────────────────
 
 #[test]
 fn window_resume_of_the_same_source_skips_finished_tracks() {
@@ -1100,65 +1058,6 @@ async fn no_collision_keeps_template_names() {
     let kept = keep_video(&env, &video, watch, &["v2t-abc.mp4"], false).await;
     assert!(kept.downloads.is_empty(), "{:?}", kept.downloads);
     assert_eq!(read(&env.out_file("Channel_2026-11-26.mp4")), "first pass v2t-abc.mp4");
-}
-
-#[tokio::test]
-async fn rest_keeps_template_names_and_resume_decisions() {
-    let env = Env::new("rest");
-    let mut settings = env.settings("{title}_{date}.{ext}");
-    settings.export_webvtt = true;
-    settings.keep_downloaded_audio = true;
-
-    // A complete pair of another source: REST still reports "already done".
-    let a = asr_track(&env, &env.window(), &settings, "Talk", "https://example.com/a", 1, 1, "A");
-    let rest = asr_track(&env, &env.rest(), &settings, "Talk", "https://example.com/b", 1, 1, "B");
-    assert_eq!(rest.names, a.names);
-    assert_eq!(
-        rest.skip,
-        outputs_complete_for_resume(&a.names.txt, true).unwrap()
-    );
-    assert!(rest.skip);
-
-    // OCR over an existing file: REST writes the template name, as before.
-    let existing = env.out_file("Scan_2026-11-26.txt");
-    fs::write(&existing, "old").unwrap();
-    let scan = ocr(&env, &env.rest(), &settings, "Scan", &env.local_source("scan.png"), "new");
-    assert_eq!(scan, existing.canonicalize().unwrap());
-    assert_eq!(read(&existing), "new");
-
-    // Subtitles over an existing pair: template name, overwritten, as before.
-    let clip = env.out_file("Clip_2026-11-26.txt");
-    write_transcript_pair(&clip, &timed("old"), true).unwrap();
-    let sub = subtitles(&env, &env.rest(), &quiet(), &settings, "Clip", "https://www.youtube.com/watch?v=c", "subs");
-    assert_eq!(sub, clip.canonicalize().unwrap());
-    assert_eq!(read(&clip), "[00:00:00] subs");
-
-    // Audio over an existing file: template name, as before.
-    let audio = env.out_file("Pod_2026-11-26.m4a");
-    fs::write(&audio, b"old").unwrap();
-    save_url_audio(&env, &env.rest(), &settings, "Pod", "https://example.com/p", b"new").await;
-    assert_eq!(read(&audio), "new");
-    assert!(!env.out_file("Pod_2026-11-26 (2).m4a").exists());
-}
-
-/// REST records the owner of what it writes, so the window does not take it
-/// for an old result of unknown origin.
-#[test]
-fn window_does_not_take_a_rest_result_of_another_source_as_done() {
-    let env = Env::new("rest-owner");
-    let settings = env.settings("{title}_{date}.{ext}");
-    let rest = asr_track(&env, &env.rest(), &settings, "Talk", "https://example.com/a", 1, 1, "A");
-    assert!(!rest.skip);
-
-    let window = asr_track(&env, &env.window(), &settings, "Talk", "https://example.com/b", 1, 1, "B");
-
-    assert!(!window.skip, "window reported the REST result of source A as done");
-    assert_eq!(read(&rest.names.txt), "A");
-
-    // The same source as REST: resume, same name.
-    let same = asr_track(&env, &env.window(), &settings, "Talk", "https://example.com/a", 1, 1, "A2");
-    assert!(same.skip);
-    assert_eq!(same.names, rest.names);
 }
 
 #[test]
@@ -1525,25 +1424,22 @@ async fn audio_file_that_appears_while_ffmpeg_runs_is_not_overwritten() {
 
 #[tokio::test]
 async fn long_title_audio_is_saved() {
-    for rest in [false, true] {
-        let env = Env::new("audio-long");
-        let template = "{title}_{source}.{ext}";
-        let mut settings = env.settings(template);
-        settings.keep_downloaded_audio = true;
-        let title = "T".repeat(120);
-        let source = format!("https://example.com/{}", "a".repeat(100));
-        let name =
-            output_template::audio_filename_for_job(template, &title, DATE, 1, 1, 1, &source, "m4a");
-        assert!(name.len() > 230 && name.len() < 255, "{} chars", name.len());
-        let law = if rest { env.rest() } else { env.window() };
+    let env = Env::new("audio-long");
+    let template = "{title}_{source}.{ext}";
+    let mut settings = env.settings(template);
+    settings.keep_downloaded_audio = true;
+    let title = "T".repeat(120);
+    let source = format!("https://example.com/{}", "a".repeat(100));
+    let name =
+        output_template::audio_filename_for_job(template, &title, DATE, 1, 1, 1, &source, "m4a");
+    assert!(name.len() > 230 && name.len() < 255, "{} chars", name.len());
 
-        save_url_audio(&env, &law, &settings, &title, &source, b"long audio").await;
+    save_url_audio(&env, &env.window(), &settings, &title, &source, b"long audio").await;
 
-        let saved = env.out_file(&name);
-        assert!(saved.is_file(), "audio with a long name not saved (rest={rest})");
-        assert_eq!(read(&saved), "long audio");
-        assert_eq!(env.out_names(), [name], "temp file left behind (rest={rest})");
-    }
+    let saved = env.out_file(&name);
+    assert!(saved.is_file(), "audio with a long name not saved");
+    assert_eq!(read(&saved), "long audio");
+    assert_eq!(env.out_names(), [name], "temp file left behind");
 }
 
 // ── Rework: the same video by another link is the same source ───────────────
@@ -1757,31 +1653,30 @@ async fn early_check_does_not_finish_a_job_that_has_to_save_media() {
     }
 }
 
-// ── Rework 2: REST owns only a video it wrote ───────────────────────────────
+// ── Rework 2: the second request never targets a video of another source ────
 
 #[tokio::test]
-async fn rest_does_not_own_a_video_that_was_already_there() {
-    let env = Env::new("video-rest-owner");
+async fn second_video_request_goes_to_a_free_name() {
+    let env = Env::new("video-second-request");
     let a = "https://vimeo.com/111";
     let b = "https://vimeo.com/222";
-    let window_a = kept_video_target(&env, &env.window(), a);
-    keep_video(&env, &window_a, a, &["v2t-a.mp4"], false).await;
+    let target_a = kept_video_target(&env, &env.window(), a);
+    keep_video(&env, &target_a, a, &["v2t-a.mp4"], false).await;
     let video = env.out_file("Channel_2026-11-26.mp4");
     let of_a = read(&video);
 
-    // REST job B: the first pass gave audio; yt-dlp keeps the existing file.
-    let rest_b = kept_video_target(&env, &env.rest(), b);
-    let kept = keep_video(&env, &rest_b, b, &["v2t-b.m4a"], true).await;
+    // Job B: the first pass gave audio.
+    let target_b = kept_video_target(&env, &env.window(), b);
+    let kept = keep_video(&env, &target_b, b, &["v2t-b.m4a"], true).await;
     assert_eq!(
         kept.downloads,
-        [format!("{}/Channel_2026-11-26.mp4", out_slash(&env))],
-        "REST request changed"
+        [format!("{}/Channel_2026-11-26 (2).mp4", out_slash(&env))]
     );
     assert_eq!(read(&video), of_a);
 
-    // Window job B later: the video of A is not B's.
-    let window_b = kept_video_target(&env, &env.window(), b);
-    keep_video(&env, &window_b, b, &["v2t-b.mp4"], false).await;
+    // Job B again, now with a video: the video of A is not B's.
+    let target_b = kept_video_target(&env, &env.window(), b);
+    keep_video(&env, &target_b, b, &["v2t-b.mp4"], false).await;
 
     assert_eq!(read(&video), of_a, "the video of source A was overwritten");
     assert_eq!(
@@ -1827,12 +1722,9 @@ async fn tiktok_entries_are_downloaded_in_the_tiktok_format() {
 
     assert_eq!(kept.formats, [pipeline::YT_DLP_TIKTOK_H264_FORMAT]);
 
-    // Other sites and REST keep the general format.
+    // Other sites keep the general format.
     let vimeo = "https://vimeo.com/channels/staffpicks";
     let target = kept_video_target(&env, &env.window(), vimeo);
     let kept = keep_video(&env, &target, vimeo, &["v2t-1.mp4", "v2t-2.mp4"], false).await;
-    assert_eq!(kept.formats, [pipeline::YT_DLP_VIDEO_FORMAT_720]);
-    let target = kept_video_target(&env, &env.rest(), channel);
-    let kept = keep_video(&env, &target, channel, &["v2t-1.m4a"], true).await;
     assert_eq!(kept.formats, [pipeline::YT_DLP_VIDEO_FORMAT_720]);
 }
