@@ -16,6 +16,7 @@ use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use async_trait::async_trait;
 use axum::{
     extract::{Path, State},
     http::{header, HeaderMap, StatusCode},
@@ -59,10 +60,97 @@ use utoipa_swagger_ui::SwaggerUi;
 
 #[derive(Clone)]
 pub struct ApiServerState {
-    pub app: tauri::AppHandle,
+    pub host: Arc<dyn ApiHost>,
     pub job_registry: Arc<ApiJobRegistry>,
     pub bearer_token: String,
     pub concurrency: Arc<Semaphore>,
+}
+
+impl ApiServerState {
+    /// State of one server run, with its own set of job slots.
+    pub fn new(
+        host: Arc<dyn ApiHost>,
+        job_registry: Arc<ApiJobRegistry>,
+        bearer_token: String,
+    ) -> Self {
+        Self {
+            host,
+            job_registry,
+            bearer_token,
+            concurrency: Arc::new(Semaphore::new(API_MAX_CONCURRENT_JOBS)),
+        }
+    }
+}
+
+// ---------- Host: what the server needs from the application ----------
+
+/// One job handed to the pipeline.
+pub struct ApiJobRun {
+    pub sink: SinkHandle,
+    pub job_id: String,
+    pub job_index: u32,
+    pub source: String,
+    pub source_kind: String,
+    pub display_label: String,
+    pub settings: AppSettings,
+    pub cancel: CancellationToken,
+}
+
+/// The parts of the running application used by the REST handlers. The server
+/// runs on [`TauriApiHost`]; tests substitute temporary settings and a fake
+/// pipeline, so they never reach the user's data or start external tools.
+#[async_trait]
+pub trait ApiHost: Send + Sync + 'static {
+    fn load_settings(&self) -> Result<AppSettings, String>;
+    /// Cancel tokens, shared with the interface.
+    fn cancel_registry(&self) -> &JobCancelRegistry;
+    /// Session log.
+    fn log(&self, job_id: Option<&str>, phase: &str, message: &str);
+    async fn run_job(&self, run: ApiJobRun) -> Result<ProcessQueueItemOutcome, String>;
+}
+
+struct TauriApiHost {
+    app: tauri::AppHandle,
+}
+
+#[async_trait]
+impl ApiHost for TauriApiHost {
+    fn load_settings(&self) -> Result<AppSettings, String> {
+        settings::load(&self.app)
+    }
+
+    fn cancel_registry(&self) -> &JobCancelRegistry {
+        self.app.state::<JobCancelRegistry>().inner()
+    }
+
+    fn log(&self, job_id: Option<&str>, phase: &str, message: &str) {
+        session_log::try_append(&self.app, job_id, phase, message);
+    }
+
+    async fn run_job(&self, run: ApiJobRun) -> Result<ProcessQueueItemOutcome, String> {
+        let gate = self.app.state::<crate::net_pacing::HostGate>();
+        let pacing_cfg = crate::net_pacing::PacingConfig::from_settings(&run.settings);
+        let ffmpeg_override = run.settings.ffmpeg_path.clone();
+        let yt_dlp_override = run.settings.yt_dlp_path.clone();
+        job::run_process_queue_item(
+            self.app.clone(),
+            run.sink,
+            run.job_id,
+            run.job_index,
+            run.source,
+            run.source_kind,
+            run.display_label,
+            run.settings,
+            ffmpeg_override,
+            yt_dlp_override,
+            run.cancel,
+            Some(&gate),
+            Some(&pacing_cfg),
+            // REST keeps the template names and resume decisions it always had.
+            crate::output_names::NamePolicy::Legacy,
+        )
+        .await
+    }
 }
 
 /// Build the axum router. Public so tests can drive it without binding a real socket.
@@ -224,12 +312,11 @@ impl ApiServerSupervisor {
             );
         }
         let port = s.api_server.port;
-        let state = Arc::new(ApiServerState {
-            app: app.clone(),
-            job_registry: self.job_registry.clone(),
-            bearer_token: s.api_server.bearer_token.clone(),
-            concurrency: Arc::new(Semaphore::new(API_MAX_CONCURRENT_JOBS)),
-        });
+        let state = Arc::new(ApiServerState::new(
+            Arc::new(TauriApiHost { app: app.clone() }),
+            self.job_registry.clone(),
+            s.api_server.bearer_token.clone(),
+        ));
 
         // Bind synchronously *here* so a busy port (or any bind failure) surfaces
         // immediately to the caller (`api_server_apply` → UI) instead of dying
@@ -509,7 +596,9 @@ fn prepare_job(
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| source.clone());
 
-    let mut effective = settings::load(&state.app)
+    let mut effective = state
+        .host
+        .load_settings()
         .map_err(|e| error_response(StatusCode::INTERNAL_SERVER_ERROR, e))?;
 
     let options = merge_options(
@@ -597,10 +686,7 @@ fn prepare_job(
     };
     state.job_registry.insert(job);
 
-    let cancel = {
-        let cr = state.app.state::<JobCancelRegistry>();
-        cr.register_job(&job_id)
-    };
+    let cancel = state.host.cancel_registry().register_job(&job_id);
 
     Ok(PreparedJob {
         job_id,
@@ -660,11 +746,9 @@ fn spawn_api_job(state: Arc<ApiServerState>, prepared: PreparedJob) {
         callback,
         cancel,
     } = prepared;
-    let app = state.app.clone();
+    let host = state.host.clone();
     let registry = state.job_registry.clone();
     let concurrency = state.concurrency.clone();
-    let ffmpeg_override = effective.ffmpeg_path.clone();
-    let yt_dlp_override = effective.yt_dlp_path.clone();
 
     tauri::async_runtime::spawn(async move {
         // Wait for a permit before doing anything heavy. Batches of 1000 items
@@ -676,39 +760,27 @@ fn spawn_api_job(state: Arc<ApiServerState>, prepared: PreparedJob) {
         };
         if cancel.is_cancelled() {
             registry.mark_failed(&job_id, pipeline::JOB_CANCELLED_MSG.to_string());
-            let cr = app.state::<JobCancelRegistry>();
-            cr.finish_job(&job_id);
+            host.cancel_registry().finish_job(&job_id);
             return;
         }
 
         let sink: SinkHandle = Arc::new(ApiJobSink::new(registry.clone(), job_id.clone()));
         registry.mark_running(&job_id);
 
-        let gate = app.state::<crate::net_pacing::HostGate>();
-        let pacing_cfg = crate::net_pacing::PacingConfig::from_settings(&effective);
-        let outcome = job::run_process_queue_item(
-            app.clone(),
-            sink,
-            job_id.clone(),
-            job_index,
-            source.clone(),
-            source_kind,
-            display_label,
-            effective,
-            ffmpeg_override,
-            yt_dlp_override,
-            cancel,
-            Some(&gate),
-            Some(&pacing_cfg),
-            // REST keeps the template names and resume decisions it always had.
-            crate::output_names::NamePolicy::Legacy,
-        )
-        .await;
+        let outcome = host
+            .run_job(ApiJobRun {
+                sink,
+                job_id: job_id.clone(),
+                job_index,
+                source,
+                source_kind,
+                display_label,
+                settings: effective,
+                cancel,
+            })
+            .await;
 
-        {
-            let cr = app.state::<JobCancelRegistry>();
-            cr.finish_job(&job_id);
-        }
+        host.cancel_registry().finish_job(&job_id);
 
         let webhook_event;
         let webhook_data: serde_json::Value;
@@ -755,12 +827,7 @@ fn spawn_api_job(state: Arc<ApiServerState>, prepared: PreparedJob) {
             };
             if let Err(err) = webhook::deliver(&target, webhook_event, &job_id, &webhook_data).await
             {
-                session_log::try_append(
-                    &app,
-                    Some(&job_id),
-                    "webhook",
-                    &format!("delivery failed: {err}"),
-                );
+                host.log(Some(&job_id), "webhook", &format!("delivery failed: {err}"));
             }
         }
     });
@@ -862,8 +929,7 @@ async fn cancel_job(
     if let Err(r) = check_auth(&state, &headers) {
         return r;
     }
-    let cancel_registry = state.app.state::<JobCancelRegistry>();
-    let cancelled = cancel_registry.cancel_job(&id);
+    let cancelled = state.host.cancel_registry().cancel_job(&id);
     if !cancelled {
         return error_response(
             StatusCode::NOT_FOUND,
@@ -967,8 +1033,7 @@ async fn submit_batch(
                 // are still pending in the registry; cancel them so users don't
                 // see orphans. (Best-effort; entries remain visible as Cancelled.)
                 for p in &prepared {
-                    let cr = state.app.state::<JobCancelRegistry>();
-                    cr.cancel_job(&p.job_id);
+                    state.host.cancel_registry().cancel_job(&p.job_id);
                     state
                         .job_registry
                         .mark_failed(&p.job_id, pipeline::JOB_CANCELLED_MSG.to_string());

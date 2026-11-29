@@ -58,3 +58,5 @@ tauri-plugin-single-instance = "2"
 [dev-dependencies]
 tokio = { version = "1", features = ["time", "process", "macros", "rt-multi-thread", "io-util", "net", "sync", "test-util"] }
 tempfile = "3"
+# `ServiceExt::oneshot` drives the REST router in tests (already in the lock file via axum).
+tower = { version = "0.5", features = ["util"] }
