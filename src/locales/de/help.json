@@ -40,7 +40,7 @@
     "profile_simple": "Simple — links to plain text; captions used when available; advanced speakers / REST / Vision hidden.",
     "profile_quality": "Quality — meeting-grade WebVTT and a strong Whisper model.",
     "profile_power": "Power — Quality plus keep media, folder scan, SRT, cookies/Deno, and the full advanced panel.",
-    "note": "API keys, the output folder, and tool paths are never overwritten when you switch profiles. Save Preferences before you run — unsaved toggles do not apply to the next job."
+    "note": "API keys, the online service address and model, the output folder, and tool paths are never overwritten when you switch profiles. Save Preferences before you run — unsaved toggles do not apply to the next job."
   },
   "cases": {
     "title": "Common cases",

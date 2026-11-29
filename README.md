@@ -46,7 +46,7 @@ First launch: **Setup guide** (or reopen from the header). Profiles gate how lon
 | **Quality** | Meetings / timed WebVTT, strong model | Tools + engine setup |
 | **Power** | Quality + keep media, folders, SRT, Deno/cookies | Full advanced tools |
 
-API keys, output folder, and tool paths are **never overwritten** when you switch profiles.
+API keys, the online service address and model, output folder, and tool paths are **never overwritten** when you switch profiles.
 
 In-app **Help** (header) covers common cases, speakers, modes, outputs, cookies, and a Preferences map. The **Setup guide** is the first-run walkthrough. The sections below mirror that help for the repository / GitHub.
 

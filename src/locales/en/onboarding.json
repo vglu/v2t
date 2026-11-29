@@ -23,10 +23,10 @@
     },
     "blurb": {
       "simple": "TikTok / YouTube links to plain text. Uses captions when available; lightest setup — in-app Whisper by default.",
-      "quality": "Meetings and timed WebVTT. Stronger model (local large-v3 or cloud whisper-1).",
+      "quality": "Meetings and timed WebVTT. Stronger Whisper model (large-v3 on this computer); your online service settings stay as they are.",
       "power": "Quality plus keep media, folder scan, SRT, cookies/Deno tools, and full advanced options."
     },
-    "tip": "API keys and your output folder are never overwritten when you switch profiles."
+    "tip": "API keys, the online service address and model, and your output folder are never overwritten when you switch profiles."
   },
   "btn": {
     "back": "Back",

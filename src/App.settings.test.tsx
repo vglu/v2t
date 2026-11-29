@@ -827,6 +827,48 @@ describe("a profile keeps the online service address, model and key", () => {
     });
   }
 
+  // A new user has the default address and model; no path through the guide
+  // may leave them empty or changed.
+  for (const profile of profiles) {
+    it(`gives a new user working online values: ${profile}`, async () => {
+      mockBackend({
+        load_settings: () =>
+          settingsWith({ onboardingCompleted: false, apiKey: "" }),
+      });
+      render(<App />);
+      await screen.findByTestId("onboarding-wizard");
+      await settle();
+
+      await click(wizardButton("Next")); // welcome
+      await click(screen.getByTestId(`onboarding-profile-${profile}`));
+      await click(wizardButton("Next")); // profile
+      await click(wizardButton("Next")); // output
+      await click(wizardButton("Next")); // tools
+      if (profile !== "simple") {
+        // Simple has no mode step; the others can still pick the online service.
+        await click(within(wizard()).getByRole("radio", { name: /Cloud/ }));
+        await click(wizardButton("Next")); // mode
+        expect(within(wizard()).getByLabelText(/base URL/i)).toHaveValue(
+          defaultAppSettings.apiBaseUrl,
+        );
+        fireEvent.change(
+          wizard().querySelector<HTMLInputElement>('input[type="password"]')!,
+          { target: { value: "sk-new-user" } },
+        );
+        await settle();
+        await click(wizardButton("Next")); // engine
+      }
+
+      expect(lastSaved()).toMatchObject({
+        profileId: profile,
+        apiBaseUrl: "https://api.openai.com/v1",
+        apiModel: "whisper-1",
+        whisperModel: presetWhisperModel[profile],
+        transcriptionMode: profile === "simple" ? "browserWhisper" : "httpApi",
+      });
+    });
+  }
+
   /** Preferences opened on stored settings that follow the Quality preset. */
   async function openOnQuality() {
     mockBackend({
