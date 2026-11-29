@@ -146,8 +146,6 @@ impl ApiHost for TauriApiHost {
             run.cancel,
             Some(&gate),
             Some(&pacing_cfg),
-            // REST keeps the template names and resume decisions it always had.
-            crate::output_names::NamePolicy::Legacy,
         )
         .await
     }

@@ -1,10 +1,8 @@
 //! Output name law: which file a job writes, and when an existing result counts as done.
 //!
-//! The caller picks the policy. Window commands use [`NamePolicy::Protect`]; the REST API
-//! uses [`NamePolicy::Legacy`], which keeps the template names and resume decisions it
-//! has always had.
+//! One law for window commands and REST jobs: a file of another source is never
+//! written over.
 //!
-//! Protect:
 //! - A finished result of this source is looked for first, under every candidate name
 //!   (`<name>`, `<name> (2)`, … — also after free gaps). Found → "already done".
 //! - Otherwise the first candidate whose files are free or belong to this source is
@@ -26,8 +24,6 @@
 //! - Files without a record are never written over. For an ASR track, a complete old
 //!   result without a record still counts as done (as before), unless its `.info.json`
 //!   names another source. OCR and subtitles never take an unknown file as done.
-//!
-//! Legacy records the owners too, so the window can tell REST results apart.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -51,14 +47,6 @@ const MAX_CANDIDATES: u32 = 999;
 /// How often a finished media file is planned again when its name was taken meanwhile.
 const MAX_PUBLISH_ATTEMPTS: u32 = 3;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NamePolicy {
-    /// Window: never write over a file of another source.
-    Protect,
-    /// REST: template name as is, resume as before.
-    Legacy,
-}
-
 /// What kind of result is written on a transcript name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TranscriptUse {
@@ -72,7 +60,6 @@ pub enum TranscriptUse {
 
 #[derive(Debug, Clone)]
 pub struct OutputLaw {
-    policy: NamePolicy,
     registry_file: Option<PathBuf>,
     reserved: Reservations,
 }
@@ -100,7 +87,7 @@ pub struct TranscriptPlan {
 /// How a finished media file may be moved onto its planned name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WriteMode {
-    /// The name holds a file of this source (or REST): replace it.
+    /// The name holds a file of this source: replace it.
     Replace,
     /// The name was free: never replace a file that appeared meanwhile.
     NoClobber,
@@ -679,27 +666,6 @@ pub fn release_job_claims(job_id: &str) {
     drop(claims);
 }
 
-/// Records the owner of a file written outside a [`Claim`] (REST "save video").
-#[derive(Debug, Clone)]
-pub struct OwnerNote {
-    registry_file: Option<PathBuf>,
-    reserved: Reservations,
-    owner: String,
-}
-
-impl OwnerNote {
-    pub fn record(&self, path: &Path) {
-        if !exists(path) {
-            return;
-        }
-        let _guard = self.reserved.lock();
-        record_owners(
-            self.registry_file.as_deref(),
-            &[(path_key(path), self.owner.clone())],
-        );
-    }
-}
-
 // ── Writing finished files ──────────────────────────────────────────────────
 
 /// Short temp file name in `dir` that keeps `ext` (ffmpeg picks the format by it).
@@ -806,6 +772,13 @@ fn disk_holder(path: &Path, me: &str, owners: &Owners) -> Holder {
     }
 }
 
+/// A running job of another source holds this name.
+fn held_by_another(path: &Path, me: &str, reserved: &HashMap<String, (String, usize)>) -> bool {
+    reserved
+        .get(&path_key(path))
+        .is_some_and(|(owner, _)| owner != me)
+}
+
 /// Like [`disk_holder`], but a name held by a running job of another source is taken.
 fn holder(
     path: &Path,
@@ -813,55 +786,34 @@ fn holder(
     owners: &Owners,
     reserved: &HashMap<String, (String, usize)>,
 ) -> Holder {
-    if reserved
-        .get(&path_key(path))
-        .is_some_and(|(owner, _)| owner != me)
-    {
+    if held_by_another(path, me, reserved) {
         return Holder::Other;
     }
     disk_holder(path, me, owners)
 }
 
 impl OutputLaw {
-    pub fn new(policy: NamePolicy, registry_file: Option<PathBuf>) -> Self {
-        Self::with_reservations(policy, registry_file, Reservations::process())
+    pub fn new(registry_file: Option<PathBuf>) -> Self {
+        Self::with_reservations(registry_file, Reservations::process())
     }
 
     /// Law with its own reservation set (tests).
-    pub fn with_reservations(
-        policy: NamePolicy,
-        registry_file: Option<PathBuf>,
-        reserved: Reservations,
-    ) -> Self {
+    pub fn with_reservations(registry_file: Option<PathBuf>, reserved: Reservations) -> Self {
         Self {
-            policy,
             registry_file,
             reserved,
         }
     }
 
     /// Law with the owner registry in the app data folder.
-    pub fn for_app(app: &tauri::AppHandle, policy: NamePolicy) -> Self {
+    pub fn for_app(app: &tauri::AppHandle) -> Self {
         use tauri::Manager;
         let registry_file = app
             .path()
             .app_data_dir()
             .ok()
             .map(|dir| dir.join(REGISTRY_FILE_NAME));
-        Self::new(policy, registry_file)
-    }
-
-    pub fn policy(&self) -> NamePolicy {
-        self.policy
-    }
-
-    /// Records owners of files this source writes without a plan.
-    pub fn owner_note(&self, source: &str, track: u32) -> OwnerNote {
-        OwnerNote {
-            registry_file: self.registry_file.clone(),
-            reserved: self.reserved.clone(),
-            owner: source_key(source, track),
-        }
+        Self::new(registry_file)
     }
 
     /// Hold `files` for `me` (in memory only).
@@ -879,7 +831,7 @@ impl OutputLaw {
                 continue;
             }
             let entry = map.entry(key.clone()).or_insert_with(|| (me.to_string(), 0));
-            // REST may write a name another job holds; that job keeps its hold.
+            // Planning never picks a name of another source; its hold stays its own.
             if entry.0 == me {
                 entry.1 += 1;
                 held.push(key.clone());
@@ -901,6 +853,7 @@ impl OutputLaw {
         req: &TranscriptRequest<'_>,
         me: &str,
         owners: &Owners,
+        reserved: &HashMap<String, (String, usize)>,
     ) -> Result<Option<(u32, TranscriptNames)>, String> {
         if req.purpose == TranscriptUse::Ocr {
             return Ok(None);
@@ -915,7 +868,11 @@ impl OutputLaw {
                 let names = transcript_candidate(req, k);
                 let accepted = match disk_holder(&names.txt, me, owners) {
                     Holder::Mine => own_records,
-                    Holder::Unknown if !own_records => {
+                    // A running job records the owner only after it has written:
+                    // its files are not an old result.
+                    Holder::Unknown
+                        if !own_records && !held_by_another(&names.txt, me, reserved) =>
+                    {
                         let info = info_names_this_source(&names.info, req.source, req.track);
                         if k == 1 {
                             // As before the owner registry: done unless it names another source.
@@ -946,18 +903,17 @@ impl OutputLaw {
         Ok(None)
     }
 
-    /// A finished result of this source, without planning a name (window only).
+    /// A finished result of this source, without planning a name.
     pub fn find_finished_transcript(
         &self,
         req: &TranscriptRequest<'_>,
     ) -> Result<Option<TranscriptNames>, String> {
-        if self.policy == NamePolicy::Legacy {
-            return Ok(None);
-        }
         let me = source_key(req.source, req.track);
-        let _guard = self.reserved.lock();
+        let reserved = self.reserved.lock();
         let owners = load_owners(self.registry_file.as_deref());
-        Ok(self.find_finished(req, &me, &owners)?.map(|(_, names)| names))
+        Ok(self
+            .find_finished(req, &me, &owners, &reserved)?
+            .map(|(_, names)| names))
     }
 
     /// Choose the transcript name and decide whether the track is already done.
@@ -967,24 +923,8 @@ impl OutputLaw {
         let me = source_key(req.source, req.track);
         let mut reserved = self.reserved.lock();
 
-        if self.policy == NamePolicy::Legacy {
-            let skip = req.purpose == TranscriptUse::Asr
-                && outputs_complete_for_resume(&first.txt, req.export_webvtt)?;
-            let claim = if skip {
-                Claim::none()
-            } else {
-                self.claim(&mut reserved, &claimed_files(&first, req), &me)
-            };
-            return Ok(TranscriptPlan {
-                names: first,
-                skip,
-                renamed_from: None,
-                claim,
-            });
-        }
-
         let owners = load_owners(self.registry_file.as_deref());
-        if let Some((k, names)) = self.find_finished(req, &me, &owners)? {
+        if let Some((k, names)) = self.find_finished(req, &me, &owners, &reserved)? {
             return Ok(TranscriptPlan {
                 names,
                 skip: true,
@@ -1023,16 +963,6 @@ impl OutputLaw {
         create_parent(&first)?;
         let me = source_key(req.source, req.track);
         let mut reserved = self.reserved.lock();
-
-        if self.policy == NamePolicy::Legacy {
-            let claim = self.claim(&mut reserved, &[first.as_path()], &me);
-            return Ok(MediaPlan {
-                path: first,
-                renamed_from: None,
-                write_mode: WriteMode::Replace,
-                claim,
-            });
-        }
 
         let owners = load_owners(self.registry_file.as_deref());
         for k in 1..=MAX_CANDIDATES {

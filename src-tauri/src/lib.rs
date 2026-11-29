@@ -209,7 +209,6 @@ async fn process_queue_item(
         cancel,
         Some(&gate),
         Some(&pacing_cfg),
-        output_names::NamePolicy::Protect,
     )
     .await;
     match &out {
@@ -305,7 +304,6 @@ async fn acquire_media_item(
         cancel,
         Some(&gate),
         Some(&pacing_cfg),
-        output_names::NamePolicy::Protect,
     )
     .await;
     registry.finish_job(&stage_key);
@@ -342,7 +340,6 @@ async fn transcribe_artifact(
         settings.clone(),
         settings.ffmpeg_path.clone(),
         cancel,
-        output_names::NamePolicy::Protect,
     )
     .await;
     registry.finish_job(&stage_key);
