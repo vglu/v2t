@@ -1,4 +1,6 @@
 mod asr_acceptance;
+#[cfg(test)]
+mod api_baseline_tests;
 mod api_job_registry;
 mod api_key_store;
 mod api_server;
