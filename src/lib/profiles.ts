@@ -8,7 +8,9 @@ export const NAMED_PROFILES: Exclude<ProfileId, "custom">[] = [
   "power",
 ];
 
-/** Fields owned by presets (keys, paths, output folder, tokens are never touched). */
+/** Fields owned by presets. Keys, paths, output folder, tokens and the online
+ * service (address and model) are never touched: the saved key belongs to that
+ * service and must not be sent to another one. */
 export type PresetSlice = Pick<
   AppSettings,
   | "exportWebVtt"
@@ -21,8 +23,6 @@ export type PresetSlice = Pick<
   | "deleteAudioAfter"
   | "downloadedAudioFormat"
   | "whisperModel"
-  | "apiModel"
-  | "apiBaseUrl"
   | "recursiveFolderScan"
   | "cookiesFromBrowser"
   | "whisperAcceleration"
@@ -42,8 +42,6 @@ function sliceFrom(s: AppSettings): PresetSlice {
     deleteAudioAfter: s.deleteAudioAfter,
     downloadedAudioFormat: s.downloadedAudioFormat,
     whisperModel: s.whisperModel,
-    apiModel: s.apiModel,
-    apiBaseUrl: s.apiBaseUrl,
     recursiveFolderScan: s.recursiveFolderScan,
     cookiesFromBrowser: s.cookiesFromBrowser,
     whisperAcceleration: s.whisperAcceleration,
@@ -64,8 +62,6 @@ const PRESETS: Record<Exclude<ProfileId, "custom">, PresetSlice> = {
     deleteAudioAfter: true,
     downloadedAudioFormat: "original",
     whisperModel: "base",
-    apiModel: "whisper-1",
-    apiBaseUrl: "https://api.openai.com/v1",
     recursiveFolderScan: false,
     cookiesFromBrowser: "auto",
     whisperAcceleration: "auto",
@@ -83,8 +79,6 @@ const PRESETS: Record<Exclude<ProfileId, "custom">, PresetSlice> = {
     deleteAudioAfter: true,
     downloadedAudioFormat: "m4a",
     whisperModel: "large-v3",
-    apiModel: "whisper-1",
-    apiBaseUrl: "https://api.openai.com/v1",
     recursiveFolderScan: false,
     cookiesFromBrowser: "auto",
     whisperAcceleration: "auto",
@@ -102,8 +96,6 @@ const PRESETS: Record<Exclude<ProfileId, "custom">, PresetSlice> = {
     deleteAudioAfter: true,
     downloadedAudioFormat: "m4a",
     whisperModel: "large-v3",
-    apiModel: "whisper-1",
-    apiBaseUrl: "https://api.openai.com/v1",
     recursiveFolderScan: true,
     cookiesFromBrowser: "auto",
     whisperAcceleration: "auto",
@@ -125,7 +117,8 @@ export function matchesPreset(
   return (Object.keys(b) as (keyof PresetSlice)[]).every((k) => a[k] === b[k]);
 }
 
-/** Apply a named preset. Preserves keys, paths, output dir, mode, language, REST token. */
+/** Apply a named preset. Preserves keys, online service address and model, paths,
+ * output dir, mode, language, REST token. */
 export function applyPreset(
   settings: AppSettings,
   id: Exclude<ProfileId, "custom">,

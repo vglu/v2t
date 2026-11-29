@@ -26,7 +26,7 @@
     },
     "profile_aria": "Usage profile",
     "profile_label": "Profile",
-    "profile_hint": "Presets for quality and complexity. Keys and folders stay when you switch.",
+    "profile_hint": "Presets for quality and complexity. Keys, folders, and your online service stay when you switch.",
     "profile": {
       "simple": "Simple",
       "quality": "Quality",
@@ -34,7 +34,7 @@
       "custom": "Custom"
     },
     "profile_apply_title": "Switch to {{profile}}?",
-    "profile_apply_body": "This updates export, model, and quality defaults. API keys, output folder, and tool paths are kept.",
+    "profile_apply_body": "This updates export, Whisper model, and quality defaults. API keys, the online service address and model, output folder, and tool paths are kept.",
     "profile_apply_cancel": "Cancel",
     "profile_apply_confirm": "Apply profile",
     "saved": "All changes saved",

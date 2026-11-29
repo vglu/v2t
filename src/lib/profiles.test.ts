@@ -39,6 +39,21 @@ describe("profiles", () => {
     expect(reconcileProfileId(drifted).profileId).toBe("custom");
   });
 
+  it("a profile neither changes nor depends on the online service", () => {
+    const own = {
+      ...defaultAppSettings,
+      apiBaseUrl: "https://llm.example.test/v1",
+      apiModel: "my-whisper",
+    };
+    for (const id of ["simple", "quality", "power"] as const) {
+      const next = applyPreset(own, id);
+      expect(next.apiBaseUrl).toBe(own.apiBaseUrl);
+      expect(next.apiModel).toBe(own.apiModel);
+      expect(matchesPreset(next, id)).toBe(true);
+      expect(reconcileProfileId(next).profileId).toBe(id);
+    }
+  });
+
   it("power keeps REST disabled until user enables it", () => {
     const next = applyPreset(defaultAppSettings, "power");
     expect(next.profileId).toBe("power");
