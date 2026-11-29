@@ -1966,6 +1966,12 @@ button.queue-table-action-btn--brief {
   background: transparent;
 }
 
+/* The pale text colour of the block is meant for notes: a checkbox label in it
+   would look disabled. */
+.help-details-body .field.checkbox {
+  color: #242521;
+}
+
 .log-panel {
   overflow: hidden;
   background: #fff;

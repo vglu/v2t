@@ -109,6 +109,8 @@
     "self_install_intro": "Platzieren Sie <strong>ffmpeg</strong> und <strong>yt-dlp</strong> neben <code>v2t.exe</code> (oder in einem <code>bin</code>-Unterverzeichnis), oder geben Sie hier vollständige Pfade ein.",
     "ffmpeg_path_label": "ffmpeg-Pfad (optional)",
     "ytdlp_path_label": "yt-dlp-Pfad (optional)",
+    "ytdlp_ignore_config_label": "Einstellungsdateien von yt-dlp nicht verwenden (empfohlen)",
+    "ytdlp_ignore_config_hint": "yt-dlp kann zusätzliche Anweisungen aus eigenen Einstellungsdateien auf diesem Computer übernehmen, und eine solche Datei kann sogar andere Programme starten. Solange das Häkchen gesetzt ist, werden diese Dateien ignoriert. Entfernen Sie es nur, wenn Sie eine solche Datei selbst angelegt haben und sie wirken soll.",
     "auto_detect_placeholder": "Automatisch erkennen, wenn neben der Anwendung",
     "js_runtimes_label": "yt-dlp JS-Interprete (optional)",
     "js_runtimes_aria": "yt-dlp JavaScript-Interpreter für EJS",

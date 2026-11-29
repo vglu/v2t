@@ -10,7 +10,7 @@ use tokio_util::sync::CancellationToken;
 use crate::net_pacing::{HostGate, PacingConfig};
 use crate::pipeline::{run_yt_dlp_maybe_paced, tail_stderr};
 use crate::subs;
-use crate::yt_dlp_args::YtDlpArgs;
+use crate::yt_dlp_args::{YtDlpArgs, YtDlpConfigFiles};
 use crate::timed_transcript::{
     AsrCueQuality, AsrLoopQuality, AsrProvenance, AsrVadQuality,
 };
@@ -223,6 +223,7 @@ pub async fn fetch_remote_facts(
     url: &str,
     cookies_from_browser: Option<&str>,
     yt_dlp_js_runtimes: Option<&str>,
+    config_files: YtDlpConfigFiles,
     cancel: &CancellationToken,
     gate: Option<&HostGate>,
     pacing: Option<&PacingConfig>,
@@ -230,7 +231,7 @@ pub async fn fetch_remote_facts(
     if subs::is_pure_playlist_url(url) {
         return Err("playlist URL — skip remote media-info dump".into());
     }
-    let args = build_info_args(url, cookies_from_browser, yt_dlp_js_runtimes);
+    let args = build_info_args(url, cookies_from_browser, yt_dlp_js_runtimes, config_files);
 
     let out = run_yt_dlp_maybe_paced(
         gate,
@@ -261,6 +262,7 @@ pub(crate) fn build_info_args(
     url: &str,
     cookies_from_browser: Option<&str>,
     yt_dlp_js_runtimes: Option<&str>,
+    config_files: YtDlpConfigFiles,
 ) -> YtDlpArgs {
     let mut args: Vec<String> = Vec::new();
     if let Some(b) = cookies_from_browser
@@ -282,7 +284,7 @@ pub(crate) fn build_info_args(
         "--no-warnings".into(),
         "--no-playlist".into(),
     ]);
-    YtDlpArgs::for_source(args, url.trim())
+    YtDlpArgs::for_source(args, config_files, url.trim())
 }
 
 /// Parse `RemoteMediaFacts` from a raw yt-dlp JSON string (output of `--dump-json`

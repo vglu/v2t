@@ -20,7 +20,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::net_pacing::{HostGate, PacingConfig};
 use crate::pipeline::{run_yt_dlp_maybe_paced, tail_stderr};
-use crate::yt_dlp_args::YtDlpArgs;
+use crate::yt_dlp_args::{YtDlpArgs, YtDlpConfigFiles};
 
 /// True when the URL cannot be a playlist, so pre-resolve would waste a request.
 ///
@@ -98,11 +98,12 @@ pub async fn resolve_playlist_metadata(
     url: &str,
     cookies_from_browser: Option<&str>,
     yt_dlp_js_runtimes: Option<&str>,
+    config_files: YtDlpConfigFiles,
     cancel: &CancellationToken,
     gate: Option<&HostGate>,
     pacing: Option<&PacingConfig>,
 ) -> Result<PlaylistMetadataResult, String> {
-    let args = build_metadata_args(url, cookies_from_browser, yt_dlp_js_runtimes);
+    let args = build_metadata_args(url, cookies_from_browser, yt_dlp_js_runtimes, config_files);
 
     let out = run_yt_dlp_maybe_paced(
         gate,
@@ -139,6 +140,7 @@ pub(crate) fn build_metadata_args(
     url: &str,
     cookies_from_browser: Option<&str>,
     yt_dlp_js_runtimes: Option<&str>,
+    config_files: YtDlpConfigFiles,
 ) -> YtDlpArgs {
     let mut args: Vec<String> = Vec::new();
     if let Some(b) = cookies_from_browser
@@ -162,7 +164,7 @@ pub(crate) fn build_metadata_args(
         "utf-8".into(),
         "--no-warnings".into(),
     ]);
-    YtDlpArgs::for_source(args, url.trim())
+    YtDlpArgs::for_source(args, config_files, url.trim())
 }
 
 pub fn parse_playlist_info(json: &str) -> Result<PlaylistInfo, String> {

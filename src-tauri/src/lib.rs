@@ -65,6 +65,8 @@ mod net_pacing;
 mod yt_dlp_args;
 #[cfg(test)]
 mod yt_dlp_args_tests;
+#[cfg(test)]
+mod yt_dlp_config_tests;
 mod yt_dlp_error;
 mod yt_dlp_metadata;
 mod yt_dlp_progress;
@@ -149,6 +151,8 @@ async fn prepare_media_audio(
     ffmpeg_path_override: Option<String>,
     yt_dlp_path_override: Option<String>,
     yt_dlp_js_runtimes: Option<String>,
+    // The command gets no settings; a caller that does not say gets the default.
+    yt_dlp_ignore_config: Option<bool>,
 ) -> Result<pipeline::PrepareAudioResult, String> {
     let never = CancellationToken::new();
     pipeline::prepare_media_audio(
@@ -159,6 +163,7 @@ async fn prepare_media_audio(
         yt_dlp_path_override,
         yt_dlp_js_runtimes,
         None,
+        yt_dlp_args::YtDlpConfigFiles::from_ignore_setting(yt_dlp_ignore_config.unwrap_or(true)),
         &never,
         false,
         None,

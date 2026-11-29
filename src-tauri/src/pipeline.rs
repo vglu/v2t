@@ -13,7 +13,7 @@ use crate::output_names::{self, MediaPlan, OwnerNote};
 use crate::process_kill;
 use crate::progress::{JobEvent, PipelineLogEvent, QueueJobProgressEvent, SinkHandle};
 use crate::settings::DownloadedAudioFormat;
-use crate::yt_dlp_args::YtDlpArgs;
+use crate::yt_dlp_args::{YtDlpArgs, YtDlpConfigFiles};
 use crate::yt_dlp_error::{self, DownloadFailureKind};
 use crate::yt_dlp_progress::{self, YtDlpEvent};
 
@@ -158,6 +158,7 @@ pub(crate) fn build_yt_dlp_download_args(
     audio_format_for_yt_dlp: Option<DownloadedAudioFormat>,
     format_selector: Option<&str>,
     merge_output_format: Option<&str>,
+    config_files: YtDlpConfigFiles,
 ) -> YtDlpArgs {
     let mut args: Vec<String> = Vec::new();
     push_yt_dlp_js_runtimes(&mut args, js);
@@ -186,7 +187,7 @@ pub(crate) fn build_yt_dlp_download_args(
     }
     args.push("-o".into());
     args.push(template.to_string());
-    YtDlpArgs::for_source(args, source)
+    YtDlpArgs::for_source(args, config_files, source)
 }
 
 /// Arguments of the "save video" request. `dest` is the `-o` value.
@@ -196,6 +197,7 @@ pub(crate) fn build_yt_dlp_video_args(
     format: &str,
     js: Option<&str>,
     cookies: Option<&str>,
+    config_files: YtDlpConfigFiles,
 ) -> YtDlpArgs {
     let mut args: Vec<String> = Vec::new();
     push_yt_dlp_js_runtimes(&mut args, js);
@@ -212,7 +214,7 @@ pub(crate) fn build_yt_dlp_video_args(
         "-o".into(),
         dest.to_string(),
     ]);
-    YtDlpArgs::for_source(args, url.trim())
+    YtDlpArgs::for_source(args, config_files, url.trim())
 }
 
 fn yt_dlp_extract_audio_probe_failed(stderr: &[u8]) -> bool {
@@ -374,6 +376,7 @@ async fn retry_yt_dlp_merged_video_audio(
     template: &str,
     js: Option<&str>,
     cookies: Option<&str>,
+    config_files: YtDlpConfigFiles,
     yt_dlp: &Path,
     work_dir: &Path,
     cancel: &CancellationToken,
@@ -399,6 +402,7 @@ async fn retry_yt_dlp_merged_video_audio(
         None,
         Some(YT_DLP_RETRY_MERGE_FORMAT),
         Some("mp4"),
+        config_files,
     );
     download_yt_dlp_with_args(yt_dlp, &merge_args, cancel, maybe_log, "yt-dlp", source, gate, pacing).await
 }
@@ -408,6 +412,7 @@ async fn retry_yt_dlp_tiktok_h264(
     template: &str,
     js: Option<&str>,
     cookies: Option<&str>,
+    config_files: YtDlpConfigFiles,
     yt_dlp: &Path,
     work_dir: &Path,
     cancel: &CancellationToken,
@@ -433,6 +438,7 @@ async fn retry_yt_dlp_tiktok_h264(
         None,
         Some(YT_DLP_TIKTOK_H264_FORMAT),
         None,
+        config_files,
     );
     download_yt_dlp_with_args(yt_dlp, &args, cancel, maybe_log, "yt-dlp", source, gate, pacing).await
 }
@@ -893,6 +899,7 @@ pub async fn download_best_video_mp4(
     cancel: &CancellationToken,
     yt_dlp_js_runtimes: Option<&str>,
     cookies_from_browser: Option<&str>,
+    config_files: YtDlpConfigFiles,
     gate: Option<&HostGate>,
     pacing: Option<&PacingConfig>,
 ) -> Result<(), String> {
@@ -910,7 +917,14 @@ pub async fn download_best_video_mp4(
         }
     }
 
-    let args = build_yt_dlp_video_args(url, &dest, format, yt_dlp_js_runtimes, cookies_from_browser);
+    let args = build_yt_dlp_video_args(
+        url,
+        &dest,
+        format,
+        yt_dlp_js_runtimes,
+        cookies_from_browser,
+        config_files,
+    );
 
     let mut out = run_yt_dlp_maybe_paced(
         gate,
@@ -936,7 +950,8 @@ pub async fn download_best_video_mp4(
                 "Browser cookies failed. Retrying video download without cookies…",
             );
         }
-        let retry_args = build_yt_dlp_video_args(url, &dest, format, yt_dlp_js_runtimes, None);
+        let retry_args =
+            build_yt_dlp_video_args(url, &dest, format, yt_dlp_js_runtimes, None, config_files);
         out = run_yt_dlp_maybe_paced(
             gate,
             pacing,
@@ -1006,6 +1021,7 @@ pub struct YtDlpVideoDownloader<'a> {
     pub yt_dlp: &'a Path,
     pub js: Option<&'a str>,
     pub cookies: Option<&'a str>,
+    pub(crate) config_files: YtDlpConfigFiles,
     pub gate: Option<&'a HostGate>,
     pub pacing: Option<&'a PacingConfig>,
 }
@@ -1029,6 +1045,7 @@ impl VideoDownloader for YtDlpVideoDownloader<'_> {
             cancel,
             self.js,
             self.cookies,
+            self.config_files,
             self.gate,
             self.pacing,
         )
@@ -1282,6 +1299,7 @@ pub async fn prepare_media_audio(
     yt_dlp_override: Option<String>,
     yt_dlp_js_runtimes: Option<String>,
     cookies_from_browser: Option<String>,
+    config_files: YtDlpConfigFiles,
     cancel: &CancellationToken,
     keep_downloaded_video: bool,
     // Where the saved video goes (see [`VideoTarget`]).
@@ -1339,11 +1357,12 @@ pub async fn prepare_media_audio(
                 build_yt_dlp_download_args(
                     &source, &template, js, cookies, false,
                     audio_format_for_yt_dlp, Some(YT_DLP_TIKTOK_H264_FORMAT), None,
+                    config_files,
                 )
             } else {
                 build_yt_dlp_download_args(
                     &source, &template, js, cookies, true,
-                    audio_format_for_yt_dlp, None, None,
+                    audio_format_for_yt_dlp, None, None, config_files,
                 )
             };
 
@@ -1374,11 +1393,12 @@ pub async fn prepare_media_audio(
                     build_yt_dlp_download_args(
                         &source, &template, js, None, false,
                         audio_format_for_yt_dlp, Some(YT_DLP_TIKTOK_H264_FORMAT), None,
+                        config_files,
                     )
                 } else {
                     build_yt_dlp_download_args(
                         &source, &template, js, None, true,
-                        audio_format_for_yt_dlp, None, None,
+                        audio_format_for_yt_dlp, None, None, config_files,
                     )
                 };
                 out = match download_yt_dlp_with_args(
@@ -1406,7 +1426,7 @@ pub async fn prepare_media_audio(
                 clear_work_dir_media_files(&work_dir)?;
                 let retry_args = build_yt_dlp_download_args(
                     &source, &template, js, cookies, false, None,
-                    Some(YT_DLP_RETRY_BEST_AUDIO_FORMAT), None,
+                    Some(YT_DLP_RETRY_BEST_AUDIO_FORMAT), None, config_files,
                 );
                 out = match download_yt_dlp_with_args(
                     &yt_dlp, &retry_args, cancel, maybe_log, "yt-dlp", &source, gate, pacing,
@@ -1481,8 +1501,8 @@ pub async fn prepare_media_audio(
             // ── Audio-track checks (merged / TikTok H264 retries) ────────────
             if any_media_lacks_audio(&ffmpeg, ffmpeg_override.as_deref(), &media, cancel).await? {
                 out = match retry_yt_dlp_merged_video_audio(
-                    &source, &template, js, cookies, &yt_dlp, &work_dir, cancel, maybe_log, gate,
-                    pacing,
+                    &source, &template, js, cookies, config_files, &yt_dlp, &work_dir, cancel,
+                    maybe_log, gate, pacing,
                 )
                 .await
                 {
@@ -1517,8 +1537,8 @@ pub async fn prepare_media_audio(
                     && is_tiktok_url(&source)
                 {
                     out = match retry_yt_dlp_tiktok_h264(
-                        &source, &template, js, cookies, &yt_dlp, &work_dir, cancel, maybe_log,
-                        gate, pacing,
+                        &source, &template, js, cookies, config_files, &yt_dlp, &work_dir,
+                        cancel, maybe_log, gate, pacing,
                     )
                     .await
                     {
@@ -1560,6 +1580,7 @@ pub async fn prepare_media_audio(
                         yt_dlp: &yt_dlp,
                         js,
                         cookies: original_cookies,
+                        config_files,
                         gate,
                         pacing,
                     };
@@ -1667,6 +1688,9 @@ pub async fn prepare_media_audio(
 mod tests {
     use super::*;
 
+    /// These tests do not depend on the choice (card 70 tests it).
+    const CONFIG: YtDlpConfigFiles = YtDlpConfigFiles::Ignore;
+
     #[test]
     fn is_http_url_detects() {
         assert!(is_http_url("https://a.com/x"));
@@ -1686,6 +1710,7 @@ mod tests {
             None,
             None,
             None,
+            CONFIG,
         );
         assert!(
             !args.iter().any(|a| a == "--no-playlist"),
@@ -1771,6 +1796,7 @@ It is strongly recommended to always use the latest version.\n";
             Some(DownloadedAudioFormat::M4a),
             Some(YT_DLP_RETRY_BEST_AUDIO_FORMAT),
             None,
+            CONFIG,
         );
         assert!(!args.iter().any(|a| a == "-x"));
         assert!(!args.iter().any(|a| a == "--audio-format"));
@@ -1798,6 +1824,7 @@ It is strongly recommended to always use the latest version.\n";
             None,
             Some(YT_DLP_TIKTOK_H264_FORMAT),
             None,
+            CONFIG,
         );
         assert!(!args.iter().any(|a| a == "-x"));
         assert!(args.windows(2).any(|w| w[0] == "-f" && w[1].contains("avc1")));
@@ -1823,6 +1850,7 @@ It is strongly recommended to always use the latest version.\n";
             None,
             Some(YT_DLP_RETRY_MERGE_FORMAT),
             Some("mp4"),
+            CONFIG,
         );
         assert!(args.windows(2).any(|w| w[0] == "-f" && w[1] == "bv*+ba/b"));
         assert!(args.windows(2).any(|w| w[0] == "--merge-output-format" && w[1] == "mp4"));

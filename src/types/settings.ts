@@ -71,6 +71,8 @@ export type AppSettings = {
   ytDlpPath: string | null;
   /** yt-dlp `--js-runtimes` value when non-empty (YouTube EJS). */
   ytDlpJsRuntimes: string | null;
+  /** Pass `--ignore-config` to yt-dlp: no configuration file on this computer adds options. */
+  ytDlpIgnoreConfig: boolean;
   /** Browser for yt-dlp --cookies-from-browser (helps with age-gated YouTube / TikTok). */
   cookiesFromBrowser: CookiesFromBrowser;
   deleteAudioAfter: boolean;
@@ -188,6 +190,7 @@ export const defaultAppSettings: AppSettings = {
   ffmpegPath: null,
   ytDlpPath: null,
   ytDlpJsRuntimes: null,
+  ytDlpIgnoreConfig: true,
   cookiesFromBrowser: "auto",
   deleteAudioAfter: true,
   keepDownloadedVideo: false,

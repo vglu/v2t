@@ -30,7 +30,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::net_pacing::{HostGate, PacingConfig};
 use crate::pipeline::{run_yt_dlp_maybe_paced, tail_stderr};
-use crate::yt_dlp_args::YtDlpArgs;
+use crate::yt_dlp_args::{YtDlpArgs, YtDlpConfigFiles};
 
 /// `--dump-json --skip-download` is one round-trip; 60 s is generous on flaky links.
 const PROBE_HEARTBEAT: Duration = Duration::from_secs(60);
@@ -121,11 +121,12 @@ pub async fn probe_subs(
     url: &str,
     cookies_from_browser: Option<&str>,
     yt_dlp_js_runtimes: Option<&str>,
+    config_files: YtDlpConfigFiles,
     cancel: &CancellationToken,
     gate: Option<&HostGate>,
     pacing: Option<&PacingConfig>,
 ) -> Result<SubsProbe, String> {
-    let args = build_probe_args(url, cookies_from_browser, yt_dlp_js_runtimes);
+    let args = build_probe_args(url, cookies_from_browser, yt_dlp_js_runtimes, config_files);
 
     let out = run_yt_dlp_maybe_paced(
         gate,
@@ -165,6 +166,7 @@ pub(crate) fn build_probe_args(
     url: &str,
     cookies_from_browser: Option<&str>,
     yt_dlp_js_runtimes: Option<&str>,
+    config_files: YtDlpConfigFiles,
 ) -> YtDlpArgs {
     let mut args: Vec<String> = Vec::new();
     if let Some(b) = cookies_from_browser
@@ -185,7 +187,7 @@ pub(crate) fn build_probe_args(
         "utf-8".into(),
         "--no-warnings".into(),
     ]);
-    YtDlpArgs::for_source(args, url.trim())
+    YtDlpArgs::for_source(args, config_files, url.trim())
 }
 
 /// Run `yt-dlp --write-subs --sub-langs <lang> --skip-download --convert-subs srt
@@ -199,6 +201,7 @@ pub async fn download_srt(
     work_dir: &Path,
     cookies_from_browser: Option<&str>,
     yt_dlp_js_runtimes: Option<&str>,
+    config_files: YtDlpConfigFiles,
     cancel: &CancellationToken,
     gate: Option<&HostGate>,
     pacing: Option<&PacingConfig>,
@@ -211,7 +214,14 @@ pub async fn download_srt(
         .ok_or("Subs work path is not valid UTF-8")?
         .replace('\\', "/");
 
-    let args = build_srt_args(url, lang, &template, cookies_from_browser, yt_dlp_js_runtimes);
+    let args = build_srt_args(
+        url,
+        lang,
+        &template,
+        cookies_from_browser,
+        yt_dlp_js_runtimes,
+        config_files,
+    );
 
     let out = run_yt_dlp_maybe_paced(
         gate,
@@ -258,6 +268,7 @@ pub(crate) fn build_srt_args(
     template: &str,
     cookies_from_browser: Option<&str>,
     yt_dlp_js_runtimes: Option<&str>,
+    config_files: YtDlpConfigFiles,
 ) -> YtDlpArgs {
     let mut args: Vec<String> = Vec::new();
     if let Some(b) = cookies_from_browser
@@ -285,7 +296,7 @@ pub(crate) fn build_srt_args(
         "-o".into(),
         template.to_string(),
     ]);
-    YtDlpArgs::for_source(args, url.trim())
+    YtDlpArgs::for_source(args, config_files, url.trim())
 }
 
 /// Strip SRT block indices, `00:00:00,000 --> 00:00:00,000` cue lines, inline

@@ -29,7 +29,7 @@ use crate::timed_transcript::{
 use crate::transcribe;
 use crate::whisper_catalog;
 use crate::whisper_local;
-use crate::yt_dlp_args::YtDlpArgs;
+use crate::yt_dlp_args::{YtDlpArgs, YtDlpConfigFiles};
 use crate::yt_dlp_error;
 use crate::yt_dlp_metadata;
 use tauri::Manager;
@@ -401,7 +401,11 @@ fn finish_browser_tracks(
 }
 
 /// Command line of the video download Brief takes its frames from.
-pub(crate) fn build_brief_video_args(video_dest: &Path, source: &str) -> YtDlpArgs {
+pub(crate) fn build_brief_video_args(
+    video_dest: &Path,
+    source: &str,
+    config_files: YtDlpConfigFiles,
+) -> YtDlpArgs {
     let options = vec![
         "-f".to_string(),
         "bv*+ba/b".to_string(),
@@ -411,7 +415,7 @@ pub(crate) fn build_brief_video_args(video_dest: &Path, source: &str) -> YtDlpAr
         "-o".to_string(),
         video_dest.to_string_lossy().into_owned(),
     ];
-    YtDlpArgs::for_source(options, source)
+    YtDlpArgs::for_source(options, config_files, source)
 }
 
 /// Stage A: source URL/file → normalized wav artifact (or Completed / BrowserPrepared).
@@ -488,6 +492,7 @@ pub async fn run_acquire_stage(
                 &source,
                 settings.cookies_from_browser.yt_dlp_arg(),
                 settings.yt_dlp_js_runtimes.as_deref(),
+                settings.yt_dlp_config_files(),
                 &cancel,
                 gate,
                 pacing,
@@ -613,6 +618,7 @@ they cannot be downloaded as a single yt-dlp playlist"
             .cookies_from_browser
             .yt_dlp_arg()
             .map(str::to_string),
+        settings.yt_dlp_config_files(),
         &cancel,
         settings.keep_downloaded_video,
         video_target,
@@ -676,6 +682,7 @@ they cannot be downloaded as a single yt-dlp playlist"
                             &source,
                             settings.cookies_from_browser.yt_dlp_arg(),
                             settings.yt_dlp_js_runtimes.as_deref(),
+                            settings.yt_dlp_config_files(),
                             &cancel,
                             gate,
                             pacing,
@@ -706,6 +713,7 @@ they cannot be downloaded as a single yt-dlp playlist"
                 &source,
                 settings.cookies_from_browser.yt_dlp_arg(),
                 settings.yt_dlp_js_runtimes.as_deref(),
+                settings.yt_dlp_config_files(),
                 &cancel,
                 gate,
                 pacing,
@@ -798,7 +806,11 @@ they cannot be downloaded as a single yt-dlp playlist"
                 if let Some(yt_dlp) = deps::resolve_tool_path(yt_dlp_path_override.as_deref(), "yt-dlp") {
                     emit_progress(&sink, &job_id, "brief-video", "Downloading video for Brief frame extraction…");
                     let video_dest = work_dir.join("brief_video.mp4");
-                    let yt_args = build_brief_video_args(&video_dest, &source);
+                    let yt_args = build_brief_video_args(
+                        &video_dest,
+                        &source,
+                        settings.yt_dlp_config_files(),
+                    );
                     // Run yt-dlp; if it fails, Brief will run without screenshots
                     if pipeline::run_yt_dlp_with_timeout(
                         &yt_dlp,
@@ -1577,7 +1589,19 @@ async fn try_subs_fast_path(
     }
 
     emit_progress(sink, job_id, "subs", "Probing subtitles…");
-    let probe = match subs::probe_subs(yt_dlp, source, cookies, js, cancel, gate, pacing).await {
+    let config_files = settings.yt_dlp_config_files();
+    let probe = match subs::probe_subs(
+        yt_dlp,
+        source,
+        cookies,
+        js,
+        config_files,
+        cancel,
+        gate,
+        pacing,
+    )
+    .await
+    {
         Ok(p) => p,
         Err(e) => {
             if e == pipeline::JOB_CANCELLED_MSG {
@@ -1634,7 +1658,7 @@ stop the queue for several hours, or try VPN / another network.",
     let work_dir = std::env::temp_dir().join(format!("v2t-subs-{nanos}"));
 
     let srt_path = match subs::download_srt(
-        yt_dlp, source, &lang, &work_dir, cookies, js, cancel, gate, pacing,
+        yt_dlp, source, &lang, &work_dir, cookies, js, config_files, cancel, gate, pacing,
     )
     .await
     {
