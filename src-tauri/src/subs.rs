@@ -496,6 +496,10 @@ fn clean_ssa_keep_angle_tags(line: &str) -> String {
 }
 
 #[cfg(test)]
+#[path = "subs_text_loss_tests.rs"]
+mod text_loss_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
