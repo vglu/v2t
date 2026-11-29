@@ -86,29 +86,30 @@ pub fn is_pure_playlist_url(url: &str) -> bool {
 
 /// Walk `priorities` in order; for each, return the first matching key from
 /// `probe.subtitles`. Both exact (`"en"` == `"en"`) and prefix (`"en"` matches
-/// `"en-US"`) matches count, since YouTube emits both shapes.
+/// `"en-US"`) matches count, since YouTube emits both shapes. Letter case is
+/// ignored, and the returned key keeps the spelling yt-dlp reported. Among
+/// several matches the alphabetically first one wins, so the choice is stable.
 pub fn pick_priority_lang(priorities: &[String], probe: &SubsProbe) -> Option<String> {
     for code in priorities {
         let key = code.trim().to_lowercase();
         if key.is_empty() {
             continue;
         }
-        // Exact match first — preferred over a regional variant.
-        if probe
-            .subtitles
-            .get(&key)
-            .filter(|v| !v.is_empty())
-            .is_some()
-        {
-            return Some(key);
-        }
+        let first_track = |matches: &dyn Fn(&str) -> bool| {
+            probe
+                .subtitles
+                .iter()
+                .filter(|(k, v)| !v.is_empty() && matches(&k.to_lowercase()))
+                .map(|(k, _)| k)
+                .min_by_key(|k| (k.to_lowercase(), k.as_str()))
+                .cloned()
+        };
         let prefix = format!("{key}-");
-        if let Some((k, _)) = probe
-            .subtitles
-            .iter()
-            .find(|(k, v)| !v.is_empty() && k.to_lowercase().starts_with(&prefix))
-        {
-            return Some(k.clone());
+        // Exact match first — preferred over a regional variant.
+        let found = first_track(&|lang| lang == key)
+            .or_else(|| first_track(&|lang| lang.starts_with(&prefix)));
+        if found.is_some() {
+            return found;
         }
     }
     None
@@ -325,15 +326,23 @@ pub fn srt_to_timed_transcript(
         let mut saw_timing_line = false;
         let mut plain_buf: Vec<String> = Vec::new();
         let mut timed_buf: Vec<String> = Vec::new();
-        for raw in block.lines() {
-            let line = raw.trim();
-            if line.is_empty() {
+        let lines: Vec<&str> = block
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .collect();
+        for (position, &line) in lines.iter().enumerate() {
+            if is_block_index(&lines, position) {
                 continue;
             }
-            if line.chars().all(|c| c.is_ascii_digit()) {
-                continue;
-            }
-            if is_timing_line(line) {
+            // Cue text may hold `-->` too. A timing line either opens the block,
+            // or has the full SRT shape and is the first one in the block or
+            // follows the index of a cue glued on without a blank line.
+            let opens_block = !saw_timing_line && plain_buf.is_empty() && timed_buf.is_empty();
+            let follows_index = position > 0 && is_digits(lines[position - 1]);
+            let is_cue_timing = (opens_block && is_timing_line(line))
+                || (is_full_srt_timing_line(line) && (!saw_timing_line || follows_index));
+            if is_cue_timing {
                 saw_timing_line = true;
                 timing = parse_srt_timing_line(line).filter(|(start, end)| *end > *start);
                 continue;
@@ -451,48 +460,118 @@ fn parse_srt_clock(value: &str) -> Option<u64> {
     Some(hours * 3_600_000 + minutes * 60_000 + secs * 1_000 + millis)
 }
 
+fn is_digits(line: &str) -> bool {
+    !line.is_empty() && line.chars().all(|c| c.is_ascii_digit())
+}
+
+/// A line of digits is a block index only where an index can stand: first in the
+/// block, or right before the timing line of a cue glued on without a blank line.
+/// Anywhere else it is cue text.
+fn is_block_index(lines: &[&str], position: usize) -> bool {
+    is_digits(lines[position])
+        && (position == 0
+            || lines
+                .get(position + 1)
+                .is_some_and(|next| is_full_srt_timing_line(next)))
+}
+
+/// Start and end clock tokens of `start --> end [cue settings]`.
+fn timing_tokens(line: &str) -> Option<(&str, &str)> {
+    let (left, right) = line.split_once("-->")?;
+    Some((left.trim(), right.split_whitespace().next()?))
+}
+
+/// Loose shape: both sides look like a clock. The values are checked later by
+/// [`parse_srt_timing_line`], so a damaged timing line is still not cue text.
 fn is_timing_line(line: &str) -> bool {
-    // `00:00:01,000 --> 00:00:04,000` (with optional `,123` or `.123` separator).
-    line.contains("-->")
-        && line
-            .split("-->")
-            .all(|side| side.trim().chars().any(|c| c == ':'))
+    let looks_like_clock = |token: &str| {
+        token.starts_with(|c: char| c.is_ascii_digit())
+            && token.contains(':')
+            && !token.contains(char::is_whitespace)
+    };
+    timing_tokens(line).is_some_and(|(start, end)| looks_like_clock(start) && looks_like_clock(end))
+}
+
+/// `00:00:01,000 --> 00:00:04,000` (`.` is accepted as the millisecond separator).
+fn is_full_srt_timing_line(line: &str) -> bool {
+    let is_full_clock = |token: &str| {
+        let Some((clock, millis)) = token.split_once([',', '.']) else {
+            return false;
+        };
+        let parts: Vec<&str> = clock.split(':').collect();
+        parts.len() == 3
+            && parts.iter().all(|part| is_digits(part))
+            && millis.len() == 3
+            && is_digits(millis)
+    };
+    timing_tokens(line).is_some_and(|(start, end)| is_full_clock(start) && is_full_clock(end))
+}
+
+/// Byte length of the SSA override block (`{\an8}`) that starts `text`.
+/// Braces without a leading backslash, or never closed, are cue text.
+fn ssa_block_len(text: &str) -> Option<usize> {
+    let body = text.strip_prefix("{\\")?;
+    let end = body.find(['{', '}'])?;
+    body[end..]
+        .starts_with('}')
+        .then(|| text.len() - body.len() + end + 1)
+}
+
+/// Byte length of the inline tag that starts `text`: an HTML / WebVTT element
+/// (`<i>`, `</font>`, `<c.yellow>`, `<v Alice>`, `<br/>`), a WebVTT timestamp
+/// (`<00:00:01.500>`) or a comment. Any other `<` is cue text (`I <3 you`).
+fn angle_tag_len(text: &str) -> Option<usize> {
+    let body = text.strip_prefix('<')?;
+    let end = body.find(['<', '>'])?;
+    if !body[end..].starts_with('>') {
+        return None;
+    }
+    let inner = &body[..end];
+
+    let is_comment = inner.starts_with("!--");
+    let is_timestamp = inner.starts_with(|c: char| c.is_ascii_digit())
+        && inner.contains(':')
+        && inner
+            .chars()
+            .all(|c| c.is_ascii_digit() || matches!(c, ':' | '.'));
+    let name = inner.strip_prefix('/').unwrap_or(inner);
+    let is_element = name.starts_with(|c: char| c.is_ascii_alphabetic()) && {
+        let after_name = name.trim_start_matches(|c: char| c.is_ascii_alphanumeric() || c == '-');
+        after_name.is_empty()
+            || after_name.starts_with(|c: char| c.is_whitespace() || matches!(c, '.' | '/'))
+    };
+
+    (is_comment || is_timestamp || is_element).then_some(end + 2)
+}
+
+/// Copy `line` without the leading spans that `markup_len` recognises.
+fn strip_markup(line: &str, markup_len: impl Fn(&str) -> Option<usize>) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(c) = rest.chars().next() {
+        if let Some(len) = markup_len(rest) {
+            rest = &rest[len..];
+        } else {
+            out.push(c);
+            rest = &rest[c.len_utf8()..];
+        }
+    }
+    out
 }
 
 /// Drop `<…>` HTML/SSA inline tags (`<i>`, `<b>`, `<font color=...>`) and `{\an8}` SSA blocks.
 /// Speaker-like prefixes such as `[SPEAKER]:` are preserved; angle-bracket tags are removed
 /// to match the historical plain-text behaviour.
 fn clean_inline_tags(line: &str) -> String {
-    let mut out = String::with_capacity(line.len());
-    let mut in_angle = false;
-    let mut in_brace = false;
-    for c in line.chars() {
-        match c {
-            '<' if !in_brace => in_angle = true,
-            '>' if in_angle => in_angle = false,
-            '{' if !in_angle => in_brace = true,
-            '}' if in_brace => in_brace = false,
-            _ if !in_angle && !in_brace => out.push(c),
-            _ => {}
-        }
-    }
-    out
+    strip_markup(line, |text| {
+        ssa_block_len(text).or_else(|| angle_tag_len(text))
+    })
 }
 
 /// Strip SSA `{\an8}` blocks but keep angle-bracket markup for timed cue payloads
 /// (WebVTT escaping decides which tags survive).
 fn clean_ssa_keep_angle_tags(line: &str) -> String {
-    let mut out = String::with_capacity(line.len());
-    let mut in_brace = false;
-    for c in line.chars() {
-        match c {
-            '{' => in_brace = true,
-            '}' if in_brace => in_brace = false,
-            _ if !in_brace => out.push(c),
-            _ => {}
-        }
-    }
-    out
+    strip_markup(line, ssa_block_len)
 }
 
 #[cfg(test)]
