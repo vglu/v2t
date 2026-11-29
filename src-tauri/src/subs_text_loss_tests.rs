@@ -225,13 +225,52 @@ fn index_before_a_cue_without_timing_is_still_dropped() {
     assert_eq!(timed.text, "Hello without timing");
 }
 
-#[test]
-fn byte_order_mark_does_not_hide_the_first_timing_line() {
-    let srt = format!("\u{feff}{}", one_cue("Hello"));
-    for timed in parse_both_modes(&srt) {
-        assert_eq!(timed.segments.len(), 1);
-        assert_eq!(timed.segments[0].start_ms, 1_000);
+// --- A byte order mark at the start of the file is not part of the first line ---
+
+/// `srt` prefixed with U+FEFF must give exactly "Hello", timed 1 s to 4 s.
+fn assert_hello_after_byte_order_mark(srt: &str) {
+    for timed in parse_both_modes(&format!("\u{feff}{srt}")) {
+        assert_eq!(timed.text, "Hello", "plain text for {srt:?}");
+        assert_eq!(timed.segments.len(), 1, "segment count for {srt:?}");
+        let segment = &timed.segments[0];
+        assert_eq!(
+            (segment.start_ms, segment.end_ms),
+            (1_000, 4_000),
+            "timing for {srt:?}"
+        );
+        assert_eq!(segment.text, "Hello", "segment text for {srt:?}");
     }
+}
+
+#[test]
+fn byte_order_mark_does_not_turn_the_first_index_into_text() {
+    assert_hello_after_byte_order_mark(&one_cue("Hello"));
+}
+
+#[test]
+fn byte_order_mark_keeps_short_timing_after_an_index() {
+    assert_hello_after_byte_order_mark("1\n00:01.000 --> 00:04.000\nHello\n");
+}
+
+#[test]
+fn byte_order_mark_keeps_timing_without_millis_after_an_index() {
+    assert_hello_after_byte_order_mark("1\n00:00:01 --> 00:00:04\nHello\n");
+}
+
+#[test]
+fn byte_order_mark_keeps_timing_of_a_file_without_an_index() {
+    for line in [
+        "00:00:01,000 --> 00:00:04,000",
+        "00:01.000 --> 00:04.000",
+        "00:00:01 --> 00:00:04",
+    ] {
+        assert_hello_after_byte_order_mark(&format!("{line}\nHello\n"));
+    }
+}
+
+#[test]
+fn byte_order_mark_is_handled_in_a_crlf_file() {
+    assert_hello_after_byte_order_mark("1\r\n00:00:01,000 --> 00:00:04,000\r\nHello\r\n");
 }
 
 // --- Defect 4: language priority ignores letter case ---
