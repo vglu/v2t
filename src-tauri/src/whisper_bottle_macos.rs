@@ -11,6 +11,8 @@ use tar::Archive;
 
 use crate::progress::SinkHandle;
 use crate::tool_download::{emit, ToolDownloadProgress};
+use crate::tool_install::Staging;
+use crate::tool_manifest::require_sha256;
 
 const FORMULA_API: &str = "https://formulae.brew.sh/api/formula/whisper-cpp.json";
 const GHCR_TOKEN_URL: &str = "https://ghcr.io/token?service=ghcr.io&scope=";
@@ -38,8 +40,9 @@ fn pick_bottle(files: &Value) -> Result<(String, String), String> {
             let sha = entry
                 .get("sha256")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| format!("bottle {key}: missing sha256"))?;
-            return Ok((url.to_string(), sha.to_lowercase()));
+                .ok_or_else(|| format!("bottle {key}: missing SHA-256"))?;
+            // Checked here, before the pull token and the bottle are requested.
+            return Ok((url.to_string(), require_sha256("whisper-cli", sha)?));
         }
     }
     Err(
@@ -48,9 +51,9 @@ fn pick_bottle(files: &Value) -> Result<(String, String), String> {
     )
 }
 
-async fn ghcr_anonymous_token(scope: &str) -> Result<String, String> {
+async fn ghcr_anonymous_token(token_url: &str, scope: &str) -> Result<String, String> {
     let enc = urlencoding::encode(scope);
-    let url = format!("{GHCR_TOKEN_URL}{enc}");
+    let url = format!("{token_url}{enc}");
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(120))
         .build()
@@ -103,40 +106,39 @@ async fn download_bottle_file(
     let mut received: u64 = 0;
     let mut last_emit = 0u64;
 
-    while let Some(item) = stream.next().await {
-        let chunk = match item {
-            Ok(c) => c,
-            Err(e) => {
-                let _ = tokio::fs::remove_file(dest).await;
-                return Err(format!("bottle stream: {e}"));
+    let written: Result<(), String> = async {
+        while let Some(item) = stream.next().await {
+            let chunk = item.map_err(|e| format!("bottle stream: {e}"))?;
+            hasher.update(&chunk);
+            file.write_all(&chunk)
+                .await
+                .map_err(|e| format!("write: {e}"))?;
+            received += chunk.len() as u64;
+            if received.saturating_sub(last_emit) > 512 * 1024 {
+                last_emit = received;
+                emit(
+                    sink,
+                    ToolDownloadProgress::new(
+                        label.to_string(),
+                        "downloading",
+                        received,
+                        None,
+                        format!("Downloaded {} KiB (Homebrew bottle)", received / 1024),
+                    ),
+                );
             }
-        };
-        hasher.update(&chunk);
-        file.write_all(&chunk)
-            .await
-            .map_err(|e| format!("write: {e}"))?;
-        received += chunk.len() as u64;
-        if received.saturating_sub(last_emit) > 512 * 1024 {
-            last_emit = received;
-            emit(
-                sink,
-                ToolDownloadProgress::new(
-                    label.to_string(),
-                    "downloading",
-                    received,
-                    None,
-                    format!("Downloaded {} KiB (Homebrew bottle)", received / 1024),
-                ),
-            );
         }
+        // tokio writes in the background: only `flush` reports the error of the last write.
+        file.flush().await.map_err(|e| format!("write: {e}"))?;
+        file.sync_all().await.map_err(|e| format!("sync: {e}"))
     }
-    file.sync_all()
-        .await
-        .map_err(|e| format!("sync: {e}"))?;
+    .await;
+    // Close the file before it is extracted or removed.
+    drop(file.into_std().await);
+    written?;
 
     let got = hex::encode(hasher.finalize());
     if got != expect_sha {
-        let _ = tokio::fs::remove_file(dest).await;
         return Err(format!(
             "Bottle SHA-256 mismatch (expected {expect_sha}, got {got})"
         ));
@@ -144,6 +146,8 @@ async fn download_bottle_file(
     Ok(())
 }
 
+/// Takes the content of one entry and writes it to `dest_cli`. Names from the archive are only
+/// compared, never used as paths, so no entry can write anywhere else.
 fn extract_whisper_cli_from_bottle_tar_gz(archive_path: &Path, dest_cli: &Path) -> Result<(), String> {
     let f = std::fs::File::open(archive_path).map_err(|e| format!("open bottle: {e}"))?;
     let dec = GzDecoder::new(f);
@@ -151,6 +155,10 @@ fn extract_whisper_cli_from_bottle_tar_gz(archive_path: &Path, dest_cli: &Path) 
     let mut extracted = false;
     for entry in archive.entries().map_err(|e| format!("tar entries: {e}"))? {
         let mut entry = entry.map_err(|e| format!("tar entry: {e}"))?;
+        // A link or a folder has no content of its own: copying it would give an empty file.
+        if !entry.header().entry_type().is_file() {
+            continue;
+        }
         let path = entry.path().map_err(|e| format!("tar path: {e}"))?;
         let path_s = path.to_string_lossy();
         if path_s.ends_with("/bin/whisper-cli") || path.file_name().and_then(|n| n.to_str()) == Some("whisper-cli")
@@ -160,7 +168,12 @@ fn extract_whisper_cli_from_bottle_tar_gz(archive_path: &Path, dest_cli: &Path) 
             }
             let mut out = std::fs::File::create(dest_cli)
                 .map_err(|e| format!("create {}: {e}", dest_cli.display()))?;
-            std::io::copy(&mut entry, &mut out).map_err(|e| format!("copy whisper-cli: {e}"))?;
+            let written = std::io::copy(&mut entry, &mut out)
+                .map_err(|e| format!("copy whisper-cli: {e}"))?;
+            out.sync_all().map_err(|e| format!("sync whisper-cli: {e}"))?;
+            if written == 0 {
+                return Err("whisper-cli in the Homebrew bottle is empty".to_string());
+            }
             extracted = true;
             break;
         }
@@ -182,10 +195,21 @@ fn extract_whisper_cli_from_bottle_tar_gz(archive_path: &Path, dest_cli: &Path) 
     Ok(())
 }
 
-/// Download `whisper-cli` from the official Homebrew bottle (GHCR, anonymous pull token).
+/// Download `whisper-cli` from the official Homebrew bottle (GHCR, anonymous pull token) into
+/// `dest_dir`, a staging folder; the caller swaps it into place and reports "done".
 pub async fn download_whisper_cli_from_homebrew_bottle(
     sink: &SinkHandle,
     dest_dir: &Path,
+) -> Result<PathBuf, String> {
+    download_whisper_cli_from_bottle(sink, dest_dir, FORMULA_API, GHCR_TOKEN_URL).await
+}
+
+/// The same chain with the two service addresses as parameters, so tests can use 127.0.0.1.
+pub(crate) async fn download_whisper_cli_from_bottle(
+    sink: &SinkHandle,
+    dest_dir: &Path,
+    formula_api: &str,
+    token_url: &str,
 ) -> Result<PathBuf, String> {
     std::fs::create_dir_all(dest_dir).map_err(|e| format!("mkdir: {e}"))?;
 
@@ -205,7 +229,7 @@ pub async fn download_whisper_cli_from_homebrew_bottle(
         .build()
         .map_err(|e| format!("HTTP client: {e}"))?;
     let resp = client
-        .get(FORMULA_API)
+        .get(formula_api)
         .send()
         .await
         .map_err(|e| format!("formula GET: {e}"))?;
@@ -231,52 +255,38 @@ pub async fn download_whisper_cli_from_homebrew_bottle(
         ),
     );
     let scope = "repository:homebrew/core/whisper-cpp:pull";
-    let token = ghcr_anonymous_token(scope).await?;
+    let token = ghcr_anonymous_token(token_url, scope).await?;
 
-    let tmp = std::env::temp_dir().join(format!(
-        "v2t-whisper-bottle-{}.tar.gz",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis())
-            .unwrap_or(0)
-    ));
+    let parent = dest_dir
+        .parent()
+        .ok_or_else(|| format!("invalid staging folder: {}", dest_dir.display()))?;
+    let archive = Staging::new(parent, "whisper-cli", ".tar.gz");
 
-    download_bottle_file(sink, &blob_url, &token, &tmp, &sha256, "whisper-cli").await?;
+    download_bottle_file(sink, &blob_url, &token, archive.path(), &sha256, "whisper-cli").await?;
 
     emit(
         sink,
         ToolDownloadProgress::new(
             "whisper-cli",
             "extracting",
-            tmp.metadata().map(|m| m.len()).unwrap_or(0),
+            archive.path().metadata().map(|m| m.len()).unwrap_or(0),
             None,
             "Extracting whisper-cli from bottle…",
         ),
     );
 
     let dest_cli = dest_dir.join("whisper-cli");
-    let tmp_clone = tmp.clone();
+    let archive_path = archive.path().to_path_buf();
     let dest_clone = dest_cli.clone();
-    tokio::task::spawn_blocking(move || extract_whisper_cli_from_bottle_tar_gz(&tmp_clone, &dest_clone))
-        .await
-        .map_err(|e| format!("extract task: {e}"))??;
-
-    let _ = std::fs::remove_file(&tmp);
+    tokio::task::spawn_blocking(move || {
+        extract_whisper_cli_from_bottle_tar_gz(&archive_path, &dest_clone)
+    })
+    .await
+    .map_err(|e| format!("extract task: {e}"))??;
 
     if !dest_cli.is_file() {
         return Err("whisper-cli missing after bottle extract".to_string());
     }
-
-    emit(
-        sink,
-        ToolDownloadProgress::new(
-            "whisper-cli",
-            "done",
-            dest_cli.metadata().map(|m| m.len()).unwrap_or(0),
-            None,
-            "whisper-cli ready. If macOS blocks it: xattr -dr com.apple.quarantine \"path\" (see Privacy & Security).",
-        ),
-    );
 
     Ok(dest_cli)
 }

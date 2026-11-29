@@ -1926,40 +1926,186 @@ fn unique_temp_path(destination: &Path, label: &str) -> PathBuf {
     }
 }
 
+/// Test-only probe called before every rename; returning `true` makes that rename fail.
+#[cfg(test)]
+type RenameProbe = Box<dyn FnMut(&Path, &Path) -> bool>;
+
+#[cfg(test)]
+thread_local! {
+    static RENAME_PROBE: std::cell::RefCell<Option<RenameProbe>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn test_set_rename_probe(probe: Option<RenameProbe>) {
+    RENAME_PROBE.with(|cell| *cell.borrow_mut() = probe);
+}
+
+fn rename_file(from: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(test)]
+    if RENAME_PROBE.with(|cell| cell.borrow_mut().as_mut().is_some_and(|p| p(from, to))) {
+        return Err(std::io::Error::other("injected rename failure"));
+    }
+    std::fs::rename(from, to)
+}
+
+fn ensure_not_directory(path: &Path) -> Result<(), String> {
+    if path.is_dir() {
+        return Err(format!(
+            "Failed to publish {}: a directory is in the way",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
+/// Move the file at `destination` out of the way so it can be restored later.
+/// Returns `None` when there is nothing there. Directories are never moved.
+fn set_aside(destination: &Path) -> Result<Option<PathBuf>, String> {
+    ensure_not_directory(destination)?;
+    match std::fs::symlink_metadata(destination) {
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(format!(
+                "Failed to inspect {}: {error}",
+                destination.display()
+            ));
+        }
+    }
+    let backup = unique_temp_path(destination, "bak");
+    rename_file(destination, &backup).map_err(|error| {
+        format!(
+            "Failed to set aside previous {}: {error}",
+            destination.display()
+        )
+    })?;
+    Ok(Some(backup))
+}
+
+/// Put a set-aside file back; on failure, describe where it was left.
+fn restore_backup(backup: &Path, destination: &Path) -> Result<(), String> {
+    rename_file(backup, destination).map_err(|error| {
+        format!(
+            "Previous {} could not be restored ({error}) and is kept at {}",
+            destination.display(),
+            backup.display()
+        )
+    })
+}
+
+/// Rename `temp` over `destination`. The previous file is never deleted before the
+/// new one is in place.
 fn replace_file(temp: &Path, destination: &Path) -> Result<(), String> {
-    match std::fs::rename(temp, destination) {
-        Ok(()) => Ok(()),
-        Err(_) => {
-            // Windows cannot rename over an existing file; remove then rename.
-            let _ = std::fs::remove_file(destination);
-            std::fs::rename(temp, destination).map_err(|error| {
-                format!(
-                    "Failed to publish {} from {}: {error}",
-                    destination.display(),
-                    temp.display()
-                )
-            })
+    if rename_file(temp, destination).is_ok() {
+        return Ok(());
+    }
+    // Fallback for a refused rename over an existing file: set it aside and retry.
+    let backup = set_aside(destination)?;
+    match rename_file(temp, destination) {
+        Ok(()) => {
+            if let Some(backup) = backup {
+                let _ = std::fs::remove_file(backup);
+            }
+            Ok(())
+        }
+        Err(error) => {
+            let mut message = format!(
+                "Failed to publish {} from {}: {error}",
+                destination.display(),
+                temp.display()
+            );
+            if let Some(backup) = backup {
+                if let Err(stranded) = restore_backup(&backup, destination) {
+                    message = format!("{message}. {stranded}");
+                }
+            }
+            Err(message)
         }
     }
 }
 
-fn remove_file_if_exists(path: &Path) -> Result<(), String> {
-    match std::fs::remove_file(path) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(format!("Failed to remove {}: {error}", path.display())),
+/// What a pair publish has changed on disk so far.
+#[derive(Default)]
+struct PairPublishState {
+    txt_backup: Option<PathBuf>,
+    vtt_backup: Option<PathBuf>,
+    vtt_published: bool,
+}
+
+impl PairPublishState {
+    /// Undo the publish. Returns a note for everything that could not be undone.
+    ///
+    /// VTT goes first and TXT last, and TXT stays aside while a new VTT is stuck at
+    /// its destination, so no step can expose a mismatched pair.
+    fn roll_back(&self, output_txt: &Path, output_vtt: &Path) -> Vec<String> {
+        let mut problems = Vec::new();
+        let mut new_vtt_stuck = false;
+        if let Some(backup) = &self.vtt_backup {
+            if let Err(problem) = restore_backup(backup, output_vtt) {
+                new_vtt_stuck = self.vtt_published && output_vtt.exists();
+                problems.push(problem);
+            }
+        } else if self.vtt_published {
+            if let Err(error) = std::fs::remove_file(output_vtt) {
+                new_vtt_stuck = true;
+                problems.push(format!(
+                    "Failed to remove new {}: {error}",
+                    output_vtt.display()
+                ));
+            }
+        }
+        if let Some(backup) = &self.txt_backup {
+            if new_vtt_stuck {
+                problems.push(format!(
+                    "Previous {} is kept at {}",
+                    output_txt.display(),
+                    backup.display()
+                ));
+            } else if let Err(problem) = restore_backup(backup, output_txt) {
+                problems.push(problem);
+            }
+        }
+        problems
+    }
+
+    fn discard_backups(&self) {
+        for backup in [&self.txt_backup, &self.vtt_backup].into_iter().flatten() {
+            let _ = std::fs::remove_file(backup);
+        }
+    }
+}
+
+/// Give unpublished new text a readable name next to the intended output and
+/// return where it ended up.
+fn keep_unpublished_text(temp_txt: &Path, output_txt: &Path) -> PathBuf {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let stem = output_txt
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("transcript");
+    let kept = output_txt.with_file_name(format!("{stem}.unsaved-{nonce}.txt"));
+    match rename_file(temp_txt, &kept) {
+        Ok(()) => kept,
+        Err(_) => temp_txt.to_path_buf(),
     }
 }
 
 /// Write the plain transcript and, when requested, its WebVTT sibling.
 ///
 /// Crash-safe pair publish:
-/// - validate + format first
-/// - write unique temps in the same directory
-/// - when `export_webvtt`: publish VTT before TXT after clearing the TXT destination so
-///   an intermediate crash cannot leave a complete mismatched txt+vtt pair; rollback
-///   partial VTT on later failure
-/// - when `export_webvtt` is false: remove any stale sibling `.vtt`, then replace TXT
+/// - write the new files to unique temps in the same directory, TXT first
+/// - previous files are set aside, not deleted, until the new ones are published
+/// - when `export_webvtt`: set TXT aside before touching VTT and publish TXT last, so
+///   an intermediate crash cannot leave a complete mismatched txt+vtt pair
+/// - when `export_webvtt` is false: set any stale sibling `.vtt` aside, then replace TXT
+/// - a directory at either destination is an error and is left alone
+///
+/// On failure the previous files are restored. If there was no previous TXT, or the
+/// previous files cannot be restored, the new text stays on disk and the error names it.
 pub fn write_transcript_pair(
     output_txt: &Path,
     transcript: &TimedTranscript,
@@ -1975,13 +2121,14 @@ pub fn write_transcript_pair(
         plain_text_from_segments(segments)
     };
 
+    // A formatting error is reported only after the new text is safely on disk.
     let vtt_contents = if export_webvtt {
         if !text.trim().is_empty() && segments.is_empty() {
             // Prefer keeping `.txt` over failing the whole job when ASR produced
             // text but no usable timed cues (clock rollback / missing offsets).
-            Some(format_vtt_skipped_stub())
+            Some(Ok(format_vtt_skipped_stub()))
         } else {
-            Some(format_webvtt(segments)?)
+            Some(format_webvtt(segments))
         }
     } else {
         None
@@ -1996,69 +2143,79 @@ pub fn write_transcript_pair(
     }
 
     let output_vtt = output_txt.with_extension("vtt");
+    let had_previous_txt = output_txt.is_file();
 
-    let Some(vtt_contents) = vtt_contents else {
-        let temp_txt = unique_temp_path(output_txt, "txt");
-        let write_plain = (|| -> Result<(), String> {
-            std::fs::write(&temp_txt, &text).map_err(|error| {
-                format!(
-                    "Failed to write temp transcript {}: {error}",
-                    temp_txt.display()
-                )
-            })?;
-            // Remove stale VTT first so a crash cannot leave new txt + old vtt as a pair.
-            remove_file_if_exists(&output_vtt)?;
-            replace_file(&temp_txt, output_txt)?;
-            Ok(())
-        })();
-        if write_plain.is_err() {
-            let _ = std::fs::remove_file(&temp_txt);
-        }
-        write_plain?;
-        return Ok(None);
-    };
+    let temp_txt = unique_temp_path(output_txt, "txt");
+    if let Err(error) = std::fs::write(&temp_txt, &text) {
+        let _ = std::fs::remove_file(&temp_txt);
+        return Err(format!(
+            "Failed to write temp transcript {}: {error}",
+            temp_txt.display()
+        ));
+    }
 
     let temp_vtt = unique_temp_path(&output_vtt, "vtt");
-    let temp_txt = unique_temp_path(output_txt, "txt");
+    let mut state = PairPublishState::default();
     let publish = (|| -> Result<(), String> {
-        std::fs::write(&temp_vtt, &vtt_contents).map_err(|error| {
-            format!(
-                "Failed to write temp WebVTT {}: {error}",
-                temp_vtt.display()
-            )
-        })?;
-        std::fs::write(&temp_txt, &text).map_err(|error| {
-            format!(
-                "Failed to write temp transcript {}: {error}",
-                temp_txt.display()
-            )
-        })?;
-
-        // Drop TXT first so resume never sees a complete mismatched pair.
-        remove_file_if_exists(output_txt)?;
-        replace_file(&temp_vtt, &output_vtt).map_err(|error| {
-            let _ = remove_file_if_exists(&output_vtt);
-            error
-        })?;
-
-        #[cfg(test)]
-        if test_should_fail_pair_publish_after_vtt() {
-            remove_file_if_exists(&output_vtt)?;
-            return Err("injected pair publish failure after vtt".to_string());
+        let vtt_contents = vtt_contents.transpose()?;
+        if let Some(contents) = &vtt_contents {
+            std::fs::write(&temp_vtt, contents).map_err(|error| {
+                format!(
+                    "Failed to write temp WebVTT {}: {error}",
+                    temp_vtt.display()
+                )
+            })?;
         }
+        ensure_not_directory(output_txt)?;
+        ensure_not_directory(&output_vtt)?;
 
-        replace_file(&temp_txt, output_txt).map_err(|error| {
-            let _ = remove_file_if_exists(&output_vtt);
-            error
-        })?;
-        Ok(())
+        if vtt_contents.is_some() {
+            // Move TXT away first so resume never sees a complete mismatched pair.
+            state.txt_backup = set_aside(output_txt)?;
+        }
+        // Also drops a stale VTT when no new one is written: it must be gone before
+        // the new TXT appears.
+        state.vtt_backup = set_aside(&output_vtt)?;
+        if vtt_contents.is_some() {
+            replace_file(&temp_vtt, &output_vtt)?;
+            state.vtt_published = true;
+
+            #[cfg(test)]
+            if test_should_fail_pair_publish_after_vtt() {
+                return Err("injected pair publish failure after vtt".to_string());
+            }
+        }
+        replace_file(&temp_txt, output_txt)
     })();
 
     let _ = std::fs::remove_file(&temp_vtt);
-    let _ = std::fs::remove_file(&temp_txt);
-    publish?;
-    Ok(Some(output_vtt))
+    let Err(error) = publish else {
+        state.discard_backups();
+        return Ok(export_webvtt.then_some(output_vtt));
+    };
+
+    let problems = state.roll_back(output_txt, &output_vtt);
+    let previous_txt_is_back = had_previous_txt && output_txt.is_file();
+    let restored = problems.is_empty() && previous_txt_is_back;
+    let mut message = error;
+    for problem in problems {
+        message = format!("{message}. {problem}");
+    }
+    if restored {
+        let _ = std::fs::remove_file(&temp_txt);
+    } else {
+        let kept = keep_unpublished_text(&temp_txt, output_txt);
+        message = format!(
+            "{message}. The new transcript text is kept at {}",
+            kept.display()
+        );
+    }
+    Err(message)
 }
+
+#[cfg(test)]
+#[path = "transcript_pair_tests.rs"]
+mod pair_write_tests;
 
 #[cfg(test)]
 mod tests {
@@ -2492,8 +2649,13 @@ mod tests {
         test_set_fail_pair_publish_after_vtt(false);
 
         assert!(err.contains("injected"));
-        // Must not look like a successful mismatched pair.
-        assert!(!outputs_complete_for_resume(&txt, true).unwrap());
+        // Must not look like a successful mismatched pair: the previous pair is
+        // back, byte for byte (so resume sees the old, matching pair).
+        assert_eq!(fs::read_to_string(&txt).unwrap(), "old text");
+        assert_eq!(
+            fs::read_to_string(&vtt).unwrap(),
+            "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nold cue\n"
+        );
         let _ = fs::remove_file(&txt);
         let _ = fs::remove_file(&vtt);
     }

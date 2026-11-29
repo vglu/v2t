@@ -3,6 +3,7 @@ name = "v2t"
 version = "2.0.26"
 description = "Portable video/audio to text (v2t)"
 authors = ["you"]
+license = "MIT"
 edition = "2021"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
@@ -58,3 +59,5 @@ tauri-plugin-single-instance = "2"
 [dev-dependencies]
 tokio = { version = "1", features = ["time", "process", "macros", "rt-multi-thread", "io-util", "net", "sync", "test-util"] }
 tempfile = "3"
+# `ServiceExt::oneshot` drives the REST router in tests (already in the lock file via axum).
+tower = { version = "0.5", features = ["util"] }

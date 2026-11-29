@@ -128,6 +128,8 @@
     "self_install_intro": "Вставте <strong>ffmpeg</strong> і <strong>yt-dlp</strong> рядом з <code>v2t.exe</code> (або у підпапці <code>bin</code>), або введіть повні шляхи тут.",
     "ffmpeg_path_label": "Шлях до ffmpeg (відповідно)",
     "ytdlp_path_label": "Шлях до yt-dlp (відповідно)",
+    "ytdlp_ignore_config_label": "Не використовувати файли налаштувань yt-dlp (рекомендовано)",
+    "ytdlp_ignore_config_hint": "yt-dlp може брати додаткові вказівки зі своїх файлів налаштувань на цьому комп’ютері, і такий файл здатен навіть запускати інші програми. Поки позначку встановлено, ці файли не використовуються. Знімайте її, лише якщо ви самі створили такий файл і хочете, щоб він працював.",
     "auto_detect_placeholder": "Автоматично виявляти на наступному до програми",
     "js_runtimes_label": "JS рунти для yt-dlp (відповідно)",
     "js_runtimes_aria": "JavaScript виконавачі для EJS",

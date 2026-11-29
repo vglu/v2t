@@ -16,7 +16,17 @@ use tauri::Manager;
 use crate::deps;
 
 #[cfg(any(windows, target_os = "macos"))]
-use crate::tool_manifest::tools_manifest;
+use crate::tool_install::{self, Staging};
+#[cfg(any(windows, target_os = "macos"))]
+use crate::tool_manifest::{require_sha256, tools_manifest, ToolDownloadEntry};
+
+#[cfg(all(test, windows))]
+#[path = "tool_download_tests.rs"]
+mod tests;
+
+#[cfg(all(test, windows))]
+#[path = "tool_download_supply_tests.rs"]
+mod supply_tests;
 
 pub(crate) use crate::progress::ToolDownloadEvent as ToolDownloadProgress;
 use crate::progress::{JobEvent, SinkHandle};
@@ -102,11 +112,34 @@ pub async fn download_managed_media_tools(
 ) -> Result<DownloadedMediaTools, String> {
     #[cfg(windows)]
     {
-        return download_media_tools_inner(_app, _sink).await;
+        let m = tools_manifest();
+        return download_media_tools_inner(
+            &managed_bin_dir(_app)?,
+            _sink,
+            &m.windows_yt_dlp_exe,
+            &m.windows_ffmpeg_zip,
+        )
+        .await;
     }
     #[cfg(target_os = "macos")]
     {
-        return download_media_tools_inner(_app, _sink).await;
+        let m = tools_manifest();
+        let ff_entry = match std::env::consts::ARCH {
+            "aarch64" => &m.macos_ffmpeg_darwin_arm64,
+            "x86_64" => &m.macos_ffmpeg_darwin_x64,
+            other => {
+                return Err(format!(
+                    "Unsupported macOS CPU architecture for bundled FFmpeg: {other}"
+                ));
+            }
+        };
+        return download_media_tools_inner(
+            &managed_bin_dir(_app)?,
+            _sink,
+            &m.macos_yt_dlp,
+            ff_entry,
+        )
+        .await;
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
@@ -124,7 +157,8 @@ pub async fn download_managed_media_tools(
 /// - `Auto` → resolves to `Cuda` if NVIDIA is detected, else `Cpu`.
 /// - `Cpu` → `whisper-bin-x64.zip` (CPU baseline).
 /// - `Cuda` → `whisper-cublas-12.4.0-bin-x64.zip` (NVIDIA, ships cuBLAS DLLs).
-/// - `Vulkan` → `whisper-vulkan-bin-x64.zip` (NVIDIA / AMD / Intel via Vulkan).
+/// - `Vulkan` → upstream publishes no build: a clear error, nothing is downloaded or changed.
+///   A Vulkan build of your own still works through the whisper-cli path in Settings.
 ///
 /// **macOS:** no official CLI zip in upstream releases; we install the Homebrew bottle
 /// (or fall back to PATH search). `acceleration` is ignored — Apple Silicon already uses
@@ -139,7 +173,19 @@ pub async fn download_whisper_cli_managed(
     #[cfg(windows)]
     {
         let resolved = resolve_whisper_acceleration(_acceleration);
-        return download_whisper_cli_windows(_app, _sink, resolved).await;
+        let m = tools_manifest();
+        let entry = match resolved {
+            WhisperAcceleration::Cuda | WhisperAcceleration::Auto => &m.windows_whisper_zip_cublas,
+            WhisperAcceleration::Vulkan => &m.windows_whisper_zip_vulkan,
+            WhisperAcceleration::Cpu => &m.windows_whisper_zip_cpu,
+        };
+        return download_whisper_cli_windows(
+            &managed_bin_dir(_app)?,
+            _sink,
+            resolved,
+            entry,
+        )
+        .await;
     }
     #[cfg(target_os = "macos")]
     {
@@ -176,6 +222,25 @@ pub fn whisper_variant_subdir(acc: WhisperAcceleration) -> &'static str {
     }
 }
 
+/// Bring back a whisper folder whose replacement was interrupted (the app was killed between the
+/// two renames), so the configured path works again without a new install.
+#[cfg(any(windows, target_os = "macos"))]
+pub fn recover_interrupted_installs(base: &Path) {
+    let exe_name = if cfg!(windows) { "whisper-cli.exe" } else { "whisper-cli" };
+    let _lock = tool_install::WHISPER_CLI_LOCK.blocking_lock();
+    for dir in [
+        whisper_variant_subdir(WhisperAcceleration::Cpu),
+        whisper_variant_subdir(WhisperAcceleration::Cuda),
+        whisper_variant_subdir(WhisperAcceleration::Vulkan),
+        // macOS and legacy Windows installs.
+        "whisper-cpp",
+    ] {
+        if let Err(e) = tool_install::recover_dir(&base.join(dir), exe_name) {
+            eprintln!("[v2t] whisper install recovery: {e}");
+        }
+    }
+}
+
 /// `Some(path)` if a previously-installed CPU variant is present (for L3 fallback).
 pub fn locate_installed_cpu_whisper_cli(app: &AppHandle) -> Option<PathBuf> {
     let base = managed_bin_dir(app).ok()?;
@@ -196,7 +261,15 @@ pub async fn install_deno_managed(
 ) -> Result<InstalledDeno, String> {
     #[cfg(any(windows, target_os = "macos"))]
     {
-        return install_deno_inner(_app, _sink).await;
+        let m = tools_manifest();
+        let source = if cfg!(windows) {
+            &m.windows_deno_zip
+        } else if cfg!(target_arch = "aarch64") {
+            &m.macos_deno_darwin_arm64
+        } else {
+            &m.macos_deno_darwin_x64
+        };
+        return install_deno_inner(&managed_bin_dir(_app)?, _sink, source).await;
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
@@ -208,28 +281,20 @@ pub async fn install_deno_managed(
 }
 
 #[cfg(any(windows, target_os = "macos"))]
-async fn install_deno_inner(app: &AppHandle, sink: &SinkHandle) -> Result<InstalledDeno, String> {
-    let base = managed_bin_dir(app)?;
-    std::fs::create_dir_all(&base).map_err(|e| format!("create bin dir: {e}"))?;
+async fn install_deno_inner(
+    base: &Path,
+    sink: &SinkHandle,
+    source: &ToolDownloadEntry,
+) -> Result<InstalledDeno, String> {
+    let _lock = tool_install::DENO_LOCK.lock().await;
+    std::fs::create_dir_all(base).map_err(|e| format!("create bin dir: {e}"))?;
+    tool_install::remove_stale_parts(base, "deno");
 
     let deno_exe_name = if cfg!(windows) { "deno.exe" } else { "deno" };
     let deno_dest = base.join(deno_exe_name);
 
-    let zip_url = if cfg!(windows) {
-        "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip"
-    } else if cfg!(target_arch = "aarch64") {
-        "https://github.com/denoland/deno/releases/latest/download/deno-aarch64-apple-darwin.zip"
-    } else {
-        "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-apple-darwin.zip"
-    };
-
-    let tmp_zip = std::env::temp_dir().join(format!(
-        "v2t-deno-{}.zip",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis())
-            .unwrap_or(0)
-    ));
+    let tmp_zip = Staging::new(base, "deno", ".zip");
+    let staged_exe = Staging::new(base, "deno", "");
 
     emit(
         sink,
@@ -242,24 +307,24 @@ async fn install_deno_inner(app: &AppHandle, sink: &SinkHandle) -> Result<Instal
         },
     );
 
-    // No SHA check — using HTTPS redirect to latest release.
-    download_file_streaming(sink, zip_url, &tmp_zip, "deno", "").await?;
+    download_file_streaming(sink, &source.url, tmp_zip.path(), "deno", &source.sha256).await?;
 
     emit(
         sink,
         ToolDownloadProgress {
             tool: "deno".to_string(),
             phase: "extracting".to_string(),
-            bytes_received: tmp_zip.metadata().map(|m| m.len()).unwrap_or(0),
+            bytes_received: tmp_zip.path().metadata().map(|m| m.len()).unwrap_or(0),
             total_bytes: None,
             message: format!("Extracting {deno_exe_name}…"),
         },
     );
 
     let dest = deno_dest.clone();
-    let zip_path = tmp_zip.clone();
+    let zip_path = tmp_zip.path().to_path_buf();
+    let staged = staged_exe.path().to_path_buf();
     let exe_name = deno_exe_name.to_string();
-    tokio::task::spawn_blocking(move || {
+    run_blocking(move || {
         use std::fs::File;
         use zip::ZipArchive;
 
@@ -272,30 +337,13 @@ async fn install_deno_inner(app: &AppHandle, sink: &SinkHandle) -> Result<Instal
             // The zip contains just "deno.exe" (Windows) or "deno" (macOS) at the root.
             let basename = name.rsplit('/').next().unwrap_or(&name);
             if basename.eq_ignore_ascii_case(&exe_name) {
-                let mut out = File::create(&dest)
-                    .map_err(|e| format!("create {}: {e}", dest.display()))?;
-                std::io::copy(&mut file, &mut out)
-                    .map_err(|e| format!("write {}: {e}", dest.display()))?;
-
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    let _ = std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o755));
-                }
-
-                return Ok(());
+                write_executable(&mut file, &staged, &exe_name)?;
+                return tool_install::replace_file(&staged, &dest);
             }
         }
         Err(format!("{exe_name} not found inside the Deno release zip"))
     })
-    .await
-    .map_err(|e| format!("extract task: {e}"))??;
-
-    let _ = std::fs::remove_file(&tmp_zip);
-
-    if !deno_dest.is_file() {
-        return Err(format!("{deno_exe_name} missing after extract"));
-    }
+    .await?;
 
     emit(
         sink,
@@ -315,34 +363,34 @@ async fn install_deno_inner(app: &AppHandle, sink: &SinkHandle) -> Result<Instal
 
 #[cfg(windows)]
 async fn download_whisper_cli_windows(
-    app: &AppHandle,
+    base: &Path,
     sink: &SinkHandle,
     acceleration: WhisperAcceleration,
+    entry: &ToolDownloadEntry,
 ) -> Result<DownloadedWhisperCli, String> {
-    let base = managed_bin_dir(app)?;
-    std::fs::create_dir_all(&base).map_err(|e| format!("create bin dir: {e}"))?;
+    // Checked before the folder is touched. The Vulkan choice stays: a build of your own works.
+    if acceleration == WhisperAcceleration::Vulkan && entry.url.is_empty() {
+        return Err(
+            "There is no official Vulkan build of whisper-cli for Windows (whisper.cpp does not publish one), so v2t cannot download it. Choose CPU or CUDA as the whisper acceleration and install again, or set the path to your own Vulkan build of whisper-cli in Settings. Nothing was changed."
+                .to_string(),
+        );
+    }
+    let _lock = tool_install::WHISPER_CLI_LOCK.lock().await;
+    std::fs::create_dir_all(base).map_err(|e| format!("create bin dir: {e}"))?;
     let subdir = whisper_variant_subdir(acceleration);
     let dest_dir = base.join(subdir);
-    if dest_dir.exists() {
-        let _ = std::fs::remove_dir_all(&dest_dir);
-    }
-    std::fs::create_dir_all(&dest_dir).map_err(|e| format!("create {subdir} dir: {e}"))?;
+    tool_install::remove_stale_parts(base, "whisper-cli");
+    tool_install::recover_dir(&dest_dir, "whisper-cli.exe")?;
 
-    let tmp_zip = std::env::temp_dir().join(format!(
-        "v2t-whisper-{subdir}-{}.zip",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis())
-            .unwrap_or(0)
-    ));
+    let tmp_zip = Staging::new(base, "whisper-cli", ".zip");
+    let staged_dir = Staging::new(base, "whisper-cli", "");
+    std::fs::create_dir_all(staged_dir.path())
+        .map_err(|e| format!("create {subdir} staging dir: {e}"))?;
 
-    let m = tools_manifest();
-    let (entry, label) = match acceleration {
-        WhisperAcceleration::Cuda | WhisperAcceleration::Auto => {
-            (&m.windows_whisper_zip_cublas, "CUDA / cuBLAS")
-        }
-        WhisperAcceleration::Vulkan => (&m.windows_whisper_zip_vulkan, "Vulkan"),
-        WhisperAcceleration::Cpu => (&m.windows_whisper_zip_cpu, "CPU"),
+    let label = match acceleration {
+        WhisperAcceleration::Cuda | WhisperAcceleration::Auto => "CUDA / cuBLAS",
+        WhisperAcceleration::Vulkan => "Vulkan",
+        WhisperAcceleration::Cpu => "CPU",
     };
 
     emit(
@@ -361,7 +409,7 @@ async fn download_whisper_cli_windows(
     download_file_streaming(
         sink,
         &entry.url,
-        &tmp_zip,
+        tmp_zip.path(),
         "whisper-cli",
         &entry.sha256,
     )
@@ -372,26 +420,28 @@ async fn download_whisper_cli_windows(
         ToolDownloadProgress {
             tool: "whisper-cli".to_string(),
             phase: "extracting".to_string(),
-            bytes_received: tmp_zip.metadata().map(|m| m.len()).unwrap_or(0),
+            bytes_received: tmp_zip.path().metadata().map(|m| m.len()).unwrap_or(0),
             total_bytes: None,
             message: "Extracting whisper-cli.exe and DLLs…".to_string(),
         },
     );
 
-    let zip_path = tmp_zip.clone();
+    let zip_path = tmp_zip.path().to_path_buf();
+    let staged = staged_dir.path().to_path_buf();
     let dest = dest_dir.clone();
-    tokio::task::spawn_blocking(move || extract_whisper_cpp_windows_zip(&zip_path, &dest))
-        .await
-        .map_err(|e| format!("extract task: {e}"))??;
-
-    let _ = std::fs::remove_file(&tmp_zip);
+    run_blocking(move || {
+        extract_whisper_cpp_windows_zip(&zip_path, &staged)?;
+        if !staged.join("whisper-cli.exe").is_file() {
+            return Err(
+                "whisper-cli.exe missing after extract (upstream zip layout may have changed)"
+                    .to_string(),
+            );
+        }
+        tool_install::swap_dir(&staged, &dest, "whisper-cli.exe")
+    })
+    .await?;
 
     let exe = dest_dir.join("whisper-cli.exe");
-    if !exe.is_file() {
-        return Err(
-            "whisper-cli.exe missing after extract (upstream zip layout may have changed)".to_string(),
-        );
-    }
 
     emit(
         sink,
@@ -409,6 +459,32 @@ async fn download_whisper_cli_windows(
     })
 }
 
+/// `rel` as a path that can only name something inside the destination folder, or `None`.
+/// Refused: empty parts (a rooted or UNC path), `..` and anything Windows shortens to it (parts
+/// ending in a dot or a space), `:` (a drive or an alternate data stream) and device names.
+/// `rel` uses `/` as the separator.
+#[cfg(windows)]
+fn safe_relative_path(rel: &str) -> Option<PathBuf> {
+    const DEVICES: [&str; 4] = ["con", "prn", "aux", "nul"];
+    let mut path = PathBuf::new();
+    for part in rel.split('/') {
+        let stem = part.split('.').next().unwrap_or(part).trim_end().to_ascii_lowercase();
+        let numbered_device = stem.len() == 4
+            && (stem.starts_with("com") || stem.starts_with("lpt"))
+            && stem.ends_with(|c: char| c.is_ascii_digit());
+        if part.is_empty()
+            || part.ends_with(['.', ' '])
+            || part.contains([':', '\0'])
+            || DEVICES.contains(&stem.as_str())
+            || numbered_device
+        {
+            return None;
+        }
+        path.push(part);
+    }
+    Some(path)
+}
+
 #[cfg(windows)]
 fn extract_whisper_cpp_windows_zip(zip_path: &Path, dest_dir: &Path) -> Result<(), String> {
     use std::fs::File;
@@ -420,9 +496,6 @@ fn extract_whisper_cpp_windows_zip(zip_path: &Path, dest_dir: &Path) -> Result<(
     for i in 0..archive.len() {
         let mut file = archive.by_index(i).map_err(|e| format!("zip entry: {e}"))?;
         let raw = file.name().replace('\\', "/");
-        if raw.ends_with('/') {
-            continue;
-        }
         let Some(rel) = raw
             .strip_prefix("Release/")
             .or_else(|| raw.strip_prefix("release/"))
@@ -432,14 +505,26 @@ fn extract_whisper_cpp_windows_zip(zip_path: &Path, dest_dir: &Path) -> Result<(
         if rel.is_empty() {
             continue;
         }
+        let is_folder = rel.ends_with('/');
+        // One bad name rejects the whole archive: the caller discards the staging folder.
+        let safe = safe_relative_path(rel.strip_suffix('/').unwrap_or(rel)).ok_or_else(|| {
+            format!(
+                "The downloaded whisper.cpp archive has an unsafe path ({:?}), so nothing was installed. The previous installation was left unchanged.",
+                file.name()
+            )
+        })?;
+        if is_folder {
+            continue;
+        }
 
-        let out_path = dest_dir.join(rel);
+        let out_path = dest_dir.join(safe);
         if let Some(parent) = out_path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| format!("mkdir: {e}"))?;
         }
         let mut out = std::fs::File::create(&out_path)
             .map_err(|e| format!("create {}: {e}", out_path.display()))?;
         std::io::copy(&mut file, &mut out).map_err(|e| format!("write {}: {e}", rel))?;
+        out.sync_all().map_err(|e| format!("sync {}: {e}", rel))?;
     }
 
     Ok(())
@@ -450,15 +535,10 @@ async fn download_whisper_cli_macos_bottle_then_fallback(
     app: &AppHandle,
     sink: &SinkHandle,
 ) -> Result<DownloadedWhisperCli, String> {
+    let _lock = tool_install::WHISPER_CLI_LOCK.lock().await;
     let base = managed_bin_dir(app)?;
-    let dest_dir = base.join("whisper-cpp");
-    if dest_dir.exists() {
-        let _ = std::fs::remove_dir_all(&dest_dir);
-    }
-    std::fs::create_dir_all(&dest_dir).map_err(|e| format!("create whisper-cpp dir: {e}"))?;
 
-    match crate::whisper_bottle_macos::download_whisper_cli_from_homebrew_bottle(sink, &dest_dir).await
-    {
+    match install_whisper_cli_from_bottle(&base, sink).await {
         Ok(p) => Ok(DownloadedWhisperCli {
             whisper_cli_path: p.to_string_lossy().into_owned(),
         }),
@@ -469,6 +549,39 @@ async fn download_whisper_cli_macos_bottle_then_fallback(
             )),
         },
     }
+}
+
+/// Build the new `whisper-cpp` folder aside and swap it in. The caller holds the whisper lock.
+#[cfg(target_os = "macos")]
+async fn install_whisper_cli_from_bottle(
+    base: &Path,
+    sink: &SinkHandle,
+) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(base).map_err(|e| format!("create bin dir: {e}"))?;
+    let dest_dir = base.join("whisper-cpp");
+    tool_install::remove_stale_parts(base, "whisper-cli");
+    tool_install::recover_dir(&dest_dir, "whisper-cli")?;
+
+    let staged_dir = Staging::new(base, "whisper-cli", "");
+    crate::whisper_bottle_macos::download_whisper_cli_from_homebrew_bottle(sink, staged_dir.path())
+        .await?;
+
+    let staged = staged_dir.path().to_path_buf();
+    let dest = dest_dir.clone();
+    run_blocking(move || tool_install::swap_dir(&staged, &dest, "whisper-cli")).await?;
+
+    let exe = dest_dir.join("whisper-cli");
+    emit(
+        sink,
+        ToolDownloadProgress::new(
+            "whisper-cli",
+            "done",
+            exe.metadata().map(|m| m.len()).unwrap_or(0),
+            None,
+            "whisper-cli ready. If macOS blocks it: xattr -dr com.apple.quarantine \"path\" (see Privacy & Security).",
+        ),
+    );
+    Ok(exe)
 }
 
 #[cfg(target_os = "macos")]
@@ -512,11 +625,18 @@ fn locate_whisper_cli_macos(sink: &SinkHandle) -> Result<DownloadedWhisperCli, S
 
 #[cfg(windows)]
 async fn download_media_tools_inner(
-    app: &AppHandle,
+    dir: &Path,
     sink: &SinkHandle,
+    yt_source: &ToolDownloadEntry,
+    ff_source: &ToolDownloadEntry,
 ) -> Result<DownloadedMediaTools, String> {
-    let dir = managed_bin_dir(app)?;
-    std::fs::create_dir_all(&dir).map_err(|e| format!("create bin dir: {e}"))?;
+    // Both checksums first, so a bad second entry does not leave the pair half-updated.
+    require_sha256("yt-dlp", &yt_source.sha256)?;
+    require_sha256("ffmpeg", &ff_source.sha256)?;
+    let _lock = tool_install::MEDIA_TOOLS_LOCK.lock().await;
+    std::fs::create_dir_all(dir).map_err(|e| format!("create bin dir: {e}"))?;
+    tool_install::remove_stale_parts(dir, "yt-dlp");
+    tool_install::remove_stale_parts(dir, "ffmpeg");
 
     let yt_dest = dir.join("yt-dlp.exe");
     let ff_dest = dir.join("ffmpeg.exe");
@@ -532,15 +652,7 @@ async fn download_media_tools_inner(
         },
     );
 
-    let m = tools_manifest();
-    download_file_streaming(
-        sink,
-        &m.windows_yt_dlp_exe.url,
-        &yt_dest,
-        "yt-dlp",
-        &m.windows_yt_dlp_exe.sha256,
-    )
-    .await?;
+    install_downloaded_executable(sink, yt_source, &yt_dest, "yt-dlp").await?;
 
     emit(
         sink,
@@ -556,13 +668,8 @@ async fn download_media_tools_inner(
         },
     );
 
-    let tmp_zip = std::env::temp_dir().join(format!(
-        "v2t-ffmpeg-{}.zip",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis())
-            .unwrap_or(0)
-    ));
+    let tmp_zip = Staging::new(dir, "ffmpeg", ".zip");
+    let staged_ff = Staging::new(dir, "ffmpeg", "");
 
     emit(
         sink,
@@ -575,33 +682,28 @@ async fn download_media_tools_inner(
         },
     );
 
-    download_file_streaming(
-        sink,
-        &m.windows_ffmpeg_zip.url,
-        &tmp_zip,
-        "ffmpeg",
-        &m.windows_ffmpeg_zip.sha256,
-    )
-    .await?;
+    download_file_streaming(sink, &ff_source.url, tmp_zip.path(), "ffmpeg", &ff_source.sha256)
+        .await?;
 
     emit(
         sink,
         ToolDownloadProgress {
             tool: "ffmpeg".to_string(),
             phase: "extracting".to_string(),
-            bytes_received: tmp_zip.metadata().map(|m| m.len()).unwrap_or(0),
+            bytes_received: tmp_zip.path().metadata().map(|m| m.len()).unwrap_or(0),
             total_bytes: None,
             message: "Extracting ffmpeg.exe…".to_string(),
         },
     );
 
-    let zip_path = tmp_zip.clone();
-    let ff_dest_clone = ff_dest.clone();
-    tokio::task::spawn_blocking(move || extract_ffmpeg_exe_from_zip(&zip_path, &ff_dest_clone))
-        .await
-        .map_err(|e| format!("extract task: {e}"))??;
-
-    let _ = std::fs::remove_file(&tmp_zip);
+    let zip_path = tmp_zip.path().to_path_buf();
+    let staged = staged_ff.path().to_path_buf();
+    let dest = ff_dest.clone();
+    run_blocking(move || {
+        extract_ffmpeg_exe_from_zip(&zip_path, &staged)?;
+        tool_install::replace_file(&staged, &dest)
+    })
+    .await?;
 
     emit(
         sink,
@@ -625,24 +727,21 @@ async fn download_media_tools_inner(
 
 #[cfg(target_os = "macos")]
 async fn download_media_tools_inner(
-    app: &AppHandle,
+    dir: &Path,
     sink: &SinkHandle,
+    yt_source: &ToolDownloadEntry,
+    ff_source: &ToolDownloadEntry,
 ) -> Result<DownloadedMediaTools, String> {
-    let dir = managed_bin_dir(app)?;
-    std::fs::create_dir_all(&dir).map_err(|e| format!("create bin dir: {e}"))?;
+    // Both checksums first, so a bad second entry does not leave the pair half-updated.
+    require_sha256("yt-dlp", &yt_source.sha256)?;
+    require_sha256("ffmpeg", &ff_source.sha256)?;
+    let _lock = tool_install::MEDIA_TOOLS_LOCK.lock().await;
+    std::fs::create_dir_all(dir).map_err(|e| format!("create bin dir: {e}"))?;
+    tool_install::remove_stale_parts(dir, "yt-dlp");
+    tool_install::remove_stale_parts(dir, "ffmpeg");
 
     let yt_dest = dir.join("yt-dlp");
     let ff_dest = dir.join("ffmpeg");
-    let m = tools_manifest();
-    let ff_entry = match std::env::consts::ARCH {
-        "aarch64" => &m.macos_ffmpeg_darwin_arm64,
-        "x86_64" => &m.macos_ffmpeg_darwin_x64,
-        other => {
-            return Err(format!(
-                "Unsupported macOS CPU architecture for bundled FFmpeg: {other}"
-            ));
-        }
-    };
 
     emit(
         sink,
@@ -655,15 +754,7 @@ async fn download_media_tools_inner(
         },
     );
 
-    download_file_streaming(
-        sink,
-        &m.macos_yt_dlp.url,
-        &yt_dest,
-        "yt-dlp",
-        &m.macos_yt_dlp.sha256,
-    )
-    .await?;
-    make_executable(&yt_dest)?;
+    install_downloaded_executable(sink, yt_source, &yt_dest, "yt-dlp").await?;
 
     emit(
         sink,
@@ -690,15 +781,7 @@ async fn download_media_tools_inner(
         },
     );
 
-    download_file_streaming(
-        sink,
-        &ff_entry.url,
-        &ff_dest,
-        "ffmpeg",
-        &ff_entry.sha256,
-    )
-    .await?;
-    make_executable(&ff_dest)?;
+    install_downloaded_executable(sink, ff_source, &ff_dest, "ffmpeg").await?;
 
     emit(
         sink,
@@ -732,8 +815,59 @@ fn make_executable(path: &Path) -> Result<(), String> {
     fs::set_permissions(path, perms).map_err(|e| format!("chmod {}: {e}", path.display()))
 }
 
+#[cfg(any(windows, target_os = "macos"))]
+async fn run_blocking(
+    job: impl FnOnce() -> Result<(), String> + Send + 'static,
+) -> Result<(), String> {
+    tokio::task::spawn_blocking(job)
+        .await
+        .map_err(|e| format!("install task: {e}"))?
+}
+
+/// Download an executable that is published as a plain file and replace `dest` with it only after
+/// the download is complete and verified.
+#[cfg(any(windows, target_os = "macos"))]
+async fn install_downloaded_executable(
+    sink: &SinkHandle,
+    source: &ToolDownloadEntry,
+    dest: &Path,
+    tool_label: &str,
+) -> Result<(), String> {
+    let parent = dest
+        .parent()
+        .ok_or_else(|| format!("invalid destination: {}", dest.display()))?;
+    let staging = Staging::new(parent, tool_label, "");
+    download_file_streaming(sink, &source.url, staging.path(), tool_label, &source.sha256).await?;
+    #[cfg(unix)]
+    make_executable(staging.path())?;
+    let staged = staging.path().to_path_buf();
+    let dest = dest.to_path_buf();
+    run_blocking(move || tool_install::replace_file(&staged, &dest)).await
+}
+
+/// Write one archive entry to a staging file; it is closed and on disk when this returns.
+#[cfg(any(windows, target_os = "macos"))]
+fn write_executable(
+    entry: &mut impl std::io::Read,
+    staged: &Path,
+    exe_name: &str,
+) -> Result<(), String> {
+    let mut out =
+        std::fs::File::create(staged).map_err(|e| format!("create {exe_name}: {e}"))?;
+    let written = std::io::copy(entry, &mut out).map_err(|e| format!("write {exe_name}: {e}"))?;
+    out.sync_all()
+        .map_err(|e| format!("sync {exe_name}: {e}"))?;
+    drop(out);
+    if written == 0 {
+        return Err(format!("{exe_name} in the downloaded zip is empty"));
+    }
+    #[cfg(unix)]
+    make_executable(staged)?;
+    Ok(())
+}
+
 #[cfg(windows)]
-fn extract_ffmpeg_exe_from_zip(zip_path: &Path, dest_ffmpeg: &Path) -> Result<(), String> {
+fn extract_ffmpeg_exe_from_zip(zip_path: &Path, staged_ffmpeg: &Path) -> Result<(), String> {
     use std::fs::File;
     use zip::ZipArchive;
 
@@ -744,16 +878,14 @@ fn extract_ffmpeg_exe_from_zip(zip_path: &Path, dest_ffmpeg: &Path) -> Result<()
         let mut file = archive.by_index(i).map_err(|e| format!("zip entry: {e}"))?;
         let name = file.name().replace('\\', "/");
         if name.ends_with("/bin/ffmpeg.exe") {
-            let mut out = std::fs::File::create(dest_ffmpeg)
-                .map_err(|e| format!("create ffmpeg.exe: {e}"))?;
-            std::io::copy(&mut file, &mut out).map_err(|e| format!("write ffmpeg.exe: {e}"))?;
-            return Ok(());
+            return write_executable(&mut file, staged_ffmpeg, "ffmpeg.exe");
         }
     }
 
     Err("ffmpeg.exe not found inside the downloaded zip (upstream layout changed)".to_string())
 }
 
+/// `dest` must be a staging path: on any error it holds an incomplete or unverified file.
 #[cfg(any(windows, target_os = "macos"))]
 async fn download_file_streaming(
     sink: &SinkHandle,
@@ -765,12 +897,9 @@ async fn download_file_streaming(
     use tokio::fs::File;
     use tokio::io::AsyncWriteExt;
 
-    let expect = sha256_hex.trim().to_ascii_lowercase();
-    let mut hasher = if expect.is_empty() {
-        None
-    } else {
-        Some(sha2::Sha256::new())
-    };
+    // Every tool download passes here: without a checksum no request is made.
+    let expect = require_sha256(tool_label, sha256_hex)?;
+    let mut hasher = sha2::Sha256::new();
 
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(7200))
@@ -802,56 +931,51 @@ async fn download_file_streaming(
     let mut received: u64 = 0;
     let mut last_emit = 0u64;
 
-    while let Some(item) = stream.next().await {
-        let chunk = match item {
-            Ok(c) => c,
-            Err(e) => {
-                let _ = tokio::fs::remove_file(dest).await;
-                return Err(format!("{tool_label} stream: {e}"));
+    let written: Result<(), String> = async {
+        while let Some(item) = stream.next().await {
+            let chunk = item.map_err(|e| format!("{tool_label} stream: {e}"))?;
+            hasher.update(&chunk);
+            file.write_all(&chunk)
+                .await
+                .map_err(|e| format!("write {}: {e}", dest.display()))?;
+            received += chunk.len() as u64;
+
+            if received.saturating_sub(last_emit) > 1024 * 1024 || total == Some(received) {
+                last_emit = received;
+                emit(
+                    sink,
+                    ToolDownloadProgress {
+                        tool: tool_label.to_string(),
+                        phase: "downloading".to_string(),
+                        bytes_received: received,
+                        total_bytes: total,
+                        message: format!(
+                            "Downloaded {} MiB{}",
+                            received / (1024 * 1024),
+                            total
+                                .map(|t| format!(" / {} MiB", t / (1024 * 1024)))
+                                .unwrap_or_default()
+                        ),
+                    },
+                );
             }
-        };
-        if let Some(ref mut h) = hasher {
-            h.update(&chunk);
         }
-        file
-            .write_all(&chunk)
+        // tokio writes in the background: only `flush` reports the error of the last write.
+        file.flush()
             .await
             .map_err(|e| format!("write {}: {e}", dest.display()))?;
-        received += chunk.len() as u64;
-
-        if received.saturating_sub(last_emit) > 1024 * 1024 || total == Some(received) {
-            last_emit = received;
-            emit(
-                sink,
-                ToolDownloadProgress {
-                    tool: tool_label.to_string(),
-                    phase: "downloading".to_string(),
-                    bytes_received: received,
-                    total_bytes: total,
-                    message: format!(
-                        "Downloaded {} MiB{}",
-                        received / (1024 * 1024),
-                        total
-                            .map(|t| format!(" / {} MiB", t / (1024 * 1024)))
-                            .unwrap_or_default()
-                    ),
-                },
-            );
-        }
+        file.sync_all().await.map_err(|e| format!("sync: {e}"))
     }
+    .await;
+    // Close the file before it is renamed, extracted or removed.
+    drop(file.into_std().await);
+    written?;
 
-    file.sync_all()
-        .await
-        .map_err(|e| format!("sync: {e}"))?;
-
-    if let Some(h) = hasher {
-        let got = hex::encode(h.finalize());
-        if got != expect {
-            let _ = tokio::fs::remove_file(dest).await;
-            return Err(format!(
-                "{tool_label}: SHA-256 mismatch (expected {expect}, got {got}). Remove partial file and retry, or update tools.manifest.json if upstream changed."
-            ));
-        }
+    let got = hex::encode(hasher.finalize());
+    if got != expect {
+        return Err(format!(
+            "{tool_label}: SHA-256 mismatch (expected {expect}, got {got}). Retry, or update tools.manifest.json if upstream changed."
+        ));
     }
 
     Ok(())

@@ -1,4 +1,6 @@
 mod asr_acceptance;
+#[cfg(test)]
+mod api_baseline_tests;
 mod api_job_registry;
 mod api_key_store;
 mod api_server;
@@ -16,7 +18,10 @@ pub mod deps;
 mod diarize;
 mod doc_extract;
 mod failed_links;
+mod gemini_http;
 pub mod gemini_key_store;
+#[cfg(test)]
+mod gemini_key_leak_tests;
 mod hf_token_store;
 mod gpu_detect;
 mod job;
@@ -24,6 +29,7 @@ mod job;
 mod lost_marker_offset_tests;
 mod media_info;
 mod model_download;
+mod output_names;
 mod output_template;
 mod pipeline;
 mod process_kill;
@@ -44,16 +50,25 @@ mod temp_cleanup;
 pub mod timed_transcript;
 mod tool_download;
 #[cfg(any(windows, target_os = "macos"))]
+mod tool_install;
+#[cfg(any(windows, target_os = "macos"))]
 mod tool_manifest;
 mod transcribe;
 pub mod utf8_zip;
 mod vision;
 mod webhook;
-#[cfg(target_os = "macos")]
+// Also built for Windows tests: the bottle chain is plain Rust and is verified there.
+#[cfg(any(target_os = "macos", all(test, windows)))]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod whisper_bottle_macos;
 mod whisper_catalog;
 mod whisper_local;
 mod net_pacing;
+mod yt_dlp_args;
+#[cfg(test)]
+mod yt_dlp_args_tests;
+#[cfg(test)]
+mod yt_dlp_config_tests;
 mod yt_dlp_error;
 mod yt_dlp_metadata;
 mod yt_dlp_progress;
@@ -138,6 +153,8 @@ async fn prepare_media_audio(
     ffmpeg_path_override: Option<String>,
     yt_dlp_path_override: Option<String>,
     yt_dlp_js_runtimes: Option<String>,
+    // The command gets no settings; a caller that does not say gets the default.
+    yt_dlp_ignore_config: Option<bool>,
 ) -> Result<pipeline::PrepareAudioResult, String> {
     let never = CancellationToken::new();
     pipeline::prepare_media_audio(
@@ -148,6 +165,7 @@ async fn prepare_media_audio(
         yt_dlp_path_override,
         yt_dlp_js_runtimes,
         None,
+        yt_dlp_args::YtDlpConfigFiles::from_ignore_setting(yt_dlp_ignore_config.unwrap_or(true)),
         &never,
         false,
         None,
@@ -189,10 +207,14 @@ async fn process_queue_item(
         cancel,
         Some(&gate),
         Some(&pacing_cfg),
+        output_names::NamePolicy::Protect,
     )
     .await;
     match &out {
-        Ok(ProcessQueueItemOutcome::Done { .. }) | Err(_) => registry.finish_job(&job_id),
+        Ok(ProcessQueueItemOutcome::Done { .. }) | Err(_) => {
+            registry.finish_job(&job_id);
+            output_names::release_job_claims(&job_id);
+        }
         Ok(ProcessQueueItemOutcome::BrowserPrepared { .. }) => {}
     }
     out
@@ -227,6 +249,8 @@ fn browser_queue_job_finish(
         export_web_vtt,
     );
     registry.finish_job(&job_id);
+    // Names of tracks that were not written are free again.
+    output_names::release_job_claims(&job_id);
     res
 }
 
@@ -234,6 +258,7 @@ fn browser_queue_job_finish(
 #[tauri::command]
 fn release_queue_job_slot(registry: tauri::State<'_, JobCancelRegistry>, job_id: String) {
     registry.finish_job(&job_id);
+    output_names::release_job_claims(&job_id);
 }
 
 #[tauri::command]
@@ -260,6 +285,7 @@ async fn acquire_media_item(
     settings: AppSettings,
 ) -> Result<AcquireOutcome, String> {
     let stage_key = format!("{job_id}:acquire");
+    let job_id_for_claims = job_id.clone();
     let cancel = registry.register_job(&stage_key);
     let sink: SinkHandle = TauriSink::handle(app.clone());
     let pacing_cfg = net_pacing::PacingConfig::from_settings(&settings);
@@ -277,9 +303,14 @@ async fn acquire_media_item(
         cancel,
         Some(&gate),
         Some(&pacing_cfg),
+        output_names::NamePolicy::Protect,
     )
     .await;
     registry.finish_job(&stage_key);
+    if !matches!(result, Ok(job::AcquireOutcome::BrowserPrepared { .. })) {
+        // Only a browser job keeps names past Acquire (until its results are written).
+        output_names::release_job_claims(&job_id_for_claims);
+    }
     result
 }
 
@@ -309,6 +340,7 @@ async fn transcribe_artifact(
         settings.clone(),
         settings.ffmpeg_path.clone(),
         cancel,
+        output_names::NamePolicy::Protect,
     )
     .await;
     registry.finish_job(&stage_key);
@@ -468,7 +500,7 @@ struct ApiServerInfo {
 
 #[tauri::command]
 async fn validate_gemini_model(api_key: String, model: String) -> vision::ModelValidationResult {
-    let http = reqwest::Client::new();
+    let http = gemini_http::client();
     vision::validate_model(&http, &api_key, &model).await
 }
 
@@ -598,6 +630,11 @@ pub fn run() {
         .setup(|app| {
             if let Some(log) = SessionLog::try_init(app.handle()) {
                 app.manage(log);
+            }
+            // Restore a whisper folder whose replacement was interrupted (card 41).
+            #[cfg(any(windows, target_os = "macos"))]
+            if let Ok(bin) = tool_download::managed_bin_dir(app.handle()) {
+                std::thread::spawn(move || tool_download::recover_interrupted_installs(&bin));
             }
             // Sweep orphaned v2t-work-* / v2t-subs-* dirs older than 2 h, but keep
             // work dirs still referenced by the persisted UI queue (TASK-Q2-6).
