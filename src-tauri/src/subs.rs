@@ -321,6 +321,10 @@ pub fn srt_to_timed_transcript(
     let mut plain_parts: Vec<String> = Vec::new();
     let mut segments: Vec<TimedSegment> = Vec::new();
 
+    // A byte order mark is not whitespace for `trim`, so it would stick to the
+    // first line and hide that it is an index or a timing line.
+    let srt = srt.strip_prefix('\u{feff}').unwrap_or(srt);
+
     for block in srt.split("\n\n").flat_map(|s| s.split("\r\n\r\n")) {
         let mut timing: Option<(u64, u64)> = None;
         let mut saw_timing_line = false;
