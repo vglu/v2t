@@ -30,6 +30,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::net_pacing::{HostGate, PacingConfig};
 use crate::pipeline::{run_yt_dlp_maybe_paced, tail_stderr};
+use crate::yt_dlp_args::YtDlpArgs;
 
 /// `--dump-json --skip-download` is one round-trip; 60 s is generous on flaky links.
 const PROBE_HEARTBEAT: Duration = Duration::from_secs(60);
@@ -123,26 +124,7 @@ pub async fn probe_subs(
     gate: Option<&HostGate>,
     pacing: Option<&PacingConfig>,
 ) -> Result<SubsProbe, String> {
-    let mut args: Vec<String> = Vec::new();
-    if let Some(b) = cookies_from_browser
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        args.push("--cookies-from-browser".into());
-        args.push(b.to_string());
-    }
-    if let Some(j) = yt_dlp_js_runtimes.map(str::trim).filter(|s| !s.is_empty()) {
-        args.push("--js-runtimes".into());
-        args.push(j.to_string());
-    }
-    args.extend([
-        "--skip-download".into(),
-        "--dump-json".into(),
-        "--encoding".into(),
-        "utf-8".into(),
-        "--no-warnings".into(),
-        url.trim().to_string(),
-    ]);
+    let args = build_probe_args(url, cookies_from_browser, yt_dlp_js_runtimes);
 
     let out = run_yt_dlp_maybe_paced(
         gate,
@@ -177,6 +159,34 @@ pub async fn probe_subs(
     parse_probe(first)
 }
 
+/// Command line of [`probe_subs`].
+pub(crate) fn build_probe_args(
+    url: &str,
+    cookies_from_browser: Option<&str>,
+    yt_dlp_js_runtimes: Option<&str>,
+) -> YtDlpArgs {
+    let mut args: Vec<String> = Vec::new();
+    if let Some(b) = cookies_from_browser
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        args.push("--cookies-from-browser".into());
+        args.push(b.to_string());
+    }
+    if let Some(j) = yt_dlp_js_runtimes.map(str::trim).filter(|s| !s.is_empty()) {
+        args.push("--js-runtimes".into());
+        args.push(j.to_string());
+    }
+    args.extend([
+        "--skip-download".into(),
+        "--dump-json".into(),
+        "--encoding".into(),
+        "utf-8".into(),
+        "--no-warnings".into(),
+    ]);
+    YtDlpArgs::for_source(args, url.trim())
+}
+
 /// Run `yt-dlp --write-subs --sub-langs <lang> --skip-download --convert-subs srt
 /// --no-write-auto-subs -o <work_dir>/v2t-subs.%(ext)s -- <url>` and return the
 /// resulting `.srt` path. yt-dlp names the file with the language suffix
@@ -200,33 +210,7 @@ pub async fn download_srt(
         .ok_or("Subs work path is not valid UTF-8")?
         .replace('\\', "/");
 
-    let mut args: Vec<String> = Vec::new();
-    if let Some(b) = cookies_from_browser
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        args.push("--cookies-from-browser".into());
-        args.push(b.to_string());
-    }
-    if let Some(j) = yt_dlp_js_runtimes.map(str::trim).filter(|s| !s.is_empty()) {
-        args.push("--js-runtimes".into());
-        args.push(j.to_string());
-    }
-    args.extend([
-        "--skip-download".into(),
-        "--write-subs".into(),
-        "--no-write-auto-subs".into(),
-        "--sub-langs".into(),
-        lang.to_string(),
-        "--convert-subs".into(),
-        "srt".into(),
-        "--encoding".into(),
-        "utf-8".into(),
-        "--no-warnings".into(),
-        "-o".into(),
-        template,
-        url.trim().to_string(),
-    ]);
+    let args = build_srt_args(url, lang, &template, cookies_from_browser, yt_dlp_js_runtimes);
 
     let out = run_yt_dlp_maybe_paced(
         gate,
@@ -264,6 +248,43 @@ pub async fn download_srt(
     srts.into_iter()
         .next()
         .ok_or_else(|| "yt-dlp produced no .srt file (subtitle may have been removed)".to_string())
+}
+
+/// Command line of [`download_srt`]. `template` is the `-o` value.
+pub(crate) fn build_srt_args(
+    url: &str,
+    lang: &str,
+    template: &str,
+    cookies_from_browser: Option<&str>,
+    yt_dlp_js_runtimes: Option<&str>,
+) -> YtDlpArgs {
+    let mut args: Vec<String> = Vec::new();
+    if let Some(b) = cookies_from_browser
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        args.push("--cookies-from-browser".into());
+        args.push(b.to_string());
+    }
+    if let Some(j) = yt_dlp_js_runtimes.map(str::trim).filter(|s| !s.is_empty()) {
+        args.push("--js-runtimes".into());
+        args.push(j.to_string());
+    }
+    args.extend([
+        "--skip-download".into(),
+        "--write-subs".into(),
+        "--no-write-auto-subs".into(),
+        "--sub-langs".into(),
+        lang.to_string(),
+        "--convert-subs".into(),
+        "srt".into(),
+        "--encoding".into(),
+        "utf-8".into(),
+        "--no-warnings".into(),
+        "-o".into(),
+        template.to_string(),
+    ]);
+    YtDlpArgs::for_source(args, url.trim())
 }
 
 /// Strip SRT block indices, `00:00:00,000 --> 00:00:00,000` cue lines, inline
