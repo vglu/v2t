@@ -225,6 +225,43 @@ pub fn listed_work_dirs(conn: &Connection) -> Result<Vec<PathBuf>, String> {
     Ok(dirs)
 }
 
+/// Start of the name of every temp dir a queue artifact can live in.
+pub const WORK_DIR_PREFIX: &str = "v2t-work-";
+
+/// Starts of work dir names found in the raw bytes of unreadable rows, which
+/// need not be JSON. A name may be cut or damaged, so a dir whose name begins
+/// with one of these may be the one the row refers to. A row without such a name
+/// adds nothing: unreadable rows are kept for good, so treating one as "may
+/// refer to anything" would end the cleanup forever.
+pub fn unread_work_dir_name_starts(conn: &Connection) -> Result<Vec<String>, String> {
+    let mut starts: Vec<String> = read_rows(conn)?
+        .unreadable
+        .into_iter()
+        .map(|row| row.payload)
+        .chain(quarantined_payloads(conn)?)
+        .flat_map(|bytes| work_dir_name_starts(&bytes))
+        .collect();
+    starts.sort();
+    starts.dedup();
+    Ok(starts)
+}
+
+fn work_dir_name_starts(bytes: &[u8]) -> Vec<String> {
+    let marker = WORK_DIR_PREFIX.as_bytes();
+    bytes
+        .windows(marker.len())
+        .enumerate()
+        .filter(|(_, window)| *window == marker)
+        .map(|(at, _)| {
+            let rest = bytes[at + marker.len()..]
+                .iter()
+                .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+                .map(|&b| char::from(b));
+            WORK_DIR_PREFIX.chars().chain(rest).collect()
+        })
+        .collect()
+}
+
 fn sanitize_item(mut item: Value) -> Value {
     demote_stage(item.get_mut("acquire"));
     demote_stage(item.get_mut("transcribe"));

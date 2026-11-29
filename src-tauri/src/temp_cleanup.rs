@@ -10,7 +10,9 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-const WORK_DIR_PREFIXES: &[&str] = &["v2t-work-", "v2t-subs-"];
+use crate::queue_persist::{self, WORK_DIR_PREFIX};
+
+const WORK_DIR_PREFIXES: &[&str] = &[WORK_DIR_PREFIX, "v2t-subs-"];
 
 /// Default orphan age before startup sweep removes a temp work dir.
 pub const DEFAULT_MAX_AGE: Duration = Duration::from_secs(2 * 3600);
@@ -23,26 +25,83 @@ pub struct CleanupReport {
     pub skipped_protected: u32,
 }
 
-/// Scan the system temp dir and remove orphaned v2t temp directories older than `max_age`.
-#[allow(dead_code)] // public helper; startup uses `run_cleanup_protected`
-pub fn run_cleanup(max_age: Duration) -> CleanupReport {
-    run_cleanup_protected(max_age, &[])
+/// What the sweep must leave in place.
+enum Keep {
+    /// The queue was not read, so it may refer to any work dir.
+    AllWorkDirs,
+    /// `dirs`, and every dir whose name begins with one of `name_starts`.
+    Listed {
+        dirs: Vec<PathBuf>,
+        name_starts: Vec<String>,
+    },
 }
 
-/// Like [`run_cleanup`], but never deletes paths listed in `protect` (queue artifacts).
-pub fn run_cleanup_protected(max_age: Duration, protect: &[PathBuf]) -> CleanupReport {
-    run_cleanup_at(max_age, SystemTime::now(), &std::env::temp_dir(), protect)
+/// What the queue stored under `app_data` refers to. No database means no queue;
+/// every failure to find or read one is an error, never an empty list.
+fn read_queue_references(app_data: Option<&Path>) -> Result<Keep, String> {
+    let app_data = app_data.ok_or("the app data folder is unknown")?;
+    let db = queue_persist::db_path(app_data);
+    if !db
+        .try_exists()
+        .map_err(|e| format!("look for the queue database: {e}"))?
+    {
+        return Ok(Keep::Listed {
+            dirs: Vec::new(),
+            name_starts: Vec::new(),
+        });
+    }
+    let conn = queue_persist::open_db(&db)?;
+    Ok(Keep::Listed {
+        dirs: queue_persist::listed_work_dirs(&conn)?,
+        name_starts: queue_persist::unread_work_dir_name_starts(&conn)?,
+    })
 }
 
-/// Testable core: cleanup against an explicit `now` and `root`.
+/// The startup sweep in two steps: what to keep is read at once, before the UI
+/// can save the queue again; the deletion may then run off the main thread.
+pub struct StartupCleanup {
+    root: PathBuf,
+    keep: Keep,
+}
+
+/// `app_data` is the folder of the queue database, `None` if it is unknown.
+pub fn prepare_startup_cleanup(app_data: Option<&Path>, root: PathBuf) -> StartupCleanup {
+    let keep = read_queue_references(app_data).unwrap_or_else(|reason| {
+        eprintln!("[v2t] temp cleanup keeps every {WORK_DIR_PREFIX}* dir: {reason}");
+        Keep::AllWorkDirs
+    });
+    StartupCleanup { root, keep }
+}
+
+impl StartupCleanup {
+    /// Remove orphaned v2t temp directories older than [`DEFAULT_MAX_AGE`].
+    pub fn run(&self, now: SystemTime) -> CleanupReport {
+        sweep(DEFAULT_MAX_AGE, now, &self.root, &self.keep)
+    }
+}
+
+/// Cleanup with an explicit age, `now`, `root` and list of dirs to keep.
+#[cfg(test)]
 pub(crate) fn run_cleanup_at(
     max_age: Duration,
     now: SystemTime,
     root: &Path,
     protect: &[PathBuf],
 ) -> CleanupReport {
+    let keep = Keep::Listed {
+        dirs: protect.to_vec(),
+        name_starts: Vec::new(),
+    };
+    sweep(max_age, now, root, &keep)
+}
+
+fn sweep(max_age: Duration, now: SystemTime, root: &Path, keep: &Keep) -> CleanupReport {
     let mut report = CleanupReport::default();
-    let protect_set: HashSet<PathBuf> = protect
+    let (dirs, name_starts): (&[PathBuf], &[String]) = match keep {
+        Keep::AllWorkDirs => (&[], &[]),
+        Keep::Listed { dirs, name_starts } => (dirs, name_starts),
+    };
+    let protect_set: HashSet<PathBuf> = dirs
         .iter()
         .filter_map(|p| p.canonicalize().ok().or_else(|| Some(p.clone())))
         .collect();
@@ -65,7 +124,13 @@ pub(crate) fn run_cleanup_at(
             continue;
         }
         let canon = path.canonicalize().unwrap_or_else(|_| path.clone());
-        if protect_set.contains(&canon) || protect_set.contains(&path) {
+        let kept_as_unknown =
+            matches!(keep, Keep::AllWorkDirs) && name.starts_with(WORK_DIR_PREFIX);
+        if kept_as_unknown
+            || name_starts.iter().any(|start| name.starts_with(start))
+            || protect_set.contains(&canon)
+            || protect_set.contains(&path)
+        {
             report.skipped_protected = report.skipped_protected.saturating_add(1);
             continue;
         }
