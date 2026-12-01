@@ -762,6 +762,10 @@ pub(crate) async fn run_yt_dlp_streaming(
     cmd.env("PYTHONIOENCODING", "utf-8");
     apply_win_no_window(&mut cmd);
     process_kill::configure_command(&mut cmd);
+    #[cfg(test)]
+    let _ = tests::PIPE_DRAIN_FIXTURE.try_with(|fixture| {
+        cmd.env("V2T_PIPE_DRAIN_ADDR", fixture.addr.to_string());
+    });
 
     let mut child = cmd
         .spawn()
@@ -839,6 +843,8 @@ pub(crate) async fn run_yt_dlp_streaming(
         }
     };
 
+    #[cfg(test)]
+    let _ = tests::PIPE_DRAIN_FIXTURE.try_with(|fixture| fixture.draining.notify_one());
     let drain = tokio::select! {
         biased;
         _ = cancel.cancelled() => Err(JOB_CANCELLED_MSG.to_string()),
@@ -1898,6 +1904,16 @@ async fn normalize_prepared_media(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    pub(super) struct PipeDrainFixture {
+        pub(super) addr: std::net::SocketAddr,
+        pub(super) draining: Arc<tokio::sync::Notify>,
+    }
+
+    tokio::task_local! {
+        pub(super) static PIPE_DRAIN_FIXTURE: PipeDrainFixture;
+    }
 
     #[test]
     #[ignore]
@@ -1909,7 +1925,17 @@ mod tests {
     #[test]
     #[ignore]
     fn streaming_open_pipe_child() {
-        std::thread::sleep(Duration::from_secs(5));
+        use std::io::{Read, Write};
+
+        let addr = std::env::var("V2T_PIPE_DRAIN_ADDR").unwrap();
+        let mut connection = std::net::TcpStream::connect(addr).unwrap();
+        connection
+            .set_read_timeout(Some(Duration::from_secs(15)))
+            .unwrap();
+        let mut request = [0];
+        if connection.read_exact(&mut request).is_ok() {
+            connection.write_all(&request).unwrap();
+        }
     }
 
     #[test]
@@ -1956,21 +1982,52 @@ mod tests {
     #[tokio::test]
     async fn streaming_cancellation_interrupts_pipe_drain() {
         let cancel = CancellationToken::new();
-        let trigger = cancel.clone();
-        let task = tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_secs(1)).await;
-            trigger.cancel();
-        });
-        let result = tokio::time::timeout(Duration::from_secs(3), run_yt_dlp_streaming(
-            &std::env::current_exe().unwrap(),
-            &streaming_test_args("pipeline::tests::streaming_exit_with_open_pipe_child"),
-            Duration::from_secs(10),
-            &cancel,
-            None,
-            "test",
-        )).await;
-        task.await.unwrap();
-        assert_eq!(result.expect("pipe drain ignored cancellation").unwrap_err(), JOB_CANCELLED_MSG);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let draining = Arc::new(tokio::sync::Notify::new());
+        let fixture = PipeDrainFixture {
+            addr: listener.local_addr().unwrap(),
+            draining: draining.clone(),
+        };
+        let exe = std::env::current_exe().unwrap();
+        let args = streaming_test_args("pipeline::tests::streaming_exit_with_open_pipe_child");
+        let run = PIPE_DRAIN_FIXTURE.scope(
+            fixture,
+            run_yt_dlp_streaming(&exe, &args, Duration::from_secs(10), &cancel, None, "test"),
+        );
+        let trigger = async {
+            let (accepted, ()) = tokio::join!(listener.accept(), draining.notified());
+            cancel.cancel();
+            accepted.unwrap().0
+        };
+        let (result, mut connection) =
+            tokio::time::timeout(Duration::from_secs(10), async { tokio::join!(run, trigger) })
+                .await
+                .expect("runner did not reach or did not cancel pipe drain");
+        assert_eq!(result.unwrap_err(), JOB_CANCELLED_MSG);
+
+        // A live descendant can respond only after cancellation has returned.
+        match connection.write_all(b"x").await {
+            Ok(()) => {
+                let mut response = Vec::new();
+                let result = tokio::time::timeout(
+                    Duration::from_secs(3),
+                    connection.read_to_end(&mut response),
+                )
+                .await
+                .expect("descendant's connection did not close");
+                assert!(response.is_empty(), "descendant survived pipe-drain cancellation");
+                if let Err(err) = result {
+                    assert_eq!(err.kind(), std::io::ErrorKind::ConnectionReset, "{err}");
+                }
+            }
+            Err(err) => assert!(
+                matches!(
+                    err.kind(),
+                    std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::BrokenPipe
+                ),
+                "{err}"
+            ),
+        }
     }
 
     #[tokio::test]
