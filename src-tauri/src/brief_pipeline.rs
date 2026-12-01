@@ -366,14 +366,20 @@ pub async fn run_pipeline_with_provider(
         }
     };
 
+    if cancel.is_cancelled() {
+        return Err(pipeline::JOB_CANCELLED_MSG.to_string());
+    }
+
     // ── Render PDF ────────────────────────────────────────────────────────────
     emit_brief_progress(sink, job_id, "brief-pdf", "Rendering PDF…");
 
     let suffix = settings.brief_doc_mode.pdf_suffix();
     let pdf_path = out_dir.join(format!("{stem}.{suffix}.pdf"));
-    if let Err(e) = brief_pdf::render_brief_pdf(&doc, &frames_with_captions, &pdf_path) {
-        return Err(format!("PDF rendering failed: {e}"));
+    let pdf_result = brief_pdf::render_brief_pdf(&doc, &frames_with_captions, &pdf_path);
+    if cancel.is_cancelled() {
+        return Err(pipeline::JOB_CANCELLED_MSG.to_string());
     }
+    pdf_result.map_err(|e| format!("PDF rendering failed: {e}"))?;
 
     let saved = md_path
         .as_ref()
