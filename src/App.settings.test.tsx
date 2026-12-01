@@ -311,6 +311,17 @@ describe("the setup guide applies only its own fields to fresh settings", () => 
     await click(wizardButton("Next"));
   }
 
+  it("sets the yt-dlp node runtime from the nodejs shortcut", async () => {
+    mockBackend({ load_settings: fresh });
+    render(<App />);
+    await openToolsStep();
+
+    await click(wizardButton("nodejs"));
+    expect(within(wizard()).getByRole("textbox", {
+      name: "yt-dlp JavaScript runtimes for EJS",
+    })).toHaveValue("node");
+  });
+
   /** While a download runs, the user closes the guide and types an API key. */
   async function typeKeyInPreferences(save: boolean) {
     await click(within(wizard()).getByRole("button", { name: /close/i }));
