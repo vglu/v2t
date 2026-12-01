@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { browserQueueJobFinish } from "./invokeSafe";
+import { beginBrowserQueueJob, browserQueueJobFinish } from "./invokeSafe";
+import { defaultAppSettings } from "../types/settings";
 
 const hoisted = vi.hoisted(() => {
   let releaseImport!: () => void;
@@ -97,5 +98,23 @@ describe("browserQueueJobFinish", () => {
       outputDir: "C:\\out",
       exportWebVtt: true,
     });
+
+  });
+
+  it("passes the prepared tracks and naming inputs when starting browser transcription", async () => {
+    hoisted.releaseImport();
+    const tracks = [{ wavPath: "C:\\work\\track.wav", transcriptPath: "C:\\out\\track.txt", skipTranscribe: false }];
+    const args = {
+      jobId: "job-1",
+      jobIndex: 1,
+      source: "https://example.com/a",
+      displayLabel: "Track",
+      settings: { ...defaultAppSettings, outputDir: "C:\\out" },
+      tracks,
+    };
+    const replanned = [{ ...tracks[0], transcriptPath: "C:\\out\\track (2).txt" }];
+    hoisted.invoke.mockResolvedValueOnce(replanned);
+    await expect(beginBrowserQueueJob(args)).resolves.toEqual(replanned);
+    expect(hoisted.invoke).toHaveBeenCalledWith("begin_browser_queue_job", args);
   });
 });

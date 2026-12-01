@@ -300,15 +300,42 @@ pub fn finish_browser_queue_job_timed(
     output_dir: &Path,
     export_webvtt: bool,
 ) -> Result<ProcessQueueItemResult, String> {
+    let sink: SinkHandle = TauriSink::handle(app.clone());
+    finish_browser_queue_job_with_sink(
+        &sink,
+        registry,
+        job_id,
+        tracks,
+        results,
+        work_dir,
+        delete_audio_after,
+        output_dir,
+        export_webvtt,
+    )
+}
+
+fn finish_browser_queue_job_with_sink(
+    sink: &SinkHandle,
+    registry: &JobCancelRegistry,
+    job_id: &str,
+    tracks: &[BrowserTrackInfo],
+    results: &[TimedTranscript],
+    work_dir: &str,
+    delete_audio_after: bool,
+    output_dir: &Path,
+    export_webvtt: bool,
+) -> Result<ProcessQueueItemResult, String> {
     if tracks.len() != results.len() {
         return Err("tracks and results length mismatch".to_string());
     }
-    let Some(cancel) = registry.token_for(job_id) else {
+    let Some(cancel) = registry
+        .token_for(job_id)
+        .or_else(|| registry.token_for(&format!("{job_id}:transcribe")))
+    else {
         return Err("Job is not active".to_string());
     };
-    let sink: SinkHandle = TauriSink::handle(app.clone());
     finish_browser_tracks(
-        &sink,
+        sink,
         &cancel,
         job_id,
         tracks,
@@ -320,7 +347,15 @@ pub fn finish_browser_queue_job_timed(
     )
 }
 
-/// Write the browser (WASM) results to the names chosen on Acquire.
+fn browser_write_paths(tracks: &[BrowserTrackInfo]) -> Vec<&Path> {
+    tracks
+        .iter()
+        .filter(|t| !t.skip_transcribe)
+        .map(|t| Path::new(&t.transcript_path))
+        .collect()
+}
+
+/// Write the browser (WASM) results to the reserved names.
 #[allow(clippy::too_many_arguments)]
 fn finish_browser_tracks(
     sink: &SinkHandle,
@@ -337,31 +372,39 @@ fn finish_browser_tracks(
         return Err("tracks and results length mismatch".to_string());
     }
     validate_browser_transcript_paths(output_dir, tracks)?;
+    if cancel.is_cancelled() {
+        return Err(pipeline::JOB_CANCELLED_MSG.to_string());
+    }
+    let claims = output_names::take_job_claims(job_id, &browser_write_paths(tracks)).ok_or_else(
+        || "Browser transcript names are no longer reserved; retry transcription".to_string(),
+    )?;
 
     let n_tracks = tracks.len();
-    for (t, result) in tracks.iter().zip(results.iter()) {
+    let writes = tracks.iter().zip(results).filter(|(t, _)| !t.skip_transcribe);
+    for ((t, result), claim) in writes.zip(claims) {
         if cancel.is_cancelled() {
             return Err(pipeline::JOB_CANCELLED_MSG.to_string());
         }
-        if !t.skip_transcribe {
-            emit_progress(
-                &sink,
-                job_id,
-                "save",
-                &format!(
-                    "Writing transcript… ({})",
-                    Path::new(&t.transcript_path)
-                        .file_name()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or("file")
-                ),
-            );
+        emit_progress(
+            &sink,
+            job_id,
+            "save",
+            &format!(
+                "Writing transcript… ({})",
+                Path::new(&t.transcript_path)
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("file")
+            ),
+        );
+        if cancel.is_cancelled() {
+            return Err(pipeline::JOB_CANCELLED_MSG.to_string());
         }
         write_browser_track_result(t, result, export_webvtt)?;
-        if !t.skip_transcribe {
-            // Written: the name chosen on Acquire now belongs to this source.
-            output_names::finish_job_claims(job_id, &[PathBuf::from(&t.transcript_path)]);
-        }
+        claim.commit();
+    }
+    if cancel.is_cancelled() {
+        return Err(pipeline::JOB_CANCELLED_MSG.to_string());
     }
 
     let last_transcript = tracks
@@ -397,6 +440,50 @@ fn finish_browser_tracks(
         transcript_path,
         summary,
     })
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn begin_browser_queue_job(
+    law: &OutputLaw,
+    sink: &SinkHandle,
+    registry: &JobCancelRegistry,
+    job_id: &str,
+    job_index: u32,
+    source: &str,
+    display_label: &str,
+    date: &str,
+    settings: &AppSettings,
+    tracks: &[BrowserTrackInfo],
+) -> Result<Option<Vec<BrowserTrackInfo>>, String> {
+    registry.ensure_browser_stage(job_id);
+    let cancel = registry
+        .token_for(&format!("{job_id}:transcribe"))
+        .ok_or_else(|| pipeline::JOB_CANCELLED_MSG.to_string())?;
+    if cancel.is_cancelled() {
+        return Err(pipeline::JOB_CANCELLED_MSG.to_string());
+    }
+    if output_names::has_job_claims(job_id, &browser_write_paths(tracks)) {
+        return Ok(None);
+    }
+
+    // Stop, failed transcription and app restart can leave the WAVs intact
+    // without their in-memory name reservations.
+    let out_dir = require_output_dir(settings)?;
+    let wav_paths = tracks.iter().map(|t| t.wav_path.clone()).collect::<Vec<_>>();
+    prepare_browser_tracks(
+        law,
+        sink,
+        job_id,
+        settings,
+        &out_dir,
+        display_label,
+        date,
+        job_index,
+        source,
+        &wav_paths,
+        &cancel,
+    )
+    .map(Some)
 }
 
 /// Command line of the video download Brief takes its frames from.
@@ -2209,6 +2296,206 @@ mod tests {
     use super::*;
     use crate::timed_transcript::{format_webvtt, outputs_complete_for_resume, TimedSegment};
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    struct NoopSink;
+
+    impl crate::progress::ProgressSink for NoopSink {
+        fn emit(&self, _: JobEvent) {}
+    }
+
+    struct CancelOnProgress {
+        registry: std::sync::Arc<JobCancelRegistry>,
+        job_id: String,
+    }
+
+    impl crate::progress::ProgressSink for CancelOnProgress {
+        fn emit(&self, _: JobEvent) {
+            self.registry.cancel_job_and_stages(&self.job_id);
+        }
+    }
+
+    fn browser_fixture_settings(output: &Path) -> AppSettings {
+        AppSettings {
+            output_dir: Some(output.to_string_lossy().into_owned()),
+            filename_template: "{title}.{ext}".into(),
+            ..AppSettings::default()
+        }
+    }
+
+    fn browser_fixture_tracks(job_id: &str, output: &Path, wav: &Path) -> Vec<BrowserTrackInfo> {
+        let sink: SinkHandle = std::sync::Arc::new(NoopSink);
+        prepare_browser_tracks(
+            &OutputLaw::with_reservations(None, output_names::Reservations::new()),
+            &sink,
+            job_id,
+            &browser_fixture_settings(output),
+            output,
+            "track",
+            "2026-11-26",
+            1,
+            "https://example.com/audio",
+            &[wav.to_string_lossy().into_owned()],
+            &CancellationToken::new(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn browser_finish_after_two_stage_acquire() {
+        let job_id = "browser-stage";
+        let dir = test_dir("browser-stage");
+        let output = dir.join("out");
+        let work = dir.join("work");
+        fs::create_dir_all(&work).unwrap();
+        let registry = JobCancelRegistry::default();
+        let stage_key = format!("{job_id}:acquire");
+        registry.register_job(&stage_key);
+        let tracks = browser_fixture_tracks(job_id, &output, &work.join("audio.wav"));
+        crate::finish_acquire_job(
+            &registry,
+            job_id,
+            &Ok(AcquireOutcome::BrowserPrepared {
+                tracks: tracks.clone(),
+                work_dir: work.to_string_lossy().into_owned(),
+                delete_audio_after: false,
+                language: None,
+                whisper_model_id: "base".into(),
+                export_webvtt: false,
+            }),
+        );
+        let sink: SinkHandle = std::sync::Arc::new(NoopSink);
+
+        let result = finish_browser_queue_job_with_sink(
+            &sink,
+            &registry,
+            job_id,
+            &tracks,
+            &[TimedTranscript::plain_text_only("hello")],
+            work.to_str().unwrap(),
+            false,
+            &output,
+            false,
+        );
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(fs::read_to_string(output.join("track.txt")).unwrap(), "hello");
+        crate::finish_browser_slot(&registry, job_id);
+        assert!(registry.token_for(job_id).is_none());
+        assert!(registry.token_for(&stage_key).is_none());
+        assert!(registry.token_for(&format!("{job_id}:transcribe")).is_none());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn browser_finish_observes_cancellation_and_releases_stage() {
+        let dir = test_dir("browser-cancel");
+        let registry = std::sync::Arc::new(JobCancelRegistry::default());
+        let job_id = "browser-cancel";
+        registry.register_job(&format!("{job_id}:acquire"));
+        let tracks = browser_fixture_tracks(job_id, &dir, &dir.join("audio.wav"));
+        crate::finish_acquire_job(
+            &registry,
+            job_id,
+            &Ok(AcquireOutcome::BrowserPrepared {
+                tracks: tracks.clone(),
+                work_dir: String::new(),
+                delete_audio_after: false,
+                language: None,
+                whisper_model_id: "base".into(),
+                export_webvtt: false,
+            }),
+        );
+        let sink: SinkHandle = std::sync::Arc::new(CancelOnProgress {
+            registry: registry.clone(),
+            job_id: format!("{job_id}:transcribe"),
+        });
+        let result = finish_browser_queue_job_with_sink(
+            &sink,
+            &registry,
+            job_id,
+            &tracks,
+            &[TimedTranscript::plain_text_only("hello")],
+            "",
+            false,
+            &dir,
+            false,
+        );
+        assert_eq!(result.unwrap_err(), pipeline::JOB_CANCELLED_MSG);
+        assert!(!dir.join("track.txt").exists());
+        crate::finish_browser_slot(&registry, job_id);
+        assert!(registry.token_for(job_id).is_none());
+        assert!(registry.token_for(&format!("{job_id}:acquire")).is_none());
+        assert!(registry.token_for(&format!("{job_id}:transcribe")).is_none());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn browser_finish_still_accepts_legacy_job_token() {
+        let dir = test_dir("browser-legacy");
+        let registry = JobCancelRegistry::default();
+        let job_id = "browser-legacy";
+        registry.register_job(job_id);
+        let sink: SinkHandle = std::sync::Arc::new(NoopSink);
+        let tracks = browser_fixture_tracks(job_id, &dir, &dir.join("audio.wav"));
+        finish_browser_queue_job_with_sink(
+            &sink,
+            &registry,
+            job_id,
+            &tracks,
+            &[TimedTranscript::plain_text_only("legacy")],
+            "",
+            false,
+            &dir,
+            false,
+        )
+        .unwrap();
+        assert_eq!(fs::read_to_string(dir.join("track.txt")).unwrap(), "legacy");
+        crate::finish_browser_slot(&registry, job_id);
+        assert!(registry.token_for(job_id).is_none());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn browser_finish_after_restoring_stage_slot() {
+        let dir = test_dir("browser-restored");
+        let registry = JobCancelRegistry::default();
+        let job_id = "browser-restored";
+        let sink: SinkHandle = std::sync::Arc::new(NoopSink);
+        let persisted = BrowserTrackInfo {
+            wav_path: dir.join("audio.wav").to_string_lossy().into_owned(),
+            transcript_path: dir.join("track.txt").to_string_lossy().into_owned(),
+            skip_transcribe: false,
+        };
+        let tracks = begin_browser_queue_job(
+            &OutputLaw::with_reservations(None, output_names::Reservations::new()),
+            &sink,
+            &registry,
+            job_id,
+            1,
+            "https://example.com/audio",
+            "track",
+            "2026-11-26",
+            &browser_fixture_settings(&dir),
+            &[persisted],
+        )
+        .unwrap()
+        .expect("restored queue has no reservations");
+        finish_browser_queue_job_with_sink(
+            &sink,
+            &registry,
+            job_id,
+            &tracks,
+            &[TimedTranscript::plain_text_only("restored")],
+            "",
+            false,
+            &dir,
+            false,
+        )
+        .unwrap();
+        assert_eq!(fs::read_to_string(dir.join("track.txt")).unwrap(), "restored");
+        crate::finish_browser_slot(&registry, job_id);
+        assert!(registry.token_for(&format!("{job_id}:transcribe")).is_none());
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     fn test_dir(name: &str) -> PathBuf {
         let nonce = SystemTime::now()

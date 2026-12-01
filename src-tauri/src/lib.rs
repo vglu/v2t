@@ -234,32 +234,61 @@ fn browser_queue_job_finish(
     export_web_vtt: bool,
 ) -> Result<ProcessQueueItemResult, String> {
     let trimmed = output_dir.trim();
-    if trimmed.is_empty() {
-        return Err("Output folder is not set".to_string());
-    }
-    let out_dir = PathBuf::from(trimmed);
-    let res = job::finish_browser_queue_job_timed(
-        &app,
-        &registry,
-        &job_id,
-        &tracks,
-        &results,
-        &work_dir,
-        delete_audio_after,
-        &out_dir,
-        export_web_vtt,
-    );
-    registry.finish_job(&job_id);
-    // Names of tracks that were not written are free again.
-    output_names::release_job_claims(&job_id);
+    let res = if trimmed.is_empty() {
+        Err("Output folder is not set".to_string())
+    } else {
+        job::finish_browser_queue_job_timed(
+            &app,
+            &registry,
+            &job_id,
+            &tracks,
+            &results,
+            &work_dir,
+            delete_audio_after,
+            &PathBuf::from(trimmed),
+            export_web_vtt,
+        )
+    };
+    finish_browser_slot(&registry, &job_id);
     res
+}
+
+fn finish_browser_slot(registry: &JobCancelRegistry, job_id: &str) {
+    registry.finish_job(&job_id);
+    registry.finish_job(&format!("{job_id}:transcribe"));
+    // Names of tracks that were not written are free again.
+    output_names::release_job_claims(job_id);
 }
 
 /// If the UI aborts after `browserPrepared` without calling `browser_queue_job_finish`, free the cancel slot.
 #[tauri::command]
 fn release_queue_job_slot(registry: tauri::State<'_, JobCancelRegistry>, job_id: String) {
-    registry.finish_job(&job_id);
-    output_names::release_job_claims(&job_id);
+    finish_browser_slot(&registry, &job_id);
+}
+
+#[tauri::command]
+fn begin_browser_queue_job(
+    app: tauri::AppHandle,
+    registry: tauri::State<'_, JobCancelRegistry>,
+    job_id: String,
+    job_index: u32,
+    source: String,
+    display_label: String,
+    settings: AppSettings,
+    tracks: Vec<BrowserTrackInfo>,
+) -> Result<Option<Vec<BrowserTrackInfo>>, String> {
+    job::begin_browser_queue_job(
+        &output_names::OutputLaw::for_app(&app),
+        &TauriSink::handle(app),
+        &registry,
+        &job_id,
+        job_index,
+        &source,
+        &display_label,
+        &chrono::Utc::now().format("%Y-%m-%d").to_string(),
+        &settings,
+        &tracks,
+    )
 }
 
 #[tauri::command]
@@ -306,12 +335,22 @@ async fn acquire_media_item(
         Some(&pacing_cfg),
     )
     .await;
-    registry.finish_job(&stage_key);
-    if !matches!(result, Ok(job::AcquireOutcome::BrowserPrepared { .. })) {
-        // Only a browser job keeps names past Acquire (until its results are written).
-        output_names::release_job_claims(&job_id_for_claims);
-    }
+    finish_acquire_job(&registry, &job_id_for_claims, &result);
     result
+}
+
+fn finish_acquire_job(
+    registry: &JobCancelRegistry,
+    job_id: &str,
+    result: &Result<AcquireOutcome, String>,
+) {
+    if matches!(result, Ok(job::AcquireOutcome::BrowserPrepared { .. })) {
+        registry.promote_acquire(job_id);
+    } else {
+        registry.finish_job(&format!("{job_id}:acquire"));
+        // Only a browser job keeps names past Acquire (until its results are written).
+        output_names::release_job_claims(job_id);
+    }
 }
 
 /// Stage B command: artifact → transcript. Registers a token under `<job_id>:transcribe`.
@@ -681,6 +720,7 @@ pub fn run() {
             process_queue_item,
             browser_queue_job_finish,
             release_queue_job_slot,
+            begin_browser_queue_job,
             cancel_queue_job,
             list_whisper_models,
             default_whisper_models_dir,

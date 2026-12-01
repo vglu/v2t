@@ -34,6 +34,7 @@ vi.mock("../lib/invokeSafe", () => ({
   sessionLogAppendUi: vi.fn().mockResolvedValue(undefined),
   openSessionLog: vi.fn().mockResolvedValue(true),
   releaseQueueJobSlot: vi.fn().mockResolvedValue(undefined),
+  beginBrowserQueueJob: vi.fn().mockResolvedValue(null),
   browserQueueJobFinish: vi.fn(),
   acquireMediaItem: vi.fn(),
   transcribeArtifact: vi.fn(),
@@ -51,6 +52,7 @@ import { transcribeBrowserTracks } from "../lib/browserWhisper";
 import { PendingArtifactsBackpressure } from "../lib/queueRunners";
 import {
   acquireMediaItem,
+  beginBrowserQueueJob,
   browserQueueJobFinish,
   cancelQueueJob,
   discardArtifact,
@@ -61,6 +63,7 @@ import {
 } from "../lib/invokeSafe";
 
 import { defaultAppSettings } from "../types/settings";
+import type { AcquireOutcome } from "../types/job";
 import type { QueueItem } from "../types/queue";
 import type { TimedTranscript } from "../types/timedTranscript";
 
@@ -120,6 +123,7 @@ describe("QueuePanel", () => {
     });
 
     vi.mocked(releaseQueueJobSlot).mockResolvedValue(undefined);
+    vi.mocked(beginBrowserQueueJob).mockResolvedValue(null);
     vi.mocked(transcribeBrowserTracks).mockResolvedValue([makeTimedTranscript("hello")]);
     vi.mocked(discardArtifact).mockResolvedValue(undefined);
     vi.mocked(loadUiQueue).mockResolvedValue({ status: "loaded", items: [] });
@@ -539,6 +543,119 @@ describe("QueuePanel", () => {
       const texts = [...statusEls].map((el) => el.textContent);
       expect(texts).toEqual(expect.arrayContaining(["done", "cancelled"]));
     });
+    expect(releaseQueueJobSlot).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["stop-transcription", "stop-all"])("%s releases a prepared job waiting for transcription", async (button) => {
+    const first = restoredArtifactItem("first");
+    const second = restoredArtifactItem("second");
+    for (const item of [first, second]) {
+      item.artifact = undefined;
+      item.browserPrepared = {
+        tracks: [{ wavPath: "C:\\work\\track.wav", transcriptPath: "C:\\out\\track.txt", skipTranscribe: false }],
+        workDir: "C:\\work",
+        deleteAudioAfter: true,
+        language: null,
+        whisperModelId: "base",
+        exportWebVtt: false,
+      };
+    }
+    vi.mocked(loadUiQueue).mockResolvedValue({ status: "loaded", items: [first, second] });
+    let resolveWasm!: (value: TimedTranscript[]) => void;
+    vi.mocked(transcribeBrowserTracks).mockReturnValueOnce(new Promise((resolve) => { resolveWasm = resolve; }));
+    const user = userEvent.setup();
+    render(<QueuePanel settings={{ ...settingsFixture, transcribeConcurrency: 1 }} readinessComplete={true} />);
+
+    await screen.findByText("first");
+    await user.click(screen.getByTestId("start-queue"));
+    await waitFor(() => expect(transcribeBrowserTracks).toHaveBeenCalledTimes(1));
+    await user.click(screen.getByTestId(button));
+    expect(releaseQueueJobSlot).toHaveBeenCalledWith("second");
+    await act(async () => resolveWasm([makeTimedTranscript("hello")]));
+    await waitFor(() => expect(screen.queryByTestId("stop-all")).not.toBeInTheDocument());
+    expect(releaseQueueJobSlot).toHaveBeenCalledWith("first");
+    expect(releaseQueueJobSlot).toHaveBeenCalledTimes(2);
+  });
+
+  it("releases the browser slot when stopped during its initialization", async () => {
+    const item = restoredArtifactItem("restored-browser");
+    item.artifact = undefined;
+    item.browserPrepared = {
+      tracks: [{ wavPath: "C:\\work\\track.wav", transcriptPath: "C:\\out\\track.txt", skipTranscribe: false }],
+      workDir: "C:\\work",
+      deleteAudioAfter: true,
+      language: null,
+      whisperModelId: "base",
+      exportWebVtt: false,
+    };
+    vi.mocked(loadUiQueue).mockResolvedValue({ status: "loaded", items: [item] });
+    let finishStart!: () => void;
+    vi.mocked(beginBrowserQueueJob).mockReturnValueOnce(new Promise((resolve) => { finishStart = () => resolve(null); }));
+    const user = userEvent.setup();
+    render(<QueuePanel settings={settingsFixture} readinessComplete={true} />);
+
+    await screen.findByText("restored-browser");
+    await user.click(screen.getByTestId("start-queue"));
+    await waitFor(() => expect(beginBrowserQueueJob).toHaveBeenCalledWith(expect.objectContaining({ jobId: item.id })));
+    await user.click(screen.getByTestId("stop-transcription"));
+    await act(async () => finishStart());
+    await waitFor(() => expect(screen.queryByTestId("stop-all")).not.toBeInTheDocument());
+    expect(transcribeBrowserTracks).not.toHaveBeenCalled();
+    expect(releaseQueueJobSlot).toHaveBeenCalledWith(item.id);
+  });
+
+  it.each(["acquire", "transcribe"] as const)("stop-all releases both browser slots during parallel %s", async (stage) => {
+    const prepared = {
+      kind: "browserPrepared",
+      tracks: [{ wavPath: "C:\\work\\track.wav", transcriptPath: "C:\\out\\track.txt", skipTranscribe: false }],
+      workDir: "C:\\work",
+      deleteAudioAfter: true,
+      language: null,
+      whisperModelId: "base",
+      exportWebVtt: false,
+    } satisfies AcquireOutcome;
+    const items = ["first", "second"].map((id) => {
+      const item = restoredArtifactItem(id);
+      item.artifact = undefined;
+      if (stage === "acquire") {
+        item.acquire = { status: "pending", attempts: 0 };
+      } else {
+        item.browserPrepared = prepared;
+      }
+      return item;
+    });
+    vi.mocked(loadUiQueue).mockResolvedValue({ status: "loaded", items });
+    const finishes = items.map(() => {
+      if (stage === "acquire") {
+        let finish!: (value: AcquireOutcome) => void;
+        vi.mocked(acquireMediaItem).mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+        return () => finish(prepared);
+      }
+      let finish!: (value: TimedTranscript[]) => void;
+      vi.mocked(transcribeBrowserTracks).mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+      return () => finish([makeTimedTranscript("hello")]);
+    });
+    const user = userEvent.setup();
+    render(<QueuePanel settings={{ ...settingsFixture, acquireConcurrency: 2, transcribeConcurrency: 2, maxPendingArtifacts: 2 }} readinessComplete={true} />);
+
+    await screen.findByText("first");
+    await user.click(screen.getByTestId("start-queue"));
+    await waitFor(() => expect(stage === "acquire" ? acquireMediaItem : transcribeBrowserTracks).toHaveBeenCalledTimes(2));
+    await user.click(screen.getByTestId("stop-all"));
+    try {
+      await act(async () => finishes[0]());
+      expect(releaseQueueJobSlot).toHaveBeenCalledWith("first");
+      expect(screen.getByTestId("queue-panel")).toHaveAttribute("data-queue-running", "true");
+    } finally {
+      await act(async () => finishes[1]());
+    }
+
+    await waitFor(() => expect(screen.queryByTestId("stop-all")).not.toBeInTheDocument());
+    expect(releaseQueueJobSlot).toHaveBeenCalledWith("second");
+    expect(browserQueueJobFinish).not.toHaveBeenCalled();
+    for (const { id } of items) {
+      expect(screen.getByTestId(`job-status-${id}`)).toHaveTextContent("cancelled");
+    }
   });
 
   it("stop transcription cancels only transcribe stage (skips browser finish)", async () => {
@@ -663,6 +780,12 @@ describe("QueuePanel", () => {
 
   it("finishes browserPrepared with prepared exportWebVtt = true even if current settings differ", async () => {
     const user = userEvent.setup();
+    const replanned = [{
+      wavPath: "C:\\work\\track.wav",
+      transcriptPath: "C:\\temp\\v2t-out\\track (2).txt",
+      skipTranscribe: false,
+    }];
+    vi.mocked(beginBrowserQueueJob).mockResolvedValueOnce(replanned);
 
     vi.mocked(acquireMediaItem).mockResolvedValue({
       kind: "browserPrepared",
@@ -696,12 +819,16 @@ describe("QueuePanel", () => {
     await user.click(screen.getByTestId("start-queue"));
 
     await waitFor(() => expect(browserQueueJobFinish).toHaveBeenCalledTimes(1));
+    expect(beginBrowserQueueJob).toHaveBeenCalledWith(
+      expect.objectContaining({ settings: expect.objectContaining({ exportWebVtt: true }) }),
+    );
     expect(transcribeBrowserTracks).toHaveBeenCalledWith(
-      expect.objectContaining({ exportWebVtt: true }),
+      expect.objectContaining({ exportWebVtt: true, tracks: replanned }),
     );
     expect(browserQueueJobFinish).toHaveBeenCalledWith(
       expect.objectContaining({
         exportWebVtt: true,
+        tracks: replanned,
       }),
     );
   });
