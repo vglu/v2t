@@ -624,6 +624,19 @@ pub fn merge_overlapping_chunk_transcripts(
     let _ = overlap_ms; // retained for call-site clarity / future tuning
     chunks.sort_by_key(|(offset_ms, _)| *offset_ms);
 
+    if chunks.iter().any(|(_, transcript)| {
+        !transcript.text.trim().is_empty() && transcript.segments.is_empty()
+    }) {
+        return Ok(TimedTranscript::plain_text_only(
+            chunks
+                .into_iter()
+                .map(|(_, transcript)| transcript.text)
+                .filter(|text| !text.trim().is_empty())
+                .collect::<Vec<_>>()
+                .join("\n\n"),
+        ));
+    }
+
     let mut segments = Vec::new();
     for (offset_ms, transcript) in chunks {
         let mut offset = offset_segments(&transcript.segments, offset_ms)?;
@@ -1639,6 +1652,8 @@ pub struct TimedCheckpoint {
     /// Actual ffmpeg chunk start in milliseconds on the source track timeline.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chunk_start_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub plain_fallback: bool,
 }
 
 impl TimedCheckpoint {
@@ -1647,6 +1662,7 @@ impl TimedCheckpoint {
             text: transcript.text.clone(),
             segments: transcript.segments.clone(),
             chunk_start_ms: Some(chunk_start_ms),
+            plain_fallback: !transcript.text.trim().is_empty() && transcript.segments.is_empty(),
         }
     }
 
@@ -1664,11 +1680,6 @@ pub fn write_timed_checkpoint(
     transcript: &TimedTranscript,
     chunk_start_ms: u64,
 ) -> Result<(), String> {
-    if !transcript.text.trim().is_empty() && transcript.segments.is_empty() {
-        return Err(
-            "Timed checkpoint requires factual segments for a nonempty transcript".to_string(),
-        );
-    }
     validate_segments(&transcript.segments)?;
     let payload = TimedCheckpoint::from_transcript(transcript, chunk_start_ms);
     let json = serde_json::to_string(&payload)
@@ -1681,7 +1692,7 @@ pub fn write_timed_checkpoint(
             )
         })?;
     }
-    std::fs::write(path, json).map_err(|error| {
+    crate::settings_file::write_atomic(path, json.as_bytes()).map_err(|error| {
         format!(
             "Failed to write timed checkpoint {}: {error}",
             path.display()
@@ -1692,7 +1703,7 @@ pub fn write_timed_checkpoint(
 /// Read a timed JSON checkpoint. Legacy plain-text files are treated as a miss.
 ///
 /// Returns `Ok(None)` when the file is missing, is legacy text, or lacks usable
-/// segments for a nonempty transcript (caller should re-transcribe).
+/// segments without an explicit plain-text fallback marker.
 pub fn read_timed_checkpoint(path: &Path) -> Result<Option<(u64, TimedTranscript)>, String> {
     let raw = match std::fs::read_to_string(path) {
         Ok(value) => value,
@@ -1716,7 +1727,7 @@ pub fn read_timed_checkpoint(path: &Path) -> Result<Option<(u64, TimedTranscript
         Ok(value) => value,
         Err(_) => return Ok(None),
     };
-    if !parsed.text.trim().is_empty() && parsed.segments.is_empty() {
+    if !parsed.text.trim().is_empty() && parsed.segments.is_empty() && !parsed.plain_fallback {
         return Ok(None);
     }
     if validate_segments(&parsed.segments).is_err() {
@@ -1729,10 +1740,46 @@ pub fn read_timed_checkpoint(path: &Path) -> Result<Option<(u64, TimedTranscript
 /// True when a nonempty `.txt` exists, and — when WebVTT is required — a sibling
 /// `.vtt` exists, is nonempty, and contains at least one cue (or both reflect an
 /// empty transcript consistently).
+#[cfg(test)]
 pub fn outputs_complete_for_resume(output_txt: &Path, export_webvtt: bool) -> Result<bool, String> {
+    outputs_complete_for_resume_with_empty(output_txt, export_webvtt, false)
+}
+
+pub(crate) fn outputs_complete_for_duplicate(
+    output_txt: &Path,
+    export_webvtt: bool,
+) -> Result<bool, String> {
+    outputs_complete(output_txt, export_webvtt, EmptyTranscript::Reject)
+}
+
+pub(crate) fn outputs_complete_for_resume_with_empty(
+    output_txt: &Path,
+    export_webvtt: bool,
+    allow_empty: bool,
+) -> Result<bool, String> {
+    let empty = if allow_empty {
+        EmptyTranscript::Allow
+    } else {
+        EmptyTranscript::RequireWebVtt
+    };
+    outputs_complete(output_txt, export_webvtt, empty)
+}
+
+enum EmptyTranscript {
+    Reject,
+    RequireWebVtt,
+    Allow,
+}
+
+fn outputs_complete(
+    output_txt: &Path,
+    export_webvtt: bool,
+    empty: EmptyTranscript,
+) -> Result<bool, String> {
     let txt = match std::fs::read_to_string(output_txt) {
         Ok(value) => value,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) if error.kind() == std::io::ErrorKind::InvalidData => return Ok(false),
         Err(error) => {
             return Err(format!(
                 "Failed to read transcript {}: {error}",
@@ -1741,14 +1788,18 @@ pub fn outputs_complete_for_resume(output_txt: &Path, export_webvtt: bool) -> Re
         }
     };
     let txt_empty = txt.trim().is_empty();
+    if txt_empty && matches!(empty, EmptyTranscript::Reject) {
+        return Ok(false);
+    }
     if !export_webvtt {
-        return Ok(!txt_empty);
+        return Ok(!txt_empty || matches!(empty, EmptyTranscript::Allow));
     }
 
     let output_vtt = output_txt.with_extension("vtt");
     let vtt = match std::fs::read_to_string(&output_vtt) {
         Ok(value) => value,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) if error.kind() == std::io::ErrorKind::InvalidData => return Ok(false),
         Err(error) => {
             return Err(format!(
                 "Failed to read WebVTT {}: {error}",
@@ -2933,6 +2984,43 @@ mod tests {
         assert!(raw.starts_with('{'));
         assert!(!raw.contains('\n'));
         fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn card62_checkpoint_replacement_does_not_modify_previous_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("chunk.json");
+        let previous = dir.path().join("previous.json");
+        fs::write(&path, "previous checkpoint").unwrap();
+        fs::hard_link(&path, &previous).unwrap();
+        let transcript = TimedTranscript {
+            text: "hello".to_string(),
+            segments: vec![segment(0, 250, "hello")],
+        };
+        write_timed_checkpoint(&path, &transcript, 0).unwrap();
+        assert_eq!(fs::read_to_string(previous).unwrap(), "previous checkpoint");
+        assert_eq!(read_timed_checkpoint(&path).unwrap().unwrap().1, transcript);
+    }
+
+    #[test]
+    fn card62_untimed_chunk_checkpoint_preserves_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("chunk.json");
+        let piece = TimedTranscript::plain_text_only("untimed speech");
+        write_timed_checkpoint(&path, &piece, 480_000).unwrap();
+        assert_eq!(read_timed_checkpoint(&path).unwrap(), Some((480_000, piece)));
+    }
+
+    #[test]
+    fn card62_merge_keeps_untimed_chunk_text_without_inventing_cues() {
+        let chunks = vec![
+            (0, TimedTranscript::from_segments(vec![segment(0, 1000, "first")])),
+            (480_000, TimedTranscript::plain_text_only("untimed speech")),
+            (960_000, TimedTranscript::from_segments(vec![segment(0, 1000, "last")])),
+        ];
+        let merged = merge_overlapping_chunk_transcripts(chunks, 1_000).unwrap();
+        assert_eq!(merged.text, "first\n\nuntimed speech\n\nlast");
+        assert!(merged.segments.is_empty());
     }
 
     #[test]

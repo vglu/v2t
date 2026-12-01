@@ -1042,7 +1042,9 @@ pub async fn run_transcribe_stage(
         // TASK-ASR-L5: skip when another output already covers the same source media bytes.
         let source_hash = sha256_file_hex(wav_path).ok();
         if let Some(hash) = source_hash.as_deref() {
-            if let Some(existing) = media_info::find_transcript_by_source_hash(&out_dir, hash) {
+            if let Some(existing) =
+                media_info::find_transcript_by_source_hash(&out_dir, hash, settings.export_webvtt)?
+            {
                 emit_progress(
                     &sink,
                     &job_id,

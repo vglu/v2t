@@ -1375,6 +1375,38 @@ fn parse_whisper_clock_to_ms(value: &str) -> Result<u64, String> {
     Ok(hours * 3_600_000 + minutes * 60_000 + secs * 1_000 + millis)
 }
 
+async fn single_whisper_pass<F, Fut>(
+    checkpoint_dir: &Path,
+    decode: F,
+) -> Result<TimedTranscribeOutcome, String>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Result<TimedTranscribeOutcome, String>>,
+{
+    let path = checkpoint_dir.join("chunk-single.json");
+    match std::fs::read(&path) {
+        Ok(raw) => {
+            if let Ok(mut saved) = serde_json::from_slice::<TimedTranscribeOutcome>(&raw) {
+                if validate_segments(&saved.transcript.segments).is_ok() {
+                    saved.chunk_checkpoint_dir = Some(checkpoint_dir.to_path_buf());
+                    return Ok(saved);
+                }
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("read checkpoint {}: {e}", path.display())),
+    }
+
+    let mut outcome = decode().await?;
+    std::fs::create_dir_all(checkpoint_dir)
+        .map_err(|e| format!("create checkpoint dir {}: {e}", checkpoint_dir.display()))?;
+    let json = serde_json::to_vec(&outcome).map_err(|e| format!("serialize checkpoint: {e}"))?;
+    crate::settings_file::write_atomic(&path, &json)
+        .map_err(|e| format!("write checkpoint {}: {e}", path.display()))?;
+    outcome.chunk_checkpoint_dir = Some(checkpoint_dir.to_path_buf());
+    Ok(outcome)
+}
+
 /// Same chunking strategy as HTTP path when PCM payload exceeds `MAX_UPLOAD_BYTES`.
 ///
 /// `work_dir` holds temporary chunk WAV / whisper outputs. `checkpoint_dir` is a
@@ -1409,76 +1441,79 @@ pub async fn transcribe_wav_maybe_split_whisper(
     let must_split =
         payload > MAX_UPLOAD_BYTES || (export_webvtt && duration_sec > CHUNK_SECS + 0.5);
     if !must_split {
-        let out_base = work_dir.join(format!("v2t-whisper-{token}-0"));
-        let (transcript, quality_samples) = transcribe_one_wav(
-            wav_path,
-            cli,
-            model_path,
-            vad_model,
-            language,
-            &out_base,
-            export_webvtt,
-            label_speakers,
-            cancel,
-            sink,
-            app,
-            job_id,
-            &runs,
-        )
-        .await?;
-        let transcript = if export_webvtt {
-            constrain_whisper_transcript_to_duration(transcript, secs_to_ms(duration_sec))?
-        } else {
-            transcript
-        };
-        let (transcript, asr_loop_quality) = if export_webvtt {
-            recover_loop_spans_with_clip_retry(
-                transcript,
+        return single_whisper_pass(checkpoint_dir, || async move {
+            let out_base = work_dir.join(format!("v2t-whisper-{token}-0"));
+            let (transcript, quality_samples) = transcribe_one_wav(
                 wav_path,
                 cli,
                 model_path,
                 vad_model,
-                ffmpeg,
-                work_dir,
                 language,
+                &out_base,
+                export_webvtt,
                 label_speakers,
                 cancel,
                 sink,
                 app,
                 job_id,
-                &token,
                 &runs,
             )
-            .await?
-        } else {
-            (transcript, AsrLoopQuality::default())
-        };
-        let vad_enabled = export_webvtt && vad_model.is_some();
-        let vad_file = vad_model
-            .as_ref()
-            .and_then(|p| p.file_name().and_then(|n| n.to_str()).map(str::to_string));
-        let asr_vad = Some(compute_asr_vad_quality(
-            &transcript,
-            secs_to_ms(duration_sec),
-            vad_enabled,
-            vad_file,
-        ))
-        .filter(|q| !q.is_empty());
-        let asr_cue_quality = Some(summarize_cue_quality(&transcript, &quality_samples))
+            .await?;
+            let transcript = if export_webvtt {
+                constrain_whisper_transcript_to_duration(transcript, secs_to_ms(duration_sec))?
+            } else {
+                transcript
+            };
+            let (transcript, asr_loop_quality) = if export_webvtt {
+                recover_loop_spans_with_clip_retry(
+                    transcript,
+                    wav_path,
+                    cli,
+                    model_path,
+                    vad_model,
+                    ffmpeg,
+                    work_dir,
+                    language,
+                    label_speakers,
+                    cancel,
+                    sink,
+                    app,
+                    job_id,
+                    &token,
+                    &runs,
+                )
+                .await?
+            } else {
+                (transcript, AsrLoopQuality::default())
+            };
+            let vad_enabled = export_webvtt && vad_model.is_some();
+            let vad_file = vad_model
+                .as_ref()
+                .and_then(|p| p.file_name().and_then(|n| n.to_str()).map(str::to_string));
+            let asr_vad = Some(compute_asr_vad_quality(
+                &transcript,
+                secs_to_ms(duration_sec),
+                vad_enabled,
+                vad_file,
+            ))
             .filter(|q| !q.is_empty());
-        if cancel.is_cancelled() {
-            return Err(JOB_CANCELLED_MSG.to_string());
-        }
-        return Ok(TimedTranscribeOutcome {
-            transcript,
-            chunk_checkpoint_dir: None,
-            asr_loop_quality: Some(asr_loop_quality).filter(|q| !q.is_empty()),
-            asr_vad,
-            asr_cue_quality,
-            asr_decode_runs: runs
-                .into_inner()
-                .map_err(|e| format!("Decode provenance lock failed: {e}"))?,
-        });
+            let asr_cue_quality = Some(summarize_cue_quality(&transcript, &quality_samples))
+                .filter(|q| !q.is_empty());
+            if cancel.is_cancelled() {
+                return Err(JOB_CANCELLED_MSG.to_string());
+            }
+            Ok(TimedTranscribeOutcome {
+                transcript,
+                chunk_checkpoint_dir: None,
+                asr_loop_quality: Some(asr_loop_quality).filter(|q| !q.is_empty()),
+                asr_vad,
+                asr_cue_quality,
+                asr_decode_runs: runs
+                    .into_inner()
+                    .map_err(|e| format!("Decode provenance lock failed: {e}"))?,
+            })
+        })
+        .await;
     }
 
     std::fs::create_dir_all(checkpoint_dir).map_err(|e| format!("create checkpoint dir: {e}"))?;
@@ -1588,6 +1623,9 @@ pub async fn transcribe_wav_maybe_split_whisper(
                 transcript: piece.clone(),
                 chunk_start_ms,
                 decode_runs,
+                plain_timed_fallback: export_webvtt
+                    && !piece.text.trim().is_empty()
+                    && piece.segments.is_empty(),
             },
         )?;
         chunks.push((chunk_start_ms, piece));
@@ -1939,6 +1977,8 @@ struct WhisperCheckpoint {
     transcript: TimedTranscript,
     chunk_start_ms: u64,
     decode_runs: Vec<AsrDecodeRun>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    plain_timed_fallback: bool,
 }
 
 fn whisper_chunk_checkpoint_path(checkpoint_dir: &Path, i: u32) -> PathBuf {
@@ -1957,7 +1997,9 @@ fn read_whisper_checkpoint(path: &Path, timed: bool) -> Result<Option<WhisperChe
     };
     if !saved.decode_runs.iter().any(|run| run.selected)
         || (timed
-            && ((!saved.transcript.text.trim().is_empty() && saved.transcript.segments.is_empty())
+            && ((!saved.transcript.text.trim().is_empty()
+                && saved.transcript.segments.is_empty()
+                && !saved.plain_timed_fallback)
                 || validate_segments(&saved.transcript.segments).is_err()))
         || (!timed && saved.transcript.text.trim().is_empty())
     {
@@ -1968,7 +2010,8 @@ fn read_whisper_checkpoint(path: &Path, timed: bool) -> Result<Option<WhisperChe
 
 fn write_whisper_checkpoint(path: &Path, saved: &WhisperCheckpoint) -> Result<(), String> {
     let json = serde_json::to_vec(saved).map_err(|e| format!("serialize checkpoint: {e}"))?;
-    std::fs::write(path, json).map_err(|e| format!("write checkpoint {}: {e}", path.display()))
+    crate::settings_file::write_atomic(path, &json)
+        .map_err(|e| format!("write checkpoint {}: {e}", path.display()))
 }
 
 /// Remove whisper chunk checkpoints from a stable checkpoint directory.
@@ -1988,6 +2031,34 @@ pub fn cleanup_whisper_chunk_checkpoints(checkpoint_dir: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn card62_single_whisper_pass_survives_retry_before_publication() {
+        let dir = tempfile::tempdir().unwrap();
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        let decode = || async {
+            calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(TimedTranscribeOutcome {
+                transcript: TimedTranscript::plain_text_only("single pass"),
+                chunk_checkpoint_dir: None,
+                asr_loop_quality: Some(AsrLoopQuality {
+                    loop_spans_found: 1,
+                    ..Default::default()
+                }),
+                asr_vad: None,
+                asr_cue_quality: None,
+                asr_decode_runs: vec![],
+            })
+        };
+        let first = single_whisper_pass(dir.path(), decode).await.unwrap();
+        let second = single_whisper_pass(dir.path(), decode).await.unwrap();
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(second.transcript, first.transcript);
+        assert_eq!(second.asr_loop_quality, first.asr_loop_quality);
+        assert_eq!(second.chunk_checkpoint_dir.as_deref(), Some(dir.path()));
+        cleanup_whisper_chunk_checkpoints(dir.path());
+        assert!(!dir.path().join("chunk-single.json").exists());
+    }
 
     #[test]
     fn card10_decode_runs_follow_retry_arguments() {
@@ -2055,6 +2126,7 @@ mod tests {
         let saved = WhisperCheckpoint {
             transcript: TimedTranscript::plain_text_only("hello"),
             chunk_start_ms: 123,
+            plain_timed_fallback: false,
             decode_runs: vec![AsrDecodeRun {
                 temperature: 0.2,
                 selected: true,
@@ -2072,6 +2144,13 @@ mod tests {
         assert_eq!(restored.chunk_start_ms, 123);
         assert_eq!(restored.decode_runs, saved.decode_runs);
         assert!(read_whisper_checkpoint(&path, true).unwrap().is_none());
+        let fallback = WhisperCheckpoint {
+            plain_timed_fallback: true,
+            ..saved
+        };
+        write_whisper_checkpoint(&path, &fallback).unwrap();
+        let restored = read_whisper_checkpoint(&path, true).unwrap().unwrap();
+        assert_eq!(restored.transcript, fallback.transcript);
         let timed = WhisperCheckpoint {
             transcript: TimedTranscript::from_segments(vec![TimedSegment {
                 start_ms: 0,
@@ -2079,7 +2158,7 @@ mod tests {
                 text: "hello".into(),
                 speaker: None,
             }]),
-            ..saved
+            ..fallback
         };
         write_whisper_checkpoint(&path, &timed).unwrap();
         let restored = read_whisper_checkpoint(&path, true).unwrap().unwrap();

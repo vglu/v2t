@@ -436,12 +436,17 @@ pub fn build_document_with_asr(
 }
 
 /// Scan `out_dir` for an existing `*.info.json` with the same `sourceContentHash`.
-pub fn find_transcript_by_source_hash(out_dir: &Path, source_hash: &str) -> Option<PathBuf> {
+pub fn find_transcript_by_source_hash(
+    out_dir: &Path,
+    source_hash: &str,
+    export_webvtt: bool,
+) -> Result<Option<PathBuf>, String> {
     let want = source_hash.trim().to_ascii_lowercase();
     if want.is_empty() || !out_dir.is_dir() {
-        return None;
+        return Ok(None);
     }
-    let rd = fs::read_dir(out_dir).ok()?;
+    let rd = fs::read_dir(out_dir)
+        .map_err(|error| format!("Failed to scan {}: {error}", out_dir.display()))?;
     for entry in rd.flatten() {
         let path = entry.path();
         if path
@@ -467,18 +472,85 @@ pub fn find_transcript_by_source_hash(out_dir: &Path, source_hash: &str) -> Opti
         if existing.trim().to_ascii_lowercase() == want {
             let stem = name.trim_end_matches(".info.json");
             let txt = out_dir.join(format!("{stem}.txt"));
-            if txt.is_file() {
-                return Some(txt);
+            if crate::timed_transcript::outputs_complete_for_duplicate(&txt, export_webvtt)? {
+                return Ok(Some(txt));
             }
         }
     }
-    None
+    Ok(None)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn card62_duplicate_skips_empty_transcript() {
+        let dir = tempfile::tempdir().unwrap();
+        let txt = dir.path().join("empty.txt");
+        fs::write(&txt, "").unwrap();
+        fs::write(
+            dir.path().join("empty.info.json"),
+            r#"{"sourceContentHash":"abc"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            find_transcript_by_source_hash(dir.path(), "abc", false).unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn card62_duplicate_skips_empty_transcript_even_with_webvtt() {
+        let dir = tempfile::tempdir().unwrap();
+        let txt = dir.path().join("old.txt");
+        fs::write(&txt, "").unwrap();
+        fs::write(txt.with_extension("vtt"), "WEBVTT\n\n").unwrap();
+        fs::write(
+            dir.path().join("old.info.json"),
+            r#"{"sourceContentHash":"abc"}"#,
+        )
+        .unwrap();
+
+        assert_eq!(
+            find_transcript_by_source_hash(dir.path(), "abc", true).unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn card62_duplicate_requires_requested_vtt_and_finds_complete_candidate() {
+        let dir = tempfile::tempdir().unwrap();
+        let txt = dir.path().join("partial.txt");
+        fs::write(&txt, "partial").unwrap();
+        fs::write(
+            dir.path().join("partial.info.json"),
+            r#"{"sourceContentHash":"abc"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            find_transcript_by_source_hash(dir.path(), "abc", true).unwrap(),
+            None
+        );
+
+        let complete = dir.path().join("complete.txt");
+        fs::write(&complete, "complete").unwrap();
+        fs::write(
+            dir.path().join("complete.info.json"),
+            r#"{"sourceContentHash":"abc"}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("complete.vtt"),
+            "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\ncomplete\n",
+        )
+        .unwrap();
+        assert_eq!(
+            find_transcript_by_source_hash(dir.path(), "abc", true).unwrap(),
+            Some(complete)
+        );
+    }
 
     #[test]
     fn info_path_replaces_txt_extension() {

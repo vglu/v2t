@@ -1,5 +1,5 @@
 use futures_util::StreamExt;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -72,10 +72,11 @@ struct VerboseTranscriptionResponse {
 }
 
 /// Outcome of a (possibly chunked) HTTP transcription.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TimedTranscribeOutcome {
     pub transcript: TimedTranscript,
     /// Stable checkpoint directory used for resume; caller cleans up after pair save.
+    #[serde(skip)]
     pub chunk_checkpoint_dir: Option<PathBuf>,
     /// Loop detection / span-retry stats for `.info.json` (local Whisper L2).
     pub asr_loop_quality: Option<crate::timed_transcript::AsrLoopQuality>,
@@ -709,7 +710,7 @@ pub async fn transcribe_wav_maybe_split(
         if export_webvtt {
             write_timed_checkpoint(&checkpoint, &piece, chunk_start_ms)?;
         } else {
-            fs::write(&checkpoint, piece.text.as_bytes())
+            crate::settings_file::write_atomic(&checkpoint, piece.text.as_bytes())
                 .map_err(|e| format!("write checkpoint: {e}"))?;
         }
         chunks.push((chunk_start_ms, piece));
