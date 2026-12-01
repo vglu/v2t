@@ -108,7 +108,7 @@ pub async fn run_pipeline_with_provider(
         emit_brief_progress(
             sink, job_id, "brief-trunc",
             &format!(
-                "Transcript truncated to {MAX_TRANSCRIPT_CHARS} chars for Brief. The document covers the first portion."
+                "Transcript truncated to at most {MAX_TRANSCRIPT_CHARS} characters for Brief. The document covers the first portion."
             ),
         );
     }
@@ -405,12 +405,12 @@ fn cleanup_frames_dir(frames_dir: &Path) {
 
 /// Truncate transcript to `max_chars` at a line boundary if possible.
 fn truncate_transcript(text: &str, max_chars: usize) -> (String, bool) {
-    if text.len() <= max_chars {
+    let Some(byte_limit) = text.char_indices().nth(max_chars).map(|(index, _)| index) else {
         return (text.to_string(), false);
-    }
+    };
     // Find a newline boundary near the limit
-    let slice = &text[..max_chars];
-    let cut = slice.rfind('\n').unwrap_or(max_chars);
+    let slice = &text[..byte_limit];
+    let cut = slice.rfind('\n').unwrap_or(byte_limit);
     let truncated = format!(
         "{}\n\n[Transcript truncated — document covers first {} characters only.]",
         &text[..cut],
