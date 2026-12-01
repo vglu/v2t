@@ -26,6 +26,7 @@ pub(super) enum Reply {
     /// Announces twice as many bytes as it sends, then closes the connection.
     Truncated(Vec<u8>),
     Status(u16),
+    StallBody,
 }
 
 pub(super) struct Server {
@@ -110,6 +111,12 @@ fn answer(
         Some(Reply::Body(b)) => ("200 OK".to_string(), b.len(), b.clone()),
         Some(Reply::Truncated(b)) => ("200 OK".to_string(), b.len() * 2, b.clone()),
         Some(Reply::Status(code)) => (format!("{code} Failure"), 0, Vec::new()),
+        Some(Reply::StallBody) => {
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\na");
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+            let _ = stream.read(&mut buf);
+            return;
+        }
         None => ("404 Not Found".to_string(), 0, Vec::new()),
     };
     let head =
@@ -317,7 +324,65 @@ pub(super) async fn run_deno(
     bin: PathBuf,
     entry: ToolDownloadEntry,
 ) -> Result<InstalledDeno, String> {
-    install_deno_inner(&bin, &sink(), &entry).await
+    install_deno_inner(&bin, &sink(), &entry, &CancellationToken::new()).await
+}
+
+async fn cancel_stalled_deno_download(stall_body: bool) {
+    let sandbox = Sandbox::new();
+    sandbox.write("deno.exe", b"working deno");
+    let before = snapshot(&sandbox.bin);
+    let (release, gate) = mpsc::channel();
+    let server = if stall_body {
+        serve(vec![("/deno", Reply::StallBody)])
+    } else {
+        serve_holding_first(vec![("/deno", Reply::Status(500))], Some(gate))
+    };
+    let entry = source(&server, "/deno", unused_sha256());
+    let sink = sink();
+    let cancel = CancellationToken::new();
+    let download = install_deno_inner(&sandbox.bin, &sink, &entry, &cancel);
+    tokio::pin!(download);
+
+    let wait_for_stall = async {
+        loop {
+            let ready = if stall_body {
+                std::fs::read_dir(&sandbox.bin).unwrap().any(|entry| {
+                    entry.unwrap().file_name().to_string_lossy().ends_with(".zip")
+                })
+            } else {
+                server.hit_count() == 1
+            };
+            if ready {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::select! {
+        ready = tokio::time::timeout(Duration::from_secs(10), wait_for_stall) => {
+            ready.expect("download did not reach the stall");
+        }
+        result = &mut download => panic!("download finished before cancellation: {result:?}"),
+    }
+
+    cancel.cancel();
+    let result = tokio::time::timeout(Duration::from_secs(1), &mut download).await;
+    drop(release);
+    assert_eq!(
+        result.expect("cancellation did not interrupt the stalled download").unwrap_err(),
+        crate::pipeline::JOB_CANCELLED_MSG,
+    );
+    assert_tree(&snapshot(&sandbox.bin), &before, "cancelled installation");
+}
+
+#[tokio::test]
+async fn deno_cancel_interrupts_stalled_headers() {
+    cancel_stalled_deno_download(false).await;
+}
+
+#[tokio::test]
+async fn deno_cancel_interrupts_stalled_body() {
+    cancel_stalled_deno_download(true).await;
 }
 
 // ── yt-dlp + ffmpeg ───────────────────────────────────────────────────────────

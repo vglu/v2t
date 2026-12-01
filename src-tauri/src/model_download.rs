@@ -141,6 +141,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn retry_removes_orphaned_model_partials_even_when_model_is_cached() {
+        static ENTRY: WhisperModelCatalogEntry = WhisperModelCatalogEntry {
+            id: SILERO_VAD_MODEL.id,
+            file_name: "test.bin",
+            size_mib: 0,
+            url: "http://127.0.0.1:0/unused",
+            sha1_hex: "a9993e364706816aba3e25717850c26c9cd0d89d",
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let model = dir.path().join("test.bin");
+        let legacy = dir.path().join("test.bin.partial");
+        let orphan = dir
+            .path()
+            .join(".v2t-part-model-0123456789abcdef0123456789abcdef.partial");
+        let unrelated = dir.path().join("another.partial");
+        std::fs::write(&model, b"abc").unwrap();
+        for path in [&legacy, &orphan, &unrelated] {
+            std::fs::write(path, b"incomplete").unwrap();
+        }
+        let sink: SinkHandle = Arc::new(NoopSink);
+
+        download_whisper_model_file_cancellable(
+            &sink,
+            &ENTRY,
+            dir.path(),
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+
+        assert!(!orphan.exists(), "orphaned staging file was not removed");
+        assert!(!legacy.exists(), "legacy partial was not removed");
+        assert_eq!(std::fs::read(unrelated).unwrap(), b"incomplete");
+        assert_eq!(std::fs::read(model).unwrap(), b"abc");
+    }
+
+    #[tokio::test]
     async fn cancellation_interrupts_stream_and_removes_partial() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url =

@@ -13,6 +13,8 @@ use sha2::Digest;
 use tauri::path::BaseDirectory;
 use tauri::AppHandle;
 use tauri::Manager;
+#[cfg(any(windows, target_os = "macos"))]
+use tokio_util::sync::CancellationToken;
 use crate::deps;
 
 #[cfg(any(windows, target_os = "macos"))]
@@ -272,7 +274,13 @@ pub async fn install_deno_managed(
         } else {
             &m.macos_deno_darwin_x64
         };
-        return install_deno_inner(&managed_bin_dir(_app)?, _sink, source).await;
+        return install_deno_inner(
+            &managed_bin_dir(_app)?,
+            _sink,
+            source,
+            &CancellationToken::new(),
+        )
+        .await;
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
@@ -288,6 +296,7 @@ async fn install_deno_inner(
     base: &Path,
     sink: &SinkHandle,
     source: &ToolDownloadEntry,
+    _cancel: &CancellationToken,
 ) -> Result<InstalledDeno, String> {
     let _lock = tool_install::DENO_LOCK.lock().await;
     std::fs::create_dir_all(base).map_err(|e| format!("create bin dir: {e}"))?;
