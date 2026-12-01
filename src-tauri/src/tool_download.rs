@@ -85,11 +85,7 @@ pub async fn yt_dlp_version(yt_dlp_path_override: Option<String>) -> Result<Stri
     let mut cmd = tokio::process::Command::new(&yt_dlp);
     cmd.arg("--version");
 
-    let fut = cmd.output();
-    let out = tokio::time::timeout(std::time::Duration::from_secs(30), fut)
-        .await
-        .map_err(|_| "yt-dlp --version timed out".to_string())?;
-    let out = out.map_err(|e| format!("yt-dlp --version failed: {e}"))?;
+    let out = yt_dlp_version_output(&mut cmd, std::time::Duration::from_secs(30)).await?;
 
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
@@ -104,6 +100,47 @@ pub async fn yt_dlp_version(yt_dlp_path_override: Option<String>) -> Result<Stri
         String::from_utf8_lossy(&out.stderr).to_string()
     };
     Ok(s.trim().to_string())
+}
+
+async fn yt_dlp_version_output(
+    cmd: &mut tokio::process::Command,
+    timeout: std::time::Duration,
+) -> Result<std::process::Output, String> {
+    let fut = cmd.output();
+    let out = tokio::time::timeout(timeout, fut)
+        .await
+        .map_err(|_| "yt-dlp --version timed out".to_string())?;
+    out.map_err(|e| format!("yt-dlp --version failed: {e}"))
+}
+
+#[cfg(test)]
+mod version_process_tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    #[ignore]
+    fn version_child() {
+        let dir = std::path::PathBuf::from(std::env::var_os("V2T_VERSION_TEST_DIR").unwrap());
+        std::fs::write(dir.join("started"), b"started").unwrap();
+        std::thread::sleep(Duration::from_secs(3));
+        std::fs::write(dir.join("survived"), b"survived").unwrap();
+    }
+
+    #[tokio::test]
+    async fn version_timeout_kills_child() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cmd = tokio::process::Command::new(std::env::current_exe().unwrap());
+        cmd.args(["--ignored", "--exact", "--nocapture", "tool_download::version_process_tests::version_child"])
+            .env("V2T_VERSION_TEST_DIR", dir.path());
+        assert_eq!(
+            yt_dlp_version_output(&mut cmd, Duration::from_secs(2)).await.unwrap_err(),
+            "yt-dlp --version timed out"
+        );
+        assert!(dir.path().join("started").exists(), "child did not start");
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert!(!dir.path().join("survived").exists(), "child survived timeout");
+    }
 }
 
 pub async fn download_managed_media_tools(

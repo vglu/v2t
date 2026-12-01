@@ -1884,6 +1884,93 @@ async fn normalize_prepared_media(
 mod tests {
     use super::*;
 
+    #[test]
+    #[ignore]
+    fn streaming_invalid_bytes_child() {
+        use std::io::Write;
+        std::io::stdout().write_all(b"before\n\xff\nafter\n").unwrap();
+    }
+
+    #[test]
+    #[ignore]
+    fn streaming_open_pipe_child() {
+        std::thread::sleep(Duration::from_secs(5));
+    }
+
+    #[test]
+    #[ignore]
+    fn streaming_silent_conversion_child() {
+        use std::io::Write;
+        std::io::stdout().write_all(b"[ExtractAudio] Destination: audio.mp3\n").unwrap();
+        std::thread::sleep(Duration::from_secs(5));
+    }
+
+    #[test]
+    #[ignore]
+    fn streaming_exit_with_open_pipe_child() {
+        std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--ignored", "--exact", "--nocapture", "pipeline::tests::streaming_open_pipe_child"])
+            .stdout(std::process::Stdio::inherit())
+            .stderr(std::process::Stdio::inherit())
+            .spawn().unwrap();
+    }
+
+    fn streaming_test_args(name: &str) -> YtDlpArgs {
+        YtDlpArgs::for_source(
+            vec!["--ignored".into(), "--exact".into(), "--nocapture".into()],
+            YtDlpConfigFiles::Read,
+            name,
+        )
+    }
+
+    #[tokio::test]
+    async fn streaming_preserves_non_utf8_and_following_output() {
+        let output = run_yt_dlp_streaming(
+            &std::env::current_exe().unwrap(),
+            &streaming_test_args("pipeline::tests::streaming_invalid_bytes_child"),
+            Duration::from_secs(10),
+            &CancellationToken::new(),
+            None,
+            "test",
+        ).await.unwrap();
+        assert!(output.status.success());
+        assert!(output.stdout.windows(b"before\n\xff\nafter\n".len())
+            .any(|bytes| bytes == b"before\n\xff\nafter\n"), "{:?}", output.stdout);
+    }
+
+    #[tokio::test]
+    async fn streaming_cancellation_interrupts_pipe_drain() {
+        let cancel = CancellationToken::new();
+        let trigger = cancel.clone();
+        let task = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            trigger.cancel();
+        });
+        let result = tokio::time::timeout(Duration::from_secs(3), run_yt_dlp_streaming(
+            &std::env::current_exe().unwrap(),
+            &streaming_test_args("pipeline::tests::streaming_exit_with_open_pipe_child"),
+            Duration::from_secs(10),
+            &cancel,
+            None,
+            "test",
+        )).await;
+        task.await.unwrap();
+        assert_eq!(result.expect("pipe drain ignored cancellation").unwrap_err(), JOB_CANCELLED_MSG);
+    }
+
+    #[tokio::test]
+    async fn streaming_silent_conversion_hits_watchdog() {
+        let err = run_yt_dlp_streaming(
+            &std::env::current_exe().unwrap(),
+            &streaming_test_args("pipeline::tests::streaming_silent_conversion_child"),
+            Duration::from_secs(1),
+            &CancellationToken::new(),
+            None,
+            "test",
+        ).await.unwrap_err();
+        assert!(err.starts_with("yt-dlp stalled (no output for 1s)"), "{err}");
+    }
+
     /// These tests do not depend on the choice (card 70 tests it).
     const CONFIG: YtDlpConfigFiles = YtDlpConfigFiles::Ignore;
 
