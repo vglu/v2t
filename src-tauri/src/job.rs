@@ -255,6 +255,17 @@ fn resolve_stable_checkpoint_dir(
     wav_path: &Path,
     settings: &AppSettings,
 ) -> Result<PathBuf, String> {
+    let key = stable_checkpoint_key(wav_path, settings)?;
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("app_data_dir: {e}"))?
+        .join("chunk-checkpoints")
+        .join(key);
+    Ok(dir)
+}
+
+fn stable_checkpoint_key(wav_path: &Path, settings: &AppSettings) -> Result<String, String> {
     use crate::timed_transcript::{normalize_http_provider_scope, LOCAL_WHISPER_PROVIDER_SCOPE};
 
     let use_tdrz = settings.transcription_mode == TranscriptionMode::LocalWhisper
@@ -290,21 +301,31 @@ fn resolve_stable_checkpoint_dir(
     } else {
         settings.language.as_deref()
     };
-    let key = transcribe::build_chunk_checkpoint_key(
+    transcribe::build_chunk_checkpoint_key(
         wav_path,
         mode,
         &provider_scope,
         model,
         language_for_key,
         settings.export_webvtt,
-    )?;
-    let dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| format!("app_data_dir: {e}"))?
-        .join("chunk-checkpoints")
-        .join(key);
-    Ok(dir)
+    )
+}
+
+fn local_whisper_model(
+    settings: &AppSettings,
+    label_speakers: bool,
+) -> Result<&'static whisper_catalog::WhisperModelCatalogEntry, String> {
+    if label_speakers {
+        whisper_catalog::catalog_entry("small.en-tdrz")
+            .ok_or_else(|| "Speaker labels require catalog model 'small.en-tdrz'".to_string())
+    } else {
+        whisper_catalog::catalog_entry(&settings.whisper_model).ok_or_else(|| {
+            format!(
+                "Unknown whisper model '{}' (pick a model in Settings)",
+                settings.whisper_model
+            )
+        })
+    }
 }
 
 /// Write browser/WASM results as a transcript pair when `export_webvtt` is set.
@@ -1096,20 +1117,7 @@ pub async fn run_transcribe_stage(
                                 "Speaker labels skipped: tinydiarize is English-only (needs language = English). WebVTT timed cues are still written; only Person 1/2 tags are omitted. Transcription continues with your selected language/model.",
                             );
                         }
-                        let entry = if label_speakers {
-                            whisper_catalog::catalog_entry("small.en-tdrz").ok_or_else(|| {
-                                "Speaker labels require catalog model 'small.en-tdrz'".to_string()
-                            })?
-                        } else {
-                            whisper_catalog::catalog_entry(&settings.whisper_model).ok_or_else(
-                                || {
-                                    format!(
-                                        "Unknown whisper model '{}' (pick a model in Settings)",
-                                        settings.whisper_model
-                                    )
-                                },
-                            )?
-                        };
+                        let entry = local_whisper_model(&settings, label_speakers)?;
                         let model_path = models_dir.join(entry.file_name);
                         if label_speakers {
                             if !model_path.is_file() {
@@ -2354,6 +2362,47 @@ mod tests {
     use super::*;
     use crate::timed_transcript::{format_webvtt, outputs_complete_for_resume, TimedSegment};
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn card10_pyannote_checkpoint_tracks_selected_model() {
+        let dir = tempfile::tempdir().unwrap();
+        let wav = dir.path().join("audio.wav");
+        std::fs::write(&wav, b"test audio").unwrap();
+        let mut settings = AppSettings {
+            transcription_mode: TranscriptionMode::LocalWhisper,
+            export_webvtt: true,
+            label_speakers: true,
+            language: Some("en".into()),
+            diarize_speakers: true,
+            hf_token: "test-token".into(),
+            diarize_python_path: Some("python".into()),
+            whisper_model: "base".into(),
+            ..AppSettings::default()
+        };
+        assert!(diarize::diarize_speakers_effective(&settings));
+        assert_eq!(local_whisper_model(&settings, false).unwrap().id, "base");
+        let base_key = stable_checkpoint_key(&wav, &settings).unwrap();
+        settings.whisper_model = "large-v3-turbo".into();
+        assert_eq!(local_whisper_model(&settings, false).unwrap().id, "large-v3-turbo");
+        assert_ne!(base_key, stable_checkpoint_key(&wav, &settings).unwrap());
+    }
+
+    #[test]
+    fn card10_provenance_reports_local_model_and_suppression() {
+        let mut settings = AppSettings {
+            transcription_mode: TranscriptionMode::LocalWhisper,
+            export_webvtt: true,
+            label_speakers: true,
+            language: Some("en".into()),
+            whisper_model: "base".into(),
+            ..AppSettings::default()
+        };
+        let provenance = build_asr_provenance(&settings, Some("en"), None);
+        assert_eq!(provenance.model, "small.en-tdrz");
+        settings.export_webvtt = false;
+        let provenance = build_asr_provenance(&settings, Some("en"), None);
+        assert!(provenance.suppress_nst);
+    }
 
     struct NoopSink;
 
