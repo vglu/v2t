@@ -573,8 +573,9 @@ impl Claim {
         }
     }
 
-    fn holds_key(&self, key: &str) -> bool {
-        self.files.iter().any(|(k, _)| k == key)
+    fn holds_transcript_pair(&self, txt: &Path) -> bool {
+        self.held.contains(&path_key(txt))
+            && self.held.contains(&path_key(&txt.with_extension("vtt")))
     }
 
     fn release(&self, map: &mut HashMap<String, (String, usize)>) {
@@ -627,36 +628,36 @@ fn job_claims() -> MutexGuard<'static, HashMap<String, Vec<Claim>>> {
 
 /// Keep `claims` until the job writes its results or ends.
 pub fn hold_for_job(job_id: &str, claims: Vec<Claim>) {
+    // Keep an empty entry for a prepared job whose tracks all skip.
     let claims: Vec<Claim> = claims.into_iter().filter(|c| c.reserved.is_some()).collect();
-    if claims.is_empty() {
-        return;
-    }
-    job_claims()
-        .entry(job_id.to_string())
-        .or_default()
-        .extend(claims);
+    let replaced = job_claims().insert(job_id.to_string(), claims);
+    drop(replaced);
 }
 
-/// The job wrote `written`: commit the claims that hold those files.
-pub fn finish_job_claims(job_id: &str, written: &[PathBuf]) {
-    let keys: Vec<String> = written.iter().map(|p| path_key(p)).collect();
-    let done: Vec<Claim> = {
-        let mut jobs = job_claims();
-        let Some(held) = jobs.get_mut(job_id) else {
-            return;
-        };
-        let (done, rest): (Vec<Claim>, Vec<Claim>) = std::mem::take(held)
-            .into_iter()
-            .partition(|c| keys.iter().any(|k| c.holds_key(k)));
-        if rest.is_empty() {
-            jobs.remove(job_id);
-        } else {
-            *held = rest;
-        }
-        done
-    };
-    for claim in done {
-        claim.commit();
+fn claims_cover(claims: &[Claim], transcripts: &[&Path]) -> bool {
+    claims.len() == transcripts.len()
+        && claims
+            .iter()
+            .zip(transcripts)
+            .all(|(claim, path)| claim.holds_transcript_pair(path))
+}
+
+pub fn has_job_claims(job_id: &str, transcripts: &[&Path]) -> bool {
+    job_claims()
+        .get(job_id)
+        .is_some_and(|claims| claims_cover(claims, transcripts))
+}
+
+/// Transfer the reservations to the writer so slot cleanup cannot free them mid-write.
+pub fn take_job_claims(job_id: &str, transcripts: &[&Path]) -> Option<Vec<Claim>> {
+    let mut jobs = job_claims();
+    if jobs
+        .get(job_id)
+        .is_some_and(|claims| claims_cover(claims, transcripts))
+    {
+        jobs.remove(job_id)
+    } else {
+        None
     }
 }
 

@@ -267,8 +267,28 @@ fn release_queue_job_slot(registry: tauri::State<'_, JobCancelRegistry>, job_id:
 }
 
 #[tauri::command]
-fn begin_browser_queue_job(registry: tauri::State<'_, JobCancelRegistry>, job_id: String) {
-    registry.ensure_browser_stage(&job_id);
+fn begin_browser_queue_job(
+    app: tauri::AppHandle,
+    registry: tauri::State<'_, JobCancelRegistry>,
+    job_id: String,
+    job_index: u32,
+    source: String,
+    display_label: String,
+    settings: AppSettings,
+    tracks: Vec<BrowserTrackInfo>,
+) -> Result<Option<Vec<BrowserTrackInfo>>, String> {
+    job::begin_browser_queue_job(
+        &output_names::OutputLaw::for_app(&app),
+        &TauriSink::handle(app),
+        &registry,
+        &job_id,
+        job_index,
+        &source,
+        &display_label,
+        &chrono::Utc::now().format("%Y-%m-%d").to_string(),
+        &settings,
+        &tracks,
+    )
 }
 
 #[tauri::command]

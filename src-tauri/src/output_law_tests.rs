@@ -989,7 +989,7 @@ fn window_resume_of_the_same_source_skips_finished_tracks() {
     let tracks = prepare_browser_tracks(
         &env.window(),
         &quiet(),
-        "job",
+        "browser-resume-skipped",
         &settings,
         &env.out,
         "Show",
@@ -1001,6 +1001,7 @@ fn window_resume_of_the_same_source_skips_finished_tracks() {
     )
     .unwrap();
     assert!(tracks.iter().all(|t| t.skip_transcribe), "{tracks:?}");
+    output_names::release_job_claims("browser-resume-skipped");
 }
 
 #[tokio::test]
@@ -1028,7 +1029,7 @@ async fn no_collision_keeps_template_names() {
     let tracks = prepare_browser_tracks(
         &env.window(),
         &quiet(),
-        "job",
+        "browser-template",
         &settings,
         &env.out,
         "Show",
@@ -1049,6 +1050,7 @@ async fn no_collision_keeps_template_names() {
             env.out_file("Show_2026-11-26_t2.txt")
         ]
     );
+    output_names::release_job_claims("browser-template");
 
     save_url_audio(&env, &env.window(), &settings, "Pod", "https://example.com/p", b"pod").await;
     assert_eq!(read(&env.out_file("Pod_2026-11-26.m4a")), "pod");
@@ -1133,7 +1135,7 @@ fn browser_whisper_picks_a_free_name_on_acquire_and_writes_it_on_finish() {
     let tracks = prepare_browser_tracks(
         &env.window(),
         &quiet(),
-        "job",
+        "browser-free-name",
         &settings,
         &env.out,
         "Talk",
@@ -1151,7 +1153,7 @@ fn browser_whisper_picks_a_free_name_on_acquire_and_writes_it_on_finish() {
     let result = finish_browser_tracks(
         &quiet(),
         &CancellationToken::new(),
-        "job",
+        "browser-free-name",
         &tracks,
         &[timed("B")],
         &work.to_string_lossy(),
@@ -1224,6 +1226,22 @@ fn browser_finish_cannot_overwrite_another_job_after_releasing_its_name() {
     crate::finish_browser_slot(&registry, "browser-released-a");
     let b = acquire("browser-released-b", "https://example.com/b");
     assert_eq!(a[0].transcript_path, b[0].transcript_path);
+    let begin = |job_id, source, tracks: &[BrowserTrackInfo]| {
+        begin_browser_queue_job(
+            &env.window(),
+            &sink,
+            &registry,
+            job_id,
+            1,
+            source,
+            "Talk",
+            DATE,
+            &settings,
+            tracks,
+        )
+        .unwrap()
+    };
+    assert!(begin("browser-released-b", "https://example.com/b", &b).is_none());
     finish("browser-released-b", &b, "B").unwrap();
     let b_files = snapshot(&env);
     assert_eq!(b_files.len(), 2);
@@ -1231,6 +1249,21 @@ fn browser_finish_cannot_overwrite_another_job_after_releasing_its_name() {
     let stale = finish("browser-released-a", &a, "A");
     assert_eq!(snapshot(&env), b_files, "stale finish changed job B's files");
     assert!(stale.is_err(), "stale finish must not report success");
+
+    let replanned = begin("browser-released-a", "https://example.com/a", &a)
+        .expect("retry must replan released names");
+    let result = finish("browser-released-a", &replanned, "A").unwrap();
+    assert_eq!(
+        PathBuf::from(result.transcript_path),
+        env.out_file("Talk_2026-11-26 (2).txt")
+            .canonicalize()
+            .unwrap()
+    );
+    assert_eq!(read(&env.out_file("Talk_2026-11-26 (2).txt")), "[00:00:00] A");
+    assert!(read(&env.out_file("Talk_2026-11-26 (2).vtt")).ends_with("\nA\n"));
+    for (name, contents) in b_files {
+        assert_eq!(read(&env.out_file(&name)), contents);
+    }
 }
 
 #[test]

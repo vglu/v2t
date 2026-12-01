@@ -34,7 +34,7 @@ vi.mock("../lib/invokeSafe", () => ({
   sessionLogAppendUi: vi.fn().mockResolvedValue(undefined),
   openSessionLog: vi.fn().mockResolvedValue(true),
   releaseQueueJobSlot: vi.fn().mockResolvedValue(undefined),
-  beginBrowserQueueJob: vi.fn().mockResolvedValue(undefined),
+  beginBrowserQueueJob: vi.fn().mockResolvedValue(null),
   browserQueueJobFinish: vi.fn(),
   acquireMediaItem: vi.fn(),
   transcribeArtifact: vi.fn(),
@@ -123,7 +123,7 @@ describe("QueuePanel", () => {
     });
 
     vi.mocked(releaseQueueJobSlot).mockResolvedValue(undefined);
-    vi.mocked(beginBrowserQueueJob).mockResolvedValue(undefined);
+    vi.mocked(beginBrowserQueueJob).mockResolvedValue(null);
     vi.mocked(transcribeBrowserTracks).mockResolvedValue([makeTimedTranscript("hello")]);
     vi.mocked(discardArtifact).mockResolvedValue(undefined);
     vi.mocked(loadUiQueue).mockResolvedValue({ status: "loaded", items: [] });
@@ -590,13 +590,13 @@ describe("QueuePanel", () => {
     };
     vi.mocked(loadUiQueue).mockResolvedValue({ status: "loaded", items: [item] });
     let finishStart!: () => void;
-    vi.mocked(beginBrowserQueueJob).mockReturnValueOnce(new Promise((resolve) => { finishStart = resolve; }));
+    vi.mocked(beginBrowserQueueJob).mockReturnValueOnce(new Promise((resolve) => { finishStart = () => resolve(null); }));
     const user = userEvent.setup();
     render(<QueuePanel settings={settingsFixture} readinessComplete={true} />);
 
     await screen.findByText("restored-browser");
     await user.click(screen.getByTestId("start-queue"));
-    await waitFor(() => expect(beginBrowserQueueJob).toHaveBeenCalledWith(item.id));
+    await waitFor(() => expect(beginBrowserQueueJob).toHaveBeenCalledWith(expect.objectContaining({ jobId: item.id })));
     await user.click(screen.getByTestId("stop-transcription"));
     await act(async () => finishStart());
     await waitFor(() => expect(screen.queryByTestId("stop-all")).not.toBeInTheDocument());
@@ -780,6 +780,12 @@ describe("QueuePanel", () => {
 
   it("finishes browserPrepared with prepared exportWebVtt = true even if current settings differ", async () => {
     const user = userEvent.setup();
+    const replanned = [{
+      wavPath: "C:\\work\\track.wav",
+      transcriptPath: "C:\\temp\\v2t-out\\track (2).txt",
+      skipTranscribe: false,
+    }];
+    vi.mocked(beginBrowserQueueJob).mockResolvedValueOnce(replanned);
 
     vi.mocked(acquireMediaItem).mockResolvedValue({
       kind: "browserPrepared",
@@ -813,12 +819,16 @@ describe("QueuePanel", () => {
     await user.click(screen.getByTestId("start-queue"));
 
     await waitFor(() => expect(browserQueueJobFinish).toHaveBeenCalledTimes(1));
+    expect(beginBrowserQueueJob).toHaveBeenCalledWith(
+      expect.objectContaining({ settings: expect.objectContaining({ exportWebVtt: true }) }),
+    );
     expect(transcribeBrowserTracks).toHaveBeenCalledWith(
-      expect.objectContaining({ exportWebVtt: true }),
+      expect.objectContaining({ exportWebVtt: true, tracks: replanned }),
     );
     expect(browserQueueJobFinish).toHaveBeenCalledWith(
       expect.objectContaining({
         exportWebVtt: true,
+        tracks: replanned,
       }),
     );
   });

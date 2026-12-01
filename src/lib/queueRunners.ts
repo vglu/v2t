@@ -8,6 +8,7 @@ import type {
 import type { QueueItem, StageStatus } from "../types/queue";
 import type { TimedTranscript } from "../types/timedTranscript";
 import { transcribeBrowserTracks } from "./browserWhisper";
+import type { beginBrowserQueueJob } from "./invokeSafe";
 
 export type QueueRunnersShouldStop = () => boolean;
 
@@ -38,7 +39,7 @@ export type QueueRunnersInvoke = {
     exportWebVtt: boolean;
     shouldStop: () => boolean;
   }) => Promise<ProcessQueueItemResult>;
-  beginBrowserQueueJob: (jobId: string) => Promise<void>;
+  beginBrowserQueueJob: typeof beginBrowserQueueJob;
   releaseQueueJobSlot: (jobId: string) => Promise<void>;
 };
 
@@ -371,8 +372,16 @@ export async function runTranscribeLoop(args: {
 
             let results: TimedTranscript[];
             try {
-              await invoke.beginBrowserQueueJob(jobId);
+              const replanned = await invoke.beginBrowserQueueJob({
+                jobId,
+                jobIndex,
+                source: next.source,
+                displayLabel: next.displayLabel,
+                settings: { ...settings, exportWebVtt: bp.exportWebVtt },
+                tracks: bp.tracks,
+              });
               if (shouldStop()) throw new Error("Job cancelled");
+              if (replanned) bp.tracks = replanned;
               results = await transcribeBrowserTracks({
                 whisperModelId: bp.whisperModelId,
                 tracks: bp.tracks,
