@@ -541,6 +541,27 @@ describe("QueuePanel", () => {
     });
   });
 
+  it("allows a stopped download to be retried and completed", async () => {
+    let finishAcquire!: (value: { kind: "completed"; transcriptPath: string; summary: string }) => void;
+    vi.mocked(acquireMediaItem).mockImplementationOnce(() => new Promise((resolve) => {
+      finishAcquire = resolve;
+    }));
+    const user = userEvent.setup();
+    render(<QueuePanel settings={settingsFixture} readinessComplete={true} />);
+    await user.type(screen.getByTestId("url-input"), "https://example.com/stopped");
+    await user.click(screen.getByTestId("add-urls"));
+    await user.click(screen.getByTestId("start-queue"));
+    await waitFor(() => expect(acquireMediaItem).toHaveBeenCalledTimes(1));
+    await user.click(screen.getByTestId("stop-all"));
+    await act(async () => finishAcquire({ kind: "completed", transcriptPath: "/out/a.txt", summary: "saved" }));
+    await waitFor(() => expect(screen.getByTestId("queue-panel")).toHaveAttribute("data-queue-running", "false"));
+    expect(screen.getByTestId(/^job-status-/)).toHaveTextContent("cancelled");
+    await user.click(screen.getByRole("button", { name: "Retry this video" }));
+    await user.click(screen.getByTestId("start-queue"));
+    await waitFor(() => expect(screen.getByTestId(/^job-status-/)).toHaveTextContent("done"));
+    expect(acquireMediaItem).toHaveBeenCalledTimes(2);
+  });
+
   it("stop transcription cancels only transcribe stage (skips browser finish)", async () => {
     const user = userEvent.setup();
 

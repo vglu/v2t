@@ -105,6 +105,34 @@ describe("settings that were not read are never written", () => {
     expect(within(alert).getByRole("button", { name: "Retry" })).toBeEnabled();
   });
 
+  describe("queue readiness without yt-dlp", () => {
+    it("starts a local file but leaves a URL waiting", async () => {
+      const item = (id: string, kind: "file" | "url", source: string) => ({
+        id, kind, source, displayLabel: id, language: null,
+        acquire: { status: "pending", attempts: 0 },
+        transcribe: { status: "pending", attempts: 0 },
+      });
+      const acquired: string[] = [];
+      mockBackend({
+        load_settings: () => settingsWith({ onboardingCompleted: true, transcriptionMode: "browserWhisper" }),
+        check_dependencies: () => ({ ffmpegFound: true, ytDlpFound: false, whisperCliFound: false, whisperModelReady: false }),
+        load_ui_queue: () => [item("local", "file", "C:\\media\\a.mp4"), item("remote", "url", "https://example.com/a")],
+        acquire_media_item: (args) => {
+          acquired.push(args.source as string);
+          return { kind: "completed", transcriptPath: "C:\\Out\\a.txt", summary: "saved" };
+        },
+      });
+      render(<App />);
+      await screen.findByText("local");
+      await waitFor(() => expect(screen.getByTestId("start-queue")).toBeEnabled());
+      await click(screen.getByTestId("start-queue"));
+      await waitFor(() => expect(screen.getByTestId("job-status-local")).toHaveTextContent("done"));
+      expect(acquired).toEqual(["C:\\media\\a.mp4"]);
+      expect(screen.getByTestId("job-status-remote")).toHaveTextContent("pending");
+      expect(screen.getByTestId("start-queue")).toBeDisabled();
+    });
+  });
+
   it("does not save from the language switcher", async () => {
     mockBackend(failingLoad);
     render(<App />);
