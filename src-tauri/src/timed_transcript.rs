@@ -2962,6 +2962,27 @@ mod tests {
     }
 
     #[test]
+    fn card62_untimed_chunk_checkpoint_preserves_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("chunk.json");
+        let piece = TimedTranscript::plain_text_only("untimed speech");
+        write_timed_checkpoint(&path, &piece, 480_000).unwrap();
+        assert_eq!(read_timed_checkpoint(&path).unwrap(), Some((480_000, piece)));
+    }
+
+    #[test]
+    fn card62_merge_keeps_untimed_chunk_text_without_inventing_cues() {
+        let chunks = vec![
+            (0, TimedTranscript::from_segments(vec![segment(0, 1000, "first")])),
+            (480_000, TimedTranscript::plain_text_only("untimed speech")),
+            (960_000, TimedTranscript::from_segments(vec![segment(0, 1000, "last")])),
+        ];
+        let merged = merge_overlapping_chunk_transcripts(chunks, 1_000).unwrap();
+        assert_eq!(merged.text, "first\n\nuntimed speech\n\nlast");
+        assert!(merged.segments.is_empty());
+    }
+
+    #[test]
     fn secs_to_ms_and_chunk_index_helpers_round_stably() {
         assert_eq!(secs_to_ms(480.0), 480_000);
         assert_eq!(chunk_start_ms_for_index(1, 480.0), 480_000);
