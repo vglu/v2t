@@ -28,6 +28,7 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "resources": ["assets/fonts/OFL.txt"],
     "publisher": "v2t",
     "copyright": "Copyright © 2026 v2t contributors",
     "category": "Utility",
