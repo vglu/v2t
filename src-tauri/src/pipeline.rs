@@ -35,6 +35,8 @@ pub struct PrepareAudioResult {
     /// False for local files and for URL fallback downloads that kept the raw media.
     #[serde(skip_serializing)]
     pub source_media_files_are_audio: bool,
+    #[serde(skip_serializing)]
+    pub kept_video: Option<PathBuf>,
 }
 
 /// Heartbeat-based watchdog for yt-dlp: kill the child if no stderr line arrives
@@ -1075,7 +1077,7 @@ pub async fn save_kept_video(
     media_are_audio: bool,
     cancel: &CancellationToken,
     downloader: &dyn VideoDownloader,
-) {
+) -> Option<PathBuf> {
     match target {
         VideoTarget::Template { template } => {
             download_kept_video(
@@ -1087,6 +1089,7 @@ pub async fn save_kept_video(
                 cancel,
             )
             .await;
+            None
         }
         VideoTarget::Decide { namer, per_entry } => {
             if media.len() > 1 {
@@ -1100,19 +1103,26 @@ pub async fn save_kept_video(
                     cancel,
                 )
                 .await;
+                None
             } else if let Some(src_file) = media.first().filter(|_| !media_are_audio) {
                 // One video: reuse it, no second request (TikTok: -f h264, no -x).
                 match copy_first_pass_video(maybe_log, namer.as_ref(), src_file) {
-                    Ok(_) => log_video(maybe_log, "Reused downloaded video (no second request)."),
-                    Err(e) => log_video(
-                        maybe_log,
-                        &format!("Could not save video (continuing with transcript): {e}"),
-                    ),
+                    Ok(path) => {
+                        log_video(maybe_log, "Reused downloaded video (no second request).");
+                        Some(path)
+                    }
+                    Err(e) => {
+                        log_video(
+                            maybe_log,
+                            &format!("Could not save video (continuing with transcript): {e}"),
+                        );
+                        None
+                    }
                 }
             } else {
                 // One audio file: download the video once, to one free name.
                 download_single_video(maybe_log, namer.as_ref(), downloader, source, cancel)
-                    .await;
+                    .await
             }
         }
     }
@@ -1194,7 +1204,7 @@ async fn download_single_video(
     downloader: &dyn VideoDownloader,
     source: &str,
     cancel: &CancellationToken,
-) {
+) -> Option<PathBuf> {
     let plan = match plan_logged(maybe_log, namer, "mp4") {
         Ok(plan) => plan,
         Err(e) => {
@@ -1202,7 +1212,7 @@ async fn download_single_video(
                 maybe_log,
                 &format!("Could not save video (continuing with transcript): {e}"),
             );
-            return;
+            return None;
         }
     };
     // yt-dlp does not overwrite an existing video file. Record the owner only when
@@ -1221,7 +1231,9 @@ async fn download_single_video(
         && (!was_there || plan.write_mode == output_names::WriteMode::Replace)
     {
         plan.claim.commit();
+        return plan.path.is_file().then_some(plan.path);
     }
+    None
 }
 
 pub async fn prepare_media_audio(
@@ -1259,6 +1271,7 @@ pub async fn prepare_media_audio(
     let work_dir = std::env::temp_dir().join(format!("v2t-work-{nanos}"));
     fs::create_dir_all(&work_dir).map_err(|e| format!("create work dir: {e}"))?;
 
+    let mut kept_video = None;
     let (input_files, source_media_files_are_audio): (Vec<PathBuf>, bool) = if source_kind == "url"
         || (source_kind != "file" && is_http_url(&source))
     {
@@ -1517,7 +1530,7 @@ pub async fn prepare_media_audio(
                         gate,
                         pacing,
                     };
-                    save_kept_video(
+                    kept_video = save_kept_video(
                         maybe_log,
                         target,
                         &source,
@@ -1614,6 +1627,7 @@ pub async fn prepare_media_audio(
         summary,
         source_media_files: input_files,
         source_media_files_are_audio,
+        kept_video,
     })
 }
 

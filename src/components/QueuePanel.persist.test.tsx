@@ -551,7 +551,7 @@ describe("queue changes during a run", () => {
     expect(lastSaved()?.find((item) => item.id === "second")?.language).toBe("uk");
   });
 
-  it("restores and saves queued rows after all concurrent acquires finish following Stop", async () => {
+  it("waits for both acquires after Stop before Retry restores and saves merged rows", async () => {
     const first = deferred<unknown>();
     const second = deferred<unknown>();
     let reads = 0;
@@ -571,9 +571,11 @@ describe("queue changes during a run", () => {
     await click(screen.getByTestId("start-queue"));
     expect(acquires).toBe(2);
     await click(screen.getByTestId("stop-all"));
-    await act(async () => first.resolve(completed));
+    first.resolve(completed);
+    await settle();
     expect(retry()).toBeDisabled();
-    await act(async () => second.resolve(completed));
+    second.resolve(completed);
+    await settle();
     expect(retry()).toBeEnabled();
     await click(retry());
     await afterDebounce();
@@ -587,6 +589,54 @@ describe("queue changes during a run", () => {
     expect(lastSaved().map((item) => item.acquire.status)).toEqual([
       "pending", "cancelled", "cancelled",
     ]);
+  });
+
+  it("keeps Retry disabled until Stop releases a waiting browser job's reservation", async () => {
+    const transcribe = deferred<unknown>();
+    const release = deferred<null>();
+    const first = storedItem("first");
+    const browser = storedItem("browser");
+    first.acquire.status = "done";
+    first.artifact = {
+      workDir: "C:\\Temp\\first",
+      wavPaths: ["C:\\Temp\\first\\a.wav"],
+      sourceMediaFiles: [],
+      sourceMediaFilesAreAudio: false,
+      date: "2026-11-26",
+      displayLabel: "first",
+      nTracks: 1,
+      bytesOnDisk: 4,
+    };
+    browser.acquire.status = "done";
+    browser.browserPrepared = {
+      workDir: "C:\\Temp\\browser",
+      tracks: [{ wavPath: "C:\\Temp\\browser\\a.wav", transcriptPath: "C:\\Out\\a.txt", skipTranscribe: false }],
+      deleteAudioAfter: true,
+      language: null,
+      whisperModelId: "base",
+      exportWebVtt: false,
+    };
+    mockBackend({
+      load_ui_queue: () => [first, browser],
+      transcribe_artifact: () => transcribe.promise,
+      release_queue_job_slot: () => release.promise,
+    });
+    render(<QueuePanel settings={{ ...settings, transcribeConcurrency: 1 }} readinessComplete={true} />);
+    await screen.findByText("stored-browser");
+    await click(screen.getByTestId("start-queue"));
+    expect(calls).toContain("transcribe_artifact");
+    await click(screen.getByTestId("stop-transcription"));
+    expect(calls).toContain("release_queue_job_slot");
+    await act(async () => transcribe.resolve(completed));
+
+    const browserRow = rows().find((row) => row.textContent?.includes("stored-browser"))!;
+    const retryBrowser = within(browserRow).getByRole("button", { name: "Retry this video" });
+    try {
+      expect(retryBrowser).toBeDisabled();
+    } finally {
+      await act(async () => release.resolve(null));
+    }
+    expect(retryBrowser).toBeEnabled();
   });
 
   it("discards cancelled artifacts without dropping items added during cleanup", async () => {

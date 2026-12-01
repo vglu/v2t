@@ -12,6 +12,7 @@ import {
   loadUiQueue,
   openSessionLog,
   releaseQueueJobSlot,
+  beginBrowserQueueJob,
   resolveCastboxChannel,
   runBriefForItem,
   saveFailedLinks,
@@ -168,6 +169,7 @@ export function QueuePanel({
   const stopTranscriptionRef = useRef(false);
   const backpressureRef = useRef<PendingArtifactsBackpressure | null>(null);
   const runnerItemsRef = useRef<QueueItem[]>([]);
+  const stopRequestsRef = useRef<Promise<void>[]>([]);
   const [queueRunning, setQueueRunning] = useState(false);
   const [retryingBrowser, setRetryingBrowser] = useState(false);
   const [ocrEstimate, setOcrEstimate] = useState<CostEstimate | null>(null);
@@ -641,6 +643,12 @@ export function QueuePanel({
     });
   }, []);
 
+  function releaseStoppedBrowserJob(item: QueueItem) {
+    stopRequestsRef.current.push(releaseQueueJobSlot(item.id).catch((e) => {
+      appendLog(`Error [transcribe]: ${e instanceof Error ? e.message : String(e)} — ${item.displayLabel}`);
+    }));
+  }
+
   function stopDownloads() {
     if (!queueRunning) return;
     stopDownloadsRef.current = true;
@@ -649,7 +657,7 @@ export function QueuePanel({
     // Cancel running acquire stage tokens (cooperative cancellation).
     for (const it of runnerItemsRef.current) {
       if (it.acquire.status === "running") {
-        void cancelQueueJob(`${it.id}:acquire`);
+        stopRequestsRef.current.push(cancelQueueJob(`${it.id}:acquire`));
       }
     }
     cancelAcquirePendingSnapshot(runnerItemsRef.current);
@@ -663,8 +671,9 @@ export function QueuePanel({
 
     for (const it of runnerItemsRef.current) {
       if (it.transcribe.status === "running") {
-        void cancelQueueJob(`${it.id}:transcribe`);
-        if (it.browserPrepared) void cancelQueueJob(it.id);
+        stopRequestsRef.current.push(cancelQueueJob(`${it.id}:transcribe`));
+      } else if (it.acquire.status === "done" && it.transcribe.status === "pending" && it.browserPrepared) {
+        releaseStoppedBrowserJob(it);
       }
     }
     cancelTranscribePendingSnapshot(
@@ -683,10 +692,12 @@ export function QueuePanel({
     for (const it of runnerItemsRef.current) {
       if (it.acquire.status === "running" || it.transcribe.status === "running") {
         runningIds.add(it.id);
+      } else if (it.acquire.status === "done" && it.transcribe.status === "pending" && it.browserPrepared) {
+        releaseStoppedBrowserJob(it);
       }
     }
     for (const id of runningIds) {
-      void cancelQueueJob(id);
+      stopRequestsRef.current.push(cancelQueueJob(id));
     }
     cancelAcquirePendingSnapshot(runnerItemsRef.current);
     cancelTranscribePendingSnapshot(runnerItemsRef.current.filter((it) => it.acquire.status === "done"));
@@ -737,6 +748,7 @@ export function QueuePanel({
         acquireMediaItem,
         transcribeArtifact,
         browserQueueJobFinish,
+        beginBrowserQueueJob,
         releaseQueueJobSlot,
         discardTempWorkDir,
       };
@@ -767,6 +779,9 @@ export function QueuePanel({
     } finally {
       backpressureRef.current = null;
       runnerItemsRef.current = [];
+      // Late Stop requests must not cancel a retry or release its new names.
+      await Promise.allSettled(stopRequestsRef.current);
+      stopRequestsRef.current = [];
       // Drop temp work dirs for items that will not be transcribed (Stop /
       // cancel). Successful jobs already delete work_dir in Rust; clearAll also
       // discards. Without this, Stop left pending acquire→transcribe artifacts.
@@ -823,6 +838,11 @@ export function QueuePanel({
     for (const it of toDiscard) {
       if (!it.artifact) continue;
       await discardArtifact(it.artifact);
+    }
+    for (const it of items) {
+      if (it.browserPrepared && it.transcribe.status === "pending") {
+        await releaseQueueJobSlot(it.id);
+      }
     }
 
     // Only what was there on click: a Retry may restore the stored queue while

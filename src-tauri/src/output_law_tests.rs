@@ -728,6 +728,7 @@ fn video_settings(env: &Env) -> AppSettings {
 struct FakeDownloader {
     outputs: Mutex<Vec<String>>,
     formats: Mutex<Vec<String>>,
+    create_file: bool,
 }
 
 #[async_trait::async_trait]
@@ -742,6 +743,9 @@ impl VideoDownloader for FakeDownloader {
     ) -> Result<(), String> {
         self.outputs.lock().unwrap().push(output_template.to_string());
         self.formats.lock().unwrap().push(format.to_string());
+        if self.create_file {
+            fs::write(output_template, b"saved video").map_err(|e| e.to_string())?;
+        }
         Ok(())
     }
 }
@@ -769,6 +773,7 @@ struct KeptVideo {
     /// `-f` of every second yt-dlp request.
     formats: Vec<String>,
     events: String,
+    path: Option<PathBuf>,
 }
 
 /// The first yt-dlp pass left `files` in its work folder; run the "save video" step.
@@ -795,7 +800,7 @@ async fn keep_video(
         .collect();
     let (rec, sink) = recorder();
     let downloader = FakeDownloader::default();
-    pipeline::save_kept_video(
+    let path = pipeline::save_kept_video(
         Some((&sink, "job")),
         target,
         source,
@@ -810,6 +815,7 @@ async fn keep_video(
         downloads: downloader.outputs.into_inner().unwrap(),
         formats: downloader.formats.into_inner().unwrap(),
         events,
+        path,
     }
 }
 
@@ -845,6 +851,7 @@ async fn one_first_pass_video_is_reused_without_a_second_request() {
 
     assert!(kept.downloads.is_empty(), "second request: {:?}", kept.downloads);
     assert_eq!(read(&env.out_file("Channel_2026-11-26.mp4")), "first pass v2t-1.mp4");
+    assert_eq!(kept.path, Some(env.out_file("Channel_2026-11-26.mp4")));
     assert!(kept.events.contains("Reused downloaded video"), "{}", kept.events);
 }
 
@@ -861,6 +868,29 @@ async fn first_pass_audio_downloads_the_video_to_one_free_name() {
         kept.downloads,
         [format!("{}/Channel_2026-11-26.mp4", out_slash(&env))]
     );
+}
+
+#[tokio::test]
+async fn saved_video_path_is_available_for_brief_after_audio_first_pass() {
+    let env = Env::new("video-audio-brief");
+    let source = "https://vimeo.com/123";
+    let target = kept_video_target(&env, &env.window(), source);
+    let downloader = FakeDownloader {
+        create_file: true,
+        ..FakeDownloader::default()
+    };
+    let saved = pipeline::save_kept_video(
+        None,
+        &target,
+        source,
+        &[env.root.join("audio.m4a")],
+        true,
+        &CancellationToken::new(),
+        &downloader,
+    )
+    .await;
+    assert_eq!(saved, Some(env.out_file("Channel_2026-11-26.mp4")));
+    assert!(saved.unwrap().is_file());
 }
 
 #[tokio::test]
@@ -989,7 +1019,7 @@ fn window_resume_of_the_same_source_skips_finished_tracks() {
     let tracks = prepare_browser_tracks(
         &env.window(),
         &quiet(),
-        "job",
+        "browser-resume-skipped",
         &settings,
         &env.out,
         "Show",
@@ -1001,6 +1031,7 @@ fn window_resume_of_the_same_source_skips_finished_tracks() {
     )
     .unwrap();
     assert!(tracks.iter().all(|t| t.skip_transcribe), "{tracks:?}");
+    output_names::release_job_claims("browser-resume-skipped");
 }
 
 #[tokio::test]
@@ -1028,7 +1059,7 @@ async fn no_collision_keeps_template_names() {
     let tracks = prepare_browser_tracks(
         &env.window(),
         &quiet(),
-        "job",
+        "browser-template",
         &settings,
         &env.out,
         "Show",
@@ -1049,6 +1080,7 @@ async fn no_collision_keeps_template_names() {
             env.out_file("Show_2026-11-26_t2.txt")
         ]
     );
+    output_names::release_job_claims("browser-template");
 
     save_url_audio(&env, &env.window(), &settings, "Pod", "https://example.com/p", b"pod").await;
     assert_eq!(read(&env.out_file("Pod_2026-11-26.m4a")), "pod");
@@ -1133,7 +1165,7 @@ fn browser_whisper_picks_a_free_name_on_acquire_and_writes_it_on_finish() {
     let tracks = prepare_browser_tracks(
         &env.window(),
         &quiet(),
-        "job",
+        "browser-free-name",
         &settings,
         &env.out,
         "Talk",
@@ -1151,7 +1183,7 @@ fn browser_whisper_picks_a_free_name_on_acquire_and_writes_it_on_finish() {
     let result = finish_browser_tracks(
         &quiet(),
         &CancellationToken::new(),
-        "job",
+        "browser-free-name",
         &tracks,
         &[timed("B")],
         &work.to_string_lossy(),
@@ -1164,6 +1196,104 @@ fn browser_whisper_picks_a_free_name_on_acquire_and_writes_it_on_finish() {
     assert_eq!(read(&a.names.txt), a_txt);
     assert_eq!(read(&a.names.vtt), a_vtt);
     assert_eq!(read(Path::new(&result.transcript_path)), "[00:00:00] B");
+}
+
+#[test]
+fn browser_finish_cannot_overwrite_another_job_after_releasing_its_name() {
+    let env = Env::new("browser-released");
+    let mut settings = env.settings("{title}_{date}.{ext}");
+    settings.export_webvtt = true;
+    let registry = JobCancelRegistry::default();
+    let sink = quiet();
+    let acquire = |job_id: &str, source: &str| {
+        let cancel = registry.register_job(&format!("{job_id}:acquire"));
+        let tracks = prepare_browser_tracks(
+            &env.window(),
+            &sink,
+            job_id,
+            &settings,
+            &env.out,
+            "Talk",
+            DATE,
+            1,
+            source,
+            &[format!("{job_id}.wav")],
+            &cancel,
+        )
+        .unwrap();
+        crate::finish_acquire_job(
+            &registry,
+            job_id,
+            &Ok(AcquireOutcome::BrowserPrepared {
+                tracks: tracks.clone(),
+                work_dir: String::new(),
+                delete_audio_after: false,
+                language: None,
+                whisper_model_id: "base".into(),
+                export_webvtt: true,
+            }),
+        );
+        tracks
+    };
+    let finish = |job_id: &str, tracks: &[BrowserTrackInfo], text| {
+        registry.ensure_browser_stage(job_id);
+        let result = finish_browser_queue_job_with_sink(
+            &sink,
+            &registry,
+            job_id,
+            tracks,
+            &[timed(text)],
+            "",
+            false,
+            &env.out,
+            true,
+        );
+        crate::finish_browser_slot(&registry, job_id);
+        result
+    };
+
+    let a = acquire("browser-released-a", "https://example.com/a");
+    crate::finish_browser_slot(&registry, "browser-released-a");
+    let b = acquire("browser-released-b", "https://example.com/b");
+    assert_eq!(a[0].transcript_path, b[0].transcript_path);
+    let begin = |job_id, source, tracks: &[BrowserTrackInfo]| {
+        begin_browser_queue_job(
+            &env.window(),
+            &sink,
+            &registry,
+            job_id,
+            1,
+            source,
+            "Talk",
+            DATE,
+            &settings,
+            tracks,
+        )
+        .unwrap()
+    };
+    assert!(begin("browser-released-b", "https://example.com/b", &b).is_none());
+    finish("browser-released-b", &b, "B").unwrap();
+    let b_files = snapshot(&env);
+    assert_eq!(b_files.len(), 2);
+
+    let stale = finish("browser-released-a", &a, "A");
+    assert_eq!(snapshot(&env), b_files, "stale finish changed job B's files");
+    assert!(stale.is_err(), "stale finish must not report success");
+
+    let replanned = begin("browser-released-a", "https://example.com/a", &a)
+        .expect("retry must replan released names");
+    let result = finish("browser-released-a", &replanned, "A").unwrap();
+    assert_eq!(
+        PathBuf::from(result.transcript_path),
+        env.out_file("Talk_2026-11-26 (2).txt")
+            .canonicalize()
+            .unwrap()
+    );
+    assert_eq!(read(&env.out_file("Talk_2026-11-26 (2).txt")), "[00:00:00] A");
+    assert!(read(&env.out_file("Talk_2026-11-26 (2).vtt")).ends_with("\nA\n"));
+    for (name, contents) in b_files {
+        assert_eq!(read(&env.out_file(&name)), contents);
+    }
 }
 
 #[test]

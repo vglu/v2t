@@ -8,6 +8,7 @@ import type {
 import type { QueueItem, StageStatus } from "../types/queue";
 import type { TimedTranscript } from "../types/timedTranscript";
 import { transcribeBrowserTracks } from "./browserWhisper";
+import type { beginBrowserQueueJob } from "./invokeSafe";
 
 export type QueueRunnersShouldStop = () => boolean;
 
@@ -38,6 +39,7 @@ export type QueueRunnersInvoke = {
     exportWebVtt: boolean;
     shouldStop: () => boolean;
   }) => Promise<ProcessQueueItemResult>;
+  beginBrowserQueueJob: typeof beginBrowserQueueJob;
   releaseQueueJobSlot: (jobId: string) => Promise<void>;
   discardTempWorkDir: (workDir: string) => Promise<void>;
 };
@@ -188,7 +190,7 @@ export async function runAcquireLoop(args: {
     onUpdate();
   };
 
-  while (!shouldStop()) {
+  while (!shouldStop() || inFlight.size > 0) {
     // Start new acquires until we hit concurrency or capacity.
     while (inFlight.size < settings.acquireConcurrency && !shouldStop()) {
       const next = items.find(
@@ -263,6 +265,7 @@ export async function runAcquireLoop(args: {
                 displayLabel: outcome.displayLabel,
                 nTracks: outcome.nTracks,
                 bytesOnDisk: outcome.bytesOnDisk,
+                videoForBrief: outcome.videoForBrief,
               };
               next.transcribe.status = "pending";
               next.transcribe.detail = "Waiting for transcription…";
@@ -357,7 +360,7 @@ export async function runTranscribeLoop(args: {
     onUpdate();
   };
 
-  while (!shouldStop()) {
+  while (!shouldStop() || inFlight.size > 0) {
     while (inFlight.size < settings.transcribeConcurrency && !shouldStop()) {
       const next = items.find(
         (it) => it.acquire.status === "done" && it.transcribe.status === "pending",
@@ -383,6 +386,16 @@ export async function runTranscribeLoop(args: {
 
             let results: TimedTranscript[];
             try {
+              const replanned = await invoke.beginBrowserQueueJob({
+                jobId,
+                jobIndex,
+                source: next.source,
+                displayLabel: next.displayLabel,
+                settings: { ...settings, exportWebVtt: bp.exportWebVtt },
+                tracks: bp.tracks,
+              });
+              if (shouldStop()) throw new Error("Job cancelled");
+              if (replanned) bp.tracks = replanned;
               results = await transcribeBrowserTracks({
                 whisperModelId: bp.whisperModelId,
                 tracks: bp.tracks,

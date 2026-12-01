@@ -411,6 +411,28 @@ export async function releaseQueueJobSlot(jobId: string): Promise<void> {
   await invoke("release_queue_job_slot", { jobId });
 }
 
+export async function beginBrowserQueueJob(args: {
+  jobId: string;
+  jobIndex: number;
+  source: string;
+  displayLabel: string;
+  settings: AppSettings;
+  tracks: BrowserTrackInfo[];
+}): Promise<BrowserTrackInfo[] | null> {
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return await invoke<BrowserTrackInfo[] | null>("begin_browser_queue_job", args);
+  } catch (e) {
+    const msg =
+      typeof e === "string"
+        ? e
+        : e instanceof Error
+          ? e.message
+          : "begin_browser_queue_job failed";
+    throw new Error(msg);
+  }
+}
+
 /** App version baked into the bundle (from `tauri.conf.json`). Authoritative
  * for "which build am I running". Returns null outside the Tauri runtime. */
 export async function getAppVersion(): Promise<string | null> {
