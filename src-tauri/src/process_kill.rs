@@ -1,13 +1,33 @@
 //! Best-effort termination of child process trees.
 
+use std::io;
+use tokio::process::{Child, Command};
+
 pub fn configure_command(cmd: &mut tokio::process::Command) {
     #[cfg(target_os = "macos")]
-    {
-        use std::os::unix::process::CommandExt;
-        cmd.as_std_mut().process_group(0);
-    }
+    configure_process_group(cmd);
     #[cfg(not(target_os = "macos"))]
     let _ = cmd;
+}
+
+#[cfg(unix)]
+fn configure_process_group(cmd: &mut Command) {
+    use std::os::unix::process::CommandExt;
+    cmd.as_std_mut().process_group(0);
+}
+
+#[cfg(unix)]
+fn kill_process_group(pid: u32) {
+    let Ok(pid) = i32::try_from(pid) else {
+        eprintln!("Invalid process group ID: {pid}");
+        return;
+    };
+    if unsafe { libc::kill(-pid, libc::SIGKILL) } != 0 {
+        let err = io::Error::last_os_error();
+        if err.raw_os_error() != Some(libc::ESRCH) {
+            eprintln!("Failed to kill process group {pid}: {err}");
+        }
+    }
 }
 
 #[cfg(windows)]
@@ -26,16 +46,7 @@ pub fn kill_process_tree(pid: u32) {
         let _ = c.status();
     }
     #[cfg(target_os = "macos")]
-    {
-        if let Ok(pid) = i32::try_from(pid) {
-            // Each managed child starts a new process group with its PID.
-            if unsafe { libc::kill(-pid, libc::SIGKILL) } != 0 {
-                eprintln!("Failed to kill process group {pid}: {}", std::io::Error::last_os_error());
-            }
-        } else {
-            eprintln!("Invalid process group ID: {pid}");
-        }
-    }
+    kill_process_group(pid);
 
     #[cfg(all(unix, not(target_os = "macos")))]
     {
@@ -43,6 +54,112 @@ pub fn kill_process_tree(pid: u32) {
             .args(["-9", &pid.to_string()])
             .status();
     }
+}
+
+/// Owns the termination target even after the immediate child exits.
+pub(crate) struct StreamingProcessTree {
+    #[cfg(windows)]
+    job: std::os::windows::io::OwnedHandle,
+    #[cfg(not(windows))]
+    pid: u32,
+}
+
+impl StreamingProcessTree {
+    #[cfg(not(windows))]
+    pub(crate) fn spawn(cmd: &mut Command) -> io::Result<(Child, Self)> {
+        #[cfg(unix)]
+        configure_process_group(cmd);
+        let child = cmd.spawn()?;
+        let pid = spawned_pid(&child)?;
+        Ok((child, Self { pid }))
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn spawn(cmd: &mut Command) -> io::Result<(Child, Self)> {
+        use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+        use windows_sys::Win32::System::JobObjects::{AssignProcessToJobObject, CreateJobObjectW};
+        use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, CREATE_SUSPENDED};
+
+        let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+        if job.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        let job = unsafe { OwnedHandle::from_raw_handle(job) };
+        // Assign before the first instruction so an early descendant cannot escape the job.
+        let child = cmd
+            .creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED)
+            .kill_on_drop(true)
+            .spawn()?;
+        let process = child
+            .raw_handle()
+            .ok_or_else(|| io::Error::other("Spawned process has no handle"))?;
+        if unsafe { AssignProcessToJobObject(job.as_raw_handle(), process) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        resume_suspended_process(spawned_pid(&child)?)?;
+        Ok((child, Self { job }))
+    }
+
+    pub(crate) fn kill(&self) {
+        #[cfg(windows)]
+        {
+            use std::os::windows::io::AsRawHandle;
+            use windows_sys::Win32::System::JobObjects::TerminateJobObject;
+
+            if unsafe { TerminateJobObject(self.job.as_raw_handle(), 1) } == 0 {
+                eprintln!("Failed to terminate process job: {}", io::Error::last_os_error());
+            }
+        }
+        #[cfg(unix)]
+        kill_process_group(self.pid);
+        #[cfg(not(any(windows, unix)))]
+        kill_process_tree(self.pid);
+    }
+}
+
+fn spawned_pid(child: &Child) -> io::Result<u32> {
+    child
+        .id()
+        .ok_or_else(|| io::Error::other("Spawned process has no PID"))
+}
+
+#[cfg(windows)]
+fn resume_suspended_process(pid: u32) -> io::Result<()> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Thread32First, Thread32Next, TH32CS_SNAPTHREAD, THREADENTRY32,
+    };
+    use windows_sys::Win32::System::Threading::{OpenThread, ResumeThread, THREAD_SUSPEND_RESUME};
+
+    // Rust exposes the process handle, not the initial thread of the suspended child.
+    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) };
+    if snapshot == INVALID_HANDLE_VALUE {
+        return Err(io::Error::last_os_error());
+    }
+    let snapshot = unsafe { OwnedHandle::from_raw_handle(snapshot) };
+    let mut entry = THREADENTRY32 {
+        dwSize: std::mem::size_of::<THREADENTRY32>() as u32,
+        ..Default::default()
+    };
+    let mut found = unsafe { Thread32First(snapshot.as_raw_handle(), &mut entry) };
+    while found != 0 {
+        if entry.th32OwnerProcessID == pid {
+            let thread = unsafe { OpenThread(THREAD_SUSPEND_RESUME, 0, entry.th32ThreadID) };
+            if thread.is_null() {
+                return Err(io::Error::last_os_error());
+            }
+            let thread = unsafe { OwnedHandle::from_raw_handle(thread) };
+            return if unsafe { ResumeThread(thread.as_raw_handle()) } == u32::MAX {
+                Err(io::Error::last_os_error())
+            } else {
+                Ok(())
+            };
+        }
+        entry.dwSize = std::mem::size_of::<THREADENTRY32>() as u32;
+        found = unsafe { Thread32Next(snapshot.as_raw_handle(), &mut entry) };
+    }
+    Err(io::Error::last_os_error())
 }
 
 #[cfg(all(test, target_os = "macos"))]

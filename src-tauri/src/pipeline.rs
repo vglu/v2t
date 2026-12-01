@@ -760,17 +760,13 @@ pub(crate) async fn run_yt_dlp_streaming(
     // Stdio::piped() Python defaults to cp1252 and crashes with `OSError: [Errno 22]
     // Invalid argument` when printing non-ASCII metadata (e.g. UA/RU video titles).
     cmd.env("PYTHONIOENCODING", "utf-8");
-    apply_win_no_window(&mut cmd);
-    process_kill::configure_command(&mut cmd);
     #[cfg(test)]
     let _ = tests::PIPE_DRAIN_FIXTURE.try_with(|fixture| {
         cmd.env("V2T_PIPE_DRAIN_ADDR", fixture.addr.to_string());
     });
 
-    let mut child = cmd
-        .spawn()
+    let (mut child, tree) = process_kill::StreamingProcessTree::spawn(&mut cmd)
         .map_err(|e| format!("Failed to spawn process: {e}"))?;
-    let pid = child.id();
 
     let stderr = child.stderr.take().ok_or("yt-dlp: no stderr pipe")?;
     let stdout = child.stdout.take().ok_or("yt-dlp: no stdout pipe")?;
@@ -803,7 +799,7 @@ pub(crate) async fn run_yt_dlp_streaming(
         tokio::select! {
             biased;
             _ = cancel.cancelled() => {
-                if let Some(p) = pid { process_kill::kill_process_tree(p); }
+                tree.kill();
                 wait_handle.abort();
                 stderr_task.abort();
                 stdout_task.abort();
@@ -830,7 +826,7 @@ pub(crate) async fn run_yt_dlp_streaming(
                     Err(p) => p.into_inner().elapsed(),
                 };
                 if elapsed > heartbeat {
-                    if let Some(p) = pid { process_kill::kill_process_tree(p); }
+                    tree.kill();
                     wait_handle.abort();
                     stderr_task.abort();
                     stdout_task.abort();
@@ -847,7 +843,10 @@ pub(crate) async fn run_yt_dlp_streaming(
     let _ = tests::PIPE_DRAIN_FIXTURE.try_with(|fixture| fixture.draining.notify_one());
     let drain = tokio::select! {
         biased;
-        _ = cancel.cancelled() => Err(JOB_CANCELLED_MSG.to_string()),
+        _ = cancel.cancelled() => {
+            tree.kill();
+            Err(JOB_CANCELLED_MSG.to_string())
+        },
         result = async {
             let stderr = (&mut stderr_task).await
                 .map_err(|e| format!("yt-dlp stderr task: {e}"))?
