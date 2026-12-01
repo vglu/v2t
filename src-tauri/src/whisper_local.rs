@@ -479,8 +479,6 @@ fn build_retry_args(
     locate_vad: impl FnOnce() -> Option<PathBuf>,
 ) -> Vec<String> {
     let mut retry_args = args.to_vec();
-    retry_args.retain(|a| a != "-of");
-    // Replace -of path
     if let Some(idx) = retry_args.iter().position(|a| a == "-of") {
         if idx + 1 < retry_args.len() {
             retry_args[idx + 1] = retry_base.to_string_lossy().into_owned();
