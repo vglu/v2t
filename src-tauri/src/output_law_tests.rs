@@ -69,6 +69,64 @@ fn quiet() -> SinkHandle {
     recorder().1
 }
 
+#[test]
+fn browser_playlist_resumes_the_original_track_after_a_gap() {
+    let env = Env::new("sparse-browser-playlist");
+    let law = env.window();
+    let mut settings = env.settings("{title}.{ext}");
+    settings.export_webvtt = false;
+    let source = "https://www.youtube.com/playlist?list=PL123";
+    let plan = plan_track(&env, &law, &settings, "Playlist", source, 10, 3);
+    finish_track(plan, &settings, source, 10, 3, "already transcribed");
+    let (rec, sink) = recorder();
+    let job_id = "sparse-browser-playlist";
+    let template = pipeline::download_template_path(&env.root);
+    let template = template.to_str().unwrap();
+    for (index, id) in [(1, "z-last"), (2, "m-middle"), (10, "a-first")] {
+        let name = template
+            .replace("%(playlist_index)010d", &format!("{index:010}"))
+            .replace("%(id)s", id)
+            .replace("%(ext)s", "m4a");
+        fs::write(name, id).unwrap();
+    }
+    let media = pipeline::sorted_downloaded_media(&env.root).unwrap();
+    let wavs: Vec<_> = media
+        .iter()
+        .enumerate()
+        .map(|(position, file)| {
+            pipeline::normalized_wav_path(&env.root, position, Some(file))
+                .to_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect();
+    let tracks = prepare_browser_tracks(
+        &law,
+        &sink,
+        job_id,
+        &settings,
+        &env.out,
+        "Playlist",
+        DATE,
+        1,
+        source,
+        &wavs,
+        &CancellationToken::new(),
+    )
+    .unwrap();
+    output_names::release_job_claims(job_id);
+    assert_eq!(
+        Path::new(&tracks[2].transcript_path),
+        env.out_file("Playlist_t10.txt"),
+    );
+    assert!(tracks[2].skip_transcribe);
+    let events = rec.0.lock().unwrap().join("\n");
+    assert!(
+        events.contains("subtask_index: 10, status: \"skipped\""),
+        "{events}"
+    );
+}
+
 struct Env {
     root: PathBuf,
     out: PathBuf,
@@ -895,6 +953,104 @@ async fn first_pass_audio_downloads_the_video_to_one_free_name() {
         kept.downloads,
         [format!("{}/Channel_2026-11-26.mp4", out_slash(&env))]
     );
+}
+
+#[tokio::test]
+async fn best_audio_retry_is_not_copied_as_video() {
+    #[cfg(unix)]
+    use std::os::unix::process::ExitStatusExt;
+    #[cfg(windows)]
+    use std::os::windows::process::ExitStatusExt;
+    use std::process::{ExitStatus, Output};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct RetryTools {
+        work: PathBuf,
+        calls: AtomicUsize,
+    }
+
+    #[async_trait::async_trait]
+    impl pipeline::RemoteMediaTools for RetryTools {
+        async fn download(&self, args: &crate::yt_dlp_args::YtDlpArgs) -> Result<Output, String> {
+            let call = self.calls.fetch_add(1, Ordering::Relaxed);
+            let (status, stderr) = match call {
+                0 => {
+                    assert!(args.iter().any(|arg| arg == "-x"), "{args:?}");
+                    fs::write(self.work.join("v2t-NA-incomplete.webm"), b"partial").unwrap();
+                    (
+                        ExitStatus::from_raw(1),
+                        b"ERROR: Postprocessing: unable to obtain file audio codec with ffprobe"
+                            .to_vec(),
+                    )
+                }
+                1 => {
+                    assert!(
+                        args.windows(2).any(|pair| pair == ["-f", "ba/b"]),
+                        "{args:?}"
+                    );
+                    assert!(!args.iter().any(|arg| arg == "-x"), "{args:?}");
+                    assert!(!self.work.join("v2t-NA-incomplete.webm").exists());
+                    fs::write(self.work.join("v2t-NA-track.webm"), b"audio only").unwrap();
+                    (ExitStatus::from_raw(0), Vec::new())
+                }
+                _ => panic!("unexpected extra first-pass request: {args:?}"),
+            };
+            Ok(Output {
+                status,
+                stderr,
+                stdout: Vec::new(),
+            })
+        }
+
+        async fn lacks_audio(&self, media: &[PathBuf]) -> Result<bool, String> {
+            assert_eq!(media, [self.work.join("v2t-NA-track.webm")]);
+            Ok(false)
+        }
+    }
+
+    let env = Env::new("video-best-audio-retry");
+    let source = "https://vimeo.com/123";
+    let target = kept_video_target(&env, &env.window(), source);
+    let tools = RetryTools {
+        work: env.root.join("work"),
+        calls: AtomicUsize::new(0),
+    };
+    fs::create_dir(&tools.work).unwrap();
+    let (rec, sink) = recorder();
+    let downloader = FakeDownloader {
+        create_file: true,
+        ..FakeDownloader::default()
+    };
+
+    let (_, are_audio, may_be_audio_only, kept) = pipeline::prepare_remote_media(
+        source,
+        &tools.work,
+        None,
+        None,
+        crate::yt_dlp_args::YtDlpConfigFiles::Ignore,
+        None,
+        Some(&target),
+        &CancellationToken::new(),
+        Some((&sink, "job")),
+        None,
+        &tools,
+        &downloader,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(tools.calls.load(Ordering::Relaxed), 2);
+    assert!(!are_audio);
+    assert!(may_be_audio_only);
+    let events = rec.0.lock().unwrap().join("\n");
+    assert_eq!(
+        downloader.outputs.into_inner().unwrap(),
+        [format!("{}/Channel_2026-11-26.mp4", out_slash(&env))],
+        "must download video: {events}"
+    );
+    assert_eq!(kept, Some(env.out_file("Channel_2026-11-26.mp4")));
+    assert_eq!(read(&kept.unwrap()), "saved video");
+    assert!(!env.out_file("Channel_2026-11-26.webm").exists());
 }
 
 #[tokio::test]
