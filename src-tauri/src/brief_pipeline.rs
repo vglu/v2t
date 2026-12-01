@@ -823,6 +823,54 @@ mod tests {
     }
 
     #[test]
+    fn truncate_cyrillic_and_emoji_at_character_boundary() {
+        let (text, was) = truncate_transcript("аб🙂в", 3);
+        assert!(was);
+        assert_eq!(
+            text,
+            "аб🙂\n\n[Transcript truncated — document covers first 3 characters only.]"
+        );
+    }
+
+    #[test]
+    fn truncate_inside_emoji_byte_sequence() {
+        let (text, was) = truncate_transcript("a🙂бx", 3);
+        assert!(was);
+        assert_eq!(
+            text,
+            "a🙂б\n\n[Transcript truncated — document covers first 3 characters only.]"
+        );
+    }
+
+    #[test]
+    fn truncate_multibyte_text_at_exact_limit() {
+        let (text, was) = truncate_transcript("аб🙂", 3);
+        assert!(!was);
+        assert_eq!(text, "аб🙂");
+    }
+
+    #[test]
+    fn truncate_multibyte_text_at_line_boundary() {
+        let (text, was) = truncate_transcript("аб🙂\nвгд", 5);
+        assert!(was);
+        assert_eq!(
+            text,
+            "аб🙂\n\n[Transcript truncated — document covers first 5 characters only.]"
+        );
+    }
+
+    #[test]
+    fn truncate_nonempty_text_at_zero() {
+        let (text, was) = truncate_transcript("🙂", 0);
+        assert!(was);
+        assert_eq!(
+            text,
+            "\n\n[Transcript truncated — document covers first 0 characters only.]"
+        );
+        assert_eq!(truncate_transcript("", 0), (String::new(), false));
+    }
+
+    #[test]
     fn detect_gaps_repeated_lines() {
         let repeated = "let me share my screen\n".repeat(10);
         assert!(detect_transcript_gaps(&repeated));
