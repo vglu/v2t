@@ -54,6 +54,7 @@ export function ReadinessPanel({
       : apiKeyOk;
 
   const allOk = toolsReady && outputOk && transcriptionReady;
+  const localOnly = !toolsUnknown && ffmpegOk && !ytDlpOk && outputOk && transcriptionReady;
 
   function fixTarget(): PrefsTarget {
     if (!outputOk) return { depth: "essentials", focus: "output-dir" };
@@ -218,8 +219,8 @@ export function ReadinessPanel({
       <div className="setup-notice-main">
         <span className="setup-notice-mark" aria-hidden>!</span>
         <div>
-          <h2>{t("simple.title")}</h2>
-          <p>{t("simple.body")}</p>
+          <h2>{t(localOnly ? "simple.local_only_title" : "simple.title")}</h2>
+          <p>{t(localOnly ? "simple.local_only_body" : "simple.body")}</p>
         </div>
         <button
           type="button"

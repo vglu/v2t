@@ -1,6 +1,10 @@
 {
   "title": "Przed rozpoczęciem",
   "panel_aria": "Lista wymagań do ustawienia",
+  "simple": {
+    "local_only_title": "Pliki lokalne są gotowe",
+    "local_only_body": "Zainstaluj yt-dlp, aby przetwarzać linki. Pliki lokalne można uruchomić teraz."
+  },
   "sub": {
     "all_ok": "Wszystko gotowe — dodaj pliki lub URL poniżej i naciśnij \"Start kolejki\".",
     "needs_work": "Dokonaj listy zadań (współczesne narzędzia i pliki są automatycznie wykrywane)."

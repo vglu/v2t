@@ -388,7 +388,16 @@ async fn transcribe_artifact(
 /// Delete a temp artifact's work_dir. Refuses to delete paths outside system temp.
 #[tauri::command]
 fn discard_artifact(artifact: AcquiredArtifact) -> Result<(), String> {
-    let work_dir = std::path::Path::new(&artifact.work_dir);
+    discard_work_dir(&artifact.work_dir)
+}
+
+#[tauri::command]
+fn discard_temp_work_dir(work_dir: String) -> Result<(), String> {
+    discard_work_dir(&work_dir)
+}
+
+fn discard_work_dir(path: &str) -> Result<(), String> {
+    let work_dir = std::path::Path::new(path);
     if !work_dir.exists() {
         return Ok(());
     }
@@ -742,6 +751,7 @@ pub fn run() {
             acquire_media_item,
             transcribe_artifact,
             discard_artifact,
+            discard_temp_work_dir,
             load_ui_queue,
             ui_queue_unread_rows,
             save_ui_queue,

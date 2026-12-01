@@ -105,6 +105,58 @@ describe("settings that were not read are never written", () => {
     expect(within(alert).getByRole("button", { name: "Retry" })).toBeEnabled();
   });
 
+  describe("queue readiness without yt-dlp", () => {
+    it("starts a local file but leaves a URL waiting", async () => {
+      const item = (id: string, kind: "file" | "url", source: string) => ({
+        id, kind, source, displayLabel: id, language: null,
+        acquire: { status: "pending", attempts: 0 },
+        transcribe: { status: "pending", attempts: 0 },
+      });
+      const acquired: string[] = [];
+      const indexes: number[] = [];
+      mockBackend({
+        load_settings: () => settingsWith({ onboardingCompleted: true, transcriptionMode: "browserWhisper" }),
+        check_dependencies: () => ({ ffmpegFound: true, ytDlpFound: false, whisperCliFound: false, whisperModelReady: false }),
+        load_ui_queue: () => [item("remote", "url", "https://example.com/a"), item("local", "file", "C:\\media\\a.mp4")],
+        acquire_media_item: (args) => {
+          acquired.push(args.source as string);
+          indexes.push(args.jobIndex as number);
+          return { kind: "completed", transcriptPath: "C:\\Out\\a.txt", summary: "saved" };
+        },
+      });
+      render(<App />);
+      await screen.findByText("local");
+      await waitFor(() => expect(screen.getByTestId("start-queue")).toBeEnabled());
+      await click(screen.getByTestId("start-queue"));
+      await waitFor(() => expect(screen.getByTestId("job-status-local")).toHaveTextContent("done"));
+      expect(acquired).toEqual(["C:\\media\\a.mp4"]);
+      expect(indexes).toEqual([2]);
+      expect(screen.getByTestId("job-status-remote")).toHaveTextContent("pending");
+      expect(screen.getByTestId("start-queue")).toBeDisabled();
+    });
+
+    it("transcribes an already acquired URL without yt-dlp", async () => {
+      mockBackend({
+        load_settings: () => settingsWith({ onboardingCompleted: true, transcriptionMode: "browserWhisper" }),
+        check_dependencies: () => ({ ffmpegFound: true, ytDlpFound: false, whisperCliFound: false, whisperModelReady: false }),
+        load_ui_queue: () => [{
+          id: "acquired", kind: "url", source: "https://example.com/a", displayLabel: "acquired",
+          language: null, acquire: { status: "done", attempts: 1 }, transcribe: { status: "pending", attempts: 0 },
+          artifact: { workDir: "C:\\Temp\\a", wavPaths: ["C:\\Temp\\a\\a.wav"], sourceMediaFiles: [],
+            sourceMediaFilesAreAudio: false, date: "2026-01-01", displayLabel: "acquired", nTracks: 1, bytesOnDisk: 1 },
+        }],
+        transcribe_artifact: () => ({ transcriptPath: "C:\\Out\\a.txt", summary: "saved" }),
+      });
+      render(<App />);
+      await screen.findByText("acquired");
+      await waitFor(() => expect(screen.getByTestId("start-queue")).toBeEnabled());
+      await click(screen.getByTestId("start-queue"));
+      await waitFor(() => expect(screen.getByTestId("job-status-acquired")).toHaveTextContent("done"));
+      expect(calls).toContain("transcribe_artifact");
+      expect(calls).not.toContain("acquire_media_item");
+    });
+  });
+
   it("does not save from the language switcher", async () => {
     mockBackend(failingLoad);
     render(<App />);

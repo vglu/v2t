@@ -224,7 +224,7 @@ export default function App() {
 
   const readinessComplete = useMemo(() => {
     if (!deps) return false;
-    const tools = deps.ffmpegFound && deps.ytDlpFound;
+    const tools = deps.ffmpegFound;
     const out = Boolean(settings.outputDir?.trim());
     if (!tools || !out) return false;
     if (settings.transcriptionMode === "httpApi") {
@@ -465,6 +465,7 @@ export default function App() {
         <QueuePanel
           settings={settings}
           readinessComplete={readinessComplete}
+          ytDlpAvailable={deps?.ytDlpFound ?? false}
           onOpenOutputSettings={() =>
             openPreferences({ depth: "essentials", focus: "output-dir" })
           }
