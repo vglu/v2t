@@ -933,6 +933,23 @@ impl AsrCueQuality {
     }
 }
 
+/// Settings passed to one local decoder attempt, whether or not its result was used.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AsrDecodeRun {
+    pub temperature: f64,
+    /// Selected as the result of this decode; isolated clips may still be rejected during splice.
+    pub selected: bool,
+    pub condition_on_previous_text: bool,
+    pub isolated_clip: bool,
+    pub suppress_nst: bool,
+    pub vad_enabled: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vad_model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vad_min_speech_ms: Option<u32>,
+}
+
 /// Decode provenance for comparable runs (TASK-ASR-L5).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -941,10 +958,11 @@ pub struct AsrProvenance {
     pub model: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
-    pub temperature: f64,
-    pub condition_on_previous_text: bool,
-    pub suppress_nst: bool,
-    pub vad_enabled: bool,
+    /// Summary values are null when selected decodes differ or the provider does not expose them.
+    pub temperature: Option<f64>,
+    pub condition_on_previous_text: Option<bool>,
+    pub suppress_nst: Option<bool>,
+    pub vad_enabled: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vad_model: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -953,6 +971,9 @@ pub struct AsrProvenance {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub seed: Option<u64>,
     pub export_webvtt: bool,
+    /// Settings of local decoder attempts, including attempts restored from checkpoints.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub decode_runs: Vec<AsrDecodeRun>,
 }
 
 /// SHA-256 hex of UTF-8 transcript plain text (trimmed) for duplicate detection.
