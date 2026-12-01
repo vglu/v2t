@@ -204,11 +204,31 @@ async fn ocr_bytes(
         .await
         .map_err(|e| format!("Failed to parse Gemini response: {}", e.without_url()))?;
 
-    let text = json["candidates"][0]["content"]["parts"][0]["text"]
-        .as_str()
-        .unwrap_or("")
-        .to_string();
-
+    if let Some(reason) = json["promptFeedback"]["blockReason"].as_str() {
+        return Err(format!(
+            "Gemini blocked OCR: {}",
+            redact_key(reason, api_key)
+        ));
+    }
+    let candidate = &json["candidates"][0];
+    if let Some(reason) = candidate["finishReason"].as_str() {
+        if reason != "STOP" {
+            return Err(format!(
+                "Gemini OCR did not complete: {}",
+                redact_key(reason, api_key)
+            ));
+        }
+    }
+    let text: String = candidate["content"]["parts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|part| part["thought"].as_bool() != Some(true))
+        .filter_map(|part| part["text"].as_str())
+        .collect();
+    if text.trim().is_empty() {
+        return Err("Gemini OCR returned no text".to_string());
+    }
     Ok(text)
 }
 
