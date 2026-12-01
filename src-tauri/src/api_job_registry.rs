@@ -288,12 +288,12 @@ impl ApiJobRegistry {
         self.jobs.read().ok().and_then(|g| g.get(id).map(|e| e.job.clone()))
     }
 
-    /// Subscribe to live updates for a job. Returns `None` if the job is unknown.
-    pub fn subscribe(&self, id: &str) -> Option<broadcast::Receiver<ApiJobEvent>> {
+    /// Read the snapshot and subscribe under the same lock as job updates.
+    pub fn subscribe(&self, id: &str) -> Option<(ApiJob, broadcast::Receiver<ApiJobEvent>)> {
         self.jobs
             .read()
             .ok()
-            .and_then(|g| g.get(id).map(|e| e.sender.subscribe()))
+            .and_then(|g| g.get(id).map(|e| (e.job.clone(), e.sender.subscribe())))
     }
 
     fn broadcast(entry: &ApiJobEntry, event: ApiJobEvent) {
