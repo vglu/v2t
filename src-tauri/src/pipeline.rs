@@ -382,12 +382,9 @@ async fn retry_yt_dlp_merged_video_audio(
     js: Option<&str>,
     cookies: Option<&str>,
     config_files: YtDlpConfigFiles,
-    yt_dlp: &Path,
     work_dir: &Path,
-    cancel: &CancellationToken,
     maybe_log: Option<(&SinkHandle, &str)>,
-    gate: Option<&HostGate>,
-    pacing: Option<&PacingConfig>,
+    tools: &dyn RemoteMediaTools,
 ) -> Result<std::process::Output, String> {
     if let Some((sink, jid)) = maybe_log.as_ref() {
         emit_pipeline_text(
@@ -409,7 +406,7 @@ async fn retry_yt_dlp_merged_video_audio(
         Some("mp4"),
         config_files,
     );
-    download_yt_dlp_with_args(yt_dlp, &merge_args, cancel, maybe_log, "yt-dlp", source, gate, pacing).await
+    tools.download(&merge_args).await
 }
 
 async fn retry_yt_dlp_tiktok_h264(
@@ -418,12 +415,9 @@ async fn retry_yt_dlp_tiktok_h264(
     js: Option<&str>,
     cookies: Option<&str>,
     config_files: YtDlpConfigFiles,
-    yt_dlp: &Path,
     work_dir: &Path,
-    cancel: &CancellationToken,
     maybe_log: Option<(&SinkHandle, &str)>,
-    gate: Option<&HostGate>,
-    pacing: Option<&PacingConfig>,
+    tools: &dyn RemoteMediaTools,
 ) -> Result<std::process::Output, String> {
     if let Some((sink, jid)) = maybe_log.as_ref() {
         emit_pipeline_text(
@@ -445,7 +439,7 @@ async fn retry_yt_dlp_tiktok_h264(
         None,
         config_files,
     );
-    download_yt_dlp_with_args(yt_dlp, &args, cancel, maybe_log, "yt-dlp", source, gate, pacing).await
+    tools.download(&args).await
 }
 
 pub fn tail_stderr(data: &[u8]) -> String {
@@ -554,10 +548,6 @@ pub(crate) fn download_template_path(dir: &Path) -> PathBuf {
     dir.join("v2t-%(playlist_index)010d-%(id)s.%(ext)s")
 }
 
-pub(crate) fn best_audio_retry_may_be_audio_only() -> bool {
-    true
-}
-
 pub(crate) fn normalized_wav_path(
     work_dir: &Path,
     position: usize,
@@ -572,7 +562,11 @@ pub(crate) fn normalized_wav_path(
 }
 
 pub(crate) fn downloaded_playlist_index(path: &Path) -> Option<u32> {
-    let (index, _) = path.file_name()?.to_str()?.strip_prefix("v2t-")?.split_once('-')?;
+    let (index, _) = path
+        .file_name()?
+        .to_str()?
+        .strip_prefix("v2t-")?
+        .split_once('-')?;
     if index.len() != 10 || !index.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
@@ -1279,6 +1273,42 @@ async fn download_single_video(
     None
 }
 
+#[async_trait::async_trait]
+pub(crate) trait RemoteMediaTools: Send + Sync {
+    async fn download(&self, args: &YtDlpArgs) -> Result<std::process::Output, String>;
+    async fn lacks_audio(&self, media: &[PathBuf]) -> Result<bool, String>;
+}
+
+struct SystemRemoteMediaTools<'a> {
+    downloader: &'a YtDlpVideoDownloader<'a>,
+    source: &'a str,
+    ffmpeg: &'a Path,
+    ffmpeg_override: Option<&'a str>,
+    cancel: &'a CancellationToken,
+    maybe_log: Option<(&'a SinkHandle, &'a str)>,
+}
+
+#[async_trait::async_trait]
+impl RemoteMediaTools for SystemRemoteMediaTools<'_> {
+    async fn download(&self, args: &YtDlpArgs) -> Result<std::process::Output, String> {
+        download_yt_dlp_with_args(
+            self.downloader.yt_dlp,
+            args,
+            self.cancel,
+            self.maybe_log,
+            "yt-dlp",
+            self.source,
+            self.downloader.gate,
+            self.downloader.pacing,
+        )
+        .await
+    }
+
+    async fn lacks_audio(&self, media: &[PathBuf]) -> Result<bool, String> {
+        any_media_lacks_audio(self.ffmpeg, self.ffmpeg_override, media, self.cancel).await
+    }
+}
+
 pub async fn prepare_media_audio(
     maybe_log: Option<(&SinkHandle, &str)>,
     source: String,
@@ -1314,54 +1344,120 @@ pub async fn prepare_media_audio(
     let work_dir = std::env::temp_dir().join(format!("v2t-work-{nanos}"));
     fs::create_dir_all(&work_dir).map_err(|e| format!("create work dir: {e}"))?;
 
-    let mut kept_video = None;
     let is_remote = source_kind == "url" || (source_kind != "file" && is_http_url(&source));
-    let (input_files, source_media_files_are_audio, source_media_files_may_be_audio_only) = if is_remote {
+    let prepared = if is_remote {
         let yt_dlp = deps::resolve_tool_path(yt_dlp_override.as_deref(), "yt-dlp")
             .ok_or_else(|| "yt-dlp not found (needed for URLs)".to_string())?;
+        let js = yt_dlp_js_runtimes.as_deref();
+        let cookies = cookies_from_browser.as_deref();
+        let downloader = YtDlpVideoDownloader {
+            yt_dlp: &yt_dlp,
+            js,
+            cookies,
+            config_files,
+            gate,
+            pacing,
+        };
+        prepare_remote_media(
+            &source,
+            &work_dir,
+            js,
+            cookies,
+            config_files,
+            audio_format_for_yt_dlp,
+            video_target.as_ref().filter(|_| keep_downloaded_video),
+            cancel,
+            maybe_log,
+            pacing,
+            &SystemRemoteMediaTools {
+                downloader: &downloader,
+                source: &source,
+                ffmpeg: &ffmpeg,
+                ffmpeg_override: ffmpeg_override.as_deref(),
+                cancel,
+                maybe_log,
+            },
+            &downloader,
+        )
+        .await?
+    } else {
+        let p = PathBuf::from(&source);
+        if !p.is_file() {
+            let _ = fs::remove_dir_all(&work_dir);
+            return Err(format!("File not found: {}", source));
+        }
+        (vec![p], false, false, None)
+    };
 
+    let (input_files, source_media_files_are_audio, source_media_files_may_be_audio_only, kept_video) =
+        prepared;
+    normalize_prepared_media(
+        &work_dir,
+        &ffmpeg,
+        ffmpeg_override.as_deref(),
+        input_files,
+        is_remote,
+        source_media_files_are_audio,
+        source_media_files_may_be_audio_only,
+        kept_video,
+        cancel,
+        maybe_log,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn prepare_remote_media(
+    source: &str,
+    work_dir: &Path,
+    js: Option<&str>,
+    original_cookies: Option<&str>,
+    config_files: YtDlpConfigFiles,
+    audio_format_for_yt_dlp: Option<DownloadedAudioFormat>,
+    video_target: Option<&VideoTarget>,
+    cancel: &CancellationToken,
+    maybe_log: Option<(&SinkHandle, &str)>,
+    pacing: Option<&PacingConfig>,
+    tools: &dyn RemoteMediaTools,
+    downloader: &dyn VideoDownloader,
+) -> Result<(Vec<PathBuf>, bool, bool, Option<PathBuf>), String> {
+    let (media, source_media_files_are_audio, source_media_files_may_be_audio_only) = {
         // The playlist index sorts entries in source order; id disambiguates files.
-        let template_path = download_template_path(&work_dir);
+        let template_path = download_template_path(work_dir);
         let template = template_path
             .to_str()
             .ok_or("Work path is not valid UTF-8")?
             .replace('\\', "/");
 
-        let js = yt_dlp_js_runtimes.as_deref();
-        let original_cookies = cookies_from_browser.as_deref();
-        let tiktok = is_tiktok_url(&source);
+        let tiktok = is_tiktok_url(source);
 
         // max_http_attempts = total allowed tries (1 means no retry on HTTP errors).
         let max_http_attempts: u32 = pacing.map(|p| p.max_attempts as u32).unwrap_or(1);
         // Counts how many HTTP-error retries have been consumed so far.
         let mut http_attempt: u32 = 0;
 
-        let (media, source_media_files_are_audio, source_media_files_may_be_audio_only) = 'http_retry: loop {
+        'http_retry: loop {
             // Reset per-attempt state so each outer retry starts fresh.
             let mut cookies = original_cookies;
 
             // ── Initial download ─────────────────────────────────────────────
             let initial_args = if tiktok {
                 build_yt_dlp_download_args(
-                    &source, &template, js, cookies, false,
+                    source, &template, js, cookies, false,
                     audio_format_for_yt_dlp, Some(YT_DLP_TIKTOK_H264_FORMAT), None,
                     config_files,
                 )
             } else {
                 build_yt_dlp_download_args(
-                    &source, &template, js, cookies, true,
+                    source, &template, js, cookies, true,
                     audio_format_for_yt_dlp, None, None, config_files,
                 )
             };
 
-            let mut out = match download_yt_dlp_with_args(
-                &yt_dlp, &initial_args, cancel, maybe_log, "yt-dlp", &source, gate, pacing,
-            )
-            .await
-            {
+            let mut out = match tools.download(&initial_args).await {
                 Ok(o) => o,
                 Err(e) => {
-                    let _ = fs::remove_dir_all(&work_dir);
+                    let _ = fs::remove_dir_all(work_dir);
                     return Err(e);
                 }
             };
@@ -1375,28 +1471,24 @@ pub async fn prepare_media_audio(
                         "Browser cookies failed (Chrome/Edge lock or encryption). Retrying without cookies…",
                     );
                 }
-                clear_work_dir_media_files(&work_dir)?;
+                clear_work_dir_media_files(work_dir)?;
                 cookies = None;
                 let retry_args = if tiktok {
                     build_yt_dlp_download_args(
-                        &source, &template, js, None, false,
+                        source, &template, js, None, false,
                         audio_format_for_yt_dlp, Some(YT_DLP_TIKTOK_H264_FORMAT), None,
                         config_files,
                     )
                 } else {
                     build_yt_dlp_download_args(
-                        &source, &template, js, None, true,
+                        source, &template, js, None, true,
                         audio_format_for_yt_dlp, None, None, config_files,
                     )
                 };
-                out = match download_yt_dlp_with_args(
-                    &yt_dlp, &retry_args, cancel, maybe_log, "yt-dlp", &source, gate, pacing,
-                )
-                .await
-                {
+                out = match tools.download(&retry_args).await {
                     Ok(o) => o,
                     Err(e) => {
-                        let _ = fs::remove_dir_all(&work_dir);
+                        let _ = fs::remove_dir_all(work_dir);
                         return Err(e);
                     }
                 };
@@ -1412,24 +1504,20 @@ pub async fn prepare_media_audio(
                         "yt-dlp audio postprocessing failed; retrying with best-audio format (ba/b).",
                     );
                 }
-                clear_work_dir_media_files(&work_dir)?;
+                clear_work_dir_media_files(work_dir)?;
                 let retry_args = build_yt_dlp_download_args(
-                    &source, &template, js, cookies, false, None,
+                    source, &template, js, cookies, false, None,
                     Some(YT_DLP_RETRY_BEST_AUDIO_FORMAT), None, config_files,
                 );
-                out = match download_yt_dlp_with_args(
-                    &yt_dlp, &retry_args, cancel, maybe_log, "yt-dlp", &source, gate, pacing,
-                )
-                .await
-                {
+                out = match tools.download(&retry_args).await {
                     Ok(o) => o,
                     Err(e) => {
-                        let _ = fs::remove_dir_all(&work_dir);
+                        let _ = fs::remove_dir_all(work_dir);
                         return Err(e);
                     }
                 };
                 source_media_files_are_audio = false;
-                source_media_files_may_be_audio_only = best_audio_retry_may_be_audio_only();
+                source_media_files_may_be_audio_only = true;
             }
 
             // ── HTTP-error outer retry (new) ─────────────────────────────────
@@ -1457,14 +1545,14 @@ pub async fn prepare_media_audio(
                     tokio::select! {
                         _ = tokio::time::sleep(wait) => {}
                         _ = cancel.cancelled() => {
-                            let _ = fs::remove_dir_all(&work_dir);
+                            let _ = fs::remove_dir_all(work_dir);
                             return Err(JOB_CANCELLED_MSG.to_string());
                         }
                     }
-                    clear_work_dir_media_files(&work_dir).ok();
+                    clear_work_dir_media_files(work_dir).ok();
                     continue 'http_retry;
                 }
-                let _ = fs::remove_dir_all(&work_dir);
+                let _ = fs::remove_dir_all(work_dir);
                 if let Some((sink, jid)) = maybe_log.as_ref() {
                     emit_pipeline_log(sink, jid, "yt-dlp", &out.stderr);
                 }
@@ -1476,34 +1564,33 @@ pub async fn prepare_media_audio(
             }
 
             if cancel.is_cancelled() {
-                let _ = fs::remove_dir_all(&work_dir);
+                let _ = fs::remove_dir_all(work_dir);
                 return Err(JOB_CANCELLED_MSG.to_string());
             }
 
-            let mut media = match sorted_downloaded_media(&work_dir) {
+            let mut media = match sorted_downloaded_media(work_dir) {
                 Ok(m) => m,
                 Err(e) => {
-                    let _ = fs::remove_dir_all(&work_dir);
+                    let _ = fs::remove_dir_all(work_dir);
                     return Err(e);
                 }
             };
 
             // ── Audio-track checks (merged / TikTok H264 retries) ────────────
-            if any_media_lacks_audio(&ffmpeg, ffmpeg_override.as_deref(), &media, cancel).await? {
+            if tools.lacks_audio(&media).await? {
                 out = match retry_yt_dlp_merged_video_audio(
-                    &source, &template, js, cookies, config_files, &yt_dlp, &work_dir, cancel,
-                    maybe_log, gate, pacing,
+                    source, &template, js, cookies, config_files, work_dir, maybe_log, tools,
                 )
                 .await
                 {
                     Ok(o) => o,
                     Err(e) => {
-                        let _ = fs::remove_dir_all(&work_dir);
+                        let _ = fs::remove_dir_all(work_dir);
                         return Err(e);
                     }
                 };
                 if !out.status.success() {
-                    let _ = fs::remove_dir_all(&work_dir);
+                    let _ = fs::remove_dir_all(work_dir);
                     return Err(format!(
                         "yt-dlp merged download failed (exit {}): {}",
                         out.status.code().unwrap_or(-1),
@@ -1513,34 +1600,30 @@ pub async fn prepare_media_audio(
                 if let Some((sink, jid)) = maybe_log.as_ref() {
                     emit_pipeline_log(sink, jid, "yt-dlp", &out.stderr);
                 }
-                media = match sorted_downloaded_media(&work_dir) {
+                media = match sorted_downloaded_media(work_dir) {
                     Ok(m) => m,
                     Err(e) => {
-                        let _ = fs::remove_dir_all(&work_dir);
+                        let _ = fs::remove_dir_all(work_dir);
                         return Err(e);
                     }
                 };
                 source_media_files_are_audio = false;
                 source_media_files_may_be_audio_only = false;
 
-                if any_media_lacks_audio(&ffmpeg, ffmpeg_override.as_deref(), &media, cancel)
-                    .await?
-                    && is_tiktok_url(&source)
-                {
+                if tools.lacks_audio(&media).await? && tiktok {
                     out = match retry_yt_dlp_tiktok_h264(
-                        &source, &template, js, cookies, config_files, &yt_dlp, &work_dir,
-                        cancel, maybe_log, gate, pacing,
+                        source, &template, js, cookies, config_files, work_dir, maybe_log, tools,
                     )
                     .await
                     {
                         Ok(o) => o,
                         Err(e) => {
-                            let _ = fs::remove_dir_all(&work_dir);
+                            let _ = fs::remove_dir_all(work_dir);
                             return Err(e);
                         }
                     };
                     if !out.status.success() {
-                        let _ = fs::remove_dir_all(&work_dir);
+                        let _ = fs::remove_dir_all(work_dir);
                         return Err(format!(
                             "yt-dlp TikTok H.264 download failed (exit {}): {}",
                             out.status.code().unwrap_or(-1),
@@ -1550,10 +1633,10 @@ pub async fn prepare_media_audio(
                     if let Some((sink, jid)) = maybe_log.as_ref() {
                         emit_pipeline_log(sink, jid, "yt-dlp", &out.stderr);
                     }
-                    media = match sorted_downloaded_media(&work_dir) {
+                    media = match sorted_downloaded_media(work_dir) {
                         Ok(m) => m,
                         Err(e) => {
-                            let _ = fs::remove_dir_all(&work_dir);
+                            let _ = fs::remove_dir_all(work_dir);
                             return Err(e);
                         }
                     };
@@ -1567,53 +1650,48 @@ pub async fn prepare_media_audio(
                 source_media_files_are_audio,
                 source_media_files_may_be_audio_only,
             );
-        };
-
-        if keep_downloaded_video {
-            if let Some(ref target) = video_target {
-                if is_http_url(&source) {
-                    let downloader = YtDlpVideoDownloader {
-                        yt_dlp: &yt_dlp,
-                        js,
-                        cookies: original_cookies,
-                        config_files,
-                        gate,
-                        pacing,
-                    };
-                    kept_video = save_kept_video(
-                        maybe_log,
-                        target,
-                        &source,
-                        &media,
-                        source_media_files_may_be_audio_only,
-                        cancel,
-                        &downloader,
-                    )
-                    .await;
-                }
-            }
         }
-
-        (
-            media,
-            source_media_files_are_audio,
-            source_media_files_may_be_audio_only,
-        )
-    } else {
-        let p = PathBuf::from(&source);
-        if !p.is_file() {
-            let _ = fs::remove_dir_all(&work_dir);
-            return Err(format!("File not found: {}", source));
-        }
-        (vec![p], false, false)
     };
+    let kept_video = if let Some(target) = video_target.filter(|_| is_http_url(source)) {
+        save_kept_video(
+            maybe_log,
+            target,
+            source,
+            &media,
+            source_media_files_may_be_audio_only,
+            cancel,
+            downloader,
+        )
+        .await
+    } else {
+        None
+    };
+    Ok((
+        media,
+        source_media_files_are_audio,
+        source_media_files_may_be_audio_only,
+        kept_video,
+    ))
+}
 
+#[allow(clippy::too_many_arguments)]
+async fn normalize_prepared_media(
+    work_dir: &Path,
+    ffmpeg: &Path,
+    ffmpeg_override_ref: Option<&str>,
+    input_files: Vec<PathBuf>,
+    is_remote: bool,
+    source_media_files_are_audio: bool,
+    source_media_files_may_be_audio_only: bool,
+    kept_video: Option<PathBuf>,
+    cancel: &CancellationToken,
+    maybe_log: Option<(&SinkHandle, &str)>,
+) -> Result<PrepareAudioResult, String> {
     if cancel.is_cancelled() {
-        let _ = fs::remove_dir_all(&work_dir);
+        let _ = fs::remove_dir_all(work_dir);
         return Err(JOB_CANCELLED_MSG.to_string());
     }
 
-    let ffmpeg_override_ref = ffmpeg_override.as_deref();
     let mut wav_paths: Vec<String> = Vec::new();
     // Clear the stuck yt-dlp 100% progress bar before long ffmpeg work.
     if let Some((sink, jid)) = maybe_log.as_ref() {
@@ -1628,24 +1706,20 @@ pub async fn prepare_media_audio(
     }
     for (i, input_media) in input_files.iter().enumerate() {
         if cancel.is_cancelled() {
-            let _ = fs::remove_dir_all(&work_dir);
+            let _ = fs::remove_dir_all(work_dir);
             return Err(JOB_CANCELLED_MSG.to_string());
         }
-        if !media_file_has_audio(&ffmpeg, ffmpeg_override_ref, input_media, cancel).await? {
-            let _ = fs::remove_dir_all(&work_dir);
+        if !media_file_has_audio(ffmpeg, ffmpeg_override_ref, input_media, cancel).await? {
+            let _ = fs::remove_dir_all(work_dir);
             return Err(
                 "Downloaded media has no audio track. The source may be video-only, or yt-dlp could not fetch the audio stream. Try updating yt-dlp or use a different URL.".to_string(),
             );
         }
-        let normalized = normalized_wav_path(
-            &work_dir,
-            i,
-            is_remote.then_some(input_media.as_path()),
-        );
+        let normalized = normalized_wav_path(work_dir, i, is_remote.then_some(input_media.as_path()));
         let ff_args = build_ffmpeg_normalize_args(input_media, &normalized);
-        let out = run_cmd(&ffmpeg, &ff_args, FFMPEG_TIMEOUT, cancel).await?;
+        let out = run_cmd(ffmpeg, &ff_args, FFMPEG_TIMEOUT, cancel).await?;
         if !out.status.success() {
-            let _ = fs::remove_dir_all(&work_dir);
+            let _ = fs::remove_dir_all(work_dir);
             return Err(format!(
                 "ffmpeg failed (exit {}): {}",
                 out.status.code().unwrap_or(-1),
@@ -1656,7 +1730,7 @@ pub async fn prepare_media_audio(
             emit_pipeline_log(sink, jid, "ffmpeg", &out.stderr);
         }
         if !normalized.is_file() {
-            let _ = fs::remove_dir_all(&work_dir);
+            let _ = fs::remove_dir_all(work_dir);
             return Err(format!("ffmpeg did not create {}", normalized.display()));
         }
         let wav_path = normalized
