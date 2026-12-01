@@ -730,6 +730,59 @@ describe("REST token synchronization", () => {
     expect(lastSaved()?.apiServer).toEqual({ enabled: true, port: 9999, bearerToken: "new-token" });
   });
 
+  it("rolls back a failed Save overlapping Regenerate without reverting the token", async () => {
+    let stored = settingsWith({
+      profileId: "custom",
+      apiServer: { enabled: true, port: 8788, bearerToken: "old-token" },
+    });
+    const regenerate = deferred<void>();
+    const info = () => ({
+      ...stored.apiServer,
+      running: true,
+      baseUrl: "http://127.0.0.1:8788",
+    });
+    mockBackend({
+      load_settings: () => stored,
+      get_api_server_info: info,
+      api_server_regenerate_token: async () => {
+        stored = { ...stored, apiServer: { ...stored.apiServer, bearerToken: "new-token" } };
+        await regenerate.promise;
+        return info();
+      },
+      save_settings: (args) => {
+        if (saved.length === 1) throw new Error("disk full");
+        stored = args.settings as AppSettings;
+        return null;
+      },
+      api_server_apply: info,
+    });
+    render(<App />);
+    await settle();
+    await openAdvanced();
+    const port = screen.getByTestId("api-server-port");
+    fireEvent.change(port, { target: { value: "9999" } });
+    await click(button("Regenerate token"));
+    expect(calls).toContain("api_server_regenerate_token");
+    await click(button("Save changes"));
+    expect(saved).toHaveLength(0);
+
+    await act(async () => regenerate.resolve());
+    expect(await screen.findByText("Could not save settings.")).toBeInTheDocument();
+    expect(lastSaved()?.apiServer).toEqual({ enabled: true, port: 9999, bearerToken: "new-token" });
+    expect(port).toHaveValue("9999");
+    expect(button("Save changes")).toBeEnabled();
+    expect(button("Discard changes")).toBeEnabled();
+    await click(screen.getByTestId("preferences-close"));
+    await click(button(/discard & close|discard and close/i));
+    expect(screen.queryByTestId("preferences-sheet")).not.toBeInTheDocument();
+
+    await switchLanguage("de");
+    expect(lastSaved()).toMatchObject({
+      uiLanguage: "de",
+      apiServer: { enabled: true, port: 8788, bearerToken: "new-token" },
+    });
+  });
+
   it("keeps the regenerated token in committed settings when the draft is discarded", async () => {
     backend(true, "old-token");
     render(<App />);
