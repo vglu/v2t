@@ -428,6 +428,74 @@ describe("queue changes during a run", () => {
     expect(attempts).toBe(2);
   });
 
+  it.each(["acquire", "transcribe"] as const)(
+    "waits for all concurrent %s work to stop before allowing a retry",
+    async (stage) => {
+      const first = deferred<unknown>();
+      const second = deferred<unknown>();
+      const items = [storedItem("first"), storedItem("second")];
+      let acquisitions = 0;
+      let transcriptions = 0;
+      mockBackend({
+        load_ui_queue: () => items,
+        acquire_media_item: () => {
+          acquisitions += 1;
+          if (stage === "acquire") {
+            return [first.promise, second.promise][acquisitions - 1] ?? completed;
+          }
+          if (acquisitions > items.length) return completed;
+          return {
+            kind: "ready",
+            workDir: `C:\\Temp\\v2t-work-${acquisitions}`,
+            wavPaths: ["a.wav"],
+            sourceMediaFiles: [],
+            sourceMediaFilesAreAudio: false,
+            date: "2026-11-26",
+            displayLabel: "ready",
+            nTracks: 1,
+            bytesOnDisk: 4,
+          };
+        },
+        transcribe_artifact: () => (++transcriptions === 1 ? first.promise : second.promise),
+      });
+      render(
+        <QueuePanel
+          settings={{ ...settings, acquireConcurrency: 2, transcribeConcurrency: 2 }}
+          readinessComplete={true}
+        />,
+      );
+      await settle();
+      await click(screen.getByTestId("start-queue"));
+      expect(stage === "acquire" ? acquisitions : transcriptions).toBe(2);
+
+      const stopStage = (job: typeof first) => {
+        if (stage === "acquire") job.resolve(completed);
+        else job.reject("Job cancelled");
+      };
+      await click(screen.getByTestId("stop-all"));
+      stopStage(first);
+      await settle();
+
+      try {
+        expect(screen.getByTestId("job-status-first")).toHaveTextContent("cancelled");
+        expect(screen.getByTestId("stop-all")).toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: "Retry this video" })).not.toBeInTheDocument();
+      } finally {
+        stopStage(second);
+        await settle();
+      }
+
+      expect(screen.queryByTestId("stop-all")).not.toBeInTheDocument();
+      expect(screen.getByTestId("job-status-second")).toHaveTextContent("cancelled");
+      const firstRow = rows().find((row) => row.textContent?.includes("stored-first"))!;
+      await click(within(firstRow).getByRole("button", { name: "Retry this video" }));
+      await click(screen.getByTestId("start-queue"));
+      expect(screen.getByTestId("job-status-first")).toHaveTextContent("done");
+      expect(screen.getByTestId("job-status-second")).toHaveTextContent("cancelled");
+      expect(screen.queryByTestId("stop-all")).not.toBeInTheDocument();
+    },
+  );
+
   it("keeps an item added during acquire in the list and saved queue", async () => {
     const acquire = deferred<unknown>();
     mockBackend({ load_ui_queue: () => [], acquire_media_item: () => acquire.promise });
