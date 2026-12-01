@@ -1,5 +1,6 @@
 import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
 import { useTranslation } from "react-i18next";
+import type { ApiServerInfo } from "../lib/invokeSafe";
 import {
   applyPreset,
   isSimpleSurface,
@@ -23,7 +24,9 @@ type Props = {
   settings: AppSettings;
   onChange: Dispatch<SetStateAction<AppSettings>>;
   onSave: () => Promise<boolean>;
-  onPersistSettings: (s: AppSettings) => Promise<void>;
+  apiInfo: ApiServerInfo | null;
+  onApplyApiSettings: (s: AppSettings) => Promise<ApiServerInfo>;
+  onRegenerateApiToken: () => Promise<void>;
   onPersistChange: (change: (fresh: AppSettings) => AppSettings) => Promise<void>;
   onRefreshReadiness?: () => void;
   onLanguageChange: (lang: UiLanguage) => void;
@@ -41,7 +44,9 @@ export function PreferencesSheet({
   settings,
   onChange,
   onSave,
-  onPersistSettings,
+  apiInfo,
+  onApplyApiSettings,
+  onRegenerateApiToken,
   onPersistChange,
   onRefreshReadiness,
   onLanguageChange,
@@ -218,7 +223,9 @@ export function PreferencesSheet({
               settings={settings}
               onChange={(next) => onChange(reconcileProfileId(next))}
               onSave={onSave}
-              onPersistSettings={onPersistSettings}
+              apiInfo={apiInfo}
+              onApplyApiSettings={onApplyApiSettings}
+              onRegenerateApiToken={onRegenerateApiToken}
               onPersistChange={onPersistChange}
               onChangeAfterWait={(change) =>
                 onChange((draft) => reconcileProfileId(change(draft)))

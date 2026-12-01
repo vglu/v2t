@@ -177,6 +177,7 @@ pub async fn run_diarize_sidecar(
         .stderr(Stdio::piped())
         .kill_on_drop(true);
     apply_win_no_window(&mut cmd);
+    process_kill::configure_command(&mut cmd);
 
     let mut child = cmd
         .spawn()
