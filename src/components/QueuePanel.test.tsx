@@ -60,6 +60,7 @@ import {
 } from "../lib/invokeSafe";
 
 import { defaultAppSettings } from "../types/settings";
+import type { QueueItem } from "../types/queue";
 import type { TimedTranscript } from "../types/timedTranscript";
 
 const settingsFixture = {
@@ -72,6 +73,28 @@ function makeTimedTranscript(text: string): TimedTranscript {
   return {
     text,
     segments: [{ startMs: 0, endMs: 1000, text }],
+  };
+}
+
+function restoredArtifactItem(id: string): QueueItem {
+  return {
+    id,
+    kind: "url",
+    source: `https://example.com/${id}`,
+    displayLabel: id,
+    language: null,
+    acquire: { status: "done", attempts: 1 },
+    transcribe: { status: "pending", attempts: 0 },
+    artifact: {
+      workDir: "C:\\work",
+      wavPaths: ["C:\\work\\track.wav"],
+      sourceMediaFiles: [],
+      sourceMediaFilesAreAudio: false,
+      date: "2026-01-01",
+      displayLabel: id,
+      nTracks: 1,
+      bytesOnDisk: 2 * 1024 * 1024,
+    },
   };
 }
 
@@ -124,6 +147,83 @@ describe("QueuePanel", () => {
       expect(screen.getByText("restored-clip")).toBeInTheDocument();
     });
   });
+
+    it("starts transcription of a restored artifact without downloading it again", async () => {
+      const item = restoredArtifactItem("restored");
+      vi.mocked(loadUiQueue).mockResolvedValue({ status: "loaded", items: [item] });
+      const user = userEvent.setup();
+      render(<QueuePanel settings={settingsFixture} readinessComplete={true} />);
+
+      await screen.findByText("restored");
+      expect(screen.getByTestId("start-queue")).toBeEnabled();
+      await user.click(screen.getByTestId("start-queue"));
+      await waitFor(() => expect(transcribeArtifact).toHaveBeenCalledWith(
+        expect.objectContaining({ jobId: item.id, artifact: item.artifact }),
+      ));
+      expect(acquireMediaItem).not.toHaveBeenCalled();
+      await waitFor(() => expect(screen.getByTestId("job-status-restored")).toHaveTextContent("done"));
+    });
+
+    it("starts a retried transcription without downloading again", async () => {
+      const item = restoredArtifactItem("retry");
+      item.transcribe = { status: "error", attempts: 1, detail: "Transcription failed" };
+      vi.mocked(loadUiQueue).mockResolvedValue({ status: "loaded", items: [item] });
+      const user = userEvent.setup();
+      render(<QueuePanel settings={settingsFixture} readinessComplete={true} />);
+
+      await screen.findByText("retry");
+      expect(screen.getByTestId("start-queue")).toBeDisabled();
+      await user.click(screen.getByRole("button", { name: "Retry this video" }));
+      expect(screen.getByTestId("start-queue")).toBeEnabled();
+      await user.click(screen.getByTestId("start-queue"));
+      await waitFor(() => expect(transcribeArtifact).toHaveBeenCalledWith(
+        expect.objectContaining({ jobId: item.id, artifact: item.artifact }),
+      ));
+      expect(acquireMediaItem).not.toHaveBeenCalled();
+      await waitFor(() => expect(screen.getByTestId("job-status-retry")).toHaveTextContent("done"));
+    });
+
+    it("does not start a completed queue", async () => {
+      const item = restoredArtifactItem("completed");
+      item.transcribe.status = "done";
+      vi.mocked(loadUiQueue).mockResolvedValue({ status: "loaded", items: [item] });
+      const user = userEvent.setup();
+      render(<QueuePanel settings={settingsFixture} readinessComplete={true} />);
+
+      await screen.findByText("completed");
+      expect(screen.getByTestId("start-queue")).toBeDisabled();
+      await user.click(screen.getByTestId("start-queue"));
+      expect(acquireMediaItem).not.toHaveBeenCalled();
+      expect(transcribeArtifact).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["count", { maxPendingArtifacts: 1, maxPendingArtifactsMb: 4096 }],
+      ["bytes", { maxPendingArtifacts: 10, maxPendingArtifactsMb: 1 }],
+    ])("counts restored artifacts against the backpressure %s limit", async (_limit, limits) => {
+      const restored = restoredArtifactItem("restored");
+      const pending = restoredArtifactItem("new-download");
+      pending.acquire = { status: "pending", attempts: 0 };
+      pending.artifact = undefined;
+      vi.mocked(loadUiQueue).mockResolvedValue({ status: "loaded", items: [restored, pending] });
+
+      let finishTranscription!: (value: { transcriptPath: string; summary: string }) => void;
+      vi.mocked(transcribeArtifact).mockReturnValueOnce(new Promise((resolve) => {
+        finishTranscription = resolve;
+      }));
+      const user = userEvent.setup();
+      render(<QueuePanel settings={{ ...settingsFixture, ...limits }} readinessComplete={true} />);
+
+      await screen.findByText("restored");
+      await user.click(screen.getByTestId("start-queue"));
+      try {
+        await waitFor(() => expect(transcribeArtifact).toHaveBeenCalledTimes(1));
+        expect(acquireMediaItem).not.toHaveBeenCalled();
+      } finally {
+        finishTranscription({ transcriptPath: "/out/transcript.txt", summary: "Saved" });
+      }
+      await waitFor(() => expect(acquireMediaItem).toHaveBeenCalledTimes(1));
+    });
 
   it("hides stop buttons while idle", () => {
     render(<QueuePanel settings={settingsFixture} readinessComplete={true} />);
