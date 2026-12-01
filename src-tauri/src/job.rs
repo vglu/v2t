@@ -116,6 +116,31 @@ async fn with_brief_work_dir<T>(
     result
 }
 
+async fn acquire_optional_step<T>(
+    work_dir: &Path,
+    cancel: &CancellationToken,
+    sink: &SinkHandle,
+    job_id: &str,
+    step: impl std::future::Future<Output = T>,
+) -> Result<T, String> {
+    if !cancel.is_cancelled() {
+        let result = step.await;
+        if !cancel.is_cancelled() {
+            return Ok(result);
+        }
+    }
+    output_names::release_job_claims(job_id);
+    if let Err(e) = fs::remove_dir_all(work_dir) {
+        pipeline::emit_pipeline_text(
+            sink,
+            job_id,
+            "cleanup",
+            &format!("Could not remove temporary work directory: {e}"),
+        );
+    }
+    Err(pipeline::JOB_CANCELLED_MSG.to_string())
+}
+
 /// Result of the Acquire stage (stage A).
 #[derive(Debug, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -677,6 +702,10 @@ pub async fn run_acquire_stage(
         }
     }
 
+    if cancel.is_cancelled() {
+        return Err(pipeline::JOB_CANCELLED_MSG.to_string());
+    }
+
     let video_target = video_target_for_job(
         &law,
         &settings,
@@ -758,115 +787,74 @@ they cannot be downloaded as a single yt-dlp playlist"
 
     let n_tracks = prep.wav_paths.len() as u32;
 
-    if settings.keep_downloaded_audio {
-        save_downloaded_audio(
-            &sink,
-            &job_id,
-            &prep.source_media_files,
-            prep.source_media_files_are_audio,
-            &source,
-            &source_kind,
-            &display_label,
-            &date,
-            job_index,
-            n_tracks,
-            &settings,
-            &out_dir,
-            ffmpeg_path_override.as_deref(),
-            &cancel,
-            &law,
-            &audio_save::SystemFfmpeg,
-        )
-        .await;
-    }
-
     let work_dir = PathBuf::from(&prep.wav_paths[0])
         .parent()
         .map(Path::to_path_buf)
         .ok_or("WAV path has no parent")?;
 
+    let save_audio = save_downloaded_audio(
+        &sink,
+        &job_id,
+        &prep.source_media_files,
+        prep.source_media_files_are_audio,
+        &source,
+        &source_kind,
+        &display_label,
+        &date,
+        job_index,
+        n_tracks,
+        &settings,
+        &out_dir,
+        ffmpeg_path_override.as_deref(),
+        &cancel,
+        &law,
+        &audio_save::SystemFfmpeg,
+    );
+
     // Optional remote enrichment for *.info.json (single URL only; best-effort).
     // When pre-resolve already fetched metadata for this URL (single-video case),
     // reuse that JSON to avoid a redundant --dump-json round-trip.
-    let remote_media_info: Option<media_info::RemoteMediaFacts> = if settings.keep_media_info
-        && (source_kind == "url" || pipeline::is_http_url(&source))
-        && !subs::is_pure_playlist_url(&source)
-        && !cancel.is_cancelled()
-    {
-        if let Some(ref json) = pre_resolve_single_json {
-            match media_info::parse_remote_facts_from_json(json) {
-                Ok(facts) => Some(facts),
-                Err(_) => {
-                    // Fallback: pre-resolve JSON lacked the expected fields; fetch separately.
-                    if let Some(yt_dlp) =
-                        deps::resolve_tool_path(yt_dlp_path_override.as_deref(), "yt-dlp")
-                    {
-                        match media_info::fetch_remote_facts(
-                            &yt_dlp,
-                            &source,
-                            settings.cookies_from_browser.yt_dlp_arg(),
-                            settings.yt_dlp_js_runtimes.as_deref(),
-                            settings.yt_dlp_config_files(),
-                            &cancel,
-                            gate,
-                            pacing,
-                        )
-                        .await
-                        {
-                            Ok(facts) => Some(facts),
-                            Err(e) => {
-                                pipeline::emit_pipeline_text(
-                                    &sink,
-                                    &job_id,
-                                    "info",
-                                    &format!("Media info: yt-dlp enrichment skipped ({e}). Writing local fields only."),
-                                );
-                                None
-                            }
-                        }
-                    } else {
-                        None
-                    }
-                }
-            }
-        } else if let Some(yt_dlp) =
-            deps::resolve_tool_path(yt_dlp_path_override.as_deref(), "yt-dlp")
+    let fetch_media_info = async {
+        if !settings.keep_media_info
+            || !(source_kind == "url" || pipeline::is_http_url(&source))
+            || subs::is_pure_playlist_url(&source)
+            || cancel.is_cancelled()
         {
-            match media_info::fetch_remote_facts(
-                &yt_dlp,
-                &source,
-                settings.cookies_from_browser.yt_dlp_arg(),
-                settings.yt_dlp_js_runtimes.as_deref(),
-                settings.yt_dlp_config_files(),
-                &cancel,
-                gate,
-                pacing,
-            )
-            .await
-            {
-                Ok(facts) => Some(facts),
-                Err(e) => {
-                    pipeline::emit_pipeline_text(
-                        &sink,
-                        &job_id,
-                        "info",
-                        &format!("Media info: yt-dlp enrichment skipped ({e}). Writing local fields only."),
-                    );
-                    None
-                }
-            }
-        } else {
-            None
+            return None;
         }
-    } else {
-        None
+        if let Some(json) = &pre_resolve_single_json {
+            if let Ok(facts) = media_info::parse_remote_facts_from_json(json) {
+                return Some(facts);
+            }
+        }
+        let yt_dlp = deps::resolve_tool_path(yt_dlp_path_override.as_deref(), "yt-dlp")?;
+        match media_info::fetch_remote_facts(
+            &yt_dlp,
+            &source,
+            settings.cookies_from_browser.yt_dlp_arg(),
+            settings.yt_dlp_js_runtimes.as_deref(),
+            settings.yt_dlp_config_files(),
+            &cancel,
+            gate,
+            pacing,
+        )
+        .await
+        {
+            Ok(facts) => Some(facts),
+            Err(e) => {
+                pipeline::emit_pipeline_text(
+                    &sink,
+                    &job_id,
+                    "info",
+                    &format!("Media info: yt-dlp enrichment skipped ({e}). Writing local fields only."),
+                );
+                None
+            }
+        }
     };
 
-    if matches!(
-        settings.transcription_mode,
-        TranscriptionMode::BrowserWhisper
-    ) {
-        let tracks = prepare_browser_tracks(
+    let prepare_browser = async {
+        prepare_browser_tracks(
             &law,
             &sink,
             &job_id,
@@ -878,23 +866,130 @@ they cannot be downloaded as a single yt-dlp playlist"
             &source,
             &prep.wav_paths,
             &cancel,
-        )?;
+        )
+    };
 
+    // ── Brief: download video to work_dir when needed for frame extraction ────
+    // Brief needs a video file but the user may not want it saved permanently.
+    // Reuse a first-pass video when possible; otherwise download a temporary copy.
+    let prepare_brief_video = async {
+        if !settings.generate_brief {
+            return None;
+        }
+        if !(source_kind == "url" || pipeline::is_http_url(&source)) {
+            return prep
+                .source_media_files
+                .iter()
+                .find(|p| pipeline::is_probably_video(p))
+                .map(|p| p.to_string_lossy().into_owned());
+        }
+        if settings.keep_downloaded_video {
+            let prepared_video = prep
+                .kept_video
+                .as_ref()
+                .filter(|p| p.is_file())
+                .map(|p| p.to_string_lossy().into_owned())
+                .or_else(|| {
+                    select_brief_video(&prep.source_media_files, prep.source_media_files_are_audio)
+                });
+            if prepared_video.is_some() {
+                return prepared_video;
+            }
+        }
+        let yt_dlp = deps::resolve_tool_path(yt_dlp_path_override.as_deref(), "yt-dlp")?;
         emit_progress(
             &sink,
             &job_id,
-            "browser",
-            "Prepared for in-app (WASM) transcription…",
+            "brief-video",
+            "Downloading video for Brief frame extraction…",
         );
+        let video_dest = work_dir.join("brief_video.mp4");
+        let yt_args =
+            build_brief_video_args(&video_dest, &source, settings.yt_dlp_config_files());
+        if pipeline::run_yt_dlp_with_timeout(
+            &yt_dlp,
+            &yt_args,
+            std::time::Duration::from_secs(600),
+            &cancel,
+        )
+        .await
+        .is_ok()
+            && video_dest.is_file()
+        {
+            Some(video_dest.to_string_lossy().into_owned())
+        } else {
+            pipeline::emit_pipeline_text(
+                &sink,
+                &job_id,
+                "brief-video-warn",
+                "Video download for Brief failed — generating brief without screenshots.",
+            );
+            None
+        }
+    };
 
-        return Ok(AcquireOutcome::BrowserPrepared {
-            tracks,
-            work_dir: work_dir.to_string_lossy().into_owned(),
-            delete_audio_after: settings.delete_audio_after,
-            language: settings.language.clone(),
-            whisper_model_id: settings.whisper_model.clone(),
-            export_webvtt: settings.export_webvtt,
-        });
+    finish_acquire(
+        &prep,
+        &work_dir,
+        &settings,
+        &date,
+        &display_label,
+        &cancel,
+        &sink,
+        &job_id,
+        save_audio,
+        fetch_media_info,
+        prepare_browser,
+        prepare_brief_video,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn finish_acquire(
+    prep: &pipeline::PrepareAudioResult,
+    work_dir: &Path,
+    settings: &AppSettings,
+    date: &str,
+    display_label: &str,
+    cancel: &CancellationToken,
+    sink: &SinkHandle,
+    job_id: &str,
+    save_audio: impl std::future::Future<Output = ()>,
+    fetch_media_info: impl std::future::Future<Output = Option<media_info::RemoteMediaFacts>>,
+    prepare_browser: impl std::future::Future<Output = Result<Vec<BrowserTrackInfo>, String>>,
+    prepare_brief_video: impl std::future::Future<Output = Option<String>>,
+) -> Result<AcquireOutcome, String> {
+    if settings.keep_downloaded_audio {
+        acquire_optional_step(work_dir, cancel, sink, job_id, save_audio).await?;
+    }
+    let remote_media_info =
+        acquire_optional_step(work_dir, cancel, sink, job_id, fetch_media_info).await?;
+
+    if matches!(
+        settings.transcription_mode,
+        TranscriptionMode::BrowserWhisper
+    ) {
+        return acquire_optional_step(work_dir, cancel, sink, job_id, async {
+            let tracks = prepare_browser.await?;
+            if !cancel.is_cancelled() {
+                emit_progress(
+                    sink,
+                    job_id,
+                    "browser",
+                    "Prepared for in-app (WASM) transcription…",
+                );
+            }
+            Ok(AcquireOutcome::BrowserPrepared {
+                tracks,
+                work_dir: work_dir.to_string_lossy().into_owned(),
+                delete_audio_after: settings.delete_audio_after,
+                language: settings.language.clone(),
+                whisper_model_id: settings.whisper_model.clone(),
+                export_webvtt: settings.export_webvtt,
+            })
+        })
+        .await?;
     }
 
     let bytes_on_disk: u64 = prep
@@ -903,72 +998,12 @@ they cannot be downloaded as a single yt-dlp playlist"
         .filter_map(|p| std::fs::metadata(p).ok())
         .map(|m| m.len())
         .sum();
-
-    // ── Brief: download video to work_dir when needed for frame extraction ────
-    // Brief needs a video file but the user may not want it saved permanently.
-    // Reuse a first-pass video when possible; otherwise download a temporary copy.
-    let video_for_brief: Option<String> = if settings.generate_brief {
-        let is_url = source_kind == "url" || pipeline::is_http_url(&source);
-
-        if is_url {
-            let prepared_video = if settings.keep_downloaded_video {
-                prep.kept_video
-                    .as_ref()
-                    .filter(|p| p.is_file())
-                    .map(|p| p.to_string_lossy().into_owned())
-                    .or_else(|| {
-                        select_brief_video(&prep.source_media_files, prep.source_media_files_are_audio)
-                    })
-            } else {
-                None
-            };
-            if prepared_video.is_some() {
-                prepared_video
-            } else {
-                // Download video to work_dir for frame extraction only
-                if let Some(yt_dlp) = deps::resolve_tool_path(yt_dlp_path_override.as_deref(), "yt-dlp") {
-                    emit_progress(&sink, &job_id, "brief-video", "Downloading video for Brief frame extraction…");
-                    let video_dest = work_dir.join("brief_video.mp4");
-                    let yt_args = build_brief_video_args(
-                        &video_dest,
-                        &source,
-                        settings.yt_dlp_config_files(),
-                    );
-                    // Run yt-dlp; if it fails, Brief will run without screenshots
-                    if pipeline::run_yt_dlp_with_timeout(
-                        &yt_dlp,
-                        &yt_args,
-                        std::time::Duration::from_secs(600),
-                        &cancel,
-                    )
-                    .await
-                    .is_ok() && video_dest.is_file() {
-                        Some(video_dest.to_string_lossy().into_owned())
-                    } else {
-                        pipeline::emit_pipeline_text(
-                            &sink, &job_id, "brief-video-warn",
-                            "Video download for Brief failed — generating brief without screenshots.",
-                        );
-                        None
-                    }
-                } else {
-                    None
-                }
-            }
-        } else {
-            // Local file source: check if any source_media_file is a video
-            prep.source_media_files
-                .iter()
-                .find(|p| pipeline::is_probably_video(p))
-                .map(|p| p.to_string_lossy().into_owned())
-        }
-    } else {
-        None
-    };
+    let video_for_brief =
+        acquire_optional_step(work_dir, cancel, sink, job_id, prepare_brief_video).await?;
 
     Ok(AcquireOutcome::Ready(AcquiredArtifact {
         work_dir: work_dir.to_string_lossy().into_owned(),
-        wav_paths: prep.wav_paths,
+        wav_paths: prep.wav_paths.clone(),
         source_media_files: prep
             .source_media_files
             .iter()
@@ -976,9 +1011,9 @@ they cannot be downloaded as a single yt-dlp playlist"
             .collect(),
         source_media_files_are_audio: prep.source_media_files_are_audio,
         remote_media_info,
-        date,
-        display_label,
-        n_tracks,
+        date: date.to_owned(),
+        display_label: display_label.to_owned(),
+        n_tracks: prep.wav_paths.len() as u32,
         bytes_on_disk,
         video_for_brief,
     }))
