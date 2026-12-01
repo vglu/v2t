@@ -430,28 +430,9 @@ async fn transcribe_one_wav_opts(
                 .and_then(|s| s.to_str())
                 .unwrap_or("v2t-whisper")
         ));
-        let mut retry_args = args.clone();
-        retry_args.retain(|a| a != "-of");
-        // Replace -of path
-        if let Some(idx) = retry_args.iter().position(|a| a == "-of") {
-            if idx + 1 < retry_args.len() {
-                retry_args[idx + 1] = retry_base.to_string_lossy().into_owned();
-            }
-        } else {
-            retry_args.push("-of".into());
-            retry_args.push(retry_base.to_string_lossy().into_owned());
-        }
-        if !force_no_vad && !retry_args.iter().any(|a| a == "--vad") {
-            if let Some(vad_model) = locate_vad_model(app) {
-                retry_args.push("--vad".into());
-                retry_args.push("--vad-model".into());
-                retry_args.push(vad_model.to_string_lossy().into_owned());
-                retry_args.push("-vsd".into());
-                retry_args.push("400".into());
-            }
-        }
-        retry_args.push("-tp".into());
-        retry_args.push("0.20".into());
+        let retry_args = build_retry_args(&args, &retry_base, force_no_vad, || {
+            locate_vad_model(app)
+        });
         match run_whisper_cli_with_progress(cli, &retry_args, WHISPER_TIMEOUT, cancel, sink, job_id)
             .await
         {
@@ -489,6 +470,35 @@ async fn transcribe_one_wav_opts(
         require_timed_segments_for_export(&transcript, true, "Local Whisper")?;
     }
     Ok((transcript, quality_samples))
+}
+
+fn build_retry_args(
+    args: &[String],
+    retry_base: &Path,
+    force_no_vad: bool,
+    locate_vad: impl FnOnce() -> Option<PathBuf>,
+) -> Vec<String> {
+    let mut retry_args = args.to_vec();
+    if let Some(idx) = retry_args.iter().position(|a| a == "-of") {
+        if idx + 1 < retry_args.len() {
+            retry_args[idx + 1] = retry_base.to_string_lossy().into_owned();
+        }
+    } else {
+        retry_args.push("-of".into());
+        retry_args.push(retry_base.to_string_lossy().into_owned());
+    }
+    if !force_no_vad && !retry_args.iter().any(|a| a == "--vad") {
+        if let Some(vad_model) = locate_vad() {
+            retry_args.push("--vad".into());
+            retry_args.push("--vad-model".into());
+            retry_args.push(vad_model.to_string_lossy().into_owned());
+            retry_args.push("-vsd".into());
+            retry_args.push("400".into());
+        }
+    }
+    retry_args.push("-tp".into());
+    retry_args.push("0.20".into());
+    retry_args
 }
 
 fn read_whisper_transcript(
@@ -1638,6 +1648,30 @@ pub fn cleanup_whisper_chunk_checkpoints(checkpoint_dir: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retry_args_have_single_new_of_and_keep_other_args_in_order() {
+        let args: Vec<String> = ["-m", "model.bin", "-f", "a.wav", "-of", "old_base", "-nt", "-l", "en", "-otxt"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let retry_base = Path::new("new_base-antiloop");
+        let got = build_retry_args(&args, retry_base, true, || None);
+        assert_eq!(got.iter().filter(|a| *a == "-of").count(), 1);
+        let idx = got.iter().position(|a| a == "-of").unwrap();
+        assert_eq!(got[idx + 1], retry_base.to_string_lossy());
+        assert!(!got.iter().any(|a| a == "old_base"), "old path left in {got:?}");
+        let rest: Vec<&str> = got
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i != idx && *i != idx + 1)
+            .map(|(_, a)| a.as_str())
+            .collect();
+        assert_eq!(
+            rest,
+            ["-m", "model.bin", "-f", "a.wav", "-nt", "-l", "en", "-otxt", "-tp", "0.20"]
+        );
+    }
 
     #[test]
     fn read_text_file_lossy_accepts_invalid_utf8() {
