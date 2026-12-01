@@ -890,7 +890,10 @@ they cannot be downloaded as a single yt-dlp playlist"
                 .filter(|p| p.is_file())
                 .map(|p| p.to_string_lossy().into_owned())
                 .or_else(|| {
-                    select_brief_video(&prep.source_media_files, prep.source_media_files_are_audio)
+                    select_brief_video(
+                        &prep.source_media_files,
+                        prep.source_media_files_may_be_audio_only,
+                    )
                 });
             if prepared_video.is_some() {
                 return prepared_video;
@@ -1051,8 +1054,8 @@ pub async fn run_transcribe_stage(
         if cancel.is_cancelled() {
             return Err(pipeline::JOB_CANCELLED_MSG.to_string());
         }
-        let track = (ti + 1) as u32;
         let wav_path = Path::new(wav_s);
+        let track = pipeline::normalized_track_number(wav_path, ti);
 
         let plan = plan_transcript_track(
             &law,
@@ -1190,8 +1193,10 @@ pub async fn run_transcribe_stage(
                                     entry.id, entry.size_mib
                                 ),
                             );
-                            model_download::download_whisper_model_file(&sink, entry, &models_dir)
-                                .await?;
+                            model_download::download_whisper_model_file_cancellable(
+                                &sink, entry, &models_dir, &cancel,
+                            )
+                            .await?;
                         } else if !model_download::file_matches_sha1(&model_path, entry.sha1_hex)? {
                             return Err(format!(
                                 "Model file {} failed SHA-1 check. Delete it and download again.",
@@ -1539,7 +1544,12 @@ async fn save_downloaded_audio(
         if cancel.is_cancelled() {
             return;
         }
-        let track = (ti + 1) as u32;
+        let track = if source_kind != "file" && is_url {
+            pipeline::downloaded_playlist_index(src_media)
+        } else {
+            None
+        }
+        .unwrap_or((ti + 1) as u32);
         // Move a finished temp file onto the name the law picks for `ext`.
         let publish = |ext: &str, temp: &Path| -> Result<PathBuf, String> {
             let name = output_template::audio_filename_for_job(
@@ -1599,7 +1609,7 @@ async fn save_downloaded_audio(
                 );
                 return;
             };
-            let ffprobe = deps::resolve_tool_path(ffmpeg_override, "ffprobe");
+            let ffprobe = deps::resolve_tool_path(ffmpeg.to_str(), "ffprobe");
             audio_save::extract_audio_from_local_video(
                 ffmpeg_run,
                 &ffmpeg,
@@ -2326,7 +2336,7 @@ fn prepare_browser_tracks(
         if cancel.is_cancelled() {
             return Err(pipeline::JOB_CANCELLED_MSG.to_string());
         }
-        let track = (ti + 1) as u32;
+        let track = pipeline::normalized_track_number(Path::new(wav_s), ti);
         // The browser finish step writes only the transcript pair.
         let plan = plan_transcript_track(
             law,

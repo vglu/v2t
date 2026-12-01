@@ -26,6 +26,7 @@ fn prepared_audio() -> (tempfile::TempDir, PathBuf, pipeline::PrepareAudioResult
         summary: String::new(),
         source_media_files: vec![],
         source_media_files_are_audio: false,
+        source_media_files_may_be_audio_only: false,
         kept_video: None,
     };
     (root, work_dir, prep)

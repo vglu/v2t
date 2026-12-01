@@ -164,6 +164,7 @@ async fn vulkan_without_an_official_build_fails_clearly_and_touches_nothing() {
         &sink(),
         WhisperAcceleration::Vulkan,
         &entry,
+        &CancellationToken::new(),
     )
     .await
     .expect_err("there is nothing to download");
@@ -187,6 +188,7 @@ async fn vulkan_from_the_embedded_manifest_reports_the_missing_build() {
         &sink(),
         resolve_whisper_acceleration(WhisperAcceleration::Vulkan),
         entry,
+        &CancellationToken::new(),
     )
     .await
     .expect_err("there is nothing to download");
@@ -467,6 +469,7 @@ async fn run_bottle(sandbox: &Sandbox, server: &Server) -> Result<PathBuf, Strin
         &sandbox.bin.join("staged"),
         &format!("{}/formula", server.base),
         &format!("{}/token?scope=", server.base),
+        &CancellationToken::new(),
     )
     .await
 }
