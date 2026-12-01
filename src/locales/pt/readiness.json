@@ -1,6 +1,10 @@
 {
   "title": "Antes de começar",
   "panel_aria": "Lista de verificação de instalação",
+  "simple": {
+    "local_only_title": "Os arquivos locais estão prontos",
+    "local_only_body": "Instale o yt-dlp para processar links. Os arquivos locais podem ser iniciados agora."
+  },
   "sub": {
     "all_ok": "Tudo pronto — adicione arquivos ou URLs abaixo e clique em Iniciar fila.",
     "needs_work": "Complete a lista de verificação (detectamos ferramentas e arquivos automaticamente)."

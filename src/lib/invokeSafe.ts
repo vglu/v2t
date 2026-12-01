@@ -401,13 +401,14 @@ export async function discardArtifact(artifact: AcquiredArtifact): Promise<void>
   }
 }
 
+export async function discardTempWorkDir(workDir: string): Promise<void> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  await invoke("discard_temp_work_dir", { workDir });
+}
+
 export async function releaseQueueJobSlot(jobId: string): Promise<void> {
-  try {
-    const { invoke } = await import("@tauri-apps/api/core");
-    await invoke("release_queue_job_slot", { jobId });
-  } catch {
-    /* web / tests */
-  }
+  const { invoke } = await import("@tauri-apps/api/core");
+  await invoke("release_queue_job_slot", { jobId });
 }
 
 /** App version baked into the bundle (from `tauri.conf.json`). Authoritative

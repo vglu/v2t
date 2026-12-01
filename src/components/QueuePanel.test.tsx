@@ -38,7 +38,7 @@ vi.mock("../lib/invokeSafe", () => ({
   acquireMediaItem: vi.fn(),
   transcribeArtifact: vi.fn(),
   discardArtifact: vi.fn().mockResolvedValue(undefined),
-  discardBrowserPrepared: vi.fn().mockResolvedValue(undefined),
+  discardTempWorkDir: vi.fn().mockResolvedValue(undefined),
   processQueueItem: vi.fn(), // unused in the refactored QueuePanel (kept for backwards compat in mocks)
   saveFailedLinks: vi.fn().mockResolvedValue(0),
   runBriefForItem: vi.fn().mockResolvedValue("/tmp/brief.pdf"),
@@ -55,7 +55,7 @@ import {
   browserQueueJobFinish,
   cancelQueueJob,
   discardArtifact,
-  discardBrowserPrepared,
+  discardTempWorkDir,
   loadUiQueue,
   releaseQueueJobSlot,
   saveUiQueue,
@@ -675,7 +675,7 @@ describe("QueuePanel", () => {
     await user.click(screen.getByTestId("start-queue"));
     await waitFor(() => expect(screen.getByTestId(/^job-status-/)).toHaveTextContent("done"));
     expect(acquireMediaItem).toHaveBeenCalledTimes(2);
-    expect(discardBrowserPrepared).toHaveBeenCalledWith("C:\\work");
+    expect(discardTempWorkDir).toHaveBeenCalledWith("C:\\work");
   });
 
   it("applies backpressure: second acquire waits for pending transcription", async () => {

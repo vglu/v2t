@@ -7,6 +7,7 @@ import {
   acquireMediaItem,
   transcribeArtifact,
   discardArtifact,
+  discardTempWorkDir,
   estimateOcrBatch,
   loadUiQueue,
   openSessionLog,
@@ -47,6 +48,7 @@ type Props = {
   settings: AppSettings;
   /** Derived in App from deps + output folder + API key */
   readinessComplete: boolean;
+  ytDlpAvailable?: boolean;
   onOpenOutputSettings?: () => void;
   /** Persist quick Defaults toggles (VTT / video / audio) immediately. */
   onPersistSettings?: (next: AppSettings) => void | Promise<void>;
@@ -144,6 +146,7 @@ function IconOpenFile({ className }: { className?: string }) {
 export function QueuePanel({
   settings,
   readinessComplete,
+  ytDlpAvailable = true,
   onOpenOutputSettings,
   onPersistSettings,
 }: Props) {
@@ -164,7 +167,9 @@ export function QueuePanel({
   const stopDownloadsRef = useRef(false);
   const stopTranscriptionRef = useRef(false);
   const backpressureRef = useRef<PendingArtifactsBackpressure | null>(null);
+  const runnerItemsRef = useRef<QueueItem[]>([]);
   const [queueRunning, setQueueRunning] = useState(false);
+  const [retryingBrowser, setRetryingBrowser] = useState(false);
   const [ocrEstimate, setOcrEstimate] = useState<CostEstimate | null>(null);
   const [brokenLinksPath, setBrokenLinksPath] = useState("");
   const [queueLoad, setQueueLoad] = useState<QueueLoad>({
@@ -642,12 +647,12 @@ export function QueuePanel({
     backpressureRef.current?.notifyStop();
 
     // Cancel running acquire stage tokens (cooperative cancellation).
-    for (const it of items) {
+    for (const it of runnerItemsRef.current) {
       if (it.acquire.status === "running") {
         void cancelQueueJob(`${it.id}:acquire`);
       }
     }
-    cancelAcquirePendingSnapshot(items);
+    cancelAcquirePendingSnapshot(runnerItemsRef.current);
     appendLog(t("msg.stop_requested"));
   }
 
@@ -656,13 +661,14 @@ export function QueuePanel({
     stopTranscriptionRef.current = true;
     backpressureRef.current?.notifyStop();
 
-    for (const it of items) {
+    for (const it of runnerItemsRef.current) {
       if (it.transcribe.status === "running") {
         void cancelQueueJob(`${it.id}:transcribe`);
+        if (it.browserPrepared) void cancelQueueJob(it.id);
       }
     }
     cancelTranscribePendingSnapshot(
-      items.filter((it) => it.acquire.status === "done"),
+      runnerItemsRef.current.filter((it) => it.acquire.status === "done"),
     );
     appendLog(t("msg.stop_requested"));
   }
@@ -674,7 +680,7 @@ export function QueuePanel({
     backpressureRef.current?.notifyStop();
 
     const runningIds = new Set<string>();
-    for (const it of items) {
+    for (const it of runnerItemsRef.current) {
       if (it.acquire.status === "running" || it.transcribe.status === "running") {
         runningIds.add(it.id);
       }
@@ -682,8 +688,8 @@ export function QueuePanel({
     for (const id of runningIds) {
       void cancelQueueJob(id);
     }
-    cancelAcquirePendingSnapshot(items);
-    cancelTranscribePendingSnapshot(items.filter((it) => it.acquire.status === "done"));
+    cancelAcquirePendingSnapshot(runnerItemsRef.current);
+    cancelTranscribePendingSnapshot(runnerItemsRef.current.filter((it) => it.acquire.status === "done"));
     appendLog(t("msg.stop_requested"));
   }
 
@@ -695,7 +701,10 @@ export function QueuePanel({
       return;
     }
 
-    const pendingItems = items.filter(hasPendingWork);
+    const runnerItems = items.filter(
+      (item) => ytDlpAvailable || item.kind !== "url" || item.acquire.status === "done",
+    );
+    const pendingItems = runnerItems.filter(hasPendingWork);
     if (pendingItems.length === 0) {
       appendLog(t("msg.nothing_to_run"));
       return;
@@ -703,13 +712,12 @@ export function QueuePanel({
 
     stopDownloadsRef.current = false;
     stopTranscriptionRef.current = false;
+    runnerItemsRef.current = runnerItems;
     setQueueActive(true);
     appendLog(t("msg.starting_queue", { count: pendingItems.length }));
 
     // Same array reference the runners mutate; must be visible in `finally`
     // so Stop/cancel can discard leftover temp work dirs.
-    const runnerItems = items;
-
     try {
       const { runAcquireLoop, runTranscribeLoop, PendingArtifactsBackpressure } =
         await import("../lib/queueRunners");
@@ -730,11 +738,13 @@ export function QueuePanel({
         transcribeArtifact,
         browserQueueJobFinish,
         releaseQueueJobSlot,
+        discardTempWorkDir,
       };
 
       await Promise.allSettled([
         runAcquireLoop({
           items: runnerItems,
+          jobIndexItems: items,
           settings,
           invoke,
           shouldStop: () => stopDownloadsRef.current,
@@ -745,6 +755,7 @@ export function QueuePanel({
         }),
         runTranscribeLoop({
           items: runnerItems,
+          jobIndexItems: items,
           settings,
           invoke,
           shouldStop: () => stopTranscriptionRef.current,
@@ -755,6 +766,7 @@ export function QueuePanel({
       ]);
     } finally {
       backpressureRef.current = null;
+      runnerItemsRef.current = [];
       // Drop temp work dirs for items that will not be transcribed (Stop /
       // cancel). Successful jobs already delete work_dir in Rust; clearAll also
       // discards. Without this, Stop left pending acquire→transcribe artifacts.
@@ -899,7 +911,24 @@ export function QueuePanel({
   );
 
   const retryTranscribeStage = useCallback(
-    (item: QueueItem) => {
+    async (item: QueueItem) => {
+      if (item.transcribe.status === "cancelled" && item.browserPrepared) {
+        setRetryingBrowser(true);
+        try {
+          await releaseQueueJobSlot(item.id);
+          await discardTempWorkDir(item.browserPrepared.workDir);
+          retryAcquireStage(item);
+        } catch (e) {
+          appendLog(`Error [retry]: ${e instanceof Error ? e.message : String(e)} — ${item.displayLabel}`);
+        } finally {
+          setRetryingBrowser(false);
+        }
+        return;
+      }
+      if (item.transcribe.status === "cancelled" && !item.artifact) {
+        retryAcquireStage(item);
+        return;
+      }
       setItems((prev) => {
         const it = prev.find((x) => x.id === item.id);
         if (!it) return prev;
@@ -920,7 +949,7 @@ export function QueuePanel({
       });
       appendLog(t("msg.retry_enqueued", { title: item.displayLabel }));
     },
-    [appendLog, t],
+    [appendLog, retryAcquireStage, t],
   );
 
   const retryBriefForItem = useCallback(
@@ -1358,8 +1387,12 @@ export function QueuePanel({
               disabled={
                 !readinessComplete ||
                 queueRunning ||
+                retryingBrowser ||
                 queueLoad.status === "loading" ||
-                !items.some(hasPendingWork)
+                !items.some((item) =>
+                  hasPendingWork(item) &&
+                  (ytDlpAvailable || item.kind !== "url" || item.acquire.status === "done"),
+                )
               }
               onClick={() => void startQueue()}
             >
@@ -1468,6 +1501,7 @@ export function QueuePanel({
                             onLanguageChange={changeItemLanguage}
                             onOpenSubtaskLink={openSubtaskLink}
                             onRetryStage={retryAcquireStage}
+                            retryDisabled={queueRunning || retryingBrowser}
                             onRetrySubtask={() => retryTranscribeStage(it)}
                           />
                         ))}
@@ -1536,6 +1570,7 @@ export function QueuePanel({
                               onLanguageChange={changeItemLanguage}
                               onOpenSubtaskLink={openSubtaskLink}
                               onRetryStage={retryTranscribeStage}
+                              retryDisabled={queueRunning || retryingBrowser}
                               onRetrySubtask={() => retryTranscribeStage(it)}
                               showRetryBrief={settings.generateBrief && Boolean(settings.geminiApiKey)}
                               onRetryBrief={retryBriefForItem}
@@ -1612,6 +1647,7 @@ type QueueItemRowProps = {
   onLanguageChange: (itemId: string, language: string | null) => void;
   onOpenSubtaskLink: (url: string) => void;
   onRetryStage: (item: QueueItem) => void;
+  retryDisabled: boolean;
   onRetrySubtask: () => void;
   onRetryBrief?: (item: QueueItem) => void;
   showRetryBrief?: boolean;
@@ -1628,6 +1664,7 @@ function QueueItemRow({
   onLanguageChange,
   onOpenSubtaskLink,
   onRetryStage,
+  retryDisabled,
   onRetrySubtask,
   onRetryBrief,
   showRetryBrief,
@@ -1674,8 +1711,8 @@ function QueueItemRow({
 
   const retryThisStage =
     lane === "download"
-      ? item.acquire.status === "error"
-      : item.transcribe.status === "error";
+      ? item.acquire.status === "error" || item.acquire.status === "cancelled"
+      : item.transcribe.status === "error" || item.transcribe.status === "cancelled";
 
   const disableLanguageSelect =
     item.acquire.status === "running" ||
@@ -1753,6 +1790,7 @@ function QueueItemRow({
                 className="queue-table-action-btn queue-table-action-btn--icon"
                 title={tQueue("subtask.retry_title")}
                 aria-label={tQueue("subtask.retry_aria")}
+                disabled={retryDisabled}
                 onClick={() => onRetryStage(item)}
               >
                 ↻

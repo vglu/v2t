@@ -377,7 +377,7 @@ describe("queue changes during a run", () => {
     let discarded: unknown;
     mockBackend({
       load_ui_queue: () => [item],
-      discard_browser_prepared: (args) => { discarded = args.workDir; return null; },
+      discard_temp_work_dir: (args) => { discarded = args.workDir; return null; },
       acquire_media_item: () => completed,
     });
     await renderPanel();
@@ -399,7 +399,7 @@ describe("queue changes during a run", () => {
     };
     mockBackend({
       load_ui_queue: () => [item],
-      discard_browser_prepared: () => { throw "cleanup failed"; },
+      discard_temp_work_dir: () => { throw "cleanup failed"; },
     });
     await renderPanel();
     await click(button("Retry this video"));

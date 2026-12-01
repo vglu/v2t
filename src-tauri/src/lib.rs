@@ -287,6 +287,7 @@ async fn acquire_media_item(
 ) -> Result<AcquireOutcome, String> {
     let stage_key = format!("{job_id}:acquire");
     let job_id_for_claims = job_id.clone();
+    registry.register_job(&job_id);
     let cancel = registry.register_job(&stage_key);
     let sink: SinkHandle = TauriSink::handle(app.clone());
     let pacing_cfg = net_pacing::PacingConfig::from_settings(&settings);
@@ -308,6 +309,7 @@ async fn acquire_media_item(
     .await;
     registry.finish_job(&stage_key);
     if !matches!(result, Ok(job::AcquireOutcome::BrowserPrepared { .. })) {
+        registry.finish_job(&job_id_for_claims);
         // Only a browser job keeps names past Acquire (until its results are written).
         output_names::release_job_claims(&job_id_for_claims);
     }
@@ -349,7 +351,16 @@ async fn transcribe_artifact(
 /// Delete a temp artifact's work_dir. Refuses to delete paths outside system temp.
 #[tauri::command]
 fn discard_artifact(artifact: AcquiredArtifact) -> Result<(), String> {
-    let work_dir = std::path::Path::new(&artifact.work_dir);
+    discard_work_dir(&artifact.work_dir)
+}
+
+#[tauri::command]
+fn discard_temp_work_dir(work_dir: String) -> Result<(), String> {
+    discard_work_dir(&work_dir)
+}
+
+fn discard_work_dir(path: &str) -> Result<(), String> {
+    let work_dir = std::path::Path::new(path);
     if !work_dir.exists() {
         return Ok(());
     }
@@ -702,6 +713,7 @@ pub fn run() {
             acquire_media_item,
             transcribe_artifact,
             discard_artifact,
+            discard_temp_work_dir,
             load_ui_queue,
             ui_queue_unread_rows,
             save_ui_queue,

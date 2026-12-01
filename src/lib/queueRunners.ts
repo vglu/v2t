@@ -39,6 +39,7 @@ export type QueueRunnersInvoke = {
     shouldStop: () => boolean;
   }) => Promise<ProcessQueueItemResult>;
   releaseQueueJobSlot: (jobId: string) => Promise<void>;
+  discardTempWorkDir: (workDir: string) => Promise<void>;
 };
 
 type Deferred = () => void;
@@ -166,6 +167,7 @@ function jobIndexByItem(items: QueueItem[], itemId: string): number {
 
 export async function runAcquireLoop(args: {
   items: QueueItem[];
+  jobIndexItems: QueueItem[];
   settings: AppSettings;
   invoke: QueueRunnersInvoke;
   shouldStop: QueueRunnersShouldStop;
@@ -175,7 +177,7 @@ export async function runAcquireLoop(args: {
   /** Optional: log stage failures (errors are otherwise only on the row status). */
   onStageError?: (item: QueueItem, stage: "acquire" | "transcribe", message: string) => void;
 }) {
-  const { items, settings, invoke, shouldStop, isTranscriptionStopped, backpressure, onUpdate, onStageError } = args;
+  const { items, jobIndexItems, settings, invoke, shouldStop, isTranscriptionStopped, backpressure, onUpdate, onStageError } = args;
 
   type InFlight = { itemId: string; promise: Promise<void> };
   const inFlight = new Set<InFlight>();
@@ -214,7 +216,7 @@ export async function runAcquireLoop(args: {
       next.acquire.failureKind = undefined;
 
       const jobId = next.id;
-      const jobIndex = jobIndexByItem(items, jobId);
+      const jobIndex = jobIndexByItem(jobIndexItems, jobId);
 
       backpressure.reserveAcquireStart();
 
@@ -230,6 +232,16 @@ export async function runAcquireLoop(args: {
           });
 
           if (shouldStop()) {
+            try {
+              if (outcome.kind === "browserPrepared") {
+                await invoke.releaseQueueJobSlot(jobId);
+                await invoke.discardTempWorkDir(outcome.workDir);
+              } else if (outcome.kind === "ready") {
+                await invoke.discardTempWorkDir(outcome.workDir);
+              }
+            } catch (e) {
+              onStageError?.(next, "acquire", e instanceof Error ? e.message : String(e));
+            }
             markAcquireStatus(next, "cancelled", "Cancelled");
             backpressure.releaseAcquireReservation();
             return;
@@ -321,6 +333,7 @@ export async function runAcquireLoop(args: {
 
 export async function runTranscribeLoop(args: {
   items: QueueItem[];
+  jobIndexItems: QueueItem[];
   settings: AppSettings;
   invoke: QueueRunnersInvoke;
   shouldStop: QueueRunnersShouldStop;
@@ -328,7 +341,7 @@ export async function runTranscribeLoop(args: {
   onUpdate: () => void;
   onStageError?: (item: QueueItem, stage: "acquire" | "transcribe", message: string) => void;
 }) {
-  const { items, settings, invoke, shouldStop, backpressure, onUpdate, onStageError } = args;
+  const { items, jobIndexItems, settings, invoke, shouldStop, backpressure, onUpdate, onStageError } = args;
   const outDir = settings.outputDir?.trim();
   if (!outDir) throw new Error("Output folder is not set");
 
@@ -352,7 +365,7 @@ export async function runTranscribeLoop(args: {
       next.transcribe.attempts += 1;
 
       const jobId = next.id;
-      const jobIndex = jobIndexByItem(items, jobId);
+      const jobIndex = jobIndexByItem(jobIndexItems, jobId);
 
       const promise = (async () => {
         try {

@@ -1,6 +1,10 @@
 {
   "title": "Vor Beginn",
   "panel_aria": "Setup-Checkliste",
+  "simple": {
+    "local_only_title": "Lokale Dateien sind bereit",
+    "local_only_body": "Installieren Sie yt-dlp für Links. Lokale Dateien können jetzt gestartet werden."
+  },
   "sub": {
     "all_ok": "Alle Einstellungen abgeschlossen – fügen Sie Dateien oder URLs unten hinzu und drücken Sie „Start-Queue“.",
     "needs_work": "Füllen Sie die Liste aus (wir erkennen Tools und Dateien automatisch)."
