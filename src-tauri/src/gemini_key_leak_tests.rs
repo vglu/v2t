@@ -324,6 +324,77 @@ async fn card47_brief_stop_interrupts_stalled_response_bodies() {
     }
 }
 
+struct StopBriefOnProgress {
+    registry: crate::cancel_registry::JobCancelRegistry,
+    stop_phase: &'static str,
+    phases: std::sync::Mutex<Vec<String>>,
+}
+
+impl ProgressSink for StopBriefOnProgress {
+    fn emit(&self, event: JobEvent) {
+        if let JobEvent::QueueJobProgress(progress) = event {
+            if progress.phase == self.stop_phase {
+                self.registry.cancel_job_and_stages(&progress.job_id);
+            }
+            self.phases.lock().unwrap().push(progress.phase);
+        }
+    }
+}
+
+async fn assert_brief_stop_during_export(stop_phase: &'static str) {
+    let dir = tempfile::tempdir().unwrap();
+    let transcript = dir.path().join("recording.txt");
+    std::fs::write(&transcript, "A discussion about the release.").unwrap();
+    let settings = AppSettings {
+        brief_doc_mode: BriefDocMode::Fdd,
+        ..AppSettings::default()
+    };
+    let progress = Arc::new(StopBriefOnProgress {
+        registry: crate::cancel_registry::JobCancelRegistry::default(),
+        stop_phase,
+        phases: Default::default(),
+    });
+    let sink: SinkHandle = progress.clone();
+    let cancel = progress.registry.register_brief_retry("card47").unwrap();
+    let response = serde_json::json!({
+        "candidates": [{"content": {"parts": [{"text": r#"{"purpose":"Document the release"}"#}]}}]
+    });
+    let (base, _rx) = serve_once("200 OK", &response.to_string());
+    let provider =
+        GeminiProvider::new(KEY.into(), MODEL.into(), settings.brief_doc_mode).with_base_url(&base);
+
+    let result = crate::brief_pipeline::run_pipeline_with_provider(
+        &sink, "card47", &transcript, None, None, &settings, &cancel, Box::new(provider),
+    )
+    .await;
+
+    assert!(cancel.is_cancelled(), "Stop was not reached: {result:?}");
+    assert_eq!(
+        result,
+        Err(crate::pipeline::JOB_CANCELLED_MSG.to_string()),
+        "Stop at {stop_phase} must not report a successful export"
+    );
+    let phases = progress.phases.lock().unwrap();
+    assert!(!phases.iter().any(|phase| phase == "brief-done"));
+    let pdf = transcript.with_extension("fdd.pdf");
+    if stop_phase == "brief-md" {
+        assert!(!phases.iter().any(|phase| phase == "brief-pdf"));
+        assert!(!pdf.exists());
+    } else {
+        assert!(std::fs::read(pdf).unwrap().starts_with(b"%PDF-"));
+    }
+}
+
+#[tokio::test]
+async fn card47_brief_stop_during_export_markdown() {
+    assert_brief_stop_during_export("brief-md").await;
+}
+
+#[tokio::test]
+async fn card47_brief_stop_during_export_pdf() {
+    assert_brief_stop_during_export("brief-pdf").await;
+}
+
 async fn generate_fdd(json: serde_json::Value) -> Result<crate::brief_provider::BriefDoc, String> {
     let response = serde_json::json!({
         "candidates": [{"content": {"parts": [{"text": json.to_string()}]}}]
