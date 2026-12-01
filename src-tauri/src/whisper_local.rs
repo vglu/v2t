@@ -168,6 +168,7 @@ async fn run_whisper_cli_with_progress(
     cmd.stdout(Stdio::piped());
     cmd.stderr(Stdio::piped());
     apply_win_no_window(&mut cmd);
+    process_kill::configure_command(&mut cmd);
 
     let mut child = cmd
         .spawn()

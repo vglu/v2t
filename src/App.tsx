@@ -10,6 +10,7 @@ import { SettingsLoadError, UnreadSecretsNotice } from "./components/SettingsNot
 import { SUPPORTED_LANGUAGES, type SupportedLanguage } from "./i18n";
 import {
   apiServerApply,
+  apiServerRegenerateToken,
   checkDependencies,
   defaultDocumentsDir,
   getApiServerInfo,
@@ -51,6 +52,11 @@ function forgetUnreadMarks(target: AppSettings, saved: AppSettings): AppSettings
   return { ...target, unreadSecrets: kept };
 }
 
+function withApiToken(settings: AppSettings, bearerToken: string): AppSettings {
+  if (settings.apiServer.bearerToken === bearerToken) return settings;
+  return { ...settings, apiServer: { ...settings.apiServer, bearerToken } };
+}
+
 /** Compact header switcher options — flag + ISO code keeps width ~80px. */
 const HEADER_LANG_OPTIONS: ReadonlyArray<{ value: UiLanguage; label: string }> = [
   { value: "auto", label: "🌐 Auto" },
@@ -85,21 +91,71 @@ export default function App() {
   /** Latest settings, also for callbacks that outlive the render that made them.
    * Change settings only through `applySettings`, which keeps both in step. */
   const settingsRef = useRef(settings);
-  const applySettings = useCallback((next: AppSettings) => {
-    settingsRef.current = next;
-    setSettings(next);
-  }, []);
+  const settingsRevision = useRef(0);
+  const applySettings = useCallback(
+    (next: AppSettings, token = settingsRef.current.apiServer.bearerToken) => {
+      // Syncing just the token must not invalidate a pending Save's rollback.
+      if (next !== settingsRef.current) settingsRevision.current += 1;
+      const updated = withApiToken(next, token);
+      settingsRef.current = updated;
+      setSettings(updated);
+      return updated;
+    },
+    [],
+  );
   /** False until the stored settings are known. Until then the state holds
    * defaults, and saving them would overwrite the user's file and keys. */
   const canSaveRef = useRef(false);
+  // Apply and Regenerate can write settings in Rust. Keep their replies and
+  // token updates in the same queue as frontend writes.
+  const settingsOperationTail = useRef(Promise.resolve());
+  const runSettingsOperation = useCallback(<T,>(operation: () => Promise<T>): Promise<T> => {
+    const result = settingsOperationTail.current.then(operation);
+    settingsOperationTail.current = result.then(() => undefined, () => undefined);
+    return result;
+  }, []);
+  function runApiOperation(operation: () => Promise<ApiServerInfo>) {
+    function syncApiInfo(info: ApiServerInfo) {
+      if (info.bearerToken) {
+        applySettings(settingsRef.current, info.bearerToken);
+        setPrefsDraft((draft) => withApiToken(draft, info.bearerToken));
+      }
+      setApiInfo(info);
+    }
+    return runSettingsOperation(async () => {
+      try {
+        const info = await operation();
+        syncApiInfo(info);
+        return info;
+      } catch (error) {
+        // The token may already be persisted even if the server failed to bind.
+        const info = await getApiServerInfo();
+        if (info) syncApiInfo(info);
+        throw error;
+      }
+    });
+  }
+  async function reconcileApiServer() {
+    try {
+      await runApiOperation(apiServerApply);
+    } catch {
+      // The settings write succeeded; an explicit Apply reports server errors.
+    }
+  }
   const writeSettings = useCallback(
     async (next: AppSettings) => {
-      if (!canSaveRef.current || !(await saveSettings(next))) return false;
-      applySettings(forgetUnreadMarks(settingsRef.current, next));
-      setPrefsDraft((draft) => forgetUnreadMarks(draft, next));
-      return true;
+      if (!canSaveRef.current) return false;
+      return runSettingsOperation(async () => {
+        const snapshot = withApiToken(next, settingsRef.current.apiServer.bearerToken);
+        if (!(await saveSettings(snapshot))) return false;
+        applySettings(forgetUnreadMarks(settingsRef.current, snapshot));
+        setPrefsDraft((draft) =>
+          forgetUnreadMarks(withApiToken(draft, snapshot.apiServer.bearerToken), snapshot),
+        );
+        return true;
+      });
     },
-    [applySettings],
+    [applySettings, runSettingsOperation],
   );
   /** A Preferences Save is being written; the draft is not confirmed yet. */
   const [savingDraft, setSavingDraft] = useState(false);
@@ -153,7 +209,7 @@ export default function App() {
     }
     canSaveRef.current = true;
     setLoadError(null);
-    applySettings(next);
+    applySettings(next, next.apiServer.bearerToken);
     setPrefsDraft(next);
     await refreshDeps(next);
     setSettingsHydrated(true);
@@ -171,11 +227,7 @@ export default function App() {
     setRetryingLoad(false);
     if (!ok) return;
     // The REST server could not start at launch without settings.
-    try {
-      setApiInfo(await apiServerApply());
-    } catch {
-      // Best-effort, as after a save.
-    }
+    await reconcileApiServer();
   }
 
   useEffect(() => {
@@ -216,11 +268,11 @@ export default function App() {
   // App version (from the bundle) + REST API status for the header badge.
   // Both are best-effort: outside the Tauri runtime they stay null/hidden.
   useEffect(() => {
-    void (async () => {
-      setAppVersion(await getAppVersion());
+    void getAppVersion().then(setAppVersion);
+    void runSettingsOperation(async () => {
       setApiInfo(await getApiServerInfo());
-    })();
-  }, [settingsHydrated, settings.apiServer]);
+    });
+  }, [runSettingsOperation, settingsHydrated]);
 
   const readinessComplete = useMemo(() => {
     if (!deps) return false;
@@ -265,17 +317,17 @@ export default function App() {
   }
 
   async function handleSave(): Promise<boolean> {
-    const draft = prefsDraft;
     const previous = settingsRef.current;
     setSaving(true);
     setSavingDraft(true);
     setToast(null);
     // Commit before the write: whatever changes settings while it runs must
     // build on what is being saved, or it would overwrite it.
-    applySettings(draft);
+    const draft = applySettings(prefsDraft);
+    const revision = settingsRevision.current;
     const ok = await writeSettings(draft);
     // Roll back unless something newer was built on the draft meanwhile.
-    if (!ok && settingsRef.current === draft) applySettings(previous);
+    if (!ok && settingsRevision.current === revision) applySettings(previous);
     setSaving(false);
     setSavingDraft(false);
     setToast(saveToast(ok));
@@ -284,30 +336,35 @@ export default function App() {
       // Preferences Save must also start/stop the REST server — otherwise
       // enabling the checkbox and pressing Save leaves the API off until
       // the separate "Apply / restart server" button is used.
-      try {
-        setApiInfo(await apiServerApply());
-      } catch {
-        // Keep saved settings; badge/status stay stale until Apply or restart.
-      }
+      await reconcileApiServer();
     }
     return ok;
   }
 
-  async function persistSettings(next: AppSettings) {
-    applySettings(next);
+  async function saveAndRefresh(next: AppSettings) {
+    const updated = applySettings(next);
     setSaving(true);
     setToast(null);
-    const ok = await writeSettings(next);
+    const ok = await writeSettings(updated);
     setSaving(false);
     setToast(saveToast(ok));
-    if (ok) {
-      await refreshDeps(next);
-      try {
-        setApiInfo(await apiServerApply());
-      } catch {
-        // Same as handleSave — persist succeeded; reconcile is best-effort.
-      }
-    }
+    if (ok) await refreshDeps(updated);
+    return ok;
+  }
+
+  async function persistSettings(next: AppSettings) {
+    if (await saveAndRefresh(next)) await reconcileApiServer();
+  }
+
+  async function applyApiSettings(draft: AppSettings) {
+    setPrefsDraft(withApiToken(draft, settingsRef.current.apiServer.bearerToken));
+    if (!(await saveAndRefresh(draft))) throw new Error(saveToast(false));
+    return runApiOperation(apiServerApply);
+  }
+
+  async function regenerateApiToken() {
+    if (!canSaveRef.current) throw new Error(saveToast(false));
+    await runApiOperation(apiServerRegenerateToken);
   }
 
   /** Operations that wait (downloads, system calls) say what they change instead
@@ -470,7 +527,7 @@ export default function App() {
             openPreferences({ depth: "essentials", focus: "output-dir" })
           }
           onPersistSettings={(next) => {
-            setPrefsDraft(next);
+            setPrefsDraft(withApiToken(next, settingsRef.current.apiServer.bearerToken));
             return persistSettings(next);
           }}
         />
@@ -490,10 +547,9 @@ export default function App() {
         settings={prefsDraft}
         onChange={setPrefsDraft}
         onSave={handleSave}
-        onPersistSettings={async (s) => {
-          setPrefsDraft(s);
-          await persistSettings(s);
-        }}
+        apiInfo={apiInfo}
+        onApplyApiSettings={applyApiSettings}
+        onRegenerateApiToken={regenerateApiToken}
         onPersistChange={persistChange}
         onRefreshReadiness={() => void refreshDeps(prefsDraft)}
         onLanguageChange={(lang) =>

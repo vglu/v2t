@@ -605,6 +605,7 @@ pub(crate) async fn run_cmd(
     }
 
     apply_win_no_window(&mut cmd);
+    process_kill::configure_command(&mut cmd);
 
     let child = cmd
         .spawn()
@@ -660,25 +661,26 @@ fn spawn_pipe_reader<R>(
     subtask_state: Arc<Mutex<SubtaskState>>,
     emit_target: Option<(SinkHandle, String)>,
     phase_label: String,
-) -> tokio::task::JoinHandle<Vec<u8>>
+) -> tokio::task::JoinHandle<std::io::Result<Vec<u8>>>
 where
     R: tokio::io::AsyncRead + Unpin + Send + 'static,
 {
     tokio::spawn(async move {
         let mut reader = BufReader::new(pipe);
-        let mut line = String::new();
+        let mut line = Vec::new();
         let mut last_emitted: Option<String> = None;
         let mut full = Vec::<u8>::new();
         loop {
             line.clear();
-            match reader.read_line(&mut line).await {
+            match reader.read_until(b'\n', &mut line).await {
                 Ok(0) => break,
                 Ok(_) => {
                     if let Ok(mut g) = last_activity.lock() {
                         *g = Instant::now();
                     }
-                    full.extend_from_slice(line.as_bytes());
+                    full.extend_from_slice(&line);
                     if let Some((sink, jid)) = emit_target.as_ref() {
+                        let line = String::from_utf8_lossy(&line);
                         if let Some(event) = yt_dlp_progress::parse_yt_dlp_line(line.trim_end()) {
                             // Update shared subtask counters before emitting so the
                             // payload always reflects the latest known item.
@@ -715,10 +717,10 @@ where
                         }
                     }
                 }
-                Err(_) => break,
+                Err(e) => return Err(e),
             }
         }
-        full
+        Ok(full)
     })
 }
 
@@ -758,12 +760,13 @@ pub(crate) async fn run_yt_dlp_streaming(
     // Stdio::piped() Python defaults to cp1252 and crashes with `OSError: [Errno 22]
     // Invalid argument` when printing non-ASCII metadata (e.g. UA/RU video titles).
     cmd.env("PYTHONIOENCODING", "utf-8");
-    apply_win_no_window(&mut cmd);
+    #[cfg(test)]
+    let _ = tests::PIPE_DRAIN_FIXTURE.try_with(|fixture| {
+        cmd.env("V2T_PIPE_DRAIN_ADDR", fixture.addr.to_string());
+    });
 
-    let mut child = cmd
-        .spawn()
+    let (mut child, tree) = process_kill::StreamingProcessTree::spawn(&mut cmd)
         .map_err(|e| format!("Failed to spawn process: {e}"))?;
-    let pid = child.id();
 
     let stderr = child.stderr.take().ok_or("yt-dlp: no stderr pipe")?;
     let stdout = child.stdout.take().ok_or("yt-dlp: no stdout pipe")?;
@@ -772,14 +775,14 @@ pub(crate) async fn run_yt_dlp_streaming(
     let subtask_state: Arc<Mutex<SubtaskState>> = Arc::new(Mutex::new(SubtaskState::default()));
     let emit_target = maybe_log.map(|(s, j)| (Arc::clone(s), j.to_string()));
 
-    let stdout_task = spawn_pipe_reader(
+    let mut stdout_task = spawn_pipe_reader(
         stdout,
         last_activity.clone(),
         subtask_state.clone(),
         emit_target.clone(),
         phase_label.to_string(),
     );
-    let stderr_task = spawn_pipe_reader(
+    let mut stderr_task = spawn_pipe_reader(
         stderr,
         last_activity.clone(),
         subtask_state.clone(),
@@ -796,7 +799,7 @@ pub(crate) async fn run_yt_dlp_streaming(
         tokio::select! {
             biased;
             _ = cancel.cancelled() => {
-                if let Some(p) = pid { process_kill::kill_process_tree(p); }
+                tree.kill();
                 wait_handle.abort();
                 stderr_task.abort();
                 stdout_task.abort();
@@ -823,7 +826,7 @@ pub(crate) async fn run_yt_dlp_streaming(
                     Err(p) => p.into_inner().elapsed(),
                 };
                 if elapsed > heartbeat {
-                    if let Some(p) = pid { process_kill::kill_process_tree(p); }
+                    tree.kill();
                     wait_handle.abort();
                     stderr_task.abort();
                     stdout_task.abort();
@@ -836,12 +839,29 @@ pub(crate) async fn run_yt_dlp_streaming(
         }
     };
 
-    let stderr_bytes = stderr_task
-        .await
-        .map_err(|e| format!("yt-dlp stderr task: {e}"))?;
-    let stdout_bytes = stdout_task
-        .await
-        .map_err(|e| format!("yt-dlp stdout task: {e}"))?;
+    #[cfg(test)]
+    let _ = tests::PIPE_DRAIN_FIXTURE.try_with(|fixture| fixture.draining.notify_one());
+    let drain = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => {
+            tree.kill();
+            Err(JOB_CANCELLED_MSG.to_string())
+        },
+        result = async {
+            let stderr = (&mut stderr_task).await
+                .map_err(|e| format!("yt-dlp stderr task: {e}"))?
+                .map_err(|e| format!("yt-dlp stderr read: {e}"))?;
+            let stdout = (&mut stdout_task).await
+                .map_err(|e| format!("yt-dlp stdout task: {e}"))?
+                .map_err(|e| format!("yt-dlp stdout read: {e}"))?;
+            Ok((stderr, stdout))
+        } => result,
+    };
+    if drain.is_err() {
+        stderr_task.abort();
+        stdout_task.abort();
+    }
+    let (stderr_bytes, stdout_bytes) = drain?;
 
     Ok(std::process::Output {
         status,
@@ -1883,6 +1903,144 @@ async fn normalize_prepared_media(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    pub(super) struct PipeDrainFixture {
+        pub(super) addr: std::net::SocketAddr,
+        pub(super) draining: Arc<tokio::sync::Notify>,
+    }
+
+    tokio::task_local! {
+        pub(super) static PIPE_DRAIN_FIXTURE: PipeDrainFixture;
+    }
+
+    #[test]
+    #[ignore]
+    fn streaming_invalid_bytes_child() {
+        use std::io::Write;
+        std::io::stdout().write_all(b"before\n\xff\nafter\n").unwrap();
+    }
+
+    #[test]
+    #[ignore]
+    fn streaming_open_pipe_child() {
+        use std::io::{Read, Write};
+
+        let addr = std::env::var("V2T_PIPE_DRAIN_ADDR").unwrap();
+        let mut connection = std::net::TcpStream::connect(addr).unwrap();
+        connection
+            .set_read_timeout(Some(Duration::from_secs(15)))
+            .unwrap();
+        let mut request = [0];
+        if connection.read_exact(&mut request).is_ok() {
+            connection.write_all(&request).unwrap();
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn streaming_silent_conversion_child() {
+        use std::io::Write;
+        std::io::stdout().write_all(b"[ExtractAudio] Destination: audio.mp3\n").unwrap();
+        std::thread::sleep(Duration::from_secs(5));
+    }
+
+    #[test]
+    #[ignore]
+    fn streaming_exit_with_open_pipe_child() {
+        std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--ignored", "--exact", "--nocapture", "pipeline::tests::streaming_open_pipe_child"])
+            .stdout(std::process::Stdio::inherit())
+            .stderr(std::process::Stdio::inherit())
+            .spawn().unwrap();
+    }
+
+    fn streaming_test_args(name: &str) -> YtDlpArgs {
+        YtDlpArgs::for_source(
+            vec!["--ignored".into(), "--exact".into(), "--nocapture".into()],
+            YtDlpConfigFiles::Read,
+            name,
+        )
+    }
+
+    #[tokio::test]
+    async fn streaming_preserves_non_utf8_and_following_output() {
+        let output = run_yt_dlp_streaming(
+            &std::env::current_exe().unwrap(),
+            &streaming_test_args("pipeline::tests::streaming_invalid_bytes_child"),
+            Duration::from_secs(10),
+            &CancellationToken::new(),
+            None,
+            "test",
+        ).await.unwrap();
+        assert!(output.status.success());
+        assert!(output.stdout.windows(b"before\n\xff\nafter\n".len())
+            .any(|bytes| bytes == b"before\n\xff\nafter\n"), "{:?}", output.stdout);
+    }
+
+    #[tokio::test]
+    async fn streaming_cancellation_interrupts_pipe_drain() {
+        let cancel = CancellationToken::new();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let draining = Arc::new(tokio::sync::Notify::new());
+        let fixture = PipeDrainFixture {
+            addr: listener.local_addr().unwrap(),
+            draining: draining.clone(),
+        };
+        let exe = std::env::current_exe().unwrap();
+        let args = streaming_test_args("pipeline::tests::streaming_exit_with_open_pipe_child");
+        let run = PIPE_DRAIN_FIXTURE.scope(
+            fixture,
+            run_yt_dlp_streaming(&exe, &args, Duration::from_secs(10), &cancel, None, "test"),
+        );
+        let trigger = async {
+            let (accepted, ()) = tokio::join!(listener.accept(), draining.notified());
+            cancel.cancel();
+            accepted.unwrap().0
+        };
+        let (result, mut connection) =
+            tokio::time::timeout(Duration::from_secs(10), async { tokio::join!(run, trigger) })
+                .await
+                .expect("runner did not reach or did not cancel pipe drain");
+        assert_eq!(result.unwrap_err(), JOB_CANCELLED_MSG);
+
+        // A live descendant can respond only after cancellation has returned.
+        match connection.write_all(b"x").await {
+            Ok(()) => {
+                let mut response = Vec::new();
+                let result = tokio::time::timeout(
+                    Duration::from_secs(3),
+                    connection.read_to_end(&mut response),
+                )
+                .await
+                .expect("descendant's connection did not close");
+                assert!(response.is_empty(), "descendant survived pipe-drain cancellation");
+                if let Err(err) = result {
+                    assert_eq!(err.kind(), std::io::ErrorKind::ConnectionReset, "{err}");
+                }
+            }
+            Err(err) => assert!(
+                matches!(
+                    err.kind(),
+                    std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::BrokenPipe
+                ),
+                "{err}"
+            ),
+        }
+    }
+
+    #[tokio::test]
+    async fn streaming_silent_conversion_hits_watchdog() {
+        let err = run_yt_dlp_streaming(
+            &std::env::current_exe().unwrap(),
+            &streaming_test_args("pipeline::tests::streaming_silent_conversion_child"),
+            Duration::from_secs(1),
+            &CancellationToken::new(),
+            None,
+            "test",
+        ).await.unwrap_err();
+        assert!(err.starts_with("yt-dlp stalled (no output for 1s)"), "{err}");
+    }
 
     /// These tests do not depend on the choice (card 70 tests it).
     const CONFIG: YtDlpConfigFiles = YtDlpConfigFiles::Ignore;
