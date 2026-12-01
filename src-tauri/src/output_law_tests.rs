@@ -898,6 +898,25 @@ async fn first_pass_audio_downloads_the_video_to_one_free_name() {
 }
 
 #[tokio::test]
+async fn best_audio_retry_is_not_copied_as_video() {
+    let env = Env::new("video-best-audio-retry");
+    let source = "https://vimeo.com/123";
+    let target = kept_video_target(&env, &env.window(), source);
+
+    let kept = keep_video(
+        &env,
+        &target,
+        source,
+        &["v2t-1.webm"],
+        pipeline::best_audio_retry_is_audio(),
+    )
+    .await;
+
+    assert_eq!(kept.downloads.len(), 1, "must download video: {}", kept.events);
+    assert!(!env.out_file("Channel_2026-11-26.webm").exists());
+}
+
+#[tokio::test]
 async fn saved_video_path_is_available_for_brief_after_audio_first_pass() {
     let env = Env::new("video-audio-brief");
     let source = "https://vimeo.com/123";

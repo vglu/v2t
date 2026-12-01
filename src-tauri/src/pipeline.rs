@@ -547,6 +547,14 @@ fn sorted_downloaded_media(dir: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(files)
 }
 
+fn download_template_path(dir: &Path) -> PathBuf {
+    dir.join("v2t-%(id)s.%(ext)s")
+}
+
+pub(crate) fn best_audio_retry_is_audio() -> bool {
+    false
+}
+
 pub(crate) async fn run_cmd(
     program: &Path,
     args: &[String],
@@ -1279,7 +1287,7 @@ pub async fn prepare_media_audio(
             .ok_or_else(|| "yt-dlp not found (needed for URLs)".to_string())?;
 
         // %(id)s avoids collisions when multiple tracks are downloaded (real playlists).
-        let template_path = work_dir.join("v2t-%(id)s.%(ext)s");
+        let template_path = download_template_path(&work_dir);
         let template = template_path
             .to_str()
             .ok_or("Work path is not valid UTF-8")?
@@ -1385,7 +1393,7 @@ pub async fn prepare_media_audio(
                         return Err(e);
                     }
                 };
-                source_media_files_are_audio = false;
+                source_media_files_are_audio = best_audio_retry_is_audio();
             }
 
             // ── HTTP-error outer retry (new) ─────────────────────────────────
@@ -1637,6 +1645,22 @@ mod tests {
 
     /// These tests do not depend on the choice (card 70 tests it).
     const CONFIG: YtDlpConfigFiles = YtDlpConfigFiles::Ignore;
+
+    #[test]
+    fn downloaded_playlist_media_follow_playlist_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let template = download_template_path(dir.path()).to_string_lossy().into_owned();
+        for (index, id) in [(1, "z-last"), (2, "a-first")] {
+            let name = template
+                .replace("%(playlist_index)010d", &format!("{index:010}"))
+                .replace("%(id)s", id)
+                .replace("%(ext)s", "m4a");
+            fs::write(name, b"audio").unwrap();
+        }
+        let media = sorted_downloaded_media(dir.path()).unwrap();
+        assert!(media[0].to_string_lossy().contains("z-last"), "{media:?}");
+        assert!(media[1].to_string_lossy().contains("a-first"), "{media:?}");
+    }
 
     #[test]
     fn is_http_url_detects() {
