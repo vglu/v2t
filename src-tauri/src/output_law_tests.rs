@@ -1167,6 +1167,73 @@ fn browser_whisper_picks_a_free_name_on_acquire_and_writes_it_on_finish() {
 }
 
 #[test]
+fn browser_finish_cannot_overwrite_another_job_after_releasing_its_name() {
+    let env = Env::new("browser-released");
+    let mut settings = env.settings("{title}_{date}.{ext}");
+    settings.export_webvtt = true;
+    let registry = JobCancelRegistry::default();
+    let sink = quiet();
+    let acquire = |job_id: &str, source: &str| {
+        let cancel = registry.register_job(&format!("{job_id}:acquire"));
+        let tracks = prepare_browser_tracks(
+            &env.window(),
+            &sink,
+            job_id,
+            &settings,
+            &env.out,
+            "Talk",
+            DATE,
+            1,
+            source,
+            &[format!("{job_id}.wav")],
+            &cancel,
+        )
+        .unwrap();
+        crate::finish_acquire_job(
+            &registry,
+            job_id,
+            &Ok(AcquireOutcome::BrowserPrepared {
+                tracks: tracks.clone(),
+                work_dir: String::new(),
+                delete_audio_after: false,
+                language: None,
+                whisper_model_id: "base".into(),
+                export_webvtt: true,
+            }),
+        );
+        tracks
+    };
+    let finish = |job_id: &str, tracks: &[BrowserTrackInfo], text| {
+        registry.ensure_browser_stage(job_id);
+        let result = finish_browser_queue_job_with_sink(
+            &sink,
+            &registry,
+            job_id,
+            tracks,
+            &[timed(text)],
+            "",
+            false,
+            &env.out,
+            true,
+        );
+        crate::finish_browser_slot(&registry, job_id);
+        result
+    };
+
+    let a = acquire("browser-released-a", "https://example.com/a");
+    crate::finish_browser_slot(&registry, "browser-released-a");
+    let b = acquire("browser-released-b", "https://example.com/b");
+    assert_eq!(a[0].transcript_path, b[0].transcript_path);
+    finish("browser-released-b", &b, "B").unwrap();
+    let b_files = snapshot(&env);
+    assert_eq!(b_files.len(), 2);
+
+    let stale = finish("browser-released-a", &a, "A");
+    assert_eq!(snapshot(&env), b_files, "stale finish changed job B's files");
+    assert!(stale.is_err(), "stale finish must not report success");
+}
+
+#[test]
 fn multi_track_job_renames_only_the_taken_track() {
     let env = Env::new("multi");
     let settings = env.settings("{title}_{date}.txt");
