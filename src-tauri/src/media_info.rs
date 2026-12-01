@@ -481,6 +481,15 @@ mod tests {
     use std::path::PathBuf;
 
     #[test]
+    fn card62_duplicate_skips_empty_transcript() {
+        let dir = tempfile::tempdir().unwrap();
+        let txt = dir.path().join("empty.txt");
+        fs::write(&txt, "").unwrap();
+        fs::write(dir.path().join("empty.info.json"), r#"{"sourceContentHash":"abc"}"#).unwrap();
+        assert_eq!(find_transcript_by_source_hash(dir.path(), "abc"), None);
+    }
+
+    #[test]
     fn info_path_replaces_txt_extension() {
         let p = PathBuf::from(r"C:\out\Talk_2026-07-29.txt");
         assert_eq!(

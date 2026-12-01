@@ -2936,6 +2936,22 @@ mod tests {
     }
 
     #[test]
+    fn card62_checkpoint_replacement_does_not_modify_previous_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("chunk.json");
+        let previous = dir.path().join("previous.json");
+        fs::write(&path, "previous checkpoint").unwrap();
+        fs::hard_link(&path, &previous).unwrap();
+        let transcript = TimedTranscript {
+            text: "hello".to_string(),
+            segments: vec![segment(0, 250, "hello")],
+        };
+        write_timed_checkpoint(&path, &transcript, 0).unwrap();
+        assert_eq!(fs::read_to_string(previous).unwrap(), "previous checkpoint");
+        assert_eq!(read_timed_checkpoint(&path).unwrap().unwrap().1, transcript);
+    }
+
+    #[test]
     fn secs_to_ms_and_chunk_index_helpers_round_stably() {
         assert_eq!(secs_to_ms(480.0), 480_000);
         assert_eq!(chunk_start_ms_for_index(1, 480.0), 480_000);

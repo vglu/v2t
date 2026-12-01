@@ -24,6 +24,33 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const DATE: &str = "2026-11-26";
 
+#[test]
+fn card62_invalid_utf8_old_transcript_does_not_abort_planning() {
+    let env = Env::new("card62-invalid-utf8");
+    let settings = env.settings("{title}.{ext}");
+    let txt = env.out_file("Talk.txt");
+    fs::write(&txt, [0xff, 0xfe]).unwrap();
+
+    let plan = plan_track(&env, &env.window(), &settings, "Talk", "https://example.com/a", 1, 1);
+    assert!(!plan.skip);
+    assert_ne!(plan.names.txt, txt);
+    assert_eq!(fs::read(txt).unwrap(), [0xff, 0xfe]);
+}
+
+#[test]
+fn card62_empty_owned_transcript_resumes_without_webvtt() {
+    let env = Env::new("card62-empty");
+    let mut settings = env.settings("{title}.{ext}");
+    settings.export_webvtt = false;
+    let source = "https://example.com/a";
+    let plan = plan_track(&env, &env.window(), &settings, "Talk", source, 1, 1);
+    finish_track(plan, &settings, source, 1, 1, "");
+    env.restart();
+
+    let again = plan_track(&env, &env.window(), &settings, "Talk", source, 1, 1);
+    assert!(again.skip, "finished empty transcript was not resumed");
+}
+
 struct Recorder(Mutex<Vec<String>>);
 
 impl ProgressSink for Recorder {
