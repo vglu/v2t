@@ -750,6 +750,7 @@ describe("REST token synchronization", () => {
       await openAdvanced();
       await click(screen.getByTestId("api-server-toggle"));
       await click(button(action));
+      expect(screen.getByTestId("api-server-token")).toHaveValue("new-token");
       fireEvent.change(screen.getByTestId("api-server-port"), { target: { value: "9999" } });
       await click(button("Save changes"));
       expect(lastSaved()?.apiServer).toEqual({ enabled: true, port: 9999, bearerToken: "new-token" });
