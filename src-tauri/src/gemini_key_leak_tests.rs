@@ -201,9 +201,19 @@ async fn ocr_rejects_empty_and_blocked_responses() {
 
 #[tokio::test]
 async fn ocr_preserves_all_text_parts() {
-    let body = r#"{"candidates":[{"content":{"parts":[{"text":"first"},{"text":" second"}]},"finishReason":"STOP"}]}"#;
+    let body = r#"{"candidates":[{"content":{"parts":[{"text":"Internal analysis","thought":true},{"text":"first"},{"text":" second","thought":false}]},"finishReason":"STOP"}]}"#;
     let (base, _rx) = serve_once("200 OK", body);
     assert_eq!(run_ocr(&base, KEY).await.unwrap(), "first second");
+}
+
+#[tokio::test]
+async fn ocr_rejects_thought_only_response() {
+    let body = r#"{"candidates":[{"content":{"parts":[{"text":"No visible text","thought":true}]},"finishReason":"STOP"}]}"#;
+    let (base, _rx) = serve_once("200 OK", body);
+    assert_eq!(
+        run_ocr(&base, KEY).await.unwrap_err(),
+        "Gemini OCR returned no text"
+    );
 }
 
 #[derive(Debug, Clone, Copy)]
