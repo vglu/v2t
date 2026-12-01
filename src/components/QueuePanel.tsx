@@ -196,9 +196,8 @@ export function QueuePanel({
     void sessionLogAppendUi(line);
   }, []);
 
-  // TASK-Q2-6: restore the queue from SQLite. Must not overlap a queue run:
-  // the runners replace the list with their own snapshot, which would drop the
-  // restored items. Hence Start is off while reading, and Retry while running.
+  // TASK-Q2-6: restore the queue from SQLite. Start is off while reading, and
+  // Retry is off while the queue is running.
   const restoreQueue = useCallback(async () => {
     const seq = ++queueLoadSeqRef.current;
     setQueueLoad((prev) => ({
@@ -292,18 +291,18 @@ export function QueuePanel({
   }, []);
 
   const changeItemLanguage = useCallback((itemId: string, next: string | null) => {
-    setItems((prev) =>
-      prev.map((it) => {
-        const canEdit =
-          it.acquire.status !== "running" &&
-          it.transcribe.status !== "running" &&
-          it.transcribe.status !== "done" &&
-          it.acquire.status !== "unsupported";
-        if (!canEdit) return it;
-        if (it.id !== itemId) return it;
-        return { ...it, language: next };
-      }),
-    );
+    setItems((prev) => {
+      const it = prev.find((item) => item.id === itemId);
+      if (
+        !it ||
+        it.acquire.status === "running" ||
+        it.transcribe.status === "running" ||
+        it.transcribe.status === "done" ||
+        it.acquire.status === "unsupported"
+      ) return prev;
+      it.language = next;
+      return [...prev];
+    });
   }, []);
 
   const onPathsDropped = useCallback(
@@ -705,7 +704,7 @@ export function QueuePanel({
         await import("../lib/queueRunners");
       const backpressure = PendingArtifactsBackpressure.fromSettings(settings);
 
-      const onUpdate = () => setItems([...runnerItems]);
+      const onUpdate = () => setItems((prev) => [...prev]);
       const onStageError = (
         item: QueueItem,
         stage: "acquire" | "transcribe",
@@ -762,7 +761,7 @@ export function QueuePanel({
         it.artifact = undefined;
       }
       if (leftovers.length) {
-        setItems([...runnerItems]);
+        setItems((prev) => [...prev]);
       }
 
       setQueueActive(false);
