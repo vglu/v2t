@@ -8,6 +8,50 @@
 use super::*;
 use serde_json::{json, Value};
 
+struct NullSink;
+
+impl crate::progress::ProgressSink for NullSink {
+    fn emit(&self, _: JobEvent) {}
+}
+
+async fn cancelled_optional_stage(stage: usize) {
+    let root = tempfile::tempdir().unwrap();
+    let work_dir = root.path().join("work");
+    fs::create_dir(&work_dir).unwrap();
+    fs::write(work_dir.join("audio.wav"), b"audio").unwrap();
+    let sink: SinkHandle = std::sync::Arc::new(NullSink);
+    let cancel = CancellationToken::new();
+    let result: Result<(), String> = async {
+        for current in 0..3 {
+            acquire_optional_step(&work_dir, &cancel, &sink, "job", async {
+                if current == stage {
+                    cancel.cancel();
+                }
+            })
+            .await?;
+        }
+        Ok(())
+    }
+    .await;
+    assert_eq!(result, Err(pipeline::JOB_CANCELLED_MSG.to_string()));
+    assert!(!work_dir.exists(), "cancelled work directory still exists");
+}
+
+#[tokio::test]
+async fn stop_during_audio_save_cleans_acquire() {
+    cancelled_optional_stage(0).await;
+}
+
+#[tokio::test]
+async fn stop_during_media_info_cleans_acquire() {
+    cancelled_optional_stage(1).await;
+}
+
+#[tokio::test]
+async fn stop_during_brief_video_cleans_acquire() {
+    cancelled_optional_stage(2).await;
+}
+
 /// The JSON that Rust puts on the wire. `QueuePanel.completedWire.test.tsx`
 /// feeds the same file to the real queue panel.
 const COMPLETED_WIRE: &str =

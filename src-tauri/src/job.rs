@@ -116,6 +116,16 @@ async fn with_brief_work_dir<T>(
     result
 }
 
+async fn acquire_optional_step<T>(
+    _work_dir: &Path,
+    _cancel: &CancellationToken,
+    _sink: &SinkHandle,
+    _job_id: &str,
+    step: impl std::future::Future<Output = T>,
+) -> Result<T, String> {
+    Ok(step.await)
+}
+
 /// Result of the Acquire stage (stage A).
 #[derive(Debug, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -758,8 +768,13 @@ they cannot be downloaded as a single yt-dlp playlist"
 
     let n_tracks = prep.wav_paths.len() as u32;
 
+    let work_dir = PathBuf::from(&prep.wav_paths[0])
+        .parent()
+        .map(Path::to_path_buf)
+        .ok_or("WAV path has no parent")?;
+
     if settings.keep_downloaded_audio {
-        save_downloaded_audio(
+        acquire_optional_step(&work_dir, &cancel, &sink, &job_id, save_downloaded_audio(
             &sink,
             &job_id,
             &prep.source_media_files,
@@ -776,19 +791,15 @@ they cannot be downloaded as a single yt-dlp playlist"
             &cancel,
             &law,
             &audio_save::SystemFfmpeg,
-        )
-        .await;
+        ))
+        .await?;
     }
-
-    let work_dir = PathBuf::from(&prep.wav_paths[0])
-        .parent()
-        .map(Path::to_path_buf)
-        .ok_or("WAV path has no parent")?;
 
     // Optional remote enrichment for *.info.json (single URL only; best-effort).
     // When pre-resolve already fetched metadata for this URL (single-video case),
     // reuse that JSON to avoid a redundant --dump-json round-trip.
-    let remote_media_info: Option<media_info::RemoteMediaFacts> = if settings.keep_media_info
+    let remote_media_info: Option<media_info::RemoteMediaFacts> = acquire_optional_step(&work_dir, &cancel, &sink, &job_id, async {
+    if settings.keep_media_info
         && (source_kind == "url" || pipeline::is_http_url(&source))
         && !subs::is_pure_playlist_url(&source)
         && !cancel.is_cancelled()
@@ -860,13 +871,14 @@ they cannot be downloaded as a single yt-dlp playlist"
         }
     } else {
         None
-    };
+    }
+    }).await?;
 
     if matches!(
         settings.transcription_mode,
         TranscriptionMode::BrowserWhisper
     ) {
-        let tracks = prepare_browser_tracks(
+        let tracks = acquire_optional_step(&work_dir, &cancel, &sink, &job_id, async { prepare_browser_tracks(
             &law,
             &sink,
             &job_id,
@@ -878,7 +890,7 @@ they cannot be downloaded as a single yt-dlp playlist"
             &source,
             &prep.wav_paths,
             &cancel,
-        )?;
+        ) }).await??;
 
         emit_progress(
             &sink,
@@ -907,7 +919,7 @@ they cannot be downloaded as a single yt-dlp playlist"
     // ── Brief: download video to work_dir when needed for frame extraction ────
     // Brief needs a video file but the user may not want it saved permanently.
     // Reuse a first-pass video when possible; otherwise download a temporary copy.
-    let video_for_brief: Option<String> = if settings.generate_brief {
+    let video_for_brief: Option<String> = acquire_optional_step(&work_dir, &cancel, &sink, &job_id, async { if settings.generate_brief {
         let is_url = source_kind == "url" || pipeline::is_http_url(&source);
 
         if is_url {
@@ -964,7 +976,7 @@ they cannot be downloaded as a single yt-dlp playlist"
         }
     } else {
         None
-    };
+    } }).await?;
 
     Ok(AcquireOutcome::Ready(AcquiredArtifact {
         work_dir: work_dir.to_string_lossy().into_owned(),
