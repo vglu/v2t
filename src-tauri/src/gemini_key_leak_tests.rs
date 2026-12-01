@@ -199,6 +199,13 @@ async fn ocr_rejects_empty_and_blocked_responses() {
     }
 }
 
+#[tokio::test]
+async fn ocr_preserves_all_text_parts() {
+    let body = r#"{"candidates":[{"content":{"parts":[{"text":"first"},{"text":" second"}]},"finishReason":"STOP"}]}"#;
+    let (base, _rx) = serve_once("200 OK", body);
+    assert_eq!(run_ocr(&base, KEY).await.unwrap(), "first second");
+}
+
 #[derive(Debug, Clone, Copy)]
 enum Pass {
     DetectMoments,
