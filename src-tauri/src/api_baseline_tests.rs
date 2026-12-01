@@ -1577,6 +1577,84 @@ fn hmac_hex(secret: &str, body: &[u8]) -> String {
 }
 
 #[tokio::test]
+async fn card45_terminal_events_cover_finished_and_interrupted_jobs() {
+    let api = Api::new();
+    for status in [
+        ApiJobStatus::Done,
+        ApiJobStatus::Failed,
+        ApiJobStatus::Cancelled,
+        ApiJobStatus::Interrupted,
+    ] {
+        let id = format!("{status:?}");
+        api.registry.insert(plain_job(&id, status));
+        let mut events = api.events(&id).await;
+        assert_eq!(events.event().await.unwrap().0, "snapshot");
+        let terminal = tokio::time::timeout(Duration::from_secs(2), events.event())
+            .await
+            .expect("terminal event timed out");
+        assert_eq!(terminal, Some(("terminal".into(), json!({"kind": "terminal"}))));
+        assert_eq!(events.event().await, None);
+    }
+}
+
+#[tokio::test]
+async fn card45_webhook_delivery_does_not_hold_a_job_slot() {
+    let api = Api::new();
+    let receiver = Receiver::start(&[500]).await;
+    api.script("done", Script::Done { transcript_path: "out.txt".into() });
+    let held = api.hold("held");
+    let held_id = api.submit_source("held").await;
+    api.run_of(&held_id).await;
+    api.submit(json!({ "source": "done", "callback": { "url": receiver.url } })).await;
+    receiver.first().await;
+    assert_eq!(api.state.concurrency.available_permits(), 1);
+    held.cancel();
+}
+
+#[tokio::test]
+async fn card45_cancelled_queued_job_delivers_webhook_and_cleans_token() {
+    let api = Api::new();
+    let receiver = Receiver::start(&[200]).await;
+    let first = api.hold("a");
+    let second = api.hold("b");
+    api.submit_source("a").await;
+    api.submit_source("b").await;
+    wait_for("both slots taken", || (api.runs().len() == 2).then_some(())).await;
+    let id = api.submit(json!({ "source": "c", "callback": { "url": receiver.url } })).await;
+    assert_eq!(api.post_empty(&format!("/v1/jobs/{id}/cancel")).await.status, StatusCode::ACCEPTED);
+    first.cancel();
+    second.cancel();
+    api.wait_status(&id, ApiJobStatus::Cancelled).await;
+    let delivery = tokio::time::timeout(Duration::from_secs(2), receiver.first()).await.expect("cancel webhook");
+    assert_eq!(delivery.json(), json!({ "event": "job.cancelled", "jobId": id, "data": { "status": "cancelled", "error": JOB_CANCELLED_MSG } }));
+    assert!(api.host.cancel.token_for(&id).is_none());
+    assert!(api.runs().iter().all(|r| r.job_id != id));
+}
+
+#[tokio::test]
+async fn card45_batch_rollback_delivers_webhook_and_cleans_token() {
+    let db_dir = tempfile::tempdir().unwrap();
+    let db = db_dir.path().join("api.db");
+    let registry = ApiJobRegistry::new();
+    registry.init_db(&db).unwrap();
+    let api = Api::build(TOKEN, registry, |_| {});
+    let receiver = Receiver::start(&[200]).await;
+    let reply = api.post_json("/v1/batches", json!({
+        "items": [
+            { "source": "a", "callback": { "url": receiver.url } },
+            { "source": "b", "sourceKind": "nope" }
+        ]
+    })).await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    let id: String = conn.query_row("SELECT id FROM api_jobs WHERE source = 'a'", [], |r| r.get(0)).unwrap();
+    assert!(api.host.cancel.token_for(&id).is_none(), "rollback retained cancellation token");
+    let delivery = tokio::time::timeout(Duration::from_secs(2), receiver.first()).await.expect("rollback webhook");
+    assert_eq!(delivery.json(), json!({ "event": "job.cancelled", "jobId": id, "data": { "status": "cancelled", "error": JOB_CANCELLED_MSG } }));
+    assert!(api.runs().is_empty());
+}
+
+#[tokio::test]
 async fn a_delivery_has_the_payload_headers_and_signature() {
     let receiver = Receiver::start(&[204]).await;
     webhook::deliver(
