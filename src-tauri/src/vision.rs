@@ -223,6 +223,7 @@ async fn ocr_bytes(
         .as_array()
         .into_iter()
         .flatten()
+        .filter(|part| part["thought"].as_bool() != Some(true))
         .filter_map(|part| part["text"].as_str())
         .collect();
     if text.trim().is_empty() {
