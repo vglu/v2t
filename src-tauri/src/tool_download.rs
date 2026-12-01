@@ -106,6 +106,7 @@ async fn yt_dlp_version_output(
     cmd: &mut tokio::process::Command,
     timeout: std::time::Duration,
 ) -> Result<std::process::Output, String> {
+    cmd.kill_on_drop(true);
     let fut = cmd.output();
     let out = tokio::time::timeout(timeout, fut)
         .await

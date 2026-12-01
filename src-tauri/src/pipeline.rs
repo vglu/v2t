@@ -605,6 +605,7 @@ pub(crate) async fn run_cmd(
     }
 
     apply_win_no_window(&mut cmd);
+    process_kill::configure_command(&mut cmd);
 
     let child = cmd
         .spawn()
@@ -660,25 +661,26 @@ fn spawn_pipe_reader<R>(
     subtask_state: Arc<Mutex<SubtaskState>>,
     emit_target: Option<(SinkHandle, String)>,
     phase_label: String,
-) -> tokio::task::JoinHandle<Vec<u8>>
+) -> tokio::task::JoinHandle<std::io::Result<Vec<u8>>>
 where
     R: tokio::io::AsyncRead + Unpin + Send + 'static,
 {
     tokio::spawn(async move {
         let mut reader = BufReader::new(pipe);
-        let mut line = String::new();
+        let mut line = Vec::new();
         let mut last_emitted: Option<String> = None;
         let mut full = Vec::<u8>::new();
         loop {
             line.clear();
-            match reader.read_line(&mut line).await {
+            match reader.read_until(b'\n', &mut line).await {
                 Ok(0) => break,
                 Ok(_) => {
                     if let Ok(mut g) = last_activity.lock() {
                         *g = Instant::now();
                     }
-                    full.extend_from_slice(line.as_bytes());
+                    full.extend_from_slice(&line);
                     if let Some((sink, jid)) = emit_target.as_ref() {
+                        let line = String::from_utf8_lossy(&line);
                         if let Some(event) = yt_dlp_progress::parse_yt_dlp_line(line.trim_end()) {
                             // Update shared subtask counters before emitting so the
                             // payload always reflects the latest known item.
@@ -715,10 +717,10 @@ where
                         }
                     }
                 }
-                Err(_) => break,
+                Err(e) => return Err(e),
             }
         }
-        full
+        Ok(full)
     })
 }
 
@@ -759,6 +761,7 @@ pub(crate) async fn run_yt_dlp_streaming(
     // Invalid argument` when printing non-ASCII metadata (e.g. UA/RU video titles).
     cmd.env("PYTHONIOENCODING", "utf-8");
     apply_win_no_window(&mut cmd);
+    process_kill::configure_command(&mut cmd);
 
     let mut child = cmd
         .spawn()
@@ -772,14 +775,14 @@ pub(crate) async fn run_yt_dlp_streaming(
     let subtask_state: Arc<Mutex<SubtaskState>> = Arc::new(Mutex::new(SubtaskState::default()));
     let emit_target = maybe_log.map(|(s, j)| (Arc::clone(s), j.to_string()));
 
-    let stdout_task = spawn_pipe_reader(
+    let mut stdout_task = spawn_pipe_reader(
         stdout,
         last_activity.clone(),
         subtask_state.clone(),
         emit_target.clone(),
         phase_label.to_string(),
     );
-    let stderr_task = spawn_pipe_reader(
+    let mut stderr_task = spawn_pipe_reader(
         stderr,
         last_activity.clone(),
         subtask_state.clone(),
@@ -836,12 +839,24 @@ pub(crate) async fn run_yt_dlp_streaming(
         }
     };
 
-    let stderr_bytes = stderr_task
-        .await
-        .map_err(|e| format!("yt-dlp stderr task: {e}"))?;
-    let stdout_bytes = stdout_task
-        .await
-        .map_err(|e| format!("yt-dlp stdout task: {e}"))?;
+    let drain = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => Err(JOB_CANCELLED_MSG.to_string()),
+        result = async {
+            let stderr = (&mut stderr_task).await
+                .map_err(|e| format!("yt-dlp stderr task: {e}"))?
+                .map_err(|e| format!("yt-dlp stderr read: {e}"))?;
+            let stdout = (&mut stdout_task).await
+                .map_err(|e| format!("yt-dlp stdout task: {e}"))?
+                .map_err(|e| format!("yt-dlp stdout read: {e}"))?;
+            Ok((stderr, stdout))
+        } => result,
+    };
+    if drain.is_err() {
+        stderr_task.abort();
+        stdout_task.abort();
+    }
+    let (stderr_bytes, stdout_bytes) = drain?;
 
     Ok(std::process::Output {
         status,
