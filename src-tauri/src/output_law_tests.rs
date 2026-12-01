@@ -1688,6 +1688,105 @@ fn registry_does_not_store_links() {
 
 // ── Rework 2: early "already done" only for a source that is one track ──────
 
+fn fake_subtitle_yt_dlp(env: &Env) -> PathBuf {
+    #[cfg(windows)]
+    let (name, script) = ("fake-yt-dlp.cmd", r#"@echo off
+setlocal
+:args
+if "%~1"=="" exit /b 2
+if "%~1"=="--flat-playlist" goto metadata
+if "%~1"=="--dump-json" goto probe
+if "%~1"=="--write-subs" goto subs
+shift
+goto args
+:metadata
+echo {"_type":"playlist","entries":[{"id":"one"},{"id":"two"}]}
+exit /b 0
+:probe
+echo {"id":"one","subtitles":{"en":[{"ext":"srt"}]}}
+echo {"id":"two","subtitles":{"en":[{"ext":"srt"}]}}
+exit /b 0
+:subs
+if "%~1"=="" exit /b 2
+if "%~1"=="-o" goto write
+shift
+goto subs
+:write
+for %%F in ("%~2") do (
+  >"%%~dpFv2t-subs.en.srt" echo 1
+  >>"%%~dpFv2t-subs.en.srt" echo 00:00:00,000 --^> 00:00:01,000
+  >>"%%~dpFv2t-subs.en.srt" echo First video
+)
+exit /b 0
+"#);
+    #[cfg(unix)]
+    let (name, script) = ("fake-yt-dlp", r#"#!/bin/sh
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --flat-playlist) echo '{"_type":"playlist","entries":[{"id":"one"},{"id":"two"}]}'; exit 0 ;;
+    --dump-json) echo '{"id":"one","subtitles":{"en":[{"ext":"srt"}]}}'; echo '{"id":"two","subtitles":{"en":[{"ext":"srt"}]}}'; exit 0 ;;
+    --write-subs) shift; break ;;
+  esac
+  shift
+done
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "-o" ]; then
+    printf '1\n00:00:00,000 --> 00:00:01,000\nFirst video\n' > "$(dirname "$2")/v2t-subs.en.srt"
+    exit 0
+  fi
+  shift
+done
+exit 2
+"#);
+    let path = env.root.join(name);
+    fs::write(&path, script).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    path
+}
+
+#[tokio::test]
+async fn resolved_channel_with_two_videos_must_not_finish_from_first_subtitle() {
+    let env = Env::new("subs-channel");
+    let yt = fake_subtitle_yt_dlp(&env);
+    let source = "https://www.youtube.com/@channel/videos";
+    let mut settings = env.settings("{title}.{ext}");
+    settings.use_subtitles_when_available = true;
+    settings.subtitle_priority_langs = vec!["en".into()];
+    let cancel = CancellationToken::new();
+    let meta = yt_dlp_metadata::resolve_playlist_metadata(
+        &yt, source, None, None, settings.yt_dlp_config_files(), &cancel, None, None,
+    ).await.unwrap();
+    assert_eq!(meta.info.entries.as_ref().unwrap().len(), 2);
+    let outcome = try_resolved_subs_fast_path(
+        &env.window(), &quiet(), "channel", 1, source, "url", "Channel", DATE,
+        &settings, &env.out, yt.to_str(), Some(&meta.info), &cancel, None, None,
+    ).await.unwrap();
+    assert!(outcome.is_none(), "channel incorrectly completed with only the first video: {outcome:?}");
+    assert!(env.out_names().is_empty());
+}
+
+#[tokio::test]
+async fn single_video_still_completes_from_manual_subtitles() {
+    let env = Env::new("subs-single");
+    let yt = fake_subtitle_yt_dlp(&env);
+    let source = "https://www.youtube.com/watch?v=one";
+    let mut settings = env.settings("{title}.{ext}");
+    settings.use_subtitles_when_available = true;
+    settings.subtitle_priority_langs = vec!["en".into()];
+    let outcome = try_resolved_subs_fast_path(
+        &env.window(), &quiet(), "single", 1, source, "url", "Video", DATE,
+        &settings, &env.out, yt.to_str(), None, &CancellationToken::new(), None, None,
+    ).await.unwrap();
+    let Some(ProcessQueueItemOutcome::Done { transcript_path, .. }) = outcome else {
+        panic!("single video did not use subtitles");
+    };
+    assert!(read(Path::new(&transcript_path)).contains("First video"));
+}
+
 /// Runs the subtitle fast path as `run_acquire_stage` does; yt-dlp does not
 /// exist, so anything past the early check falls through (`Ok(None)`).
 async fn subs_fast_path(

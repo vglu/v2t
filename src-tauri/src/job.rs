@@ -586,6 +586,7 @@ pub async fn run_acquire_stage(
     // When pre-resolve succeeds on a single-video URL (no entries), the raw JSON
     // is stashed for reuse by the media-info step below.
     let mut pre_resolve_single_json: Option<String> = None;
+    let mut resolved_info = None;
     if (source_kind == "url" || pipeline::is_http_url(&source))
         && !yt_dlp_metadata::is_single_item_url(&source)
         && !cancel.is_cancelled()
@@ -629,6 +630,7 @@ pub async fn run_acquire_stage(
                         // Single-video URL: stash raw JSON for media-info reuse.
                         pre_resolve_single_json = Some(result.raw_json);
                     }
+                    resolved_info = Some(result.info);
                 }
                 Err(e) => {
                     pipeline::emit_pipeline_text(
@@ -659,40 +661,14 @@ pub async fn run_acquire_stage(
     // need per-entry probes that are not worth the round-trips on a 100-item list.
     // D5: when Brief is enabled, disable this fast-path so we always get audio
     // (and thus a proper VTT) + a video file for frame extraction.
-    if (source_kind == "url" || pipeline::is_http_url(&source))
-        && settings.use_subtitles_when_available
-        && !settings.generate_brief
-        && !subs::is_pure_playlist_url(&source)
-        && !cancel.is_cancelled()
+    if let Some(outcome) = try_resolved_subs_fast_path(
+        &law, &sink, &job_id, job_index, &source, &source_kind, &display_label,
+        &date, &settings, &out_dir, yt_dlp_path_override.as_deref(), resolved_info.as_ref(),
+        &cancel, gate, pacing,
+    )
+    .await?
     {
-        if let Some(yt_dlp) = deps::resolve_tool_path(yt_dlp_path_override.as_deref(), "yt-dlp") {
-            match try_subs_fast_path(
-                &law,
-                &sink,
-                &job_id,
-                job_index,
-                &source,
-                &display_label,
-                &date,
-                &settings,
-                &out_dir,
-                &yt_dlp,
-                &cancel,
-                gate,
-                pacing,
-            )
-            .await
-            {
-                Ok(Some(outcome)) => return Ok(outcome_to_acquire(outcome)),
-                Ok(None) => {
-                    // No manual subs / malformed timed SRT — fall through to normal pipeline.
-                }
-                Err(e) => {
-                    // Cancel and output-pair I/O must not fall back to Whisper.
-                    return Err(e);
-                }
-            }
-        }
+        return Ok(outcome_to_acquire(outcome));
     }
 
     let audio_format_for_yt_dlp = if settings.keep_downloaded_audio
@@ -1647,6 +1623,41 @@ fn is_one_video_url(source: &str) -> bool {
         ),
         _ => false,
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn try_resolved_subs_fast_path(
+    law: &OutputLaw,
+    sink: &SinkHandle,
+    job_id: &str,
+    job_index: u32,
+    source: &str,
+    source_kind: &str,
+    display_label: &str,
+    date: &str,
+    settings: &AppSettings,
+    out_dir: &Path,
+    yt_dlp_path_override: Option<&str>,
+    _resolved_info: Option<&yt_dlp_metadata::PlaylistInfo>,
+    cancel: &CancellationToken,
+    gate: Option<&HostGate>,
+    pacing: Option<&PacingConfig>,
+) -> Result<Option<ProcessQueueItemOutcome>, String> {
+    if (source_kind == "url" || pipeline::is_http_url(source))
+        && settings.use_subtitles_when_available
+        && !settings.generate_brief
+        && !subs::is_pure_playlist_url(source)
+        && !cancel.is_cancelled()
+    {
+        if let Some(yt_dlp) = deps::resolve_tool_path(yt_dlp_path_override, "yt-dlp") {
+            return try_subs_fast_path(
+                law, sink, job_id, job_index, source, display_label, date, settings, out_dir,
+                &yt_dlp, cancel, gate, pacing,
+            )
+            .await;
+        }
+    }
+    Ok(None)
 }
 
 /// Attempt the subtitle fast-path for a single-video URL.
