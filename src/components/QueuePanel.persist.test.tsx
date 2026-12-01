@@ -361,6 +361,145 @@ describe("a late read cannot be dropped by work in progress", () => {
   });
 });
 
+describe("queue changes during a run", () => {
+  it("keeps an item added during acquire in the list and saved queue", async () => {
+    const acquire = deferred<unknown>();
+    mockBackend({ load_ui_queue: () => [], acquire_media_item: () => acquire.promise });
+    await renderPanel();
+    await addUrl("https://example.com/first");
+    await click(screen.getByTestId("start-queue"));
+    await addUrl("https://example.com/second");
+
+    acquire.resolve(completed);
+    await afterDebounce();
+
+    expect(rows()).toHaveLength(2);
+    expect(savedSources()).toEqual(["https://example.com/first", "https://example.com/second"]);
+    expect(calls.filter((cmd) => cmd === "acquire_media_item")).toHaveLength(1);
+  });
+
+  it("does not restore cleared completed items after a runner update", async () => {
+    const acquire = deferred<unknown>();
+    const done = storedItem("done");
+    done.acquire.status = "done";
+    done.transcribe.status = "done";
+    mockBackend({ load_ui_queue: () => [done, storedItem("pending")], acquire_media_item: () => acquire.promise });
+    await renderPanel();
+    await click(screen.getByTestId("start-queue"));
+    await click(button("Clear done"));
+    expect(rows()).toHaveLength(1);
+
+    acquire.resolve(completed);
+    await afterDebounce();
+
+    expect(rows()).toHaveLength(1);
+    expect(savedSources()).toEqual(["https://example.com/pending"]);
+  });
+
+  it("keeps a pending row's edited language and uses it when that row starts", async () => {
+    const first = deferred<unknown>();
+    const languages: unknown[] = [];
+    mockBackend({
+      load_ui_queue: () => [storedItem("first"), storedItem("second")],
+      acquire_media_item: (args) => {
+        languages.push((args.settings as { language: unknown }).language);
+        return languages.length === 1 ? first.promise : completed;
+      },
+    });
+    await renderPanel();
+    await click(screen.getByTestId("start-queue"));
+    const secondRow = rows().find((row) => row.textContent?.includes("stored-second"))!;
+    fireEvent.change(within(secondRow).getByRole("combobox"), { target: { value: "uk" } });
+    await settle();
+
+    first.resolve(completed);
+    await afterDebounce();
+
+    expect(languages).toEqual([null, "uk"]);
+    expect(lastSaved()?.find((item) => item.id === "second")?.language).toBe("uk");
+  });
+
+  it("keeps restored rows after a late concurrent acquire finishes following Stop", async () => {
+    const first = deferred<unknown>();
+    const second = deferred<unknown>();
+    let reads = 0;
+    let acquires = 0;
+    mockBackend({
+      load_ui_queue: () => {
+        reads += 1;
+        if (reads === 1) throw LOAD_ERROR;
+        return [storedItem("restored")];
+      },
+      acquire_media_item: () => (++acquires === 1 ? first.promise : second.promise),
+    });
+    render(<QueuePanel settings={{ ...settings, acquireConcurrency: 2 }} readinessComplete={true} />);
+    await settle();
+    await addUrl("https://example.com/first");
+    await addUrl("https://example.com/second");
+    await click(screen.getByTestId("start-queue"));
+    expect(acquires).toBe(2);
+    await click(screen.getByTestId("stop-all"));
+    first.resolve(completed);
+    await settle();
+    await click(retry());
+    second.resolve(completed);
+    await afterDebounce();
+
+    expect(rows()).toHaveLength(3);
+    expect(savedSources()).toEqual([
+      "https://example.com/restored",
+      "https://example.com/first",
+      "https://example.com/second",
+    ]);
+  });
+
+  it("discards cancelled artifacts without dropping items added during cleanup", async () => {
+    const acquire = deferred<unknown>();
+    const transcribe = deferred<unknown>();
+    const discard = deferred<null>();
+    const ready = storedItem("ready");
+    ready.acquire.status = "done";
+    ready.artifact = {
+      workDir: "C:\\Temp\\v2t-work-1",
+      wavPaths: ["C:\\Temp\\v2t-work-1\\a.wav"],
+      sourceMediaFiles: [],
+      sourceMediaFilesAreAudio: false,
+      date: "2026-11-26",
+      displayLabel: "ready",
+      nTracks: 1,
+      bytesOnDisk: 4,
+    };
+    const discarded: unknown[] = [];
+    mockBackend({
+      load_ui_queue: () => [ready, storedItem("pending")],
+      acquire_media_item: () => acquire.promise,
+      transcribe_artifact: () => transcribe.promise,
+      discard_artifact: (args) => {
+        discarded.push(args);
+        return discard.promise;
+      },
+    });
+    await renderPanel();
+    await click(screen.getByTestId("start-queue"));
+    await click(screen.getByTestId("stop-all"));
+    transcribe.reject(new Error("Cancelled"));
+    acquire.resolve(completed);
+    await settle();
+    expect(discarded).toHaveLength(1);
+    await addUrl("https://example.com/new");
+    discard.resolve(null);
+    await afterDebounce();
+
+    expect(rows()).toHaveLength(3);
+    expect(savedSources()).toEqual([
+      "https://example.com/ready",
+      "https://example.com/pending",
+      "https://example.com/new",
+    ]);
+    expect(lastSaved()?.find((item) => item.id === "ready")?.artifact).toBeUndefined();
+  });
+});
+
 describe("other outcomes of the read", () => {
   it("reports in the log how many stored rows could not be read", async () => {
     mockBackend({
