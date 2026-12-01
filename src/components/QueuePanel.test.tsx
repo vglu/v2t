@@ -153,6 +153,28 @@ describe("QueuePanel", () => {
     });
   });
 
+  it("passes the acquired Brief video to transcription", async () => {
+    const item = restoredArtifactItem("brief-video");
+    item.acquire = { status: "pending", attempts: 0 };
+    item.artifact = undefined;
+    vi.mocked(loadUiQueue).mockResolvedValue({ status: "loaded", items: [item] });
+    vi.mocked(acquireMediaItem).mockResolvedValue({
+      kind: "ready",
+      ...restoredArtifactItem("brief-video").artifact!,
+      videoForBrief: "C:\\work\\brief_video.mp4",
+    });
+
+    const user = userEvent.setup();
+    render(<QueuePanel settings={settingsFixture} readinessComplete={true} />);
+    await screen.findByText("brief-video");
+    await user.click(screen.getByTestId("start-queue"));
+    await waitFor(() => expect(transcribeArtifact).toHaveBeenCalledWith(
+      expect.objectContaining({
+        artifact: expect.objectContaining({ videoForBrief: "C:\\work\\brief_video.mp4" }),
+      }),
+    ));
+  });
+
     it("starts transcription of a restored artifact without downloading it again", async () => {
       const item = restoredArtifactItem("restored");
       vi.mocked(loadUiQueue).mockResolvedValue({ status: "loaded", items: [item] });

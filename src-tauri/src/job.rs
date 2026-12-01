@@ -97,6 +97,26 @@ pub struct AcquiredArtifact {
     pub video_for_brief: Option<String>,
 }
 
+fn select_brief_video(files: &[PathBuf]) -> Option<String> {
+    files
+        .iter()
+        .find(|p| {
+            p.extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.eq_ignore_ascii_case("mp4"))
+                .unwrap_or(false)
+        })
+        .map(|p| p.to_string_lossy().into_owned())
+}
+
+async fn with_brief_work_dir<T>(
+    work_dir: &Path,
+    brief: impl std::future::Future<Output = T>,
+) -> T {
+    let _ = fs::remove_dir_all(work_dir);
+    brief.await
+}
+
 /// Result of the Acquire stage (stage A).
 #[derive(Debug, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -877,15 +897,7 @@ they cannot be downloaded as a single yt-dlp playlist"
             // downloaded to out_dir. Try to find it; otherwise download to work_dir.
             if settings.keep_downloaded_video {
                 // Find the mp4 that was saved to out_dir
-                prep.source_media_files
-                    .iter()
-                    .find(|p| {
-                        p.extension()
-                            .and_then(|e| e.to_str())
-                            .map(|e| e.eq_ignore_ascii_case("mp4"))
-                            .unwrap_or(false)
-                    })
-                    .map(|p| p.to_string_lossy().into_owned())
+                select_brief_video(&prep.source_media_files)
             } else {
                 // Download video to work_dir for frame extraction only
                 if let Some(yt_dlp) = deps::resolve_tool_path(yt_dlp_path_override.as_deref(), "yt-dlp") {
@@ -1298,9 +1310,6 @@ pub async fn run_transcribe_stage(
         .ok_or("Transcript path UTF-8")?
         .to_string();
 
-    // Always remove the temp work dir after success (see browser_queue_job_finish).
-    let _ = fs::remove_dir_all(&work_dir);
-
     // ── Brief post-step (soft fail) ───────────────────────────────────────────
     if settings.generate_brief {
         let vtt_p = Path::new(&transcript_path).with_extension("vtt");
@@ -1311,7 +1320,7 @@ pub async fn run_transcribe_stage(
             .filter(|s| !s.is_empty())
             .map(PathBuf::from);
 
-        match brief_pipeline::run_brief_pipeline(
+        match with_brief_work_dir(&work_dir, brief_pipeline::run_brief_pipeline(
             &sink,
             &job_id,
             Path::new(&transcript_path),
@@ -1319,7 +1328,7 @@ pub async fn run_transcribe_stage(
             video_pb.as_deref(),
             &settings,
             &cancel,
-        )
+        ))
         .await
         {
             Ok(pdf) => {
@@ -1352,6 +1361,8 @@ pub async fn run_transcribe_stage(
                 }
             }
         }
+    } else {
+        let _ = fs::remove_dir_all(&work_dir);
     }
 
     let summary = if n_tracks == 1 {
@@ -2507,6 +2518,33 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[tokio::test]
+    async fn brief_video_exists_until_brief_finishes_even_on_error_or_cancellation() {
+        for result in [Ok(()), Err("brief failed"), Err(pipeline::JOB_CANCELLED_MSG)] {
+            let dir = test_dir("brief-lifetime");
+            let work = dir.join("work");
+            fs::create_dir_all(&work).unwrap();
+            let video = work.join("brief_video.mp4");
+            fs::write(&video, b"video").unwrap();
+            let (exists_during_brief, returned) = with_brief_work_dir(&work, async {
+                (video.is_file(), result)
+            }).await;
+            assert!(!work.exists(), "work directory must be removed after Brief");
+            assert!(exists_during_brief, "video must exist during Brief");
+            assert_eq!(returned, result);
+            fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    #[test]
+    fn kept_first_pass_video_can_use_non_mp4_container() {
+        let dir = test_dir("brief-kept-video");
+        let video = dir.join("video.webm");
+        fs::write(&video, b"video").unwrap();
+        assert_eq!(select_brief_video(&[video.clone()]), Some(video.to_string_lossy().into_owned()));
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
