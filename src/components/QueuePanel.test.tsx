@@ -60,6 +60,7 @@ import {
   discardTempWorkDir,
   loadUiQueue,
   releaseQueueJobSlot,
+  runBriefForItem,
   saveUiQueue,
   transcribeArtifact,
 } from "../lib/invokeSafe";
@@ -176,6 +177,31 @@ describe("QueuePanel", () => {
       }),
     ));
   });
+
+    it("can stop a Brief retry without changing the saved transcript status", async () => {
+      const item = restoredArtifactItem("brief-retry");
+      item.transcribe = { status: "done", attempts: 1 };
+      item.transcriptPath = "C:\\out\\transcript.txt";
+      vi.mocked(loadUiQueue).mockResolvedValue({ status: "loaded", items: [item] });
+      let stop!: (reason: string) => void;
+      vi.mocked(runBriefForItem).mockImplementationOnce(
+        () => new Promise((_, reject) => { stop = reject; }),
+      );
+      vi.mocked(cancelQueueJob).mockImplementationOnce(async () => stop("Job cancelled"));
+
+      const user = userEvent.setup();
+      render(
+        <QueuePanel
+          settings={{ ...settingsFixture, generateBrief: true, geminiApiKey: "test-key" }}
+          readinessComplete={true}
+        />,
+      );
+      await user.click(await screen.findByRole("button", { name: "Brief" }));
+      await user.click(screen.getByRole("button", { name: "Stop Brief" }));
+      expect(cancelQueueJob).toHaveBeenCalledWith(`${item.id}:brief`);
+      await waitFor(() => expect(screen.getByRole("button", { name: "Brief" })).toBeEnabled());
+      expect(screen.getByTestId(`job-status-${item.id}`)).toHaveTextContent("done");
+    });
 
     it("starts transcription of a restored artifact without downloading it again", async () => {
       const item = restoredArtifactItem("restored");

@@ -94,6 +94,14 @@ mod tests {
     }
 
     #[test]
+    fn card47_queue_stop_cancels_the_brief_retry_stage() {
+        let reg = JobCancelRegistry::default();
+        let brief = reg.register_job("j1:brief");
+        reg.cancel_job_and_stages("j1");
+        assert!(brief.is_cancelled());
+    }
+
+    #[test]
     fn browser_stage_start_preserves_cancellation_and_can_restart_after_release() {
         let reg = JobCancelRegistry::default();
         let acquire = reg.register_job("j1:acquire");

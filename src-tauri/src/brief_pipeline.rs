@@ -848,6 +848,41 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn card47_brief_does_not_remove_another_runs_frames() {
+        struct NullSink;
+        impl crate::progress::ProgressSink for NullSink {
+            fn emit(&self, _: crate::progress::JobEvent) {}
+        }
+
+        let other_run = tempfile::Builder::new()
+            .prefix("v2t-brief-frames-")
+            .tempdir()
+            .unwrap();
+        let other_frame = other_run.path().join("frame.png");
+        std::fs::write(&other_frame, b"another run's frame").unwrap();
+        let name = other_run.path().file_name().unwrap().to_str().unwrap();
+        let stem = name.strip_prefix("v2t-brief-frames-").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let transcript = dir.path().join(format!("{stem}.txt"));
+        std::fs::write(&transcript, "A discussion about the release.").unwrap();
+        let sink: SinkHandle = std::sync::Arc::new(NullSink);
+        let error = run_pipeline_with_provider(
+            &sink,
+            "card47",
+            &transcript,
+            None,
+            None,
+            &AppSettings::default(),
+            &CancellationToken::new(),
+            Box::new(crate::brief_provider::MockProvider::failing_doc("test failure")),
+        )
+        .await
+        .unwrap_err();
+        assert!(error.contains("test failure"));
+        assert_eq!(std::fs::read(other_frame).unwrap(), b"another run's frame");
+    }
+
+    #[tokio::test]
     async fn card33_empty_transcript_reaches_provider() {
         struct NullSink;
         impl crate::progress::ProgressSink for NullSink {

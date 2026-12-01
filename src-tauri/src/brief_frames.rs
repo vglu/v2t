@@ -25,6 +25,17 @@ const DEDUP_THRESHOLD: u32 = 10;
 /// Hash grid side: 9×9 grayscale for dHash.
 const HASH_GRID: usize = 9;
 
+async fn run_frame_command(
+    command: &mut tokio::process::Command,
+    _cancel: &CancellationToken,
+    stage: &str,
+) -> Result<std::process::Output, String> {
+    command
+        .output()
+        .await
+        .map_err(|e| format!("{stage} spawn failed: {e}"))
+}
+
 /// Detect scene-change timestamps in `video` via ffmpeg `select=gt(scene,…)`.
 ///
 /// Returns seconds from start, sorted, deduped by [`MIN_SCENE_GAP_SECS`], capped
@@ -42,7 +53,8 @@ pub async fn detect_scene_changes(
     let video_s = video.to_str().ok_or("non-UTF8 video path")?;
     let filter = format!("select='gt(scene,{SCENE_THRESHOLD})',showinfo");
 
-    let output = tokio::process::Command::new(ffmpeg)
+    let mut command = tokio::process::Command::new(ffmpeg);
+    command
         .args([
             "-hide_banner",
             "-i",
@@ -55,10 +67,8 @@ pub async fn detect_scene_changes(
             "-",
         ])
         .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .output()
-        .await
-        .map_err(|e| format!("ffmpeg scene-detect spawn failed: {e}"))?;
+        .stderr(Stdio::piped());
+    let output = run_frame_command(&mut command, cancel, "ffmpeg scene-detect").await?;
 
     if cancel.is_cancelled() {
         return Err(crate::pipeline::JOB_CANCELLED_MSG.to_string());
@@ -674,6 +684,44 @@ fn sanitize_label(label: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn card47_brief_stop_interrupts_a_running_frame_command() {
+        const READY: &str = "V2T_FRAME_COMMAND_TEST_READY";
+        const TEST: &str = "brief_frames::tests::card47_brief_stop_interrupts_a_running_frame_command";
+        if let Some(marker) = std::env::var_os(READY) {
+            std::fs::write(marker, b"started").unwrap();
+            std::thread::sleep(std::time::Duration::from_secs(3));
+            return;
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("started");
+        let mut command = tokio::process::Command::new(std::env::current_exe().unwrap());
+        command.args(["--exact", TEST]).env(READY, &marker);
+        let cancel = CancellationToken::new();
+        let run = run_frame_command(&mut command, &cancel, "test frame command");
+        tokio::pin!(run);
+        let wait_for_start = async {
+            while !marker.is_file() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        };
+        tokio::select! {
+            result = &mut run => panic!("test child exited early: {result:?}"),
+            result = tokio::time::timeout(std::time::Duration::from_secs(5), wait_for_start) => {
+                result.expect("test child did not start");
+            }
+        }
+        cancel.cancel();
+        assert_eq!(
+            tokio::time::timeout(std::time::Duration::from_secs(1), run)
+                .await
+                .expect("frame command did not stop")
+                .unwrap_err(),
+            crate::pipeline::JOB_CANCELLED_MSG
+        );
+    }
 
     #[test]
     fn sanitize_label_basic() {

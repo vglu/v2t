@@ -279,6 +279,81 @@ enum Pass {
 
 const PASSES: [Pass; 3] = [Pass::DetectMoments, Pass::GenerateDoc, Pass::GateFrames];
 
+#[tokio::test]
+async fn card47_brief_stop_interrupts_stalled_response_bodies() {
+    use tokio::io::AsyncWriteExt;
+
+    for status in ["200 OK", "403 Forbidden"] {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/v1beta", listener.local_addr().unwrap());
+        let cancel = CancellationToken::new();
+        let stop = cancel.clone();
+        let server = tokio::spawn(async move {
+            let (mut connection, _) = listener.accept().await.unwrap();
+            let response = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{{"
+            );
+            connection.write_all(response.as_bytes()).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            stop.cancel();
+            std::future::pending::<()>().await;
+        });
+        let provider = GeminiProvider::new(KEY.into(), MODEL.into(), BriefDocMode::Brief)
+            .with_base_url(&base);
+        let result = tokio::time::timeout(
+            Duration::from_secs(2),
+            provider.generate_doc("transcript", &[], "rec.mp4", &cancel),
+        )
+        .await;
+        server.abort();
+        assert!(cancel.is_cancelled(), "the server never requested Stop");
+        assert_eq!(
+            result
+                .expect("Brief did not stop reading the response body")
+                .unwrap_err(),
+            crate::pipeline::JOB_CANCELLED_MSG
+        );
+    }
+}
+
+async fn generate_fdd(json: serde_json::Value) -> Result<crate::brief_provider::BriefDoc, String> {
+    let response = serde_json::json!({
+        "candidates": [{"content": {"parts": [{"text": json.to_string()}]}}]
+    });
+    let (base, _rx) = serve_once("200 OK", &response.to_string());
+    GeminiProvider::new(KEY.into(), MODEL.into(), BriefDocMode::Fdd)
+        .with_base_url(&base)
+        .generate_doc("transcript", &[], "rec.mp4", &CancellationToken::new())
+        .await
+}
+
+#[tokio::test]
+async fn card47_brief_rejects_empty_generated_documents() {
+    for json in [
+        serde_json::json!({}),
+        serde_json::json!({"title": "Design", "purpose": "  ", "business_rules": []}),
+    ] {
+        assert_eq!(
+            generate_fdd(json).await.unwrap_err(),
+            "Gemini returned an empty design document"
+        );
+    }
+}
+
+#[tokio::test]
+async fn card47_brief_preserves_numeric_ids() {
+    let doc = generate_fdd(serde_json::json!({
+        "business_rules": [{"id": 13, "text": "Allow manual approval"}],
+        "work_items": [{"id": 1129017, "title": "Approval workflow", "source": "screenshot"}]
+    }))
+    .await
+    .unwrap();
+    assert_eq!(doc.business_rules[0].id, "13");
+    assert_eq!(doc.work_items.len(), 1);
+    assert_eq!(doc.work_items[0].id, "1129017");
+    assert_eq!(doc.work_items[0].title, "Approval workflow");
+}
+
 /// One `BriefProvider` call that must fail; returns the error text.
 async fn brief_error(base: &str, pass: Pass) -> String {
     let provider: Box<dyn BriefProvider> = Box::new(
