@@ -624,6 +624,218 @@ describe("Preferences operations apply only their own fields to fresh settings",
   }
 });
 
+describe("REST token synchronization", () => {
+  function backend(enabled: boolean, token: string, fail: "apply" | "regenerate" | null = null) {
+    let stored = settingsWith({
+      profileId: "custom",
+      apiServer: { enabled, port: 8788, bearerToken: token },
+    });
+    const info = () => ({
+      enabled: stored.apiServer.enabled,
+      running: stored.apiServer.enabled,
+      port: stored.apiServer.port,
+      bearerToken: stored.apiServer.bearerToken,
+      baseUrl: "http://127.0.0.1:8788",
+    });
+    mockBackend({
+      load_settings: () => stored,
+      save_settings: (args) => {
+        stored = args.settings as AppSettings;
+        return null;
+      },
+      get_api_server_info: info,
+      api_server_regenerate_token: () => {
+        stored = { ...stored, apiServer: { ...stored.apiServer, bearerToken: "new-token" } };
+        if (fail === "regenerate") throw new Error("bind failed");
+        return info();
+      },
+      api_server_apply: () => {
+        if (stored.apiServer.enabled && !stored.apiServer.bearerToken) {
+          stored = { ...stored, apiServer: { ...stored.apiServer, bearerToken: "new-token" } };
+        }
+        if (fail === "apply") throw new Error("bind failed");
+        return info();
+      },
+    });
+  }
+
+  async function openAdvanced() {
+    await click(screen.getByTestId("open-preferences-header"));
+    await showDepth("advanced");
+  }
+
+  it.each(["Apply", "Regenerate"])("keeps the rotated token when Save overlaps a pending %s", async (pending) => {
+    let stored = settingsWith({
+      profileId: "custom",
+      apiServer: { enabled: false, port: 8788, bearerToken: "" },
+    });
+    const firstApply = deferred<void>();
+    const regenerate = deferred<void>();
+    const info = () => ({
+      ...stored.apiServer,
+      running: stored.apiServer.enabled,
+      baseUrl: "http://127.0.0.1:8788",
+    });
+    mockBackend({
+      load_settings: () => stored,
+      save_settings: (args) => { stored = args.settings as AppSettings; },
+      get_api_server_info: info,
+      api_server_apply: () => {
+        if (!stored.apiServer.enabled || stored.apiServer.bearerToken) return info();
+        stored = { ...stored, apiServer: { ...stored.apiServer, bearerToken: "first-token" } };
+        const reply = info();
+        return firstApply.promise.then(() => reply);
+      },
+      api_server_regenerate_token: () => {
+        stored = { ...stored, apiServer: { ...stored.apiServer, bearerToken: "rotated-token" } };
+        const reply = info();
+        return regenerate.promise.then(() => reply);
+      },
+    });
+    render(<App />);
+    await settle();
+    await openAdvanced();
+    await click(screen.getByTestId("api-server-toggle"));
+    await click(button("Save changes"));
+    expect(stored.apiServer.bearerToken).toBe("first-token");
+
+    if (pending === "Regenerate") await act(async () => firstApply.resolve());
+    await click(button("Regenerate token"));
+    if (pending === "Apply") {
+      await act(async () => firstApply.resolve());
+    } else {
+      expect(stored.apiServer.bearerToken).toBe("rotated-token");
+      fireEvent.change(screen.getByTestId("api-server-port"), { target: { value: "9999" } });
+      await click(button("Save changes"));
+    }
+    await act(async () => regenerate.resolve());
+    expect(await screen.findByText("New token generated")).toBeInTheDocument();
+
+    if (pending === "Apply") {
+      fireEvent.change(screen.getByTestId("api-server-port"), { target: { value: "9999" } });
+      await click(button("Save changes"));
+    }
+    await waitFor(() => expect(lastSaved()?.apiServer.port).toBe(9999));
+    expect(lastSaved()?.apiServer).toEqual({ enabled: true, port: 9999, bearerToken: "rotated-token" });
+  });
+
+  it("keeps the regenerated token and unsaved draft fields on the next save", async () => {
+    backend(true, "old-token");
+    render(<App />);
+    await settle();
+    await openAdvanced();
+    fireEvent.change(screen.getByTestId("api-server-port"), { target: { value: "9999" } });
+    await click(button("Regenerate token"));
+    await click(button("Save changes"));
+    expect(lastSaved()?.apiServer).toEqual({ enabled: true, port: 9999, bearerToken: "new-token" });
+  });
+
+  it("rolls back a failed Save overlapping Regenerate without reverting the token", async () => {
+    let stored = settingsWith({
+      profileId: "custom",
+      apiServer: { enabled: true, port: 8788, bearerToken: "old-token" },
+    });
+    const regenerate = deferred<void>();
+    const info = () => ({
+      ...stored.apiServer,
+      running: true,
+      baseUrl: "http://127.0.0.1:8788",
+    });
+    mockBackend({
+      load_settings: () => stored,
+      get_api_server_info: info,
+      api_server_regenerate_token: async () => {
+        stored = { ...stored, apiServer: { ...stored.apiServer, bearerToken: "new-token" } };
+        await regenerate.promise;
+        return info();
+      },
+      save_settings: (args) => {
+        if (saved.length === 1) throw new Error("disk full");
+        stored = args.settings as AppSettings;
+        return null;
+      },
+      api_server_apply: info,
+    });
+    render(<App />);
+    await settle();
+    await openAdvanced();
+    const port = screen.getByTestId("api-server-port");
+    fireEvent.change(port, { target: { value: "9999" } });
+    await click(button("Regenerate token"));
+    expect(calls).toContain("api_server_regenerate_token");
+    await click(button("Save changes"));
+    expect(saved).toHaveLength(0);
+
+    await act(async () => regenerate.resolve());
+    expect(await screen.findByText("Could not save settings.")).toBeInTheDocument();
+    expect(lastSaved()?.apiServer).toEqual({ enabled: true, port: 9999, bearerToken: "new-token" });
+    expect(port).toHaveValue("9999");
+    expect(button("Save changes")).toBeEnabled();
+    expect(button("Discard changes")).toBeEnabled();
+    await click(screen.getByTestId("preferences-close"));
+    await click(button(/discard & close|discard and close/i));
+    expect(screen.queryByTestId("preferences-sheet")).not.toBeInTheDocument();
+
+    await switchLanguage("de");
+    expect(lastSaved()).toMatchObject({
+      uiLanguage: "de",
+      apiServer: { enabled: true, port: 8788, bearerToken: "new-token" },
+    });
+  });
+
+  it("keeps the regenerated token in committed settings when the draft is discarded", async () => {
+    backend(true, "old-token");
+    render(<App />);
+    await settle();
+    await openAdvanced();
+    fireEvent.change(screen.getByTestId("api-server-port"), { target: { value: "9999" } });
+    await click(button("Regenerate token"));
+    await click(button("Discard changes"));
+    await switchLanguage("de");
+    expect(lastSaved()?.apiServer).toEqual({ enabled: true, port: 8788, bearerToken: "new-token" });
+  });
+
+  for (const action of ["Save changes", "Apply / restart server"]) {
+    it(`keeps the first token generated by ${action} on later saves`, async () => {
+      backend(false, "");
+      render(<App />);
+      await settle();
+      await openAdvanced();
+      await click(screen.getByTestId("api-server-toggle"));
+      await click(button(action));
+      expect(screen.getByTestId("api-server-token")).toHaveValue("new-token");
+      fireEvent.change(screen.getByTestId("api-server-port"), { target: { value: "9999" } });
+      await click(button("Save changes"));
+      expect(lastSaved()?.apiServer).toEqual({ enabled: true, port: 9999, bearerToken: "new-token" });
+      await switchLanguage("de");
+      expect(lastSaved()?.apiServer.bearerToken).toBe("new-token");
+    });
+  }
+
+  it("keeps a regenerated token even when restarting the server fails", async () => {
+    backend(true, "old-token", "regenerate");
+    render(<App />);
+    await settle();
+    await openAdvanced();
+    fireEvent.change(screen.getByTestId("api-server-port"), { target: { value: "9999" } });
+    await click(button("Regenerate token"));
+    expect(screen.getByText("bind failed")).toBeInTheDocument();
+    await click(button("Save changes"));
+    expect(lastSaved()?.apiServer.bearerToken).toBe("new-token");
+  });
+
+  it("keeps a first token even when starting the server fails", async () => {
+    backend(false, "", "apply");
+    render(<App />);
+    await settle();
+    await openAdvanced();
+    await click(screen.getByTestId("api-server-toggle"));
+    await click(button("Save changes"));
+    await switchLanguage("de");
+    expect(lastSaved()?.apiServer.bearerToken).toBe("new-token");
+  });
+});
+
 describe("nothing built on unread settings is ever saved", () => {
   beforeEach(mockWindowsUserAgent);
 
