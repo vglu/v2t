@@ -664,6 +664,61 @@ describe("REST token synchronization", () => {
     await showDepth("advanced");
   }
 
+  it.each(["Apply", "Regenerate"])("keeps the rotated token when Save overlaps a pending %s", async (pending) => {
+    let stored = settingsWith({
+      profileId: "custom",
+      apiServer: { enabled: false, port: 8788, bearerToken: "" },
+    });
+    const firstApply = deferred<void>();
+    const regenerate = deferred<void>();
+    const info = () => ({
+      ...stored.apiServer,
+      running: stored.apiServer.enabled,
+      baseUrl: "http://127.0.0.1:8788",
+    });
+    mockBackend({
+      load_settings: () => stored,
+      save_settings: (args) => { stored = args.settings as AppSettings; },
+      get_api_server_info: info,
+      api_server_apply: () => {
+        if (!stored.apiServer.enabled || stored.apiServer.bearerToken) return info();
+        stored = { ...stored, apiServer: { ...stored.apiServer, bearerToken: "first-token" } };
+        const reply = info();
+        return firstApply.promise.then(() => reply);
+      },
+      api_server_regenerate_token: () => {
+        stored = { ...stored, apiServer: { ...stored.apiServer, bearerToken: "rotated-token" } };
+        const reply = info();
+        return regenerate.promise.then(() => reply);
+      },
+    });
+    render(<App />);
+    await settle();
+    await openAdvanced();
+    await click(screen.getByTestId("api-server-toggle"));
+    await click(button("Save changes"));
+    expect(stored.apiServer.bearerToken).toBe("first-token");
+
+    if (pending === "Regenerate") await act(async () => firstApply.resolve());
+    await click(button("Regenerate token"));
+    if (pending === "Apply") {
+      await act(async () => firstApply.resolve());
+    } else {
+      expect(stored.apiServer.bearerToken).toBe("rotated-token");
+      fireEvent.change(screen.getByTestId("api-server-port"), { target: { value: "9999" } });
+      await click(button("Save changes"));
+    }
+    await act(async () => regenerate.resolve());
+    expect(await screen.findByText("New token generated")).toBeInTheDocument();
+
+    if (pending === "Apply") {
+      fireEvent.change(screen.getByTestId("api-server-port"), { target: { value: "9999" } });
+      await click(button("Save changes"));
+    }
+    await waitFor(() => expect(lastSaved()?.apiServer.port).toBe(9999));
+    expect(lastSaved()?.apiServer).toEqual({ enabled: true, port: 9999, bearerToken: "rotated-token" });
+  });
+
   it("keeps the regenerated token and unsaved draft fields on the next save", async () => {
     backend(true, "old-token");
     render(<App />);
