@@ -187,7 +187,7 @@ export async function runAcquireLoop(args: {
     onUpdate();
   };
 
-  while (!shouldStop()) {
+  while (!shouldStop() || inFlight.size > 0) {
     // Start new acquires until we hit concurrency or capacity.
     while (inFlight.size < settings.acquireConcurrency && !shouldStop()) {
       const next = items.find(
@@ -345,7 +345,7 @@ export async function runTranscribeLoop(args: {
     onUpdate();
   };
 
-  while (!shouldStop()) {
+  while (!shouldStop() || inFlight.size > 0) {
     while (inFlight.size < settings.transcribeConcurrency && !shouldStop()) {
       const next = items.find(
         (it) => it.acquire.status === "done" && it.transcribe.status === "pending",
