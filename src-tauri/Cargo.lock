@@ -5529,6 +5529,7 @@ dependencies = [
  "hmac",
  "image 0.25.10",
  "keyring",
+ "libc",
  "lopdf 0.34.0",
  "printpdf",
  "rand 0.8.5",
@@ -5554,6 +5555,7 @@ dependencies = [
  "utoipa-swagger-ui",
  "uuid",
  "which",
+ "windows-sys 0.61.2",
  "zip",
 ]
 

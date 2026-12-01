@@ -274,6 +274,9 @@ fn nothing_starts_yt_dlp_around_the_guarded_runners() {
     }
     // The one allowed direct start passes no source: `yt-dlp --version`.
     assert_eq!(direct, ["tool_download.rs: Command::new(&yt_dlp"]);
-    assert!(source_without_whitespace(&src_dir().join("tool_download.rs"))
-        .contains("Command::new(&yt_dlp);cmd.arg(\"--version\");letfut=cmd.output();"));
+    let download = source_without_whitespace(&src_dir().join("tool_download.rs"));
+    assert!(download.contains(
+        "Command::new(&yt_dlp);cmd.arg(\"--version\");letout=yt_dlp_version_output(&mutcmd,"
+    ));
+    assert!(download.contains("cmd.kill_on_drop(true);letfut=cmd.output();"));
 }

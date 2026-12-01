@@ -1,4 +1,34 @@
-//! Best-effort kill of a child process (and on Windows, its descendants via taskkill /T).
+//! Best-effort termination of child process trees.
+
+use std::io;
+use tokio::process::{Child, Command};
+
+pub fn configure_command(cmd: &mut tokio::process::Command) {
+    #[cfg(target_os = "macos")]
+    configure_process_group(cmd);
+    #[cfg(not(target_os = "macos"))]
+    let _ = cmd;
+}
+
+#[cfg(unix)]
+fn configure_process_group(cmd: &mut Command) {
+    use std::os::unix::process::CommandExt;
+    cmd.as_std_mut().process_group(0);
+}
+
+#[cfg(unix)]
+fn kill_process_group(pid: u32) {
+    let Ok(pid) = i32::try_from(pid) else {
+        eprintln!("Invalid process group ID: {pid}");
+        return;
+    };
+    if unsafe { libc::kill(-pid, libc::SIGKILL) } != 0 {
+        let err = io::Error::last_os_error();
+        if err.raw_os_error() != Some(libc::ESRCH) {
+            eprintln!("Failed to kill process group {pid}: {err}");
+        }
+    }
+}
 
 #[cfg(windows)]
 fn apply_win_no_window(cmd: &mut std::process::Command) {
@@ -15,10 +45,164 @@ pub fn kill_process_tree(pid: u32) {
         apply_win_no_window(&mut c);
         let _ = c.status();
     }
-    #[cfg(unix)]
+    #[cfg(target_os = "macos")]
+    kill_process_group(pid);
+
+    #[cfg(all(unix, not(target_os = "macos")))]
     {
         let _ = std::process::Command::new("kill")
             .args(["-9", &pid.to_string()])
             .status();
+    }
+}
+
+/// Owns the termination target even after the immediate child exits.
+pub(crate) struct StreamingProcessTree {
+    #[cfg(windows)]
+    job: std::os::windows::io::OwnedHandle,
+    #[cfg(not(windows))]
+    pid: u32,
+}
+
+impl StreamingProcessTree {
+    #[cfg(not(windows))]
+    pub(crate) fn spawn(cmd: &mut Command) -> io::Result<(Child, Self)> {
+        #[cfg(unix)]
+        configure_process_group(cmd);
+        let child = cmd.spawn()?;
+        let pid = spawned_pid(&child)?;
+        Ok((child, Self { pid }))
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn spawn(cmd: &mut Command) -> io::Result<(Child, Self)> {
+        use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+        use windows_sys::Win32::System::JobObjects::{AssignProcessToJobObject, CreateJobObjectW};
+        use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, CREATE_SUSPENDED};
+
+        let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+        if job.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        let job = unsafe { OwnedHandle::from_raw_handle(job) };
+        // Assign before the first instruction so an early descendant cannot escape the job.
+        let child = cmd
+            .creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED)
+            .kill_on_drop(true)
+            .spawn()?;
+        let process = child
+            .raw_handle()
+            .ok_or_else(|| io::Error::other("Spawned process has no handle"))?;
+        if unsafe { AssignProcessToJobObject(job.as_raw_handle(), process) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        resume_suspended_process(spawned_pid(&child)?)?;
+        Ok((child, Self { job }))
+    }
+
+    pub(crate) fn kill(&self) {
+        #[cfg(windows)]
+        {
+            use std::os::windows::io::AsRawHandle;
+            use windows_sys::Win32::System::JobObjects::TerminateJobObject;
+
+            if unsafe { TerminateJobObject(self.job.as_raw_handle(), 1) } == 0 {
+                eprintln!("Failed to terminate process job: {}", io::Error::last_os_error());
+            }
+        }
+        #[cfg(unix)]
+        kill_process_group(self.pid);
+        #[cfg(not(any(windows, unix)))]
+        kill_process_tree(self.pid);
+    }
+}
+
+fn spawned_pid(child: &Child) -> io::Result<u32> {
+    child
+        .id()
+        .ok_or_else(|| io::Error::other("Spawned process has no PID"))
+}
+
+#[cfg(windows)]
+fn resume_suspended_process(pid: u32) -> io::Result<()> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Thread32First, Thread32Next, TH32CS_SNAPTHREAD, THREADENTRY32,
+    };
+    use windows_sys::Win32::System::Threading::{OpenThread, ResumeThread, THREAD_SUSPEND_RESUME};
+
+    // Rust exposes the process handle, not the initial thread of the suspended child.
+    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) };
+    if snapshot == INVALID_HANDLE_VALUE {
+        return Err(io::Error::last_os_error());
+    }
+    let snapshot = unsafe { OwnedHandle::from_raw_handle(snapshot) };
+    let mut entry = THREADENTRY32 {
+        dwSize: std::mem::size_of::<THREADENTRY32>() as u32,
+        ..Default::default()
+    };
+    let mut found = unsafe { Thread32First(snapshot.as_raw_handle(), &mut entry) };
+    while found != 0 {
+        if entry.th32OwnerProcessID == pid {
+            let thread = unsafe { OpenThread(THREAD_SUSPEND_RESUME, 0, entry.th32ThreadID) };
+            if thread.is_null() {
+                return Err(io::Error::last_os_error());
+            }
+            let thread = unsafe { OwnedHandle::from_raw_handle(thread) };
+            return if unsafe { ResumeThread(thread.as_raw_handle()) } == u32::MAX {
+                Err(io::Error::last_os_error())
+            } else {
+                Ok(())
+            };
+        }
+        entry.dwSize = std::mem::size_of::<THREADENTRY32>() as u32;
+        found = unsafe { Thread32Next(snapshot.as_raw_handle(), &mut entry) };
+    }
+    Err(io::Error::last_os_error())
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    #[ignore]
+    fn descendant() {
+        let dir = std::path::PathBuf::from(std::env::var_os("V2T_TREE_TEST_DIR").unwrap());
+        std::fs::write(dir.join("started"), b"started").unwrap();
+        std::thread::sleep(Duration::from_secs(3));
+        std::fs::write(dir.join("survived"), b"survived").unwrap();
+    }
+
+    #[test]
+    #[ignore]
+    fn parent() {
+        std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--ignored", "--exact", "process_kill::tests::descendant"])
+            .spawn().unwrap();
+        std::thread::sleep(Duration::from_secs(10));
+    }
+
+    #[tokio::test]
+    async fn killing_managed_parent_also_kills_descendant() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cmd = tokio::process::Command::new(std::env::current_exe().unwrap());
+        cmd.args(["--ignored", "--exact", "process_kill::tests::parent"])
+            .env("V2T_TREE_TEST_DIR", dir.path())
+            .kill_on_drop(true);
+        configure_command(&mut cmd);
+        let mut child = cmd.spawn().unwrap();
+        let pid = child.id().unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !dir.path().join("started").exists() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }).await.expect("descendant did not start");
+        kill_process_tree(pid);
+        child.wait().await.unwrap();
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        assert!(!dir.path().join("survived").exists(), "descendant survived");
     }
 }
