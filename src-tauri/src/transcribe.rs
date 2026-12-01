@@ -709,7 +709,7 @@ pub async fn transcribe_wav_maybe_split(
         if export_webvtt {
             write_timed_checkpoint(&checkpoint, &piece, chunk_start_ms)?;
         } else {
-            fs::write(&checkpoint, piece.text.as_bytes())
+            crate::settings_file::write_atomic(&checkpoint, piece.text.as_bytes())
                 .map_err(|e| format!("write checkpoint: {e}"))?;
         }
         chunks.push((chunk_start_ms, piece));

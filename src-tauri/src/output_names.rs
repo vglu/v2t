@@ -34,7 +34,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use serde::{Deserialize, Serialize};
 
 use crate::media_info;
-use crate::timed_transcript::outputs_complete_for_resume;
+use crate::timed_transcript::outputs_complete_for_resume_with_empty;
 
 /// File name of the owner registry inside the app data folder.
 pub const REGISTRY_FILE_NAME: &str = "output-owners.json";
@@ -896,7 +896,11 @@ impl OutputLaw {
                 {
                     continue;
                 }
-                if outputs_complete_for_resume(&names.txt, req.export_webvtt)? {
+                if outputs_complete_for_resume_with_empty(
+                    &names.txt,
+                    req.export_webvtt,
+                    own_records,
+                )? {
                     return Ok(Some((k, names)));
                 }
             }

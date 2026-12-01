@@ -1968,7 +1968,8 @@ fn read_whisper_checkpoint(path: &Path, timed: bool) -> Result<Option<WhisperChe
 
 fn write_whisper_checkpoint(path: &Path, saved: &WhisperCheckpoint) -> Result<(), String> {
     let json = serde_json::to_vec(saved).map_err(|e| format!("serialize checkpoint: {e}"))?;
-    std::fs::write(path, json).map_err(|e| format!("write checkpoint {}: {e}", path.display()))
+    crate::settings_file::write_atomic(path, &json)
+        .map_err(|e| format!("write checkpoint {}: {e}", path.display()))
 }
 
 /// Remove whisper chunk checkpoints from a stable checkpoint directory.

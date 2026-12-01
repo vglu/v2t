@@ -1681,7 +1681,7 @@ pub fn write_timed_checkpoint(
             )
         })?;
     }
-    std::fs::write(path, json).map_err(|error| {
+    crate::settings_file::write_atomic(path, json.as_bytes()).map_err(|error| {
         format!(
             "Failed to write timed checkpoint {}: {error}",
             path.display()
@@ -1730,9 +1730,18 @@ pub fn read_timed_checkpoint(path: &Path) -> Result<Option<(u64, TimedTranscript
 /// `.vtt` exists, is nonempty, and contains at least one cue (or both reflect an
 /// empty transcript consistently).
 pub fn outputs_complete_for_resume(output_txt: &Path, export_webvtt: bool) -> Result<bool, String> {
+    outputs_complete_for_resume_with_empty(output_txt, export_webvtt, false)
+}
+
+pub(crate) fn outputs_complete_for_resume_with_empty(
+    output_txt: &Path,
+    export_webvtt: bool,
+    allow_empty: bool,
+) -> Result<bool, String> {
     let txt = match std::fs::read_to_string(output_txt) {
         Ok(value) => value,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) if error.kind() == std::io::ErrorKind::InvalidData => return Ok(false),
         Err(error) => {
             return Err(format!(
                 "Failed to read transcript {}: {error}",
@@ -1742,13 +1751,14 @@ pub fn outputs_complete_for_resume(output_txt: &Path, export_webvtt: bool) -> Re
     };
     let txt_empty = txt.trim().is_empty();
     if !export_webvtt {
-        return Ok(!txt_empty);
+        return Ok(!txt_empty || allow_empty);
     }
 
     let output_vtt = output_txt.with_extension("vtt");
     let vtt = match std::fs::read_to_string(&output_vtt) {
         Ok(value) => value,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) if error.kind() == std::io::ErrorKind::InvalidData => return Ok(false),
         Err(error) => {
             return Err(format!(
                 "Failed to read WebVTT {}: {error}",
