@@ -956,6 +956,58 @@ async fn first_pass_audio_downloads_the_video_to_one_free_name() {
 }
 
 #[tokio::test]
+async fn stalled_download_is_retried() {
+    #[cfg(unix)]
+    use std::os::unix::process::ExitStatusExt;
+    #[cfg(windows)]
+    use std::os::windows::process::ExitStatusExt;
+    use std::process::{ExitStatus, Output};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct StalledTools {
+        work: PathBuf,
+        calls: AtomicUsize,
+    }
+
+    #[async_trait::async_trait]
+    impl pipeline::RemoteMediaTools for StalledTools {
+        async fn download(&self, _: &crate::yt_dlp_args::YtDlpArgs) -> Result<Output, String> {
+            if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                fs::write(self.work.join("v2t-incomplete.webm"), b"partial").unwrap();
+                return Err("yt-dlp stalled (no output for 120s)".into());
+            }
+            assert!(!self.work.join("v2t-incomplete.webm").exists());
+            fs::write(self.work.join("v2t-NA-track.m4a"), b"audio").unwrap();
+            Ok(Output { status: ExitStatus::from_raw(0), stdout: vec![], stderr: vec![] })
+        }
+
+        async fn lacks_audio(&self, _: &[PathBuf]) -> Result<bool, String> {
+            Ok(false)
+        }
+    }
+
+    let env = Env::new("stalled-retry");
+    let tools = StalledTools { work: env.root.join("work"), calls: AtomicUsize::new(0) };
+    fs::create_dir(&tools.work).unwrap();
+    let pacing = crate::net_pacing::PacingConfig {
+        min_interval: std::time::Duration::ZERO,
+        jitter: std::time::Duration::ZERO,
+        cooldown_on_429: std::time::Duration::ZERO,
+        backoff_base: std::time::Duration::ZERO,
+        backoff_max: std::time::Duration::ZERO,
+        max_attempts: 2,
+    };
+    let result = pipeline::prepare_remote_media(
+        "https://example.com/video", &tools.work, None, None,
+        crate::yt_dlp_args::YtDlpConfigFiles::Ignore, None, None,
+        &CancellationToken::new(), None, Some(&pacing), &tools,
+        &FakeDownloader::default(),
+    ).await;
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(tools.calls.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
 async fn best_audio_retry_is_not_copied_as_video() {
     #[cfg(unix)]
     use std::os::unix::process::ExitStatusExt;

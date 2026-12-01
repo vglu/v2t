@@ -248,6 +248,64 @@ mod tests {
         );
     }
 
+    #[test]
+    fn youtube_aliases_share_a_host() {
+        for url in [
+            "HTTPS://WWW.YouTube.com/watch?v=abc",
+            "https://youtu.be/abc",
+            "https://youtube.com/watch?v=abc",
+        ] {
+            assert_eq!(extract_host(url), "youtube.com", "{url}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn concurrent_acquires_reserve_distinct_slots() {
+        let gate = Arc::new(HostGate::new());
+        let cfg = test_cfg();
+        let cancel = CancellationToken::new();
+        gate.acquire("youtube.com", &cfg, &cancel).await.unwrap();
+        let mut handles = Vec::new();
+        for _ in 0..2 {
+            let gate = gate.clone();
+            let cfg = cfg.clone();
+            let cancel = cancel.clone();
+            handles.push(tokio::spawn(async move {
+                gate.acquire("youtube.com", &cfg, &cancel).await.unwrap();
+            }));
+        }
+        tokio::task::yield_now().await;
+        tokio::time::advance(cfg.min_interval).await;
+        tokio::task::yield_now().await;
+        assert_eq!(handles.iter().filter(|h| h.is_finished()).count(), 1);
+        tokio::time::advance(cfg.min_interval).await;
+        for handle in handles {
+            handle.await.unwrap();
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn runner_failure_does_not_reset_rate_limit() {
+        let gate = HostGate::new();
+        let mut cfg = test_cfg();
+        cfg.min_interval = Duration::ZERO;
+        let cancel = CancellationToken::new();
+        let url = "https://example.com/video";
+        gate.report("example.com", PacingOutcome::RateLimited, &cfg);
+        let args = crate::yt_dlp_args::YtDlpArgs::for_source(
+            vec![], crate::yt_dlp_args::YtDlpConfigFiles::Ignore, url,
+        );
+        let missing = tempfile::tempdir().unwrap().path().join("missing-executable");
+        let result = crate::pipeline::run_yt_dlp_paced(
+            &gate, &cfg, url, &missing, &args, Duration::from_secs(1), &cancel, None, "test",
+        ).await;
+        assert!(result.is_err());
+        gate.report("example.com", PacingOutcome::RateLimited, &cfg);
+        let start = Instant::now();
+        gate.acquire("example.com", &cfg, &cancel).await.unwrap();
+        assert_eq!(Instant::now() - start, cfg.cooldown_on_429 * 2);
+    }
+
     #[tokio::test(start_paused = true)]
     async fn first_acquire_no_wait() {
         let gate = HostGate::new();
