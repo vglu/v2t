@@ -57,11 +57,20 @@ export class PendingArtifactsBackpressure {
     private readonly maxPendingArtifactsMb: number,
   ) {}
 
-  static fromSettings(s: AppSettings): PendingArtifactsBackpressure {
-    return new PendingArtifactsBackpressure(
+  static fromSettings(s: AppSettings, items: QueueItem[]): PendingArtifactsBackpressure {
+    const backpressure = new PendingArtifactsBackpressure(
       s.maxPendingArtifacts,
       s.maxPendingArtifactsMb,
     );
+    for (const item of items) {
+      if (item.acquire.status !== "done" || item.transcribe.status !== "pending") continue;
+      if (item.browserPrepared) {
+        backpressure.addPendingBrowserPrepared(item.id);
+      } else if (item.artifact) {
+        backpressure.addPendingReady(item.id, item.artifact.bytesOnDisk);
+      }
+    }
+    return backpressure;
   }
 
   private canStart(): boolean {
