@@ -329,6 +329,9 @@ export async function runAcquireLoop(args: {
       }
     }
   }
+
+  // Keep the stop flags and backpressure alive until every started job settles.
+  await Promise.allSettled([...inFlight].map((inf) => inf.promise));
 }
 
 export async function runTranscribeLoop(args: {
@@ -479,5 +482,7 @@ export async function runTranscribeLoop(args: {
       }
     }
   }
+
+  await Promise.allSettled([...inFlight].map((inf) => inf.promise));
 }
 

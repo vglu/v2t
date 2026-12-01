@@ -5,7 +5,7 @@
  * only the Tauri transport is replaced (`mockIPC`).
  */
 import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { defaultAppSettings } from "../types/settings";
 import type { QueueItem } from "../types/queue";
@@ -464,25 +464,23 @@ describe("queue changes during a run", () => {
           readinessComplete={true}
         />,
       );
-      await settle();
-      await click(screen.getByTestId("start-queue"));
-      expect(stage === "acquire" ? acquisitions : transcriptions).toBe(2);
+      await screen.findByText("stored-second");
+      fireEvent.click(screen.getByTestId("start-queue"));
+      await waitFor(() => expect(stage === "acquire" ? acquisitions : transcriptions).toBe(2));
 
       const stopStage = (job: typeof first) => {
         if (stage === "acquire") job.resolve(completed);
         else job.reject("Job cancelled");
       };
       await click(screen.getByTestId("stop-all"));
-      stopStage(first);
-      await settle();
+      await act(async () => stopStage(first));
 
       try {
         expect(screen.getByTestId("job-status-first")).toHaveTextContent("cancelled");
         expect(screen.getByTestId("stop-all")).toBeInTheDocument();
-        expect(screen.queryByRole("button", { name: "Retry this video" })).not.toBeInTheDocument();
+        expect(button("Retry this video")).toBeDisabled();
       } finally {
-        stopStage(second);
-        await settle();
+        await act(async () => stopStage(second));
       }
 
       expect(screen.queryByTestId("stop-all")).not.toBeInTheDocument();
@@ -490,7 +488,7 @@ describe("queue changes during a run", () => {
       const firstRow = rows().find((row) => row.textContent?.includes("stored-first"))!;
       await click(within(firstRow).getByRole("button", { name: "Retry this video" }));
       await click(screen.getByTestId("start-queue"));
-      expect(screen.getByTestId("job-status-first")).toHaveTextContent("done");
+      await waitFor(() => expect(screen.getByTestId("job-status-first")).toHaveTextContent("done"));
       expect(screen.getByTestId("job-status-second")).toHaveTextContent("cancelled");
       expect(screen.queryByTestId("stop-all")).not.toBeInTheDocument();
     },
