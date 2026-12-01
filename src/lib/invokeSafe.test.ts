@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { browserQueueJobFinish } from "./invokeSafe";
+import { beginBrowserQueueJob, browserQueueJobFinish } from "./invokeSafe";
 
 const hoisted = vi.hoisted(() => {
   let releaseImport!: () => void;
@@ -97,5 +97,12 @@ describe("browserQueueJobFinish", () => {
       outputDir: "C:\\out",
       exportWebVtt: true,
     });
+
+  });
+
+  it("starts the browser transcription cancellation slot", async () => {
+    hoisted.releaseImport();
+    await beginBrowserQueueJob("job-1");
+    expect(hoisted.invoke).toHaveBeenCalledWith("begin_browser_queue_job", { jobId: "job-1" });
   });
 });

@@ -234,32 +234,41 @@ fn browser_queue_job_finish(
     export_web_vtt: bool,
 ) -> Result<ProcessQueueItemResult, String> {
     let trimmed = output_dir.trim();
-    if trimmed.is_empty() {
-        return Err("Output folder is not set".to_string());
-    }
-    let out_dir = PathBuf::from(trimmed);
-    let res = job::finish_browser_queue_job_timed(
-        &app,
-        &registry,
-        &job_id,
-        &tracks,
-        &results,
-        &work_dir,
-        delete_audio_after,
-        &out_dir,
-        export_web_vtt,
-    );
-    registry.finish_job(&job_id);
-    // Names of tracks that were not written are free again.
-    output_names::release_job_claims(&job_id);
+    let res = if trimmed.is_empty() {
+        Err("Output folder is not set".to_string())
+    } else {
+        job::finish_browser_queue_job_timed(
+            &app,
+            &registry,
+            &job_id,
+            &tracks,
+            &results,
+            &work_dir,
+            delete_audio_after,
+            &PathBuf::from(trimmed),
+            export_web_vtt,
+        )
+    };
+    finish_browser_slot(&registry, &job_id);
     res
+}
+
+fn finish_browser_slot(registry: &JobCancelRegistry, job_id: &str) {
+    registry.finish_job(&job_id);
+    registry.finish_job(&format!("{job_id}:transcribe"));
+    // Names of tracks that were not written are free again.
+    output_names::release_job_claims(job_id);
 }
 
 /// If the UI aborts after `browserPrepared` without calling `browser_queue_job_finish`, free the cancel slot.
 #[tauri::command]
 fn release_queue_job_slot(registry: tauri::State<'_, JobCancelRegistry>, job_id: String) {
-    registry.finish_job(&job_id);
-    output_names::release_job_claims(&job_id);
+    finish_browser_slot(&registry, &job_id);
+}
+
+#[tauri::command]
+fn begin_browser_queue_job(registry: tauri::State<'_, JobCancelRegistry>, job_id: String) {
+    registry.ensure_browser_stage(&job_id);
 }
 
 #[tauri::command]
@@ -315,8 +324,10 @@ fn finish_acquire_job(
     job_id: &str,
     result: &Result<AcquireOutcome, String>,
 ) {
-    registry.finish_job(&format!("{job_id}:acquire"));
-    if !matches!(result, Ok(job::AcquireOutcome::BrowserPrepared { .. })) {
+    if matches!(result, Ok(job::AcquireOutcome::BrowserPrepared { .. })) {
+        registry.promote_acquire(job_id);
+    } else {
+        registry.finish_job(&format!("{job_id}:acquire"));
         // Only a browser job keeps names past Acquire (until its results are written).
         output_names::release_job_claims(job_id);
     }
@@ -689,6 +700,7 @@ pub fn run() {
             process_queue_item,
             browser_queue_job_finish,
             release_queue_job_slot,
+            begin_browser_queue_job,
             cancel_queue_job,
             list_whisper_models,
             default_whisper_models_dir,

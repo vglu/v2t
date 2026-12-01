@@ -38,6 +38,7 @@ export type QueueRunnersInvoke = {
     exportWebVtt: boolean;
     shouldStop: () => boolean;
   }) => Promise<ProcessQueueItemResult>;
+  beginBrowserQueueJob: (jobId: string) => Promise<void>;
   releaseQueueJobSlot: (jobId: string) => Promise<void>;
 };
 
@@ -230,6 +231,9 @@ export async function runAcquireLoop(args: {
           });
 
           if (shouldStop()) {
+            if (outcome.kind === "browserPrepared") {
+              await invoke.releaseQueueJobSlot(jobId);
+            }
             markAcquireStatus(next, "cancelled", "Cancelled");
             backpressure.releaseAcquireReservation();
             return;
@@ -367,6 +371,8 @@ export async function runTranscribeLoop(args: {
 
             let results: TimedTranscript[];
             try {
+              await invoke.beginBrowserQueueJob(jobId);
+              if (shouldStop()) throw new Error("Job cancelled");
               results = await transcribeBrowserTracks({
                 whisperModelId: bp.whisperModelId,
                 tracks: bp.tracks,

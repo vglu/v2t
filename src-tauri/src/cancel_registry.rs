@@ -22,6 +22,19 @@ impl JobCancelRegistry {
         self.inner.lock().unwrap().remove(job_id);
     }
 
+    pub fn promote_acquire(&self, job_id: &str) {
+        let mut jobs = self.inner.lock().unwrap();
+        if let Some(token) = jobs.remove(&format!("{job_id}:acquire")) {
+            jobs.insert(format!("{job_id}:transcribe"), token);
+        }
+    }
+
+    pub fn ensure_browser_stage(&self, job_id: &str) {
+        let mut jobs = self.inner.lock().unwrap();
+        jobs.entry(format!("{job_id}:transcribe"))
+            .or_insert_with(CancellationToken::new);
+    }
+
     pub fn token_for(&self, job_id: &str) -> Option<CancellationToken> {
         self.inner.lock().unwrap().get(job_id).cloned()
     }
@@ -78,5 +91,20 @@ mod tests {
         reg.cancel_all();
         assert!(a.is_cancelled());
         assert!(b.is_cancelled());
+    }
+
+    #[test]
+    fn browser_stage_start_preserves_cancellation_and_can_restart_after_release() {
+        let reg = JobCancelRegistry::default();
+        let acquire = reg.register_job("j1:acquire");
+        reg.promote_acquire("j1");
+        reg.cancel_job_and_stages("j1");
+        reg.ensure_browser_stage("j1");
+        assert!(acquire.is_cancelled());
+        assert!(reg.token_for("j1:transcribe").unwrap().is_cancelled());
+
+        reg.finish_job("j1:transcribe");
+        reg.ensure_browser_stage("j1");
+        assert!(!reg.token_for("j1:transcribe").unwrap().is_cancelled());
     }
 }

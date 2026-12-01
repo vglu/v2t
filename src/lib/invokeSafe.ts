@@ -410,6 +410,11 @@ export async function releaseQueueJobSlot(jobId: string): Promise<void> {
   }
 }
 
+export async function beginBrowserQueueJob(jobId: string): Promise<void> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  await invoke("begin_browser_queue_job", { jobId });
+}
+
 /** App version baked into the bundle (from `tauri.conf.json`). Authoritative
  * for "which build am I running". Returns null outside the Tauri runtime. */
 export async function getAppVersion(): Promise<string | null> {

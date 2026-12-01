@@ -328,7 +328,10 @@ fn finish_browser_queue_job_with_sink(
     if tracks.len() != results.len() {
         return Err("tracks and results length mismatch".to_string());
     }
-    let Some(cancel) = registry.token_for(job_id) else {
+    let Some(cancel) = registry
+        .token_for(job_id)
+        .or_else(|| registry.token_for(&format!("{job_id}:transcribe")))
+    else {
         return Err("Job is not active".to_string());
     };
     finish_browser_tracks(
@@ -381,10 +384,16 @@ fn finish_browser_tracks(
                 ),
             );
         }
+        if cancel.is_cancelled() {
+            return Err(pipeline::JOB_CANCELLED_MSG.to_string());
+        }
         write_browser_track_result(t, result, export_webvtt)?;
         if !t.skip_transcribe {
             // Written: the name chosen on Acquire now belongs to this source.
             output_names::finish_job_claims(job_id, &[PathBuf::from(&t.transcript_path)]);
+        }
+        if cancel.is_cancelled() {
+            return Err(pipeline::JOB_CANCELLED_MSG.to_string());
         }
     }
 
@@ -2240,6 +2249,17 @@ mod tests {
         fn emit(&self, _: JobEvent) {}
     }
 
+    struct CancelOnProgress {
+        registry: std::sync::Arc<JobCancelRegistry>,
+        job_id: String,
+    }
+
+    impl crate::progress::ProgressSink for CancelOnProgress {
+        fn emit(&self, _: JobEvent) {
+            self.registry.cancel_job_and_stages(&self.job_id);
+        }
+    }
+
     #[test]
     fn browser_finish_after_two_stage_acquire() {
         let dir = test_dir("browser-stage");
@@ -2282,9 +2302,117 @@ mod tests {
         );
         assert!(result.is_ok(), "{result:?}");
         assert_eq!(fs::read_to_string(output.join("track.txt")).unwrap(), "hello");
-        registry.finish_job(job_id);
+        crate::finish_browser_slot(&registry, job_id);
         assert!(registry.token_for(job_id).is_none());
         assert!(registry.token_for(&stage_key).is_none());
+        assert!(registry.token_for(&format!("{job_id}:transcribe")).is_none());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn browser_finish_observes_cancellation_and_releases_stage() {
+        let dir = test_dir("browser-cancel");
+        let registry = std::sync::Arc::new(JobCancelRegistry::default());
+        let job_id = "browser-cancel";
+        registry.register_job(&format!("{job_id}:acquire"));
+        crate::finish_acquire_job(
+            &registry,
+            job_id,
+            &Ok(AcquireOutcome::BrowserPrepared {
+                tracks: vec![],
+                work_dir: String::new(),
+                delete_audio_after: false,
+                language: None,
+                whisper_model_id: "base".into(),
+                export_webvtt: false,
+            }),
+        );
+        let track = BrowserTrackInfo {
+            wav_path: dir.join("audio.wav").to_string_lossy().into_owned(),
+            transcript_path: dir.join("track.txt").to_string_lossy().into_owned(),
+            skip_transcribe: false,
+        };
+        let sink: SinkHandle = std::sync::Arc::new(CancelOnProgress {
+            registry: registry.clone(),
+            job_id: format!("{job_id}:transcribe"),
+        });
+        let result = finish_browser_queue_job_with_sink(
+            &sink,
+            &registry,
+            job_id,
+            &[track],
+            &[TimedTranscript::plain_text_only("hello")],
+            "",
+            false,
+            &dir,
+            false,
+        );
+        assert_eq!(result.unwrap_err(), pipeline::JOB_CANCELLED_MSG);
+        assert!(!dir.join("track.txt").exists());
+        crate::finish_browser_slot(&registry, job_id);
+        assert!(registry.token_for(job_id).is_none());
+        assert!(registry.token_for(&format!("{job_id}:acquire")).is_none());
+        assert!(registry.token_for(&format!("{job_id}:transcribe")).is_none());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn browser_finish_still_accepts_legacy_job_token() {
+        let dir = test_dir("browser-legacy");
+        let registry = JobCancelRegistry::default();
+        let job_id = "browser-legacy";
+        registry.register_job(job_id);
+        let sink: SinkHandle = std::sync::Arc::new(NoopSink);
+        let track = BrowserTrackInfo {
+            wav_path: dir.join("audio.wav").to_string_lossy().into_owned(),
+            transcript_path: dir.join("track.txt").to_string_lossy().into_owned(),
+            skip_transcribe: false,
+        };
+        finish_browser_queue_job_with_sink(
+            &sink,
+            &registry,
+            job_id,
+            &[track],
+            &[TimedTranscript::plain_text_only("legacy")],
+            "",
+            false,
+            &dir,
+            false,
+        )
+        .unwrap();
+        assert_eq!(fs::read_to_string(dir.join("track.txt")).unwrap(), "legacy");
+        crate::finish_browser_slot(&registry, job_id);
+        assert!(registry.token_for(job_id).is_none());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn browser_finish_after_restoring_stage_slot() {
+        let dir = test_dir("browser-restored");
+        let registry = JobCancelRegistry::default();
+        let job_id = "browser-restored";
+        registry.ensure_browser_stage(job_id);
+        let sink: SinkHandle = std::sync::Arc::new(NoopSink);
+        let track = BrowserTrackInfo {
+            wav_path: dir.join("audio.wav").to_string_lossy().into_owned(),
+            transcript_path: dir.join("track.txt").to_string_lossy().into_owned(),
+            skip_transcribe: false,
+        };
+        finish_browser_queue_job_with_sink(
+            &sink,
+            &registry,
+            job_id,
+            &[track],
+            &[TimedTranscript::plain_text_only("restored")],
+            "",
+            false,
+            &dir,
+            false,
+        )
+        .unwrap();
+        assert_eq!(fs::read_to_string(dir.join("track.txt")).unwrap(), "restored");
+        crate::finish_browser_slot(&registry, job_id);
+        assert!(registry.token_for(&format!("{job_id}:transcribe")).is_none());
         fs::remove_dir_all(dir).unwrap();
     }
 

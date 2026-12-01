@@ -11,6 +11,7 @@ import {
   loadUiQueue,
   openSessionLog,
   releaseQueueJobSlot,
+  beginBrowserQueueJob,
   resolveCastboxChannel,
   runBriefForItem,
   saveFailedLinks,
@@ -659,6 +660,8 @@ export function QueuePanel({
     for (const it of items) {
       if (it.transcribe.status === "running") {
         void cancelQueueJob(`${it.id}:transcribe`);
+      } else if (it.acquire.status === "done" && it.transcribe.status === "pending" && it.browserPrepared) {
+        void releaseQueueJobSlot(it.id);
       }
     }
     cancelTranscribePendingSnapshot(
@@ -677,6 +680,8 @@ export function QueuePanel({
     for (const it of items) {
       if (it.acquire.status === "running" || it.transcribe.status === "running") {
         runningIds.add(it.id);
+      } else if (it.acquire.status === "done" && it.transcribe.status === "pending" && it.browserPrepared) {
+        void releaseQueueJobSlot(it.id);
       }
     }
     for (const id of runningIds) {
@@ -729,6 +734,7 @@ export function QueuePanel({
         acquireMediaItem,
         transcribeArtifact,
         browserQueueJobFinish,
+        beginBrowserQueueJob,
         releaseQueueJobSlot,
       };
 
@@ -811,6 +817,11 @@ export function QueuePanel({
     for (const it of toDiscard) {
       if (!it.artifact) continue;
       await discardArtifact(it.artifact);
+    }
+    for (const it of items) {
+      if (it.browserPrepared && it.transcribe.status === "pending") {
+        await releaseQueueJobSlot(it.id);
+      }
     }
 
     // Only what was there on click: a Retry may restore the stored queue while
