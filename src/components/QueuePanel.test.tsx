@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QueuePanel } from "./QueuePanel";
@@ -48,6 +48,7 @@ vi.mock("../lib/invokeSafe", () => ({
 }));
 
 import { transcribeBrowserTracks } from "../lib/browserWhisper";
+import { PendingArtifactsBackpressure } from "../lib/queueRunners";
 import {
   acquireMediaItem,
   browserQueueJobFinish,
@@ -224,6 +225,96 @@ describe("QueuePanel", () => {
       }
       await waitFor(() => expect(acquireMediaItem).toHaveBeenCalledTimes(1));
     });
+
+  it.each([
+    ["browser failure", "browserPrepared", "recognition failed"],
+    ["browser cancellation", "browserPrepared", "cancelled"],
+    ["artifact failure", "ready", "recognition failed"],
+  ] as const)("releases backpressure after %s", async (_case, kind, message) => {
+    const first = restoredArtifactItem("first");
+    const second = restoredArtifactItem("second");
+    for (const item of [first, second]) {
+      item.acquire = { status: "pending", attempts: 0 };
+      item.artifact = undefined;
+    }
+    vi.mocked(loadUiQueue).mockResolvedValue({ status: "loaded", items: [first, second] });
+    const prepared = {
+      kind: "browserPrepared" as const,
+      tracks: [{ wavPath: "C:\\work\\track.wav", transcriptPath: "C:\\out\\track.txt", skipTranscribe: false }],
+      workDir: "C:\\work",
+      deleteAudioAfter: true,
+      language: "en",
+      whisperModelId: "base",
+      exportWebVtt: true,
+    };
+    const ready = { kind: "ready" as const, ...restoredArtifactItem("first").artifact! };
+    vi.mocked(acquireMediaItem).mockResolvedValue(kind === "ready" ? ready : prepared);
+    vi.mocked(transcribeBrowserTracks).mockRejectedValue(new Error(message));
+    vi.mocked(transcribeArtifact).mockRejectedValue(new Error(message));
+    const user = userEvent.setup();
+    render(<QueuePanel settings={{ ...settingsFixture, maxPendingArtifacts: 1 }} readinessComplete={true} />);
+
+    await screen.findByText("first");
+    await user.click(screen.getByTestId("start-queue"));
+    await expect.poll(() => vi.mocked(acquireMediaItem).mock.calls.length).toBe(2);
+    await waitFor(() => expect(screen.queryByTestId("stop-all")).not.toBeInTheDocument());
+    expect(screen.getByTestId("job-status-first")).toHaveTextContent(message === "cancelled" ? "cancelled" : "error");
+    expect(screen.getByTestId("job-status-second")).toHaveTextContent(message === "cancelled" ? "cancelled" : "error");
+  });
+
+  it("stop downloads wakes the capacity waiter before transcription finishes", async () => {
+    const first = restoredArtifactItem("first");
+    const second = restoredArtifactItem("second");
+    second.acquire = { status: "pending", attempts: 0 };
+    second.artifact = undefined;
+    vi.mocked(loadUiQueue).mockResolvedValue({ status: "loaded", items: [first, second] });
+    let finish!: (value: { transcriptPath: string; summary: string }) => void;
+    vi.mocked(transcribeArtifact).mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    const waiter = vi.spyOn(PendingArtifactsBackpressure.prototype, "waitForCapacityChange");
+    const user = userEvent.setup();
+    render(<QueuePanel settings={{ ...settingsFixture, maxPendingArtifacts: 1 }} readinessComplete={true} />);
+
+    try {
+      await screen.findByText("first");
+      await user.click(screen.getByTestId("start-queue"));
+      await waitFor(() => expect(waiter).toHaveBeenCalled());
+      const awakened = vi.fn();
+      void waiter.mock.results[0].value.then(awakened);
+      await user.click(screen.getByTestId("stop-downloads"));
+      await expect.poll(() => awakened.mock.calls.length).toBe(1);
+      expect(acquireMediaItem).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => finish({ transcriptPath: "/out/transcript.txt", summary: "Saved" }));
+      waiter.mockRestore();
+    }
+    await waitFor(() => expect(screen.queryByTestId("stop-all")).not.toBeInTheDocument());
+  });
+
+  it("stop transcription wakes the update waiter before acquisition finishes", async () => {
+    const item = restoredArtifactItem("first");
+    item.acquire = { status: "pending", attempts: 0 };
+    item.artifact = undefined;
+    vi.mocked(loadUiQueue).mockResolvedValue({ status: "loaded", items: [item] });
+    let finish!: (value: { kind: "completed"; transcriptPath: string; summary: string }) => void;
+    vi.mocked(acquireMediaItem).mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    const waiter = vi.spyOn(PendingArtifactsBackpressure.prototype, "waitForUpdate");
+    const user = userEvent.setup();
+    render(<QueuePanel settings={settingsFixture} readinessComplete={true} />);
+
+    try {
+      await screen.findByText("first");
+      await user.click(screen.getByTestId("start-queue"));
+      await waitFor(() => expect(waiter).toHaveBeenCalled());
+      const awakened = vi.fn();
+      void waiter.mock.results[0].value.then(awakened);
+      await user.click(screen.getByTestId("stop-transcription"));
+      await expect.poll(() => awakened.mock.calls.length).toBe(1);
+    } finally {
+      await act(async () => finish({ kind: "completed", transcriptPath: "/out/transcript.txt", summary: "Saved" }));
+      waiter.mockRestore();
+    }
+    await waitFor(() => expect(screen.queryByTestId("stop-all")).not.toBeInTheDocument());
+  });
 
   it("hides stop buttons while idle", () => {
     render(<QueuePanel settings={settingsFixture} readinessComplete={true} />);
