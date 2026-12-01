@@ -1289,6 +1289,23 @@ struct SystemRemoteMediaTools<'a> {
     maybe_log: Option<(&'a SinkHandle, &'a str)>,
 }
 
+struct WorkDirGuard(Option<PathBuf>);
+
+impl Drop for WorkDirGuard {
+    fn drop(&mut self) {
+        if let Some(path) = &self.0 {
+            if let Err(error) = fs::remove_dir_all(path) {
+                if error.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!(
+                        "Failed to remove work directory {}: {error}",
+                        path.display()
+                    );
+                }
+            }
+        }
+    }
+}
+
 #[async_trait::async_trait]
 impl RemoteMediaTools for SystemRemoteMediaTools<'_> {
     async fn download(&self, args: &YtDlpArgs) -> Result<std::process::Output, String> {
@@ -1329,6 +1346,46 @@ pub async fn prepare_media_audio(
     gate: Option<&HostGate>,
     pacing: Option<&PacingConfig>,
 ) -> Result<PrepareAudioResult, String> {
+    prepare_media_audio_impl(
+        maybe_log,
+        source,
+        source_kind,
+        ffmpeg_override,
+        yt_dlp_override,
+        yt_dlp_js_runtimes,
+        cookies_from_browser,
+        config_files,
+        cancel,
+        keep_downloaded_video,
+        video_target,
+        audio_format_for_yt_dlp,
+        gate,
+        pacing,
+        &std::env::temp_dir(),
+        &SystemNormalizationTools,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn prepare_media_audio_impl(
+    maybe_log: Option<(&SinkHandle, &str)>,
+    source: String,
+    source_kind: String,
+    ffmpeg_override: Option<String>,
+    yt_dlp_override: Option<String>,
+    yt_dlp_js_runtimes: Option<String>,
+    cookies_from_browser: Option<String>,
+    config_files: YtDlpConfigFiles,
+    cancel: &CancellationToken,
+    keep_downloaded_video: bool,
+    video_target: Option<VideoTarget>,
+    audio_format_for_yt_dlp: Option<DownloadedAudioFormat>,
+    gate: Option<&HostGate>,
+    pacing: Option<&PacingConfig>,
+    temp_root: &Path,
+    normalization: &dyn NormalizationTools,
+) -> Result<PrepareAudioResult, String> {
     let source = source.trim().to_string();
     if source.is_empty() {
         return Err("Empty source".to_string());
@@ -1342,8 +1399,9 @@ pub async fn prepare_media_audio(
         .duration_since(std::time::UNIX_EPOCH)
         .map_err(|e| e.to_string())?
         .as_nanos();
-    let work_dir = std::env::temp_dir().join(format!("v2t-work-{nanos}"));
+    let work_dir = temp_root.join(format!("v2t-work-{nanos}"));
     fs::create_dir_all(&work_dir).map_err(|e| format!("create work dir: {e}"))?;
+    let mut work_guard = WorkDirGuard(Some(work_dir.clone()));
 
     let is_remote = source_kind == "url" || (source_kind != "file" && is_http_url(&source));
     let prepared = if is_remote {
@@ -1392,7 +1450,7 @@ pub async fn prepare_media_audio(
 
     let (input_files, source_media_files_are_audio, source_media_files_may_be_audio_only, kept_video) =
         prepared;
-    normalize_prepared_media(
+    let result = normalize_prepared_media(
         &work_dir,
         &ffmpeg,
         ffmpeg_override.as_deref(),
@@ -1403,8 +1461,13 @@ pub async fn prepare_media_audio(
         kept_video,
         cancel,
         maybe_log,
+        normalization,
     )
-    .await
+    .await;
+    if result.is_ok() {
+        work_guard.0 = None;
+    }
+    result
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1685,6 +1748,47 @@ pub(crate) async fn prepare_remote_media(
     ))
 }
 
+#[async_trait::async_trait]
+trait NormalizationTools: Send + Sync {
+    async fn has_audio(
+        &self,
+        ffmpeg: &Path,
+        ffmpeg_override: Option<&str>,
+        input: &Path,
+        cancel: &CancellationToken,
+    ) -> Result<bool, String>;
+    async fn normalize(
+        &self,
+        ffmpeg: &Path,
+        args: &[String],
+        cancel: &CancellationToken,
+    ) -> Result<std::process::Output, String>;
+}
+
+struct SystemNormalizationTools;
+
+#[async_trait::async_trait]
+impl NormalizationTools for SystemNormalizationTools {
+    async fn has_audio(
+        &self,
+        ffmpeg: &Path,
+        ffmpeg_override: Option<&str>,
+        input: &Path,
+        cancel: &CancellationToken,
+    ) -> Result<bool, String> {
+        media_file_has_audio(ffmpeg, ffmpeg_override, input, cancel).await
+    }
+
+    async fn normalize(
+        &self,
+        ffmpeg: &Path,
+        args: &[String],
+        cancel: &CancellationToken,
+    ) -> Result<std::process::Output, String> {
+        run_cmd(ffmpeg, args, FFMPEG_TIMEOUT, cancel).await
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn normalize_prepared_media(
     work_dir: &Path,
@@ -1697,6 +1801,7 @@ async fn normalize_prepared_media(
     kept_video: Option<PathBuf>,
     cancel: &CancellationToken,
     maybe_log: Option<(&SinkHandle, &str)>,
+    tools: &dyn NormalizationTools,
 ) -> Result<PrepareAudioResult, String> {
     if cancel.is_cancelled() {
         let _ = fs::remove_dir_all(work_dir);
@@ -1720,7 +1825,7 @@ async fn normalize_prepared_media(
             let _ = fs::remove_dir_all(work_dir);
             return Err(JOB_CANCELLED_MSG.to_string());
         }
-        if !media_file_has_audio(ffmpeg, ffmpeg_override_ref, input_media, cancel).await? {
+        if !tools.has_audio(ffmpeg, ffmpeg_override_ref, input_media, cancel).await? {
             let _ = fs::remove_dir_all(work_dir);
             return Err(
                 "Downloaded media has no audio track. The source may be video-only, or yt-dlp could not fetch the audio stream. Try updating yt-dlp or use a different URL.".to_string(),
@@ -1728,7 +1833,7 @@ async fn normalize_prepared_media(
         }
         let normalized = normalized_wav_path(work_dir, i, is_remote.then_some(input_media.as_path()));
         let ff_args = build_ffmpeg_normalize_args(input_media, &normalized);
-        let out = run_cmd(ffmpeg, &ff_args, FFMPEG_TIMEOUT, cancel).await?;
+        let out = tools.normalize(ffmpeg, &ff_args, cancel).await?;
         if !out.status.success() {
             let _ = fs::remove_dir_all(work_dir);
             return Err(format!(
@@ -1781,6 +1886,138 @@ mod tests {
 
     /// These tests do not depend on the choice (card 70 tests it).
     const CONFIG: YtDlpConfigFiles = YtDlpConfigFiles::Ignore;
+
+    struct CancelDuringNormalization(tokio::sync::Notify);
+
+    #[async_trait::async_trait]
+    impl NormalizationTools for CancelDuringNormalization {
+        async fn has_audio(
+            &self,
+            _: &Path,
+            _: Option<&str>,
+            _: &Path,
+            _: &CancellationToken,
+        ) -> Result<bool, String> {
+            Ok(true)
+        }
+
+        async fn normalize(
+            &self,
+            _: &Path,
+            args: &[String],
+            cancel: &CancellationToken,
+        ) -> Result<std::process::Output, String> {
+            fs::write(args.last().unwrap(), b"partial audio").unwrap();
+            self.0.notify_one();
+            cancel.cancelled().await;
+            Err(JOB_CANCELLED_MSG.to_string())
+        }
+    }
+
+    #[tokio::test]
+    async fn cancellation_during_normalization_removes_work_dir() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("input.mp4");
+        let ffmpeg = root.path().join("fake-tool");
+        fs::write(&source, b"input").unwrap();
+        fs::write(&ffmpeg, b"unused").unwrap();
+        let cancel = CancellationToken::new();
+        let tools = CancelDuringNormalization(tokio::sync::Notify::new());
+        let prepare = prepare_media_audio_impl(
+            None,
+            source.to_string_lossy().into_owned(),
+            "file".into(),
+            Some(ffmpeg.to_string_lossy().into_owned()),
+            None,
+            None,
+            None,
+            CONFIG,
+            &cancel,
+            false,
+            None,
+            None,
+            None,
+            None,
+            root.path(),
+            &tools,
+        );
+        let stop = async {
+            tools.0.notified().await;
+            cancel.cancel();
+        };
+        let (result, ()) = tokio::join!(prepare, stop);
+        assert_eq!(result.unwrap_err(), JOB_CANCELLED_MSG);
+        let work_dirs: Vec<_> = fs::read_dir(root.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.file_name().unwrap().to_string_lossy().starts_with("v2t-work-"))
+            .collect();
+        assert!(work_dirs.is_empty(), "work directories remain: {work_dirs:?}");
+    }
+
+    struct SuccessfulNormalization;
+
+    #[async_trait::async_trait]
+    impl NormalizationTools for SuccessfulNormalization {
+        async fn has_audio(
+            &self,
+            _: &Path,
+            _: Option<&str>,
+            _: &Path,
+            _: &CancellationToken,
+        ) -> Result<bool, String> {
+            Ok(true)
+        }
+
+        async fn normalize(
+            &self,
+            _: &Path,
+            args: &[String],
+            _: &CancellationToken,
+        ) -> Result<std::process::Output, String> {
+            fs::write(args.last().unwrap(), b"audio").unwrap();
+            #[cfg(unix)]
+            use std::os::unix::process::ExitStatusExt;
+            #[cfg(windows)]
+            use std::os::windows::process::ExitStatusExt;
+            Ok(std::process::Output {
+                status: std::process::ExitStatus::from_raw(0),
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn successful_preparation_keeps_work_dir_for_resume() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("input.mp4");
+        let ffmpeg = root.path().join("fake-tool");
+        fs::write(&source, b"input").unwrap();
+        fs::write(&ffmpeg, b"unused").unwrap();
+        let result = prepare_media_audio_impl(
+            None,
+            source.to_string_lossy().into_owned(),
+            "file".into(),
+            Some(ffmpeg.to_string_lossy().into_owned()),
+            None,
+            None,
+            None,
+            CONFIG,
+            &CancellationToken::new(),
+            false,
+            None,
+            None,
+            None,
+            None,
+            root.path(),
+            &SuccessfulNormalization,
+        )
+        .await
+        .unwrap();
+        assert!(Path::new(&result.wav_paths[0]).is_file());
+        assert!(source.is_file());
+    }
 
     #[test]
     fn downloaded_playlist_media_follow_playlist_order() {
