@@ -188,6 +188,41 @@ async fn run_ocr(base: &str, key: &str) -> Result<String, String> {
 }
 
 #[tokio::test]
+async fn ocr_stop_interrupts_a_silent_server() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/v1beta", listener.local_addr().unwrap());
+    let dir = tempfile::tempdir().unwrap();
+    let image = dir.path().join("page.png");
+    std::fs::write(&image, b"image").unwrap();
+    let settings = AppSettings {
+        vision_mode: VisionMode::Gemini,
+        gemini_api_key: KEY.to_string(),
+        gemini_model: MODEL.to_string(),
+        ..AppSettings::default()
+    };
+    let sink: SinkHandle = Arc::new(NullSink);
+    let cancel = CancellationToken::new();
+    let stop = cancel.clone();
+    let server = tokio::spawn(async move {
+        let (_connection, _) = listener.accept().await.unwrap();
+        stop.cancel();
+        std::future::pending::<()>().await;
+    });
+    let result = tokio::time::timeout(
+        Duration::from_secs(2),
+        crate::vision::ocr_via_gemini(
+            &base, &sink, "job-1", image.to_str().unwrap(), &image, &settings, &cancel,
+        ),
+    )
+    .await;
+    server.abort();
+    assert_eq!(
+        result.expect("OCR did not stop after cancellation"),
+        Err(crate::pipeline::JOB_CANCELLED_MSG.to_string())
+    );
+}
+
+#[tokio::test]
 async fn ocr_rejects_empty_and_blocked_responses() {
     for body in [
         r#"{"candidates":[{"content":{"parts":[{"text":"  "}]}, "finishReason":"STOP"}]}"#,
