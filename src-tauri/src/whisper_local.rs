@@ -1375,6 +1375,17 @@ fn parse_whisper_clock_to_ms(value: &str) -> Result<u64, String> {
     Ok(hours * 3_600_000 + minutes * 60_000 + secs * 1_000 + millis)
 }
 
+async fn single_whisper_pass<F, Fut>(
+    _checkpoint_dir: &Path,
+    decode: F,
+) -> Result<TimedTranscribeOutcome, String>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Result<TimedTranscribeOutcome, String>>,
+{
+    decode().await
+}
+
 /// Same chunking strategy as HTTP path when PCM payload exceeds `MAX_UPLOAD_BYTES`.
 ///
 /// `work_dir` holds temporary chunk WAV / whisper outputs. `checkpoint_dir` is a
@@ -1409,6 +1420,7 @@ pub async fn transcribe_wav_maybe_split_whisper(
     let must_split =
         payload > MAX_UPLOAD_BYTES || (export_webvtt && duration_sec > CHUNK_SECS + 0.5);
     if !must_split {
+        return single_whisper_pass(checkpoint_dir, || async move {
         let out_base = work_dir.join(format!("v2t-whisper-{token}-0"));
         let (transcript, quality_samples) = transcribe_one_wav(
             wav_path,
@@ -1469,7 +1481,7 @@ pub async fn transcribe_wav_maybe_split_whisper(
         if cancel.is_cancelled() {
             return Err(JOB_CANCELLED_MSG.to_string());
         }
-        return Ok(TimedTranscribeOutcome {
+        Ok(TimedTranscribeOutcome {
             transcript,
             chunk_checkpoint_dir: None,
             asr_loop_quality: Some(asr_loop_quality).filter(|q| !q.is_empty()),
@@ -1478,7 +1490,9 @@ pub async fn transcribe_wav_maybe_split_whisper(
             asr_decode_runs: runs
                 .into_inner()
                 .map_err(|e| format!("Decode provenance lock failed: {e}"))?,
-        });
+        })
+        })
+        .await;
     }
 
     std::fs::create_dir_all(checkpoint_dir).map_err(|e| format!("create checkpoint dir: {e}"))?;
@@ -1996,6 +2010,28 @@ pub fn cleanup_whisper_chunk_checkpoints(checkpoint_dir: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn card62_single_whisper_pass_survives_retry_before_publication() {
+        let dir = tempfile::tempdir().unwrap();
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        let decode = || async {
+            calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(TimedTranscribeOutcome {
+                transcript: TimedTranscript::plain_text_only("single pass"),
+                chunk_checkpoint_dir: None,
+                asr_loop_quality: None,
+                asr_vad: None,
+                asr_cue_quality: None,
+                asr_decode_runs: vec![],
+            })
+        };
+        let first = single_whisper_pass(dir.path(), decode).await.unwrap();
+        let second = single_whisper_pass(dir.path(), decode).await.unwrap();
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(second.transcript, first.transcript);
+        assert_eq!(second.chunk_checkpoint_dir.as_deref(), Some(dir.path()));
+    }
 
     #[test]
     fn card10_decode_runs_follow_retry_arguments() {
