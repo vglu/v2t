@@ -83,6 +83,8 @@ pub struct TimedTranscribeOutcome {
     pub asr_vad: Option<crate::timed_transcript::AsrVadQuality>,
     /// Per-cue logprob/compression/no-speech summary (TASK-ASR-L4).
     pub asr_cue_quality: Option<crate::timed_transcript::AsrCueQuality>,
+    /// Actual local decoder attempts, including those restored from checkpoints.
+    pub asr_decode_runs: Vec<crate::timed_transcript::AsrDecodeRun>,
 }
 
 pub fn parse_transcription_json(body: &str) -> Result<String, String> {
@@ -619,6 +621,7 @@ pub async fn transcribe_wav_maybe_split(
             asr_loop_quality: None,
             asr_vad,
             asr_cue_quality,
+            asr_decode_runs: Vec::new(),
         });
     }
 
@@ -744,6 +747,7 @@ pub async fn transcribe_wav_maybe_split(
         asr_loop_quality: None,
         asr_vad,
         asr_cue_quality,
+        asr_decode_runs: Vec::new(),
     })
 }
 
