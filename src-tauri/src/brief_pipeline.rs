@@ -283,10 +283,18 @@ pub async fn run_pipeline_with_provider(
     );
 
     let mut doc = match provider.generate_doc(&transcript_llm, &frames, source_name, cancel).await {
+        _ if cancel.is_cancelled() => {
+            cleanup_frames_dir(&frames_dir);
+            return Err(pipeline::JOB_CANCELLED_MSG.to_string());
+        }
         Ok(d) => d,
         Err(e) => {
             cleanup_frames_dir(&frames_dir);
-            return Err(format!("{mode_label} document generation failed: {e}"));
+            return Err(if e == pipeline::JOB_CANCELLED_MSG {
+                e
+            } else {
+                format!("{mode_label} document generation failed: {e}")
+            });
         }
     };
     doc.doc_mode = settings.brief_doc_mode;

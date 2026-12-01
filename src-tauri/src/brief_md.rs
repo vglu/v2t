@@ -6,10 +6,9 @@ use crate::brief_pdf::normalize_timestamp_display;
 use crate::brief_provider::{BriefDoc, BriefFrame};
 use crate::settings::BriefDocMode;
 
-/// Write `{stem}.fdd.md` / `{stem}.brief.md` and copy frames into `screenshots/`.
+/// Write `{stem}.fdd.md` / `{stem}.brief.md` and copy frames into a new sibling directory.
 ///
-/// Returns the markdown path. Screenshot paths inside the MD are relative
-/// (`screenshots/01_label.png`) so the file opens cleanly next to that folder.
+/// Screenshot links are relative. Each export gets its own directory, including retries.
 pub fn write_design_markdown(
     doc: &BriefDoc,
     frames: &[BriefFrame],
@@ -18,24 +17,29 @@ pub fn write_design_markdown(
 ) -> Result<PathBuf, String> {
     let suffix = doc.doc_mode.pdf_suffix();
     let md_path = out_dir.join(format!("{stem}.{suffix}.md"));
-    let shots_dir = out_dir.join("screenshots");
-
-    if !frames.is_empty() {
-        std::fs::create_dir_all(&shots_dir)
-            .map_err(|e| format!("create screenshots dir: {e}"))?;
-    }
-
     let mut copied: Vec<(BriefFrame, String)> = Vec::new();
-    for frame in frames {
-        let safe = sanitize_file_stem(&frame.label);
-        let name = format!("{:02}_{safe}.png", frame.index + 1);
-        let dest = shots_dir.join(&name);
-        if frame.path.is_file() {
-            std::fs::copy(&frame.path, &dest)
+    let shots_dir = if frames.is_empty() {
+        None
+    } else {
+        let prefix = format!("{}-{suffix}-screenshots-", sanitize_file_stem(stem));
+        let dir = tempfile::Builder::new()
+            .prefix(&prefix)
+            .tempdir_in(out_dir)
+            .map_err(|e| format!("create screenshots dir: {e}"))?;
+        let dir_name = dir
+            .path()
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or("Invalid screenshot directory name")?;
+        for frame in frames.iter().filter(|frame| frame.path.is_file()) {
+            let safe = sanitize_file_stem(&frame.label);
+            let name = format!("{:02}_{safe}.png", frame.index + 1);
+            std::fs::copy(&frame.path, dir.path().join(&name))
                 .map_err(|e| format!("copy screenshot {}: {e}", frame.path.display()))?;
-            copied.push((frame.clone(), format!("screenshots/{name}")));
+            copied.push((frame.clone(), format!("{dir_name}/{name}")));
         }
-    }
+        Some(dir)
+    };
 
     let body = match doc.doc_mode {
         BriefDocMode::Fdd => render_fdd_md(doc, &copied),
@@ -43,6 +47,9 @@ pub fn write_design_markdown(
     };
 
     std::fs::write(&md_path, body).map_err(|e| format!("write markdown: {e}"))?;
+    if let Some(dir) = shots_dir.filter(|_| !copied.is_empty()) {
+        let _ = dir.keep();
+    }
     Ok(md_path)
 }
 
