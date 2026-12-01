@@ -728,6 +728,7 @@ fn video_settings(env: &Env) -> AppSettings {
 struct FakeDownloader {
     outputs: Mutex<Vec<String>>,
     formats: Mutex<Vec<String>>,
+    create_file: bool,
 }
 
 #[async_trait::async_trait]
@@ -742,6 +743,9 @@ impl VideoDownloader for FakeDownloader {
     ) -> Result<(), String> {
         self.outputs.lock().unwrap().push(output_template.to_string());
         self.formats.lock().unwrap().push(format.to_string());
+        if self.create_file {
+            fs::write(output_template, b"saved video").map_err(|e| e.to_string())?;
+        }
         Ok(())
     }
 }
@@ -769,6 +773,7 @@ struct KeptVideo {
     /// `-f` of every second yt-dlp request.
     formats: Vec<String>,
     events: String,
+    path: Option<PathBuf>,
 }
 
 /// The first yt-dlp pass left `files` in its work folder; run the "save video" step.
@@ -795,7 +800,7 @@ async fn keep_video(
         .collect();
     let (rec, sink) = recorder();
     let downloader = FakeDownloader::default();
-    pipeline::save_kept_video(
+    let path = pipeline::save_kept_video(
         Some((&sink, "job")),
         target,
         source,
@@ -810,6 +815,7 @@ async fn keep_video(
         downloads: downloader.outputs.into_inner().unwrap(),
         formats: downloader.formats.into_inner().unwrap(),
         events,
+        path,
     }
 }
 
@@ -845,6 +851,7 @@ async fn one_first_pass_video_is_reused_without_a_second_request() {
 
     assert!(kept.downloads.is_empty(), "second request: {:?}", kept.downloads);
     assert_eq!(read(&env.out_file("Channel_2026-11-26.mp4")), "first pass v2t-1.mp4");
+    assert_eq!(kept.path, Some(env.out_file("Channel_2026-11-26.mp4")));
     assert!(kept.events.contains("Reused downloaded video"), "{}", kept.events);
 }
 
@@ -861,6 +868,29 @@ async fn first_pass_audio_downloads_the_video_to_one_free_name() {
         kept.downloads,
         [format!("{}/Channel_2026-11-26.mp4", out_slash(&env))]
     );
+}
+
+#[tokio::test]
+async fn saved_video_path_is_available_for_brief_after_audio_first_pass() {
+    let env = Env::new("video-audio-brief");
+    let source = "https://vimeo.com/123";
+    let target = kept_video_target(&env, &env.window(), source);
+    let downloader = FakeDownloader {
+        create_file: true,
+        ..FakeDownloader::default()
+    };
+    let saved = pipeline::save_kept_video(
+        None,
+        &target,
+        source,
+        &[env.root.join("audio.m4a")],
+        true,
+        &CancellationToken::new(),
+        &downloader,
+    )
+    .await;
+    assert_eq!(saved, Some(env.out_file("Channel_2026-11-26.mp4")));
+    assert!(saved.unwrap().is_file());
 }
 
 #[tokio::test]

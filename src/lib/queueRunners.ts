@@ -256,6 +256,7 @@ export async function runAcquireLoop(args: {
                 displayLabel: outcome.displayLabel,
                 nTracks: outcome.nTracks,
                 bytesOnDisk: outcome.bytesOnDisk,
+                videoForBrief: outcome.videoForBrief,
               };
               next.transcribe.status = "pending";
               next.transcribe.detail = "Waiting for transcription…";
