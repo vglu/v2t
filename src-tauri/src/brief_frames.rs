@@ -668,7 +668,7 @@ fn sanitize_label(label: &str) -> String {
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
         .join("_");
-    clean[..clean.len().min(40)].to_lowercase()
+    crate::brief_provider::truncate_utf8_bytes(&clean, 40).to_lowercase()
 }
 
 #[cfg(test)]
