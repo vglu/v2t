@@ -617,6 +617,15 @@ describe("QueuePanel", () => {
 
     expect(browserQueueJobFinish).not.toHaveBeenCalled();
     expect(releaseQueueJobSlot).toHaveBeenCalledTimes(1);
+
+    vi.mocked(acquireMediaItem).mockResolvedValueOnce({
+      kind: "completed", transcriptPath: "/out/retried.txt", summary: "saved",
+    });
+    await waitFor(() => expect(screen.getByTestId("queue-panel")).toHaveAttribute("data-queue-running", "false"));
+    await user.click(screen.getByRole("button", { name: "Retry this video" }));
+    await user.click(screen.getByTestId("start-queue"));
+    await waitFor(() => expect(screen.getByTestId(/^job-status-/)).toHaveTextContent("done"));
+    expect(acquireMediaItem).toHaveBeenCalledTimes(2);
   });
 
   it("applies backpressure: second acquire waits for pending transcription", async () => {
