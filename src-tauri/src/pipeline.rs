@@ -35,6 +35,9 @@ pub struct PrepareAudioResult {
     /// False for local files and for URL fallback downloads that kept the raw media.
     #[serde(skip_serializing)]
     pub source_media_files_are_audio: bool,
+    /// A raw best-audio retry may have no video, regardless of its container extension.
+    #[serde(skip_serializing)]
+    pub source_media_files_may_be_audio_only: bool,
     #[serde(skip_serializing)]
     pub kept_video: Option<PathBuf>,
 }
@@ -548,11 +551,11 @@ fn sorted_downloaded_media(dir: &Path) -> Result<Vec<PathBuf>, String> {
 }
 
 fn download_template_path(dir: &Path) -> PathBuf {
-    dir.join("v2t-%(id)s.%(ext)s")
+    dir.join("v2t-%(playlist_index)010d-%(id)s.%(ext)s")
 }
 
-pub(crate) fn best_audio_retry_is_audio() -> bool {
-    false
+pub(crate) fn best_audio_retry_may_be_audio_only() -> bool {
+    true
 }
 
 pub(crate) async fn run_cmd(
@@ -1280,13 +1283,13 @@ pub async fn prepare_media_audio(
     fs::create_dir_all(&work_dir).map_err(|e| format!("create work dir: {e}"))?;
 
     let mut kept_video = None;
-    let (input_files, source_media_files_are_audio): (Vec<PathBuf>, bool) = if source_kind == "url"
+    let (input_files, source_media_files_are_audio, source_media_files_may_be_audio_only) = if source_kind == "url"
         || (source_kind != "file" && is_http_url(&source))
     {
         let yt_dlp = deps::resolve_tool_path(yt_dlp_override.as_deref(), "yt-dlp")
             .ok_or_else(|| "yt-dlp not found (needed for URLs)".to_string())?;
 
-        // %(id)s avoids collisions when multiple tracks are downloaded (real playlists).
+        // The playlist index sorts entries in source order; id disambiguates files.
         let template_path = download_template_path(&work_dir);
         let template = template_path
             .to_str()
@@ -1302,7 +1305,7 @@ pub async fn prepare_media_audio(
         // Counts how many HTTP-error retries have been consumed so far.
         let mut http_attempt: u32 = 0;
 
-        let (media, source_media_files_are_audio) = 'http_retry: loop {
+        let (media, source_media_files_are_audio, source_media_files_may_be_audio_only) = 'http_retry: loop {
             // Reset per-attempt state so each outer retry starts fresh.
             let mut cookies = original_cookies;
 
@@ -1370,6 +1373,7 @@ pub async fn prepare_media_audio(
 
             // ── Audio probe retry (existing logic) ───────────────────────────
             let mut source_media_files_are_audio = !tiktok;
+            let mut source_media_files_may_be_audio_only = source_media_files_are_audio;
             if !tiktok && !out.status.success() && yt_dlp_extract_audio_probe_failed(&out.stderr) {
                 if let Some((sink, jid)) = maybe_log.as_ref() {
                     emit_pipeline_text(
@@ -1393,7 +1397,8 @@ pub async fn prepare_media_audio(
                         return Err(e);
                     }
                 };
-                source_media_files_are_audio = best_audio_retry_is_audio();
+                source_media_files_are_audio = false;
+                source_media_files_may_be_audio_only = best_audio_retry_may_be_audio_only();
             }
 
             // ── HTTP-error outer retry (new) ─────────────────────────────────
@@ -1485,6 +1490,7 @@ pub async fn prepare_media_audio(
                     }
                 };
                 source_media_files_are_audio = false;
+                source_media_files_may_be_audio_only = false;
 
                 if any_media_lacks_audio(&ffmpeg, ffmpeg_override.as_deref(), &media, cancel)
                     .await?
@@ -1521,10 +1527,15 @@ pub async fn prepare_media_audio(
                         }
                     };
                     source_media_files_are_audio = false;
+                    source_media_files_may_be_audio_only = false;
                 }
             }
 
-            break 'http_retry (media, source_media_files_are_audio);
+            break 'http_retry (
+                media,
+                source_media_files_are_audio,
+                source_media_files_may_be_audio_only,
+            );
         };
 
         if keep_downloaded_video {
@@ -1543,7 +1554,7 @@ pub async fn prepare_media_audio(
                         target,
                         &source,
                         &media,
-                        source_media_files_are_audio,
+                        source_media_files_may_be_audio_only,
                         cancel,
                         &downloader,
                     )
@@ -1552,14 +1563,18 @@ pub async fn prepare_media_audio(
             }
         }
 
-        (media, source_media_files_are_audio)
+        (
+            media,
+            source_media_files_are_audio,
+            source_media_files_may_be_audio_only,
+        )
     } else {
         let p = PathBuf::from(&source);
         if !p.is_file() {
             let _ = fs::remove_dir_all(&work_dir);
             return Err(format!("File not found: {}", source));
         }
-        (vec![p], false)
+        (vec![p], false, false)
     };
 
     if cancel.is_cancelled() {
@@ -1635,6 +1650,7 @@ pub async fn prepare_media_audio(
         summary,
         source_media_files: input_files,
         source_media_files_are_audio,
+        source_media_files_may_be_audio_only,
         kept_video,
     })
 }
@@ -1650,7 +1666,7 @@ mod tests {
     fn downloaded_playlist_media_follow_playlist_order() {
         let dir = tempfile::tempdir().unwrap();
         let template = download_template_path(dir.path()).to_string_lossy().into_owned();
-        for (index, id) in [(1, "z-last"), (2, "a-first")] {
+        for (index, id) in [(1, "z-last"), (2, "a-first"), (10, "a-first")] {
             let name = template
                 .replace("%(playlist_index)010d", &format!("{index:010}"))
                 .replace("%(id)s", id)
@@ -1660,6 +1676,8 @@ mod tests {
         let media = sorted_downloaded_media(dir.path()).unwrap();
         assert!(media[0].to_string_lossy().contains("z-last"), "{media:?}");
         assert!(media[1].to_string_lossy().contains("a-first"), "{media:?}");
+        assert!(media[1].to_string_lossy().contains("0000000002"), "{media:?}");
+        assert!(media[2].to_string_lossy().contains("0000000010"), "{media:?}");
     }
 
     #[test]

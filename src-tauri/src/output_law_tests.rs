@@ -908,7 +908,7 @@ async fn best_audio_retry_is_not_copied_as_video() {
         &target,
         source,
         &["v2t-1.webm"],
-        pipeline::best_audio_retry_is_audio(),
+        pipeline::best_audio_retry_may_be_audio_only(),
     )
     .await;
 

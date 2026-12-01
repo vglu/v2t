@@ -890,7 +890,10 @@ they cannot be downloaded as a single yt-dlp playlist"
                 .filter(|p| p.is_file())
                 .map(|p| p.to_string_lossy().into_owned())
                 .or_else(|| {
-                    select_brief_video(&prep.source_media_files, prep.source_media_files_are_audio)
+                    select_brief_video(
+                        &prep.source_media_files,
+                        prep.source_media_files_may_be_audio_only,
+                    )
                 });
             if prepared_video.is_some() {
                 return prepared_video;
