@@ -472,7 +472,7 @@ pub fn find_transcript_by_source_hash(
         if existing.trim().to_ascii_lowercase() == want {
             let stem = name.trim_end_matches(".info.json");
             let txt = out_dir.join(format!("{stem}.txt"));
-            if crate::timed_transcript::outputs_complete_for_resume(&txt, export_webvtt)? {
+            if crate::timed_transcript::outputs_complete_for_duplicate(&txt, export_webvtt)? {
                 return Ok(Some(txt));
             }
         }

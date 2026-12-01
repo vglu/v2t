@@ -1740,14 +1740,41 @@ pub fn read_timed_checkpoint(path: &Path) -> Result<Option<(u64, TimedTranscript
 /// True when a nonempty `.txt` exists, and — when WebVTT is required — a sibling
 /// `.vtt` exists, is nonempty, and contains at least one cue (or both reflect an
 /// empty transcript consistently).
+#[cfg(test)]
 pub fn outputs_complete_for_resume(output_txt: &Path, export_webvtt: bool) -> Result<bool, String> {
     outputs_complete_for_resume_with_empty(output_txt, export_webvtt, false)
+}
+
+pub(crate) fn outputs_complete_for_duplicate(
+    output_txt: &Path,
+    export_webvtt: bool,
+) -> Result<bool, String> {
+    outputs_complete(output_txt, export_webvtt, EmptyTranscript::Reject)
 }
 
 pub(crate) fn outputs_complete_for_resume_with_empty(
     output_txt: &Path,
     export_webvtt: bool,
     allow_empty: bool,
+) -> Result<bool, String> {
+    let empty = if allow_empty {
+        EmptyTranscript::Allow
+    } else {
+        EmptyTranscript::RequireWebVtt
+    };
+    outputs_complete(output_txt, export_webvtt, empty)
+}
+
+enum EmptyTranscript {
+    Reject,
+    RequireWebVtt,
+    Allow,
+}
+
+fn outputs_complete(
+    output_txt: &Path,
+    export_webvtt: bool,
+    empty: EmptyTranscript,
 ) -> Result<bool, String> {
     let txt = match std::fs::read_to_string(output_txt) {
         Ok(value) => value,
@@ -1761,8 +1788,11 @@ pub(crate) fn outputs_complete_for_resume_with_empty(
         }
     };
     let txt_empty = txt.trim().is_empty();
+    if txt_empty && matches!(empty, EmptyTranscript::Reject) {
+        return Ok(false);
+    }
     if !export_webvtt {
-        return Ok(!txt_empty || allow_empty);
+        return Ok(!txt_empty || matches!(empty, EmptyTranscript::Allow));
     }
 
     let output_vtt = output_txt.with_extension("vtt");
