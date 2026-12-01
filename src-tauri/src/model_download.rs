@@ -1,4 +1,6 @@
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
 use futures_util::StreamExt;
 use sha1::{Digest, Sha1};
@@ -48,15 +50,6 @@ pub fn file_matches_sha1(path: &Path, expected_hex: &str) -> Result<bool, String
     Ok(got.eq_ignore_ascii_case(expected_hex.trim()))
 }
 
-pub async fn download_whisper_model_file(
-    sink: &SinkHandle,
-    entry: &'static WhisperModelCatalogEntry,
-    models_dir: &Path,
-) -> Result<(), String> {
-    download_whisper_model_file_cancellable(sink, entry, models_dir, &CancellationToken::new())
-        .await
-}
-
 pub async fn download_whisper_model_file_cancellable(
     sink: &SinkHandle,
     entry: &'static WhisperModelCatalogEntry,
@@ -72,6 +65,45 @@ pub async fn download_whisper_model_file_cancellable(
     if cancel.is_cancelled() {
         return Err(crate::pipeline::JOB_CANCELLED_MSG.to_string());
     }
+    Ok(())
+}
+
+fn remove_model_partial(path: &Path) {
+    if let Err(e) = std::fs::remove_file(path) {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            eprintln!("[v2t] remove model partial {}: {e}", path.display());
+        }
+    }
+}
+
+fn prepare_models_dir(models_dir: &Path, file_name: &str) -> Result<(), String> {
+    static SWEPT: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
+
+    std::fs::create_dir_all(models_dir).map_err(|e| format!("create models dir: {e}"))?;
+    let dir = models_dir
+        .canonicalize()
+        .map_err(|e| format!("resolve models dir: {e}"))?;
+    {
+        // The desktop app is single-instance. Sweep before its first download in this
+        // directory; later calls must not remove another transfer's staging file.
+        let mut swept = SWEPT.get_or_init(Default::default).lock().unwrap();
+        if swept.insert(dir.clone()) {
+            let result = (|| -> std::io::Result<()> {
+                for entry in std::fs::read_dir(&dir)? {
+                    let entry = entry?;
+                    if Staging::matches_file_name(&entry.file_name(), "model", ".partial") {
+                        remove_model_partial(&entry.path());
+                    }
+                }
+                Ok(())
+            })();
+            if let Err(e) = result {
+                eprintln!("[v2t] scan model partials in {}: {e}", dir.display());
+            }
+        }
+    }
+    // The old fixed filename is not used by current transfers.
+    remove_model_partial(&dir.join(format!("{file_name}.partial")));
     Ok(())
 }
 
@@ -235,7 +267,10 @@ async fn download_catalog_bin(
     if cancel.is_cancelled() {
         return Err(crate::pipeline::JOB_CANCELLED_MSG.to_string());
     }
-    std::fs::create_dir_all(models_dir).map_err(|e| format!("create models dir: {e}"))?;
+    let dir = models_dir.to_path_buf();
+    tokio::task::spawn_blocking(move || prepare_models_dir(&dir, entry.file_name))
+        .await
+        .map_err(|e| format!("model directory preparation task: {e}"))??;
 
     let dest = models_dir.join(entry.file_name);
     let already_present = if dest.is_file() {

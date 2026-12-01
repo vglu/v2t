@@ -310,14 +310,17 @@ pub(super) async fn run_media(
     yt: ToolDownloadEntry,
     ff: ToolDownloadEntry,
 ) -> Result<DownloadedMediaTools, String> {
-    download_media_tools_inner(&bin, &sink(), &yt, &ff).await
+    download_media_tools_inner(&bin, &sink(), &yt, &ff, &CancellationToken::new()).await
 }
 
 pub(super) async fn run_whisper(
     bin: PathBuf,
     entry: ToolDownloadEntry,
 ) -> Result<DownloadedWhisperCli, String> {
-    download_whisper_cli_windows(&bin, &sink(), WhisperAcceleration::Cpu, &entry).await
+    download_whisper_cli_windows(
+        &bin, &sink(), WhisperAcceleration::Cpu, &entry, &CancellationToken::new(),
+    )
+    .await
 }
 
 pub(super) async fn run_deno(

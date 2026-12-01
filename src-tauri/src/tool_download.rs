@@ -13,9 +13,10 @@ use sha2::Digest;
 use tauri::path::BaseDirectory;
 use tauri::AppHandle;
 use tauri::Manager;
-#[cfg(any(windows, target_os = "macos"))]
 use tokio_util::sync::CancellationToken;
 use crate::deps;
+#[cfg(any(windows, target_os = "macos"))]
+use crate::pipeline::JOB_CANCELLED_MSG;
 
 #[cfg(any(windows, target_os = "macos"))]
 use crate::tool_install::{self, Staging};
@@ -111,6 +112,7 @@ pub async fn yt_dlp_version(yt_dlp_path_override: Option<String>) -> Result<Stri
 pub async fn download_managed_media_tools(
     _app: &AppHandle,
     _sink: &SinkHandle,
+    _cancel: &CancellationToken,
 ) -> Result<DownloadedMediaTools, String> {
     #[cfg(windows)]
     {
@@ -120,6 +122,7 @@ pub async fn download_managed_media_tools(
             _sink,
             &m.windows_yt_dlp_exe,
             &m.windows_ffmpeg_zip,
+            _cancel,
         )
         .await;
     }
@@ -140,6 +143,7 @@ pub async fn download_managed_media_tools(
             _sink,
             &m.macos_yt_dlp,
             ff_entry,
+            _cancel,
         )
         .await;
     }
@@ -171,6 +175,7 @@ pub async fn download_whisper_cli_managed(
     _app: &AppHandle,
     _sink: &SinkHandle,
     _acceleration: WhisperAcceleration,
+    _cancel: &CancellationToken,
 ) -> Result<DownloadedWhisperCli, String> {
     #[cfg(windows)]
     {
@@ -189,12 +194,13 @@ pub async fn download_whisper_cli_managed(
             _sink,
             resolved,
             entry,
+            _cancel,
         )
         .await;
     }
     #[cfg(target_os = "macos")]
     {
-        return download_whisper_cli_macos_bottle_then_fallback(_app, _sink).await;
+        return download_whisper_cli_macos_bottle_then_fallback(_app, _sink, _cancel).await;
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
@@ -263,6 +269,7 @@ pub fn locate_installed_cpu_whisper_cli(app: &AppHandle) -> Option<PathBuf> {
 pub async fn install_deno_managed(
     _app: &AppHandle,
     _sink: &SinkHandle,
+    _cancel: &CancellationToken,
 ) -> Result<InstalledDeno, String> {
     #[cfg(any(windows, target_os = "macos"))]
     {
@@ -274,13 +281,7 @@ pub async fn install_deno_managed(
         } else {
             &m.macos_deno_darwin_x64
         };
-        return install_deno_inner(
-            &managed_bin_dir(_app)?,
-            _sink,
-            source,
-            &CancellationToken::new(),
-        )
-        .await;
+        return install_deno_inner(&managed_bin_dir(_app)?, _sink, source, _cancel).await;
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
@@ -296,9 +297,9 @@ async fn install_deno_inner(
     base: &Path,
     sink: &SinkHandle,
     source: &ToolDownloadEntry,
-    _cancel: &CancellationToken,
+    cancel: &CancellationToken,
 ) -> Result<InstalledDeno, String> {
-    let _lock = tool_install::DENO_LOCK.lock().await;
+    let _lock = await_download(cancel, tool_install::DENO_LOCK.lock()).await?;
     std::fs::create_dir_all(base).map_err(|e| format!("create bin dir: {e}"))?;
     tool_install::remove_stale_parts(base, "deno");
 
@@ -319,7 +320,8 @@ async fn install_deno_inner(
         },
     );
 
-    download_file_streaming(sink, &source.url, tmp_zip.path(), "deno", &source.sha256).await?;
+    download_file_streaming(sink, &source.url, tmp_zip.path(), "deno", &source.sha256, cancel)
+        .await?;
 
     emit(
         sink,
@@ -379,6 +381,7 @@ async fn download_whisper_cli_windows(
     sink: &SinkHandle,
     acceleration: WhisperAcceleration,
     entry: &ToolDownloadEntry,
+    cancel: &CancellationToken,
 ) -> Result<DownloadedWhisperCli, String> {
     // Checked before the folder is touched. The Vulkan choice stays: a build of your own works.
     if acceleration == WhisperAcceleration::Vulkan && entry.url.is_empty() {
@@ -387,7 +390,7 @@ async fn download_whisper_cli_windows(
                 .to_string(),
         );
     }
-    let _lock = tool_install::WHISPER_CLI_LOCK.lock().await;
+    let _lock = await_download(cancel, tool_install::WHISPER_CLI_LOCK.lock()).await?;
     std::fs::create_dir_all(base).map_err(|e| format!("create bin dir: {e}"))?;
     let subdir = whisper_variant_subdir(acceleration);
     let dest_dir = base.join(subdir);
@@ -424,6 +427,7 @@ async fn download_whisper_cli_windows(
         tmp_zip.path(),
         "whisper-cli",
         &entry.sha256,
+        cancel,
     )
     .await?;
 
@@ -546,14 +550,16 @@ fn extract_whisper_cpp_windows_zip(zip_path: &Path, dest_dir: &Path) -> Result<(
 async fn download_whisper_cli_macos_bottle_then_fallback(
     app: &AppHandle,
     sink: &SinkHandle,
+    cancel: &CancellationToken,
 ) -> Result<DownloadedWhisperCli, String> {
-    let _lock = tool_install::WHISPER_CLI_LOCK.lock().await;
+    let _lock = await_download(cancel, tool_install::WHISPER_CLI_LOCK.lock()).await?;
     let base = managed_bin_dir(app)?;
 
-    match install_whisper_cli_from_bottle(&base, sink).await {
+    match install_whisper_cli_from_bottle(&base, sink, cancel).await {
         Ok(p) => Ok(DownloadedWhisperCli {
             whisper_cli_path: p.to_string_lossy().into_owned(),
         }),
+        Err(_) if cancel.is_cancelled() => Err(JOB_CANCELLED_MSG.to_string()),
         Err(bottle_err) => match locate_whisper_cli_macos(sink) {
             Ok(p) => Ok(p),
             Err(find_err) => Err(format!(
@@ -568,6 +574,7 @@ async fn download_whisper_cli_macos_bottle_then_fallback(
 async fn install_whisper_cli_from_bottle(
     base: &Path,
     sink: &SinkHandle,
+    cancel: &CancellationToken,
 ) -> Result<PathBuf, String> {
     std::fs::create_dir_all(base).map_err(|e| format!("create bin dir: {e}"))?;
     let dest_dir = base.join("whisper-cpp");
@@ -575,8 +582,10 @@ async fn install_whisper_cli_from_bottle(
     tool_install::recover_dir(&dest_dir, "whisper-cli")?;
 
     let staged_dir = Staging::new(base, "whisper-cli", "");
-    crate::whisper_bottle_macos::download_whisper_cli_from_homebrew_bottle(sink, staged_dir.path())
-        .await?;
+    crate::whisper_bottle_macos::download_whisper_cli_from_homebrew_bottle(
+        sink, staged_dir.path(), cancel,
+    )
+    .await?;
 
     let staged = staged_dir.path().to_path_buf();
     let dest = dest_dir.clone();
@@ -641,11 +650,12 @@ async fn download_media_tools_inner(
     sink: &SinkHandle,
     yt_source: &ToolDownloadEntry,
     ff_source: &ToolDownloadEntry,
+    cancel: &CancellationToken,
 ) -> Result<DownloadedMediaTools, String> {
     // Both checksums first, so a bad second entry does not leave the pair half-updated.
     require_sha256("yt-dlp", &yt_source.sha256)?;
     require_sha256("ffmpeg", &ff_source.sha256)?;
-    let _lock = tool_install::MEDIA_TOOLS_LOCK.lock().await;
+    let _lock = await_download(cancel, tool_install::MEDIA_TOOLS_LOCK.lock()).await?;
     std::fs::create_dir_all(dir).map_err(|e| format!("create bin dir: {e}"))?;
     tool_install::remove_stale_parts(dir, "yt-dlp");
     tool_install::remove_stale_parts(dir, "ffmpeg");
@@ -664,7 +674,7 @@ async fn download_media_tools_inner(
         },
     );
 
-    install_downloaded_executable(sink, yt_source, &yt_dest, "yt-dlp").await?;
+    install_downloaded_executable(sink, yt_source, &yt_dest, "yt-dlp", cancel).await?;
 
     emit(
         sink,
@@ -694,8 +704,10 @@ async fn download_media_tools_inner(
         },
     );
 
-    download_file_streaming(sink, &ff_source.url, tmp_zip.path(), "ffmpeg", &ff_source.sha256)
-        .await?;
+    download_file_streaming(
+        sink, &ff_source.url, tmp_zip.path(), "ffmpeg", &ff_source.sha256, cancel,
+    )
+    .await?;
 
     emit(
         sink,
@@ -743,11 +755,12 @@ async fn download_media_tools_inner(
     sink: &SinkHandle,
     yt_source: &ToolDownloadEntry,
     ff_source: &ToolDownloadEntry,
+    cancel: &CancellationToken,
 ) -> Result<DownloadedMediaTools, String> {
     // Both checksums first, so a bad second entry does not leave the pair half-updated.
     require_sha256("yt-dlp", &yt_source.sha256)?;
     require_sha256("ffmpeg", &ff_source.sha256)?;
-    let _lock = tool_install::MEDIA_TOOLS_LOCK.lock().await;
+    let _lock = await_download(cancel, tool_install::MEDIA_TOOLS_LOCK.lock()).await?;
     std::fs::create_dir_all(dir).map_err(|e| format!("create bin dir: {e}"))?;
     tool_install::remove_stale_parts(dir, "yt-dlp");
     tool_install::remove_stale_parts(dir, "ffmpeg");
@@ -766,7 +779,7 @@ async fn download_media_tools_inner(
         },
     );
 
-    install_downloaded_executable(sink, yt_source, &yt_dest, "yt-dlp").await?;
+    install_downloaded_executable(sink, yt_source, &yt_dest, "yt-dlp", cancel).await?;
 
     emit(
         sink,
@@ -793,7 +806,7 @@ async fn download_media_tools_inner(
         },
     );
 
-    install_downloaded_executable(sink, ff_source, &ff_dest, "ffmpeg").await?;
+    install_downloaded_executable(sink, ff_source, &ff_dest, "ffmpeg", cancel).await?;
 
     emit(
         sink,
@@ -844,12 +857,14 @@ async fn install_downloaded_executable(
     source: &ToolDownloadEntry,
     dest: &Path,
     tool_label: &str,
+    cancel: &CancellationToken,
 ) -> Result<(), String> {
     let parent = dest
         .parent()
         .ok_or_else(|| format!("invalid destination: {}", dest.display()))?;
     let staging = Staging::new(parent, tool_label, "");
-    download_file_streaming(sink, &source.url, staging.path(), tool_label, &source.sha256).await?;
+    download_file_streaming(sink, &source.url, staging.path(), tool_label, &source.sha256, cancel)
+        .await?;
     #[cfg(unix)]
     make_executable(staging.path())?;
     let staged = staging.path().to_path_buf();
@@ -897,6 +912,18 @@ fn extract_ffmpeg_exe_from_zip(zip_path: &Path, staged_ffmpeg: &Path) -> Result<
     Err("ffmpeg.exe not found inside the downloaded zip (upstream layout changed)".to_string())
 }
 
+#[cfg(any(windows, target_os = "macos"))]
+pub(crate) async fn await_download<F: std::future::Future>(
+    cancel: &CancellationToken,
+    future: F,
+) -> Result<F::Output, String> {
+    tokio::select! {
+        biased;
+        _ = cancel.cancelled() => Err(JOB_CANCELLED_MSG.to_string()),
+        result = future => Ok(result),
+    }
+}
+
 /// `dest` must be a staging path: on any error it holds an incomplete or unverified file.
 #[cfg(any(windows, target_os = "macos"))]
 async fn download_file_streaming(
@@ -905,6 +932,7 @@ async fn download_file_streaming(
     dest: &Path,
     tool_label: &str,
     sha256_hex: &str,
+    cancel: &CancellationToken,
 ) -> Result<(), String> {
     use tokio::fs::File;
     use tokio::io::AsyncWriteExt;
@@ -919,10 +947,8 @@ async fn download_file_streaming(
         .build()
         .map_err(|e| format!("HTTP client: {e}"))?;
 
-    let resp = client
-        .get(url)
-        .send()
-        .await
+    let resp = await_download(cancel, client.get(url).send())
+        .await?
         .map_err(|e| format!("GET {tool_label}: {e}"))?;
 
     if !resp.status().is_success() {
@@ -944,7 +970,7 @@ async fn download_file_streaming(
     let mut last_emit = 0u64;
 
     let written: Result<(), String> = async {
-        while let Some(item) = stream.next().await {
+        while let Some(item) = await_download(cancel, stream.next()).await? {
             let chunk = item.map_err(|e| format!("{tool_label} stream: {e}"))?;
             hasher.update(&chunk);
             file.write_all(&chunk)
@@ -982,6 +1008,9 @@ async fn download_file_streaming(
     // Close the file before it is renamed, extracted or removed.
     drop(file.into_std().await);
     written?;
+    if cancel.is_cancelled() {
+        return Err(JOB_CANCELLED_MSG.to_string());
+    }
 
     let got = hex::encode(hasher.finalize());
     if got != expect {

@@ -486,8 +486,10 @@ async fn download_whisper_model(
     let dir = model_download::resolve_models_dir(&app, models_dir.as_deref())?;
     let entry = whisper_catalog::catalog_entry(&model_id)
         .ok_or_else(|| format!("Unknown whisper model: {model_id}"))?;
-    let sink: SinkHandle = TauriSink::handle(app);
-    model_download::download_whisper_model_file(&sink, entry, &dir).await
+    let sink: SinkHandle = TauriSink::handle(app.clone());
+    let cancel = app.state::<CancellationToken>();
+    model_download::download_whisper_model_file_cancellable(&sink, entry, &dir, cancel.inner())
+        .await
 }
 
 #[tauri::command]
@@ -500,7 +502,8 @@ async fn download_media_tools(
     app: tauri::AppHandle,
 ) -> Result<tool_download::DownloadedMediaTools, String> {
     let sink: SinkHandle = TauriSink::handle(app.clone());
-    tool_download::download_managed_media_tools(&app, &sink).await
+    let cancel = app.state::<CancellationToken>();
+    tool_download::download_managed_media_tools(&app, &sink, cancel.inner()).await
 }
 
 #[tauri::command]
@@ -510,7 +513,8 @@ async fn download_whisper_cli(
 ) -> Result<tool_download::DownloadedWhisperCli, String> {
     let acc = acceleration.unwrap_or_default();
     let sink: SinkHandle = TauriSink::handle(app.clone());
-    tool_download::download_whisper_cli_managed(&app, &sink, acc).await
+    let cancel = app.state::<CancellationToken>();
+    tool_download::download_whisper_cli_managed(&app, &sink, acc, cancel.inner()).await
 }
 
 #[tauri::command]
@@ -523,7 +527,8 @@ async fn detect_gpu() -> Result<gpu_detect::GpuInfo, String> {
 #[tauri::command]
 async fn install_deno(app: tauri::AppHandle) -> Result<tool_download::InstalledDeno, String> {
     let sink: SinkHandle = TauriSink::handle(app.clone());
-    tool_download::install_deno_managed(&app, &sink).await
+    let cancel = app.state::<CancellationToken>();
+    tool_download::install_deno_managed(&app, &sink, cancel.inner()).await
 }
 
 #[tauri::command]
@@ -676,6 +681,7 @@ pub fn run() {
     }));
     builder
         .manage(JobCancelRegistry::default())
+        .manage(CancellationToken::new())
         .manage(ApiServerSupervisor::new())
         .manage(HostGate::new())
         .plugin(tauri_plugin_dialog::init())
@@ -768,6 +774,7 @@ pub fn run() {
         .expect("error while building tauri application")
         .run(|app_handle, event| {
             if let tauri::RunEvent::ExitRequested { .. } = event {
+                app_handle.state::<CancellationToken>().cancel();
                 if let Some(reg) = app_handle.try_state::<JobCancelRegistry>() {
                     reg.cancel_all();
                 }
