@@ -16,7 +16,9 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import completedWire from "../test-fixtures/acquire-outcome-completed.json?raw";
 import { defaultAppSettings } from "../types/settings";
@@ -90,6 +92,55 @@ describe("a completed Acquire answer keeps the transcript path", () => {
     await click(screen.getByRole("button", { name: "Open file" }));
 
     expect(argsOf("plugin:opener|open_path")).toMatchObject({ path: PATH });
+  });
+
+  it("can stop a Brief retry without changing the saved transcript status", async () => {
+    const item: QueueItem = {
+      id: "brief-retry",
+      kind: "url",
+      source: "https://example.com/video",
+      displayLabel: "brief-retry",
+      language: null,
+      acquire: { status: "done", attempts: 1 },
+      transcribe: { status: "done", attempts: 1 },
+      transcriptPath: PATH,
+    };
+    let stop: (() => void) | undefined;
+    mockIPC((cmd, args) => {
+      invoked.push({ cmd, args });
+      if (cmd === "load_ui_queue") return [item];
+      if (cmd === "run_brief_for_item") {
+        return new Promise<never>((_, reject) => {
+          stop = () => reject("Job cancelled");
+        });
+      }
+      if (cmd === "cancel_queue_job" && (args as { jobId: string }).jobId === `${item.id}:brief`) {
+        stop?.();
+      }
+      return null;
+    });
+
+    const user = userEvent.setup();
+    render(
+      <QueuePanel
+        settings={{ ...settings, generateBrief: true, geminiApiKey: "test-key" }}
+        readinessComplete={true}
+      />,
+    );
+    const row = within(await screen.findByRole("row", { name: /brief-retry/ }));
+    await user.click(row.getByRole("button", { name: "Brief" }));
+    await user.click(await row.findByRole("button", { name: "Stop Brief" }));
+    await waitFor(() => {
+      expect(argsOf("run_brief_for_item")).toMatchObject({
+        jobId: item.id,
+        transcriptPath: PATH,
+      });
+      expect(argsOf("cancel_queue_job")).toEqual({ jobId: `${item.id}:brief` });
+    });
+    await user.click(screen.getByRole("button", { name: /show log/i }));
+    expect(await screen.findByText(/Brief: cancelled for brief-retry/)).toBeInTheDocument();
+    expect(row.getByTestId(`job-status-${item.id}`)).toHaveTextContent("done");
+    expect(row.getByRole("button", { name: "Brief" })).toBeEnabled();
   });
 
   it("offers to show the file in its folder", async () => {
