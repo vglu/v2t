@@ -2,15 +2,12 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { useEffect, useMemo, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import {
-  apiServerApply,
-  apiServerRegenerateToken,
   defaultDocumentsDir,
   defaultWhisperModelsDir,
   detectGpu,
   downloadMediaTools,
   downloadWhisperCli,
   downloadWhisperModel,
-  getApiServerInfo,
   installDeno,
   listWhisperModels,
   ytDlpVersion,
@@ -39,13 +36,12 @@ type Props = {
   settings: AppSettings;
   onChange: (s: AppSettings) => void;
   onSave: () => void;
-  /** Save the whole draft as it is at the moment of the click. Never call it
-   * after an `await`: `settings` is stale by then. */
-  onPersistSettings: (s: AppSettings) => Promise<void>;
+  apiInfo: ApiServerInfo | null;
+  onApplyApiSettings: (s: AppSettings) => Promise<ApiServerInfo>;
+  onRegenerateApiToken: () => Promise<void>;
   /** After an `await` (download, system call): save only the changed fields on
    * top of the latest settings, and apply them to the draft too. */
   onPersistChange: (change: (fresh: AppSettings) => AppSettings) => Promise<void>;
-  onApiToken: (token: string, previous: string) => void;
   /** After an `await` (system dialog): edit the latest draft without saving. */
   onChangeAfterWait: (change: (draft: AppSettings) => AppSettings) => void;
   /** Re-run dependency check (e.g. after model download). */
@@ -107,9 +103,10 @@ export function SettingsPanel({
   settings,
   onChange,
   onSave,
-  onPersistSettings,
+  apiInfo,
+  onApplyApiSettings,
+  onRegenerateApiToken,
   onPersistChange,
-  onApiToken,
   onChangeAfterWait,
   onRefreshReadiness,
   saving,
@@ -176,37 +173,20 @@ export function SettingsPanel({
   } | null>(null);
 
   // ---- REST API server panel ----
-  const [apiInfo, setApiInfo] = useState<ApiServerInfo | null>(null);
   const [apiBusy, setApiBusy] = useState(false);
   const [apiMsg, setApiMsg] = useState<string | null>(null);
   const [apiErr, setApiErr] = useState<string | null>(null);
   const [tokenCopied, setTokenCopied] = useState(false);
   const [tokenShown, setTokenShown] = useState(false);
 
-  useEffect(() => {
-    void getApiServerInfo().then((info) => {
-      if (info) setApiInfo(info);
-    });
-  }, []);
-
   async function handleApiApply() {
     setApiBusy(true);
     setApiErr(null);
     setApiMsg(null);
     try {
-      // Persist current settings (incl. apiServer toggle/port) before the
-      // backend re-reads settings.json to reconcile the server.
-      await onPersistSettings(settings);
-      const info = await apiServerApply();
-      onApiToken(info.bearerToken, settings.apiServer.bearerToken);
-      setApiInfo(info);
+      const info = await onApplyApiSettings(settings);
       setApiMsg(info.running ? `Server running on :${info.port}` : "Server stopped");
     } catch (e) {
-      const info = await getApiServerInfo();
-      if (info) {
-        onApiToken(info.bearerToken, settings.apiServer.bearerToken);
-        setApiInfo(info);
-      }
       setApiErr(typeof e === "string" ? e : e instanceof Error ? e.message : "Apply failed");
     } finally {
       setApiBusy(false);
@@ -218,17 +198,10 @@ export function SettingsPanel({
     setApiErr(null);
     setApiMsg(null);
     try {
-      const info = await apiServerRegenerateToken();
-      onApiToken(info.bearerToken, settings.apiServer.bearerToken);
-      setApiInfo(info);
+      await onRegenerateApiToken();
       setTokenShown(true);
       setApiMsg("New token generated");
     } catch (e) {
-      const info = await getApiServerInfo();
-      if (info) {
-        onApiToken(info.bearerToken, settings.apiServer.bearerToken);
-        setApiInfo(info);
-      }
       setApiErr(typeof e === "string" ? e : e instanceof Error ? e.message : "Regenerate failed");
     } finally {
       setApiBusy(false);
@@ -236,7 +209,7 @@ export function SettingsPanel({
   }
 
   async function handleCopyToken() {
-    const token = apiInfo?.bearerToken;
+    const token = settings.apiServer.bearerToken;
     if (!token) return;
     try {
       await navigator.clipboard.writeText(token);
@@ -1928,7 +1901,7 @@ export function SettingsPanel({
             />
           </label>
 
-          {apiInfo?.bearerToken ? (
+          {settings.apiServer.bearerToken ? (
             <label className="field">
               <span>Bearer token</span>
               <div className="row-gap">
@@ -1937,7 +1910,7 @@ export function SettingsPanel({
                   type={tokenShown ? "text" : "password"}
                   readOnly
                   data-testid="api-server-token"
-                  value={apiInfo.bearerToken}
+                  value={settings.apiServer.bearerToken}
                   onFocus={(e) => e.currentTarget.select()}
                 />
                 <button type="button" onClick={() => setTokenShown((v) => !v)}>
