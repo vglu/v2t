@@ -1054,8 +1054,8 @@ pub async fn run_transcribe_stage(
         if cancel.is_cancelled() {
             return Err(pipeline::JOB_CANCELLED_MSG.to_string());
         }
-        let track = (ti + 1) as u32;
         let wav_path = Path::new(wav_s);
+        let track = pipeline::normalized_track_number(wav_path, ti);
 
         let plan = plan_transcript_track(
             &law,
@@ -1542,7 +1542,12 @@ async fn save_downloaded_audio(
         if cancel.is_cancelled() {
             return;
         }
-        let track = (ti + 1) as u32;
+        let track = if source_kind != "file" && is_url {
+            pipeline::downloaded_playlist_index(src_media)
+        } else {
+            None
+        }
+        .unwrap_or((ti + 1) as u32);
         // Move a finished temp file onto the name the law picks for `ext`.
         let publish = |ext: &str, temp: &Path| -> Result<PathBuf, String> {
             let name = output_template::audio_filename_for_job(
@@ -2329,7 +2334,7 @@ fn prepare_browser_tracks(
         if cancel.is_cancelled() {
             return Err(pipeline::JOB_CANCELLED_MSG.to_string());
         }
-        let track = (ti + 1) as u32;
+        let track = pipeline::normalized_track_number(Path::new(wav_s), ti);
         // The browser finish step writes only the transcript pair.
         let plan = plan_transcript_track(
             law,

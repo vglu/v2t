@@ -561,9 +561,33 @@ pub(crate) fn best_audio_retry_may_be_audio_only() -> bool {
 pub(crate) fn normalized_wav_path(
     work_dir: &Path,
     position: usize,
-    _downloaded_media: Option<&Path>,
+    downloaded_media: Option<&Path>,
 ) -> PathBuf {
+    // Keep the index in the WAV path so browser retries can recover it from IPC
+    // without changing the existing payload or needing the original download.
+    if let Some(track) = downloaded_media.and_then(downloaded_playlist_index) {
+        return work_dir.join(format!("normalized_{position}_track_{track}.wav"));
+    }
     work_dir.join(format!("normalized_{position}.wav"))
+}
+
+pub(crate) fn downloaded_playlist_index(path: &Path) -> Option<u32> {
+    let (index, _) = path.file_name()?.to_str()?.strip_prefix("v2t-")?.split_once('-')?;
+    if index.len() != 10 || !index.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    index.parse().ok().filter(|&track| track > 0)
+}
+
+pub(crate) fn normalized_track_number(path: &Path, position: usize) -> u32 {
+    path.file_stem()
+        .and_then(|name| name.to_str())
+        .and_then(|stem| stem.strip_prefix("normalized_"))
+        .and_then(|stem| stem.split_once("_track_"))
+        .filter(|(index, _)| index.parse::<usize>() == Ok(position))
+        .and_then(|(_, track)| track.parse().ok())
+        .filter(|&track| track > 0)
+        .unwrap_or((position + 1) as u32)
 }
 
 pub(crate) async fn run_cmd(
