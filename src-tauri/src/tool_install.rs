@@ -38,6 +38,15 @@ impl Staging {
     pub(crate) fn path(&self) -> &Path {
         &self.path
     }
+
+    pub(crate) fn matches_file_name(name: &std::ffi::OsStr, tool: &str, suffix: &str) -> bool {
+        name.to_str()
+            .and_then(|name| name.strip_prefix(PART_PREFIX))
+            .and_then(|name| name.strip_prefix(tool))
+            .and_then(|name| name.strip_prefix('-'))
+            .and_then(|name| name.strip_suffix(suffix))
+            .is_some_and(|id| id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+    }
 }
 
 impl Drop for Staging {

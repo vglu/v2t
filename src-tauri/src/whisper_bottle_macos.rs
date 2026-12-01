@@ -8,9 +8,11 @@ use serde::Deserialize;
 use serde_json::Value;
 use sha2::Digest;
 use tar::Archive;
+use tokio_util::sync::CancellationToken;
 
+use crate::pipeline::JOB_CANCELLED_MSG;
 use crate::progress::SinkHandle;
-use crate::tool_download::{emit, ToolDownloadProgress};
+use crate::tool_download::{await_download, emit, ToolDownloadProgress};
 use crate::tool_install::Staging;
 use crate::tool_manifest::require_sha256;
 
@@ -77,6 +79,7 @@ async fn download_bottle_file(
     dest: &Path,
     expect_sha: &str,
     label: &str,
+    cancel: &CancellationToken,
 ) -> Result<(), String> {
     use tokio::io::AsyncWriteExt;
     let client = reqwest::Client::builder()
@@ -85,12 +88,12 @@ async fn download_bottle_file(
         .build()
         .map_err(|e| format!("HTTP client: {e}"))?;
 
-    let resp = client
+    let request = client
         .get(blob_url)
         .header("Authorization", format!("Bearer {bearer}"))
-        .header("Accept", "application/vnd.oci.image.layer.v1.tar+gzip")
-        .send()
-        .await
+        .header("Accept", "application/vnd.oci.image.layer.v1.tar+gzip");
+    let resp = await_download(cancel, request.send())
+        .await?
         .map_err(|e| format!("GET bottle: {e}"))?;
 
     if !resp.status().is_success() {
@@ -107,7 +110,7 @@ async fn download_bottle_file(
     let mut last_emit = 0u64;
 
     let written: Result<(), String> = async {
-        while let Some(item) = stream.next().await {
+        while let Some(item) = await_download(cancel, stream.next()).await? {
             let chunk = item.map_err(|e| format!("bottle stream: {e}"))?;
             hasher.update(&chunk);
             file.write_all(&chunk)
@@ -136,6 +139,9 @@ async fn download_bottle_file(
     // Close the file before it is extracted or removed.
     drop(file.into_std().await);
     written?;
+    if cancel.is_cancelled() {
+        return Err(JOB_CANCELLED_MSG.to_string());
+    }
 
     let got = hex::encode(hasher.finalize());
     if got != expect_sha {
@@ -200,8 +206,9 @@ fn extract_whisper_cli_from_bottle_tar_gz(archive_path: &Path, dest_cli: &Path) 
 pub async fn download_whisper_cli_from_homebrew_bottle(
     sink: &SinkHandle,
     dest_dir: &Path,
+    cancel: &CancellationToken,
 ) -> Result<PathBuf, String> {
-    download_whisper_cli_from_bottle(sink, dest_dir, FORMULA_API, GHCR_TOKEN_URL).await
+    download_whisper_cli_from_bottle(sink, dest_dir, FORMULA_API, GHCR_TOKEN_URL, cancel).await
 }
 
 /// The same chain with the two service addresses as parameters, so tests can use 127.0.0.1.
@@ -210,6 +217,7 @@ pub(crate) async fn download_whisper_cli_from_bottle(
     dest_dir: &Path,
     formula_api: &str,
     token_url: &str,
+    cancel: &CancellationToken,
 ) -> Result<PathBuf, String> {
     std::fs::create_dir_all(dest_dir).map_err(|e| format!("mkdir: {e}"))?;
 
@@ -228,15 +236,15 @@ pub(crate) async fn download_whisper_cli_from_bottle(
         .timeout(std::time::Duration::from_secs(120))
         .build()
         .map_err(|e| format!("HTTP client: {e}"))?;
-    let resp = client
-        .get(formula_api)
-        .send()
-        .await
+    let resp = await_download(cancel, client.get(formula_api).send())
+        .await?
         .map_err(|e| format!("formula GET: {e}"))?;
     if !resp.status().is_success() {
         return Err(format!("formula HTTP {}", resp.status()));
     }
-    let v: Value = resp.json().await.map_err(|e| format!("formula JSON: {e}"))?;
+    let v: Value = await_download(cancel, resp.json())
+        .await?
+        .map_err(|e| format!("formula JSON: {e}"))?;
     let files = v
         .get("bottle")
         .and_then(|b| b.get("stable"))
@@ -255,14 +263,17 @@ pub(crate) async fn download_whisper_cli_from_bottle(
         ),
     );
     let scope = "repository:homebrew/core/whisper-cpp:pull";
-    let token = ghcr_anonymous_token(token_url, scope).await?;
+    let token = await_download(cancel, ghcr_anonymous_token(token_url, scope)).await??;
 
     let parent = dest_dir
         .parent()
         .ok_or_else(|| format!("invalid staging folder: {}", dest_dir.display()))?;
     let archive = Staging::new(parent, "whisper-cli", ".tar.gz");
 
-    download_bottle_file(sink, &blob_url, &token, archive.path(), &sha256, "whisper-cli").await?;
+    download_bottle_file(
+        sink, &blob_url, &token, archive.path(), &sha256, "whisper-cli", cancel,
+    )
+    .await?;
 
     emit(
         sink,

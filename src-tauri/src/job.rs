@@ -1193,8 +1193,10 @@ pub async fn run_transcribe_stage(
                                     entry.id, entry.size_mib
                                 ),
                             );
-                            model_download::download_whisper_model_file(&sink, entry, &models_dir)
-                                .await?;
+                            model_download::download_whisper_model_file_cancellable(
+                                &sink, entry, &models_dir, &cancel,
+                            )
+                            .await?;
                         } else if !model_download::file_matches_sha1(&model_path, entry.sha1_hex)? {
                             return Err(format!(
                                 "Model file {} failed SHA-1 check. Delete it and download again.",
@@ -1607,7 +1609,7 @@ async fn save_downloaded_audio(
                 );
                 return;
             };
-            let ffprobe = deps::resolve_tool_path(ffmpeg_override, "ffprobe");
+            let ffprobe = deps::resolve_tool_path(ffmpeg.to_str(), "ffprobe");
             audio_save::extract_audio_from_local_video(
                 ffmpeg_run,
                 &ffmpeg,
