@@ -26,6 +26,7 @@ const MODEL_SUCCESSORS: &[(&str, &str)] = &[
 ];
 
 const MAX_INLINE_BYTES: u64 = 15 * 1024 * 1024; // 15 MB
+const OCR_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -293,6 +294,10 @@ pub async fn run_vision_job(
         }
     };
 
+    if cancel.is_cancelled() {
+        return Err(crate::pipeline::JOB_CANCELLED_MSG.to_string());
+    }
+
     let date = Utc::now().format("%Y-%m-%d").to_string();
     publish_ocr_text(
         law,
@@ -403,14 +408,17 @@ pub(crate) async fn ocr_via_gemini(
     let bytes = fs::read(path).map_err(|e| format!("Failed to read file: {e}"))?;
 
     let http = crate::gemini_http::client();
-    ocr_bytes(
-        base_url,
-        &http,
-        &settings.gemini_api_key,
-        &settings.gemini_model,
-        &bytes,
-        mime_type,
-        settings.language.as_deref(),
-    )
-    .await
+    tokio::select! {
+        biased;
+        _ = cancel.cancelled() => Err(crate::pipeline::JOB_CANCELLED_MSG.to_string()),
+        result = tokio::time::timeout(OCR_TIMEOUT, ocr_bytes(
+            base_url,
+            &http,
+            &settings.gemini_api_key,
+            &settings.gemini_model,
+            &bytes,
+            mime_type,
+            settings.language.as_deref(),
+        )) => result.map_err(|_| "Gemini OCR timed out".to_string())?,
+    }
 }

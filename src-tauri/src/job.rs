@@ -117,13 +117,28 @@ async fn with_brief_work_dir<T>(
 }
 
 async fn acquire_optional_step<T>(
-    _work_dir: &Path,
-    _cancel: &CancellationToken,
-    _sink: &SinkHandle,
-    _job_id: &str,
+    work_dir: &Path,
+    cancel: &CancellationToken,
+    sink: &SinkHandle,
+    job_id: &str,
     step: impl std::future::Future<Output = T>,
 ) -> Result<T, String> {
-    Ok(step.await)
+    if !cancel.is_cancelled() {
+        let result = step.await;
+        if !cancel.is_cancelled() {
+            return Ok(result);
+        }
+    }
+    output_names::release_job_claims(job_id);
+    if let Err(e) = fs::remove_dir_all(work_dir) {
+        pipeline::emit_pipeline_text(
+            sink,
+            job_id,
+            "cleanup",
+            &format!("Could not remove temporary work directory: {e}"),
+        );
+    }
+    Err(pipeline::JOB_CANCELLED_MSG.to_string())
 }
 
 /// Result of the Acquire stage (stage A).
@@ -685,6 +700,10 @@ pub async fn run_acquire_stage(
                 }
             }
         }
+    }
+
+    if cancel.is_cancelled() {
+        return Err(pipeline::JOB_CANCELLED_MSG.to_string());
     }
 
     let video_target = video_target_for_job(

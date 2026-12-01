@@ -164,6 +164,10 @@ pub async fn extract_audio_from_local_video(
         }
     };
 
+    if cancel.is_cancelled() {
+        return Err(crate::pipeline::JOB_CANCELLED_MSG.to_string());
+    }
+
     // ffmpeg writes a temp file; Stop or an error leaves any previous file as it was.
     let temp = temp_path_in(dest_dir, &ext);
 
@@ -179,6 +183,14 @@ pub async fn extract_audio_from_local_video(
     if let Err(e) = run.run(ffmpeg, &args, cancel).await {
         let _ = fs::remove_file(&temp);
         return Err(e);
+    }
+    if cancel.is_cancelled() {
+        if let Err(e) = fs::remove_file(&temp) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("Could not remove temporary audio {}: {e}", temp.display());
+            }
+        }
+        return Err(crate::pipeline::JOB_CANCELLED_MSG.to_string());
     }
     if !temp.is_file() {
         return Err(format!("ffmpeg did not create {}", temp.display()));
