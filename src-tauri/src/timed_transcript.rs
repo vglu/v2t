@@ -624,6 +624,19 @@ pub fn merge_overlapping_chunk_transcripts(
     let _ = overlap_ms; // retained for call-site clarity / future tuning
     chunks.sort_by_key(|(offset_ms, _)| *offset_ms);
 
+    if chunks.iter().any(|(_, transcript)| {
+        !transcript.text.trim().is_empty() && transcript.segments.is_empty()
+    }) {
+        return Ok(TimedTranscript::plain_text_only(
+            chunks
+                .into_iter()
+                .map(|(_, transcript)| transcript.text)
+                .filter(|text| !text.trim().is_empty())
+                .collect::<Vec<_>>()
+                .join("\n\n"),
+        ));
+    }
+
     let mut segments = Vec::new();
     for (offset_ms, transcript) in chunks {
         let mut offset = offset_segments(&transcript.segments, offset_ms)?;
@@ -1639,6 +1652,8 @@ pub struct TimedCheckpoint {
     /// Actual ffmpeg chunk start in milliseconds on the source track timeline.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chunk_start_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub plain_fallback: bool,
 }
 
 impl TimedCheckpoint {
@@ -1647,6 +1662,7 @@ impl TimedCheckpoint {
             text: transcript.text.clone(),
             segments: transcript.segments.clone(),
             chunk_start_ms: Some(chunk_start_ms),
+            plain_fallback: !transcript.text.trim().is_empty() && transcript.segments.is_empty(),
         }
     }
 
@@ -1664,11 +1680,6 @@ pub fn write_timed_checkpoint(
     transcript: &TimedTranscript,
     chunk_start_ms: u64,
 ) -> Result<(), String> {
-    if !transcript.text.trim().is_empty() && transcript.segments.is_empty() {
-        return Err(
-            "Timed checkpoint requires factual segments for a nonempty transcript".to_string(),
-        );
-    }
     validate_segments(&transcript.segments)?;
     let payload = TimedCheckpoint::from_transcript(transcript, chunk_start_ms);
     let json = serde_json::to_string(&payload)
@@ -1692,7 +1703,7 @@ pub fn write_timed_checkpoint(
 /// Read a timed JSON checkpoint. Legacy plain-text files are treated as a miss.
 ///
 /// Returns `Ok(None)` when the file is missing, is legacy text, or lacks usable
-/// segments for a nonempty transcript (caller should re-transcribe).
+/// segments without an explicit plain-text fallback marker.
 pub fn read_timed_checkpoint(path: &Path) -> Result<Option<(u64, TimedTranscript)>, String> {
     let raw = match std::fs::read_to_string(path) {
         Ok(value) => value,
@@ -1716,7 +1727,7 @@ pub fn read_timed_checkpoint(path: &Path) -> Result<Option<(u64, TimedTranscript
         Ok(value) => value,
         Err(_) => return Ok(None),
     };
-    if !parsed.text.trim().is_empty() && parsed.segments.is_empty() {
+    if !parsed.text.trim().is_empty() && parsed.segments.is_empty() && !parsed.plain_fallback {
         return Ok(None);
     }
     if validate_segments(&parsed.segments).is_err() {

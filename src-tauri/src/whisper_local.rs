@@ -1588,6 +1588,9 @@ pub async fn transcribe_wav_maybe_split_whisper(
                 transcript: piece.clone(),
                 chunk_start_ms,
                 decode_runs,
+                plain_timed_fallback: export_webvtt
+                    && !piece.text.trim().is_empty()
+                    && piece.segments.is_empty(),
             },
         )?;
         chunks.push((chunk_start_ms, piece));
@@ -1939,6 +1942,8 @@ struct WhisperCheckpoint {
     transcript: TimedTranscript,
     chunk_start_ms: u64,
     decode_runs: Vec<AsrDecodeRun>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    plain_timed_fallback: bool,
 }
 
 fn whisper_chunk_checkpoint_path(checkpoint_dir: &Path, i: u32) -> PathBuf {
@@ -1957,7 +1962,9 @@ fn read_whisper_checkpoint(path: &Path, timed: bool) -> Result<Option<WhisperChe
     };
     if !saved.decode_runs.iter().any(|run| run.selected)
         || (timed
-            && ((!saved.transcript.text.trim().is_empty() && saved.transcript.segments.is_empty())
+            && ((!saved.transcript.text.trim().is_empty()
+                && saved.transcript.segments.is_empty()
+                && !saved.plain_timed_fallback)
                 || validate_segments(&saved.transcript.segments).is_err()))
         || (!timed && saved.transcript.text.trim().is_empty())
     {
@@ -2056,6 +2063,7 @@ mod tests {
         let saved = WhisperCheckpoint {
             transcript: TimedTranscript::plain_text_only("hello"),
             chunk_start_ms: 123,
+            plain_timed_fallback: false,
             decode_runs: vec![AsrDecodeRun {
                 temperature: 0.2,
                 selected: true,
@@ -2073,6 +2081,13 @@ mod tests {
         assert_eq!(restored.chunk_start_ms, 123);
         assert_eq!(restored.decode_runs, saved.decode_runs);
         assert!(read_whisper_checkpoint(&path, true).unwrap().is_none());
+        let fallback = WhisperCheckpoint {
+            plain_timed_fallback: true,
+            ..saved
+        };
+        write_whisper_checkpoint(&path, &fallback).unwrap();
+        let restored = read_whisper_checkpoint(&path, true).unwrap().unwrap();
+        assert_eq!(restored.transcript, fallback.transcript);
         let timed = WhisperCheckpoint {
             transcript: TimedTranscript::from_segments(vec![TimedSegment {
                 start_ms: 0,
@@ -2080,7 +2095,7 @@ mod tests {
                 text: "hello".into(),
                 speaker: None,
             }]),
-            ..saved
+            ..fallback
         };
         write_whisper_checkpoint(&path, &timed).unwrap();
         let restored = read_whisper_checkpoint(&path, true).unwrap().unwrap();
