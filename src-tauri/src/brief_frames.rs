@@ -6,11 +6,14 @@
 //! Near-duplicate frames are dropped via a perceptual dHash.
 
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::process::{Output, Stdio};
 
+use tokio::io::AsyncReadExt;
+use tokio::process::Command;
 use tokio_util::sync::CancellationToken;
 
 use crate::brief_provider::{BriefAnchor, BriefFrame};
+use crate::pipeline::JOB_CANCELLED_MSG;
 
 /// Maximum frames extracted per job (D12: ~20–30).
 pub const MAX_FRAMES: usize = 25;
@@ -26,14 +29,46 @@ const DEDUP_THRESHOLD: u32 = 10;
 const HASH_GRID: usize = 9;
 
 async fn run_frame_command(
-    command: &mut tokio::process::Command,
-    _cancel: &CancellationToken,
+    command: &mut Command,
+    cancel: &CancellationToken,
     stage: &str,
-) -> Result<std::process::Output, String> {
-    command
-        .output()
-        .await
-        .map_err(|e| format!("{stage} spawn failed: {e}"))
+) -> Result<Output, String> {
+    if cancel.is_cancelled() {
+        return Err(JOB_CANCELLED_MSG.to_string());
+    }
+
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|e| format!("{stage} spawn failed: {e}"))?;
+
+    let mut stdout_pipe = child.stdout.take().expect("piped stdout");
+    let mut stderr_pipe = child.stderr.take().expect("piped stderr");
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    tokio::select! {
+        biased;
+        _ = cancel.cancelled() => {
+            // Reap the child before the pipeline removes its frame files.
+            if let Err(e) = child.kill().await {
+                eprintln!("[brief_frames] Could not stop {stage}: {e}");
+            }
+            Err(JOB_CANCELLED_MSG.to_string())
+        }
+        result = async {
+            tokio::try_join!(
+                child.wait(),
+                stdout_pipe.read_to_end(&mut stdout),
+                stderr_pipe.read_to_end(&mut stderr),
+            )
+        } => {
+            let (status, _, _) = result.map_err(|e| format!("{stage} output failed: {e}"))?;
+            Ok(Output { status, stdout, stderr })
+        }
+    }
 }
 
 /// Detect scene-change timestamps in `video` via ffmpeg `select=gt(scene,…)`.
@@ -46,33 +81,15 @@ pub async fn detect_scene_changes(
     video: &Path,
     cancel: &CancellationToken,
 ) -> Result<Vec<f64>, String> {
-    if cancel.is_cancelled() {
-        return Err(crate::pipeline::JOB_CANCELLED_MSG.to_string());
-    }
-
     let video_s = video.to_str().ok_or("non-UTF8 video path")?;
     let filter = format!("select='gt(scene,{SCENE_THRESHOLD})',showinfo");
 
-    let mut command = tokio::process::Command::new(ffmpeg);
-    command
-        .args([
-            "-hide_banner",
-            "-i",
-            video_s,
-            "-vf",
-            &filter,
-            "-an",
-            "-f",
-            "null",
-            "-",
-        ])
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped());
-    let output = run_frame_command(&mut command, cancel, "ffmpeg scene-detect").await?;
-
-    if cancel.is_cancelled() {
-        return Err(crate::pipeline::JOB_CANCELLED_MSG.to_string());
-    }
+    let output = run_frame_command(
+        Command::new(ffmpeg).args(["-hide_banner", "-i", video_s, "-vf", &filter, "-an", "-f", "null", "-"]),
+        cancel,
+        "ffmpeg scene-detect",
+    )
+    .await?;
 
     let stderr = String::from_utf8_lossy(&output.stderr);
     let mut times = parse_showinfo_pts(&stderr);
@@ -91,7 +108,7 @@ pub async fn detect_scene_changes(
 
     if capped.is_empty() {
         // Fallback: a few evenly spaced probes if scene-detect found nothing.
-        let duration = probe_duration_secs(ffmpeg, video).await.unwrap_or(600.0);
+        let duration = probe_duration_secs(ffmpeg, video, cancel).await?.unwrap_or(600.0);
         let n = 8usize.min(MAX_FRAMES);
         let step = (duration / (n as f64 + 1.0)).max(30.0);
         Ok((1..=n).map(|i| (i as f64) * step).filter(|&t| t < duration).collect())
@@ -162,7 +179,14 @@ pub async fn extract_frames(
         sorted.sort_by(|a, b| a.seconds.partial_cmp(&b.seconds).unwrap_or(std::cmp::Ordering::Equal));
     }
 
-    let (width, height) = probe_video_size(ffmpeg, video).await.unwrap_or((0, 0));
+    let (width, height) = match probe_video_size(ffmpeg, video, cancel).await {
+        Ok(size) => size,
+        Err(e) if e == JOB_CANCELLED_MSG => return Err(e),
+        Err(e) => {
+            eprintln!("[brief_frames] Could not probe video size: {e}");
+            (0, 0)
+        }
+    };
     let crop_vf = screen_share_crop_vf(width, height);
 
     let mut frames: Vec<BriefFrame> = Vec::new();
@@ -170,21 +194,23 @@ pub async fn extract_frames(
 
     for (raw_idx, anchor) in sorted.iter().enumerate() {
         if cancel.is_cancelled() {
-            return Err(crate::pipeline::JOB_CANCELLED_MSG.to_string());
+            return Err(JOB_CANCELLED_MSG.to_string());
         }
 
         let safe_label = sanitize_label(&anchor.label);
         let filename = format!("{:02}_{safe_label}.png", raw_idx);
         let dest = out_dir.join(&filename);
 
-        if let Err(e) =
-            extract_one_frame(ffmpeg, video, anchor.seconds, &dest, crop_vf.as_deref()).await
-        {
-            eprintln!(
-                "[brief_frames] Skipping anchor '{}' at {:.1}s: {e}",
-                anchor.label, anchor.seconds
-            );
-            continue;
+        match extract_one_frame(ffmpeg, video, anchor.seconds, &dest, crop_vf.as_deref(), cancel).await {
+            Ok(()) => {}
+            Err(e) if e == JOB_CANCELLED_MSG => return Err(e),
+            Err(e) => {
+                eprintln!(
+                    "[brief_frames] Skipping anchor '{}' at {:.1}s: {e}",
+                    anchor.label, anchor.seconds
+                );
+                continue;
+            }
         }
 
         // Second pass: trim desktop wallpaper / empty margins to the active UI window.
@@ -195,7 +221,7 @@ pub async fn extract_frames(
             );
         }
 
-        match perceptual_hash(ffmpeg, &dest) {
+        match perceptual_hash(ffmpeg, &dest, cancel).await {
             Ok(hash) => {
                 if is_duplicate(hash, &seen_hashes, DEDUP_THRESHOLD) {
                     let _ = std::fs::remove_file(&dest);
@@ -203,6 +229,7 @@ pub async fn extract_frames(
                 }
                 seen_hashes.push(hash);
             }
+            Err(e) if e == JOB_CANCELLED_MSG => return Err(e),
             Err(e) => {
                 eprintln!("[brief_frames] Could not hash {}: {e}", dest.display());
             }
@@ -425,6 +452,7 @@ async fn extract_one_frame(
     seconds: f64,
     dest: &Path,
     crop_vf: Option<&str>,
+    cancel: &CancellationToken,
 ) -> Result<(), String> {
     let seconds_clamped = seconds.max(0.0);
     let mut vf_parts: Vec<String> = Vec::new();
@@ -450,11 +478,7 @@ async fn extract_one_frame(
         dest.to_str().ok_or("non-UTF8 dest path")?,
     ];
 
-    let output = tokio::process::Command::new(ffmpeg)
-        .args(&args)
-        .output()
-        .await
-        .map_err(|e| format!("ffmpeg spawn failed: {e}"))?;
+    let output = run_frame_command(Command::new(ffmpeg).args(args), cancel, "ffmpeg frame").await?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -517,7 +541,11 @@ fn format_hms(seconds: f64) -> String {
     )
 }
 
-async fn probe_video_size(ffmpeg: &Path, video: &Path) -> Result<(u32, u32), String> {
+async fn probe_video_size(
+    ffmpeg: &Path,
+    video: &Path,
+    cancel: &CancellationToken,
+) -> Result<(u32, u32), String> {
     let ffprobe = sibling_ffprobe(ffmpeg);
     let tool = if ffprobe.is_file() {
         ffprobe
@@ -527,8 +555,8 @@ async fn probe_video_size(ffmpeg: &Path, video: &Path) -> Result<(u32, u32), Str
 
     // Prefer ffprobe; fall back to ffmpeg -i parse.
     if tool.file_name().and_then(|n| n.to_str()).unwrap_or("").starts_with("ffprobe") {
-        let output = tokio::process::Command::new(&tool)
-            .args([
+        let output = run_frame_command(
+            Command::new(&tool).args([
                 "-v",
                 "error",
                 "-select_streams",
@@ -538,10 +566,11 @@ async fn probe_video_size(ffmpeg: &Path, video: &Path) -> Result<(u32, u32), Str
                 "-of",
                 "csv=p=0:s=x",
                 video.to_str().ok_or("non-UTF8 video path")?,
-            ])
-            .output()
-            .await
-            .map_err(|e| format!("ffprobe spawn failed: {e}"))?;
+            ]),
+            cancel,
+            "ffprobe size",
+        )
+        .await?;
         let text = String::from_utf8_lossy(&output.stdout);
         let text = text.trim();
         if let Some((w, h)) = text.split_once('x') {
@@ -551,20 +580,25 @@ async fn probe_video_size(ffmpeg: &Path, video: &Path) -> Result<(u32, u32), Str
         }
     }
 
-    let output = tokio::process::Command::new(ffmpeg)
-        .args(["-hide_banner", "-i", video.to_str().ok_or("non-UTF8 video path")?])
-        .output()
-        .await
-        .map_err(|e| format!("ffmpeg probe spawn failed: {e}"))?;
+    let output = run_frame_command(
+        Command::new(ffmpeg).args(["-hide_banner", "-i", video.to_str().ok_or("non-UTF8 video path")?]),
+        cancel,
+        "ffmpeg probe",
+    )
+    .await?;
     let stderr = String::from_utf8_lossy(&output.stderr);
     parse_ffmpeg_size(&stderr).ok_or_else(|| "could not parse video size".to_string())
 }
 
-pub async fn probe_duration_secs(ffmpeg: &Path, video: &Path) -> Result<f64, String> {
+pub async fn probe_duration_secs(
+    ffmpeg: &Path,
+    video: &Path,
+    cancel: &CancellationToken,
+) -> Result<Option<f64>, String> {
     let ffprobe = sibling_ffprobe(ffmpeg);
     if ffprobe.is_file() {
-        let output = tokio::process::Command::new(&ffprobe)
-            .args([
+        let output = run_frame_command(
+            Command::new(&ffprobe).args([
                 "-v",
                 "error",
                 "-show_entries",
@@ -572,18 +606,25 @@ pub async fn probe_duration_secs(ffmpeg: &Path, video: &Path) -> Result<f64, Str
                 "-of",
                 "default=nw=1:nk=1",
                 video.to_str().ok_or("non-UTF8 video path")?,
-            ])
-            .output()
-            .await
-            .map_err(|e| format!("ffprobe duration spawn failed: {e}"))?;
-        let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        if let Ok(d) = text.parse::<f64>() {
-            if d.is_finite() && d > 0.0 {
-                return Ok(d);
+            ]),
+            cancel,
+            "ffprobe duration",
+        )
+        .await;
+        match output {
+            Ok(output) => {
+                let text = String::from_utf8_lossy(&output.stdout);
+                if let Ok(d) = text.trim().parse::<f64>() {
+                    if d.is_finite() && d > 0.0 {
+                        return Ok(Some(d));
+                    }
+                }
             }
+            Err(e) if e == JOB_CANCELLED_MSG => return Err(e),
+            Err(e) => eprintln!("[brief_frames] Could not probe video duration: {e}"),
         }
     }
-    Err("duration unavailable".to_string())
+    Ok(None)
 }
 
 fn sibling_ffprobe(ffmpeg: &Path) -> PathBuf {
@@ -617,9 +658,13 @@ fn parse_ffmpeg_size(stderr: &str) -> Option<(u32, u32)> {
     None
 }
 
-fn perceptual_hash(ffmpeg: &Path, image_path: &Path) -> Result<u64, String> {
-    let output = std::process::Command::new(ffmpeg)
-        .args([
+async fn perceptual_hash(
+    ffmpeg: &Path,
+    image_path: &Path,
+    cancel: &CancellationToken,
+) -> Result<u64, String> {
+    let output = run_frame_command(
+        Command::new(ffmpeg).args([
             "-hide_banner",
             "-loglevel",
             "error",
@@ -632,9 +677,11 @@ fn perceptual_hash(ffmpeg: &Path, image_path: &Path) -> Result<u64, String> {
             "-pix_fmt",
             "gray",
             "-",
-        ])
-        .output()
-        .map_err(|e| format!("ffmpeg hash spawn failed: {e}"))?;
+        ]),
+        cancel,
+        "ffmpeg hash",
+    )
+    .await?;
 
     let raw = output.stdout;
     let expected = HASH_GRID * HASH_GRID;

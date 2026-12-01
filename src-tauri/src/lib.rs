@@ -600,12 +600,13 @@ fn api_server_apply(
 #[tauri::command]
 async fn run_brief_for_item(
     app: tauri::AppHandle,
+    registry: tauri::State<'_, JobCancelRegistry>,
     job_id: String,
     transcript_path: String,
     video_path: Option<String>,
     settings: AppSettings,
 ) -> Result<String, String> {
-    let cancel = CancellationToken::new();
+    let cancel = registry.register_brief_retry(&job_id)?;
     let sink: SinkHandle = TauriSink::handle(app.clone());
 
     let vtt_path: Option<std::path::PathBuf> = {
@@ -617,7 +618,7 @@ async fn run_brief_for_item(
         .filter(|s| !s.is_empty())
         .map(std::path::PathBuf::from);
 
-    let pdf_path = brief_pipeline::run_brief_pipeline(
+    let result = brief_pipeline::run_brief_pipeline(
         &sink,
         &job_id,
         std::path::Path::new(&transcript_path),
@@ -626,7 +627,9 @@ async fn run_brief_for_item(
         &settings,
         &cancel,
     )
-    .await?;
+    .await;
+    registry.finish_job(&format!("{job_id}:brief"));
+    let pdf_path = result?;
 
     pdf_path
         .to_str()

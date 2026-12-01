@@ -92,6 +92,10 @@ pub async fn run_pipeline_with_provider(
     cancel: &CancellationToken,
     provider: Box<dyn BriefProvider>,
 ) -> Result<PathBuf, String> {
+    if cancel.is_cancelled() {
+        return Err(pipeline::JOB_CANCELLED_MSG.to_string());
+    }
+
     // ── Read transcript ───────────────────────────────────────────────────────
     let transcript_text = std::fs::read_to_string(transcript_path)
         .map_err(|e| format!("Could not read transcript: {e}"))?;
@@ -129,7 +133,6 @@ pub async fn run_pipeline_with_provider(
         .and_then(|n| n.to_str())
         .unwrap_or("recording");
 
-    // ── Create temp frames directory (sibling to transcript) ──────────────────
     let stem = transcript_path
         .file_stem()
         .and_then(|s| s.to_str())
@@ -137,7 +140,7 @@ pub async fn run_pipeline_with_provider(
     let out_dir = transcript_path
         .parent()
         .unwrap_or(Path::new("."));
-    let frames_dir = std::env::temp_dir().join(format!("v2t-brief-frames-{stem}"));
+    let frames_dir;
 
     // ── Frames: scene-change first; LLM only selects/captions ─────────────────
     let frames: Vec<BriefFrame> = if let Some(video) = video_path.filter(|p| p.is_file()) {
@@ -159,8 +162,8 @@ pub async fn run_pipeline_with_provider(
             return Err(pipeline::JOB_CANCELLED_MSG.to_string());
         }
 
-        let duration_secs = brief_frames::probe_duration_secs(&ffmpeg_path, video)
-            .await
+        let duration_secs = brief_frames::probe_duration_secs(&ffmpeg_path, video, cancel)
+            .await?
             .unwrap_or(0.0);
         if duration_secs > 1.0 {
             emit_brief_progress(
@@ -193,8 +196,13 @@ pub async fn run_pipeline_with_provider(
             ),
         );
 
+        frames_dir = tempfile::Builder::new()
+            .prefix("v2t-brief-frames-")
+            .tempdir()
+            .map_err(|e| format!("Could not create temporary Brief frames directory: {e}"))?;
         let extracted =
-            brief_frames::extract_frames(&ffmpeg_path, video, &anchors, &frames_dir, cancel).await?;
+            brief_frames::extract_frames(&ffmpeg_path, video, &anchors, frames_dir.path(), cancel)
+                .await?;
         emit_brief_progress(
             sink, job_id, "brief-frames-done",
             &format!("Extracted {} unique screenshot(s).", extracted.len()),
@@ -210,7 +218,6 @@ pub async fn run_pipeline_with_provider(
     };
 
     if cancel.is_cancelled() {
-        cleanup_frames_dir(&frames_dir);
         return Err(pipeline::JOB_CANCELLED_MSG.to_string());
     }
 
@@ -225,10 +232,7 @@ pub async fn run_pipeline_with_provider(
         );
         let decisions = match provider.gate_frames(&frames, cancel).await {
             Ok(d) => d,
-            Err(e) if e == pipeline::JOB_CANCELLED_MSG => {
-                cleanup_frames_dir(&frames_dir);
-                return Err(e);
-            }
+            Err(e) if e == pipeline::JOB_CANCELLED_MSG => return Err(e),
             Err(e) => {
                 emit_brief_progress(
                     sink,
@@ -283,19 +287,10 @@ pub async fn run_pipeline_with_provider(
     );
 
     let mut doc = match provider.generate_doc(&transcript_llm, &frames, source_name, cancel).await {
-        _ if cancel.is_cancelled() => {
-            cleanup_frames_dir(&frames_dir);
-            return Err(pipeline::JOB_CANCELLED_MSG.to_string());
-        }
+        _ if cancel.is_cancelled() => return Err(pipeline::JOB_CANCELLED_MSG.to_string()),
         Ok(d) => d,
-        Err(e) => {
-            cleanup_frames_dir(&frames_dir);
-            return Err(if e == pipeline::JOB_CANCELLED_MSG {
-                e
-            } else {
-                format!("{mode_label} document generation failed: {e}")
-            });
-        }
+        Err(e) if e == pipeline::JOB_CANCELLED_MSG => return Err(e),
+        Err(e) => return Err(format!("{mode_label} document generation failed: {e}")),
     };
     doc.doc_mode = settings.brief_doc_mode;
 
@@ -339,6 +334,10 @@ pub async fn run_pipeline_with_provider(
         }
     }
 
+    if cancel.is_cancelled() {
+        return Err(pipeline::JOB_CANCELLED_MSG.to_string());
+    }
+
     // ── Markdown (primary shareable doc, video-to-spec style) ─────────────────
     emit_brief_progress(sink, job_id, "brief-md", "Writing Markdown + screenshots…");
     let md_path = match brief_md::write_design_markdown(
@@ -373,12 +372,8 @@ pub async fn run_pipeline_with_provider(
     let suffix = settings.brief_doc_mode.pdf_suffix();
     let pdf_path = out_dir.join(format!("{stem}.{suffix}.pdf"));
     if let Err(e) = brief_pdf::render_brief_pdf(&doc, &frames_with_captions, &pdf_path) {
-        cleanup_frames_dir(&frames_dir);
         return Err(format!("PDF rendering failed: {e}"));
     }
-
-    // ── Cleanup temp frames ───────────────────────────────────────────────────
-    cleanup_frames_dir(&frames_dir);
 
     let saved = md_path
         .as_ref()
@@ -403,12 +398,6 @@ fn emit_brief_progress(sink: &SinkHandle, job_id: &str, phase: &str, message: &s
         subtask_total: None,
         subtask_percent: None,
     }));
-}
-
-fn cleanup_frames_dir(frames_dir: &Path) {
-    if frames_dir.is_dir() {
-        let _ = std::fs::remove_dir_all(frames_dir);
-    }
 }
 
 /// Truncate transcript to `max_chars` at a line boundary if possible.

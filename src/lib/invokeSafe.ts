@@ -559,23 +559,19 @@ export async function saveUiQueue(items: PersistedQueueItem[]): Promise<boolean>
 
 /**
  * Run Brief (design-doc PDF) generation for a completed job item.
- * Returns the path to the generated PDF, or null on failure.
+ * Returns the path to the generated PDF. Cancellation and failures are rejected.
  */
 export async function runBriefForItem(
   jobId: string,
   transcriptPath: string,
   videoPath: string | null,
   settings: AppSettings,
-): Promise<string | null> {
-  try {
-    const { invoke } = await import("@tauri-apps/api/core");
-    return await invoke<string>("run_brief_for_item", {
-      jobId,
-      transcriptPath,
-      videoPath,
-      settings,
-    });
-  } catch {
-    return null;
-  }
+): Promise<string> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<string>("run_brief_for_item", {
+    jobId,
+    transcriptPath,
+    videoPath,
+    settings,
+  });
 }

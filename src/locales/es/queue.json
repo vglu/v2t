@@ -13,6 +13,7 @@
   },
   "drop_zone": "Arrastra archivos o carpetas aquí (el arrastre nativo usa rutas del sistema).",
   "btn": {
+    "stop_brief": "Detener Brief",
     "add_files": "Añadir archivos…",
     "add_folder": "Añadir carpeta…",
     "add_urls": "Añadir URLs",

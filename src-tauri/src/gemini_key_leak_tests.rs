@@ -283,6 +283,11 @@ const PASSES: [Pass; 3] = [Pass::DetectMoments, Pass::GenerateDoc, Pass::GateFra
 async fn card47_brief_stop_interrupts_stalled_response_bodies() {
     use tokio::io::AsyncWriteExt;
 
+    let dir = tempfile::tempdir().unwrap();
+    let transcript = dir.path().join("recording.txt");
+    std::fs::write(&transcript, "A discussion about the release.").unwrap();
+    let settings = AppSettings::default();
+    let sink: SinkHandle = Arc::new(NullSink);
     for status in ["200 OK", "403 Forbidden"] {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}/v1beta", listener.local_addr().unwrap());
@@ -298,11 +303,13 @@ async fn card47_brief_stop_interrupts_stalled_response_bodies() {
             stop.cancel();
             std::future::pending::<()>().await;
         });
-        let provider = GeminiProvider::new(KEY.into(), MODEL.into(), BriefDocMode::Brief)
+        let provider = GeminiProvider::new(KEY.into(), MODEL.into(), settings.brief_doc_mode)
             .with_base_url(&base);
         let result = tokio::time::timeout(
             Duration::from_secs(2),
-            provider.generate_doc("transcript", &[], "rec.mp4", &cancel),
+            crate::brief_pipeline::run_pipeline_with_provider(
+                &sink, "card47", &transcript, None, None, &settings, &cancel, Box::new(provider),
+            ),
         )
         .await;
         server.abort();
@@ -313,6 +320,7 @@ async fn card47_brief_stop_interrupts_stalled_response_bodies() {
                 .unwrap_err(),
             crate::pipeline::JOB_CANCELLED_MSG
         );
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 }
 

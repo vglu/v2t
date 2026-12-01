@@ -22,6 +22,18 @@ impl JobCancelRegistry {
         self.inner.lock().unwrap().remove(job_id);
     }
 
+    pub fn register_brief_retry(&self, job_id: &str) -> Result<CancellationToken, String> {
+        let mut jobs = self.inner.lock().unwrap();
+        match jobs.entry(format!("{job_id}:brief")) {
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                Ok(slot.insert(CancellationToken::new()).clone())
+            }
+            std::collections::hash_map::Entry::Occupied(_) => {
+                Err("Brief generation is already running for this item".to_string())
+            }
+        }
+    }
+
     pub fn promote_acquire(&self, job_id: &str) {
         let mut jobs = self.inner.lock().unwrap();
         if let Some(token) = jobs.remove(&format!("{job_id}:acquire")) {
@@ -50,11 +62,10 @@ impl JobCancelRegistry {
         }
     }
 
-    /// Cancel a job and both its named stages (`<job_id>:acquire`, `<job_id>:transcribe`).
-    /// This is what `cancel_queue_job` should call so that two-stage items are fully stopped.
+    /// Cancel a job and its named stages, including a standalone Brief retry.
     pub fn cancel_job_and_stages(&self, job_id: &str) {
         let g = self.inner.lock().unwrap();
-        for suffix in &["", ":acquire", ":transcribe"] {
+        for suffix in &["", ":acquire", ":transcribe", ":brief"] {
             let key = format!("{job_id}{suffix}");
             if let Some(t) = g.get(key.as_str()) {
                 t.cancel();
@@ -96,9 +107,12 @@ mod tests {
     #[test]
     fn card47_queue_stop_cancels_the_brief_retry_stage() {
         let reg = JobCancelRegistry::default();
-        let brief = reg.register_job("j1:brief");
+        let brief = reg.register_brief_retry("j1").unwrap();
+        assert!(reg.register_brief_retry("j1").is_err());
         reg.cancel_job_and_stages("j1");
         assert!(brief.is_cancelled());
+        reg.finish_job("j1:brief");
+        assert!(!reg.register_brief_retry("j1").unwrap().is_cancelled());
     }
 
     #[test]

@@ -15,7 +15,7 @@ Default document mode is **FDD** (`briefDocMode: "fdd"`). Brief remains availabl
 - Heuristic fallback on LLM failure (`brief_gate.rs`); product-UI phrases force-keep.
 - Progress phases: `brief-gate` / `brief-gate-done` (lists dropped labels).
 - **FDD anchors**: LLM timestamps are authoritative (10–20), +2s settle offset, soft scene snap ≤3s — no longer limited to ~7 ffmpeg scenes.
-- **Markdown primary**: `{stem}.fdd.md` + `screenshots/` (video-to-spec layout); PDF fixed (underline under headings).
+- **Markdown primary**: `{stem}.fdd.md` + a unique sibling screenshot directory (video-to-spec layout); PDF fixed (underline under headings).
 
 ## Transcription note (ARB compare)
 
@@ -34,3 +34,8 @@ Teams itself had a “let me share my screen” loop (~00:02–00:07). When v2t 
 ## Non-goals (for now)
 
 - Calling out to the Python video-to-spec CLI from v2t (option C) — deferred unless packaging that tool as a sidecar is requested.
+
+## Phase 4 design follow-ups (card 47)
+
+- Define which content must be shared between PDF and Markdown, while retaining the video-to-spec layout. Currently, FDD Markdown omits the ADO work-items section and no-video note; Brief Markdown omits attendees, open questions, and engineering design.
+- Define Brief output for multi-track jobs (one document per track or one combined document with an explicit timebase). The current post-step runs once, on the last transcript written.

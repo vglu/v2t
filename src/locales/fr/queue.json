@@ -13,6 +13,7 @@
   },
   "drop_zone": "Déposez des fichiers ou des dossiers ici (le dépôt natif utilise les chemins système).",
   "btn": {
+    "stop_brief": "Arrêter Brief",
     "add_files": "Ajouter des fichiers…",
     "add_folder": "Ajouter un dossier…",
     "add_urls": "Ajouter des URL",
