@@ -69,6 +69,64 @@ fn quiet() -> SinkHandle {
     recorder().1
 }
 
+#[test]
+fn browser_playlist_resumes_the_original_track_after_a_gap() {
+    let env = Env::new("sparse-browser-playlist");
+    let law = env.window();
+    let mut settings = env.settings("{title}.{ext}");
+    settings.export_webvtt = false;
+    let source = "https://www.youtube.com/playlist?list=PL123";
+    let plan = plan_track(&env, &law, &settings, "Playlist", source, 10, 3);
+    finish_track(plan, &settings, source, 10, 3, "already transcribed");
+    let (rec, sink) = recorder();
+    let job_id = "sparse-browser-playlist";
+    let template = pipeline::download_template_path(&env.root);
+    let template = template.to_str().unwrap();
+    for (index, id) in [(1, "z-last"), (2, "m-middle"), (10, "a-first")] {
+        let name = template
+            .replace("%(playlist_index)010d", &format!("{index:010}"))
+            .replace("%(id)s", id)
+            .replace("%(ext)s", "m4a");
+        fs::write(name, id).unwrap();
+    }
+    let media = pipeline::sorted_downloaded_media(&env.root).unwrap();
+    let wavs: Vec<_> = media
+        .iter()
+        .enumerate()
+        .map(|(position, file)| {
+            pipeline::normalized_wav_path(&env.root, position, Some(file))
+                .to_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect();
+    let tracks = prepare_browser_tracks(
+        &law,
+        &sink,
+        job_id,
+        &settings,
+        &env.out,
+        "Playlist",
+        DATE,
+        1,
+        source,
+        &wavs,
+        &CancellationToken::new(),
+    )
+    .unwrap();
+    output_names::release_job_claims(job_id);
+    assert_eq!(
+        Path::new(&tracks[2].transcript_path),
+        env.out_file("Playlist_t10.txt"),
+    );
+    assert!(tracks[2].skip_transcribe);
+    let events = rec.0.lock().unwrap().join("\n");
+    assert!(
+        events.contains("subtask_index: 10, status: \"skipped\""),
+        "{events}"
+    );
+}
+
 struct Env {
     root: PathBuf,
     out: PathBuf,

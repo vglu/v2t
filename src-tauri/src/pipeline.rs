@@ -536,7 +536,7 @@ pub(crate) fn is_probably_video(p: &Path) -> bool {
 }
 
 /// Media files produced by yt-dlp (playlists → many), sorted by path.
-fn sorted_downloaded_media(dir: &Path) -> Result<Vec<PathBuf>, String> {
+pub(crate) fn sorted_downloaded_media(dir: &Path) -> Result<Vec<PathBuf>, String> {
     let mut files: Vec<PathBuf> = fs::read_dir(dir)
         .map_err(|e| format!("read_dir: {e}"))?
         .filter_map(|e| e.ok())
@@ -550,12 +550,20 @@ fn sorted_downloaded_media(dir: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(files)
 }
 
-fn download_template_path(dir: &Path) -> PathBuf {
+pub(crate) fn download_template_path(dir: &Path) -> PathBuf {
     dir.join("v2t-%(playlist_index)010d-%(id)s.%(ext)s")
 }
 
 pub(crate) fn best_audio_retry_may_be_audio_only() -> bool {
     true
+}
+
+pub(crate) fn normalized_wav_path(
+    work_dir: &Path,
+    position: usize,
+    _downloaded_media: Option<&Path>,
+) -> PathBuf {
+    work_dir.join(format!("normalized_{position}.wav"))
 }
 
 pub(crate) async fn run_cmd(
@@ -1283,9 +1291,8 @@ pub async fn prepare_media_audio(
     fs::create_dir_all(&work_dir).map_err(|e| format!("create work dir: {e}"))?;
 
     let mut kept_video = None;
-    let (input_files, source_media_files_are_audio, source_media_files_may_be_audio_only) = if source_kind == "url"
-        || (source_kind != "file" && is_http_url(&source))
-    {
+    let is_remote = source_kind == "url" || (source_kind != "file" && is_http_url(&source));
+    let (input_files, source_media_files_are_audio, source_media_files_may_be_audio_only) = if is_remote {
         let yt_dlp = deps::resolve_tool_path(yt_dlp_override.as_deref(), "yt-dlp")
             .ok_or_else(|| "yt-dlp not found (needed for URLs)".to_string())?;
 
@@ -1606,7 +1613,11 @@ pub async fn prepare_media_audio(
                 "Downloaded media has no audio track. The source may be video-only, or yt-dlp could not fetch the audio stream. Try updating yt-dlp or use a different URL.".to_string(),
             );
         }
-        let normalized = work_dir.join(format!("normalized_{i}.wav"));
+        let normalized = normalized_wav_path(
+            &work_dir,
+            i,
+            is_remote.then_some(input_media.as_path()),
+        );
         let ff_args = build_ffmpeg_normalize_args(input_media, &normalized);
         let out = run_cmd(&ffmpeg, &ff_args, FFMPEG_TIMEOUT, cancel).await?;
         if !out.status.success() {
