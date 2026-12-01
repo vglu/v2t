@@ -90,7 +90,7 @@ pub fn classify(stderr: &[u8]) -> DownloadFailureKind {
 /// Classify a Rust-level error string returned by the yt-dlp runner (not stderr).
 /// Used to detect stalled downloads that `classify(stderr)` cannot see.
 pub fn classify_runner_error(err: &str) -> DownloadFailureKind {
-    if err.to_ascii_lowercase().contains("stalled") {
+    if err.starts_with("yt-dlp stalled (no output for ") {
         DownloadFailureKind::Stalled
     } else {
         DownloadFailureKind::Other
@@ -213,6 +213,10 @@ mod tests {
         let kind = classify_runner_error("yt-dlp stalled (no output for 120s) — network issue");
         assert_eq!(kind, DownloadFailureKind::Stalled);
         assert!(kind.is_retryable());
+        assert_eq!(
+            classify_runner_error("Failed to spawn process: stalled-executable not found"),
+            DownloadFailureKind::Other
+        );
     }
 
     #[test]

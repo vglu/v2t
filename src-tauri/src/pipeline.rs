@@ -872,20 +872,21 @@ pub(crate) async fn run_yt_dlp_paced(
         run_yt_dlp_streaming(program, args, heartbeat, cancel, maybe_log, phase_label).await;
 
     let outcome = match &result {
-        Ok(out) if out.status.success() => PacingOutcome::Ok,
+        Ok(out) if out.status.success() => Some(PacingOutcome::Ok),
         Ok(out) => match yt_dlp_error::classify(&out.stderr) {
             DownloadFailureKind::RateLimited | DownloadFailureKind::IpBlocked => {
-                PacingOutcome::RateLimited
+                Some(PacingOutcome::RateLimited)
             }
             DownloadFailureKind::ServiceUnavailable | DownloadFailureKind::Forbidden => {
-                PacingOutcome::ServerBusy
+                Some(PacingOutcome::ServerBusy)
             }
-            _ => PacingOutcome::Ok,
+            _ => None,
         },
-        // Stalled / cancelled — don't adjust cooldown (it's a local issue).
-        Err(_) => PacingOutcome::Ok,
+        Err(_) => None,
     };
-    gate.report(&host, outcome, cfg);
+    if let Some(outcome) = outcome {
+        gate.report(&host, outcome, cfg);
+    }
 
     result
 }
@@ -1421,6 +1422,11 @@ pub(crate) async fn prepare_remote_media(
     tools: &dyn RemoteMediaTools,
     downloader: &dyn VideoDownloader,
 ) -> Result<(Vec<PathBuf>, bool, bool, Option<PathBuf>), String> {
+    enum AttemptError {
+        Runner(String),
+        Cleanup(String),
+    }
+
     let (media, source_media_files_are_audio, source_media_files_may_be_audio_only) = {
         // The playlist index sorts entries in source order; id disambiguates files.
         let template_path = download_template_path(work_dir);
@@ -1454,110 +1460,115 @@ pub(crate) async fn prepare_remote_media(
                 )
             };
 
-            let mut out = match tools.download(&initial_args).await {
-                Ok(o) => o,
-                Err(e) => {
-                    let _ = fs::remove_dir_all(work_dir);
-                    return Err(e);
-                }
-            };
-
-            // ── Cookie retry (existing logic) ────────────────────────────────
-            if !out.status.success() && cookies.is_some() && yt_dlp_cookie_db_failure(&out.stderr)
-            {
-                if let Some((sink, jid)) = maybe_log.as_ref() {
-                    emit_pipeline_text(
-                        sink, jid, "yt-dlp",
-                        "Browser cookies failed (Chrome/Edge lock or encryption). Retrying without cookies…",
-                    );
-                }
-                clear_work_dir_media_files(work_dir)?;
-                cookies = None;
-                let retry_args = if tiktok {
-                    build_yt_dlp_download_args(
-                        source, &template, js, None, false,
-                        audio_format_for_yt_dlp, Some(YT_DLP_TIKTOK_H264_FORMAT), None,
-                        config_files,
-                    )
-                } else {
-                    build_yt_dlp_download_args(
-                        source, &template, js, None, true,
-                        audio_format_for_yt_dlp, None, None, config_files,
-                    )
-                };
-                out = match tools.download(&retry_args).await {
-                    Ok(o) => o,
-                    Err(e) => {
-                        let _ = fs::remove_dir_all(work_dir);
-                        return Err(e);
-                    }
-                };
-            }
-
-            // ── Audio probe retry (existing logic) ───────────────────────────
-            let mut source_media_files_are_audio = !tiktok;
-            let mut source_media_files_may_be_audio_only = source_media_files_are_audio;
-            if !tiktok && !out.status.success() && yt_dlp_extract_audio_probe_failed(&out.stderr) {
-                if let Some((sink, jid)) = maybe_log.as_ref() {
-                    emit_pipeline_text(
-                        sink, jid, "yt-dlp",
-                        "yt-dlp audio postprocessing failed; retrying with best-audio format (ba/b).",
-                    );
-                }
-                clear_work_dir_media_files(work_dir)?;
-                let retry_args = build_yt_dlp_download_args(
-                    source, &template, js, cookies, false, None,
-                    Some(YT_DLP_RETRY_BEST_AUDIO_FORMAT), None, config_files,
-                );
-                out = match tools.download(&retry_args).await {
-                    Ok(o) => o,
-                    Err(e) => {
-                        let _ = fs::remove_dir_all(work_dir);
-                        return Err(e);
-                    }
-                };
-                source_media_files_are_audio = false;
-                source_media_files_may_be_audio_only = true;
-            }
-
-            // ── HTTP-error outer retry (new) ─────────────────────────────────
-            if !out.status.success() {
-                let kind = yt_dlp_error::classify(&out.stderr);
-                if kind.is_retryable() && http_attempt + 1 < max_http_attempts {
-                    http_attempt += 1;
-                    let wait = if let Some(cfg) = pacing {
-                        kind.backoff(http_attempt, cfg)
-                    } else {
-                        Duration::from_secs(5)
-                    };
+            let attempt: Result<_, AttemptError> = async {
+                let mut out = tools.download(&initial_args).await.map_err(AttemptError::Runner)?;
+                // ── Cookie retry (existing logic) ────────────────────────────
+                if !out.status.success() && cookies.is_some() && yt_dlp_cookie_db_failure(&out.stderr)
+                {
                     if let Some((sink, jid)) = maybe_log.as_ref() {
                         emit_pipeline_text(
                             sink, jid, "yt-dlp",
-                            &format!(
-                                "[{}] Waiting {}s before retry {}/{}…",
-                                kind.label(),
-                                wait.as_secs(),
-                                http_attempt,
-                                max_http_attempts,
-                            ),
+                            "Browser cookies failed (Chrome/Edge lock or encryption). Retrying without cookies…",
                         );
                     }
-                    tokio::select! {
-                        _ = tokio::time::sleep(wait) => {}
-                        _ = cancel.cancelled() => {
+                    clear_work_dir_media_files(work_dir).map_err(AttemptError::Cleanup)?;
+                    cookies = None;
+                    let retry_args = if tiktok {
+                        build_yt_dlp_download_args(
+                            source, &template, js, None, false,
+                            audio_format_for_yt_dlp, Some(YT_DLP_TIKTOK_H264_FORMAT), None,
+                            config_files,
+                        )
+                    } else {
+                        build_yt_dlp_download_args(
+                            source, &template, js, None, true,
+                            audio_format_for_yt_dlp, None, None, config_files,
+                        )
+                    };
+                    out = tools.download(&retry_args).await.map_err(AttemptError::Runner)?;
+                }
+
+                // ── Audio probe retry (existing logic) ───────────────────────
+                let mut source_media_files_are_audio = !tiktok;
+                let mut source_media_files_may_be_audio_only = source_media_files_are_audio;
+                if !tiktok && !out.status.success() && yt_dlp_extract_audio_probe_failed(&out.stderr) {
+                    if let Some((sink, jid)) = maybe_log.as_ref() {
+                        emit_pipeline_text(
+                            sink, jid, "yt-dlp",
+                            "yt-dlp audio postprocessing failed; retrying with best-audio format (ba/b).",
+                        );
+                    }
+                    clear_work_dir_media_files(work_dir).map_err(AttemptError::Cleanup)?;
+                    let retry_args = build_yt_dlp_download_args(
+                        source, &template, js, cookies, false, None,
+                        Some(YT_DLP_RETRY_BEST_AUDIO_FORMAT), None, config_files,
+                    );
+                    out = tools.download(&retry_args).await.map_err(AttemptError::Runner)?;
+                    source_media_files_are_audio = false;
+                    source_media_files_may_be_audio_only = true;
+                }
+                Ok((out, source_media_files_are_audio, source_media_files_may_be_audio_only))
+            }
+            .await;
+
+            let (mut out, mut source_media_files_are_audio, mut source_media_files_may_be_audio_only) =
+                match attempt {
+                    Ok(value) if value.0.status.success() => value,
+                    failed => {
+                        let kind = match &failed {
+                            Ok((out, _, _)) => yt_dlp_error::classify(&out.stderr),
+                            Err(AttemptError::Runner(e)) => yt_dlp_error::classify_runner_error(e),
+                            Err(AttemptError::Cleanup(_)) => DownloadFailureKind::Other,
+                        };
+                        if cancel.is_cancelled() {
                             let _ = fs::remove_dir_all(work_dir);
                             return Err(JOB_CANCELLED_MSG.to_string());
                         }
+                        if kind.is_retryable() && http_attempt + 1 < max_http_attempts {
+                            http_attempt += 1;
+                            let wait = if let Some(cfg) = pacing {
+                                kind.backoff(http_attempt, cfg)
+                            } else {
+                                Duration::from_secs(5)
+                            };
+                            if let Some((sink, jid)) = maybe_log.as_ref() {
+                                emit_pipeline_text(
+                                    sink, jid, "yt-dlp",
+                                    &format!(
+                                        "[{}] Waiting {}s before retry {}/{}…",
+                                        kind.label(),
+                                        wait.as_secs(),
+                                        http_attempt,
+                                        max_http_attempts,
+                                    ),
+                                );
+                            }
+                            tokio::select! {
+                                biased;
+                                _ = cancel.cancelled() => {
+                                    let _ = fs::remove_dir_all(work_dir);
+                                    return Err(JOB_CANCELLED_MSG.to_string());
+                                }
+                                _ = tokio::time::sleep(wait) => {}
+                            }
+                            if let Err(e) = clear_work_dir_media_files(work_dir) {
+                                let _ = fs::remove_dir_all(work_dir);
+                                return Err(e);
+                            }
+                            continue 'http_retry;
+                        }
+                        let _ = fs::remove_dir_all(work_dir);
+                        match failed {
+                            Ok((out, _, _)) => {
+                                if let Some((sink, jid)) = maybe_log.as_ref() {
+                                    emit_pipeline_log(sink, jid, "yt-dlp", &out.stderr);
+                                }
+                                return Err(format_yt_dlp_fail(out.status.code().unwrap_or(-1), &out.stderr));
+                            }
+                            Err(AttemptError::Runner(e) | AttemptError::Cleanup(e)) => return Err(e),
+                        }
                     }
-                    clear_work_dir_media_files(work_dir).ok();
-                    continue 'http_retry;
-                }
-                let _ = fs::remove_dir_all(work_dir);
-                if let Some((sink, jid)) = maybe_log.as_ref() {
-                    emit_pipeline_log(sink, jid, "yt-dlp", &out.stderr);
-                }
-                return Err(format_yt_dlp_fail(out.status.code().unwrap_or(-1), &out.stderr));
-            }
+                };
 
             if let Some((sink, jid)) = maybe_log.as_ref() {
                 emit_pipeline_log(sink, jid, "yt-dlp", &out.stderr);
