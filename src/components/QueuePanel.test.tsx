@@ -229,6 +229,7 @@ describe("QueuePanel", () => {
   it.each([
     ["browser failure", "browserPrepared", "recognition failed"],
     ["browser cancellation", "browserPrepared", "cancelled"],
+    ["browser finish failure", "browserPrepared", "finish failed"],
     ["artifact failure", "ready", "recognition failed"],
   ] as const)("releases backpressure after %s", async (_case, kind, message) => {
     const first = restoredArtifactItem("first");
@@ -249,7 +250,11 @@ describe("QueuePanel", () => {
     };
     const ready = { kind: "ready" as const, ...restoredArtifactItem("first").artifact! };
     vi.mocked(acquireMediaItem).mockResolvedValue(kind === "ready" ? ready : prepared);
-    vi.mocked(transcribeBrowserTracks).mockRejectedValue(new Error(message));
+    if (message === "finish failed") {
+      vi.mocked(browserQueueJobFinish).mockRejectedValue(new Error(message));
+    } else {
+      vi.mocked(transcribeBrowserTracks).mockRejectedValue(new Error(message));
+    }
     vi.mocked(transcribeArtifact).mockRejectedValue(new Error(message));
     const user = userEvent.setup();
     render(<QueuePanel settings={{ ...settingsFixture, maxPendingArtifacts: 1 }} readinessComplete={true} />);
@@ -262,7 +267,7 @@ describe("QueuePanel", () => {
     expect(screen.getByTestId("job-status-second")).toHaveTextContent(message === "cancelled" ? "cancelled" : "error");
   });
 
-  it("stop downloads wakes the capacity waiter before transcription finishes", async () => {
+  it.each(["stop-downloads", "stop-all"])("%s wakes the capacity waiter before transcription finishes", async (button) => {
     const first = restoredArtifactItem("first");
     const second = restoredArtifactItem("second");
     second.acquire = { status: "pending", attempts: 0 };
@@ -280,7 +285,7 @@ describe("QueuePanel", () => {
       await waitFor(() => expect(waiter).toHaveBeenCalled());
       const awakened = vi.fn();
       void waiter.mock.results[0].value.then(awakened);
-      await user.click(screen.getByTestId("stop-downloads"));
+      await user.click(screen.getByTestId(button));
       await expect.poll(() => awakened.mock.calls.length).toBe(1);
       expect(acquireMediaItem).not.toHaveBeenCalled();
     } finally {
@@ -314,6 +319,45 @@ describe("QueuePanel", () => {
       waiter.mockRestore();
     }
     await waitFor(() => expect(screen.queryByTestId("stop-all")).not.toBeInTheDocument());
+  });
+
+  it("finishes a blocked queue after transcription is stopped and resumes later", async () => {
+    const first = restoredArtifactItem("first");
+    const second = restoredArtifactItem("second");
+    const third = restoredArtifactItem("third");
+    for (const item of [second, third]) {
+      item.acquire = { status: "pending", attempts: 0 };
+      item.artifact = undefined;
+    }
+    vi.mocked(loadUiQueue).mockResolvedValue({ status: "loaded", items: [first, second, third] });
+    let cancel!: (error: Error) => void;
+    vi.mocked(transcribeArtifact).mockReturnValueOnce(new Promise((_, reject) => { cancel = reject; }));
+    vi.mocked(acquireMediaItem).mockResolvedValue({
+      kind: "browserPrepared",
+      tracks: [{ wavPath: "C:\\work\\track.wav", transcriptPath: "C:\\out\\track.txt", skipTranscribe: false }],
+      workDir: "C:\\work",
+      deleteAudioAfter: true,
+      language: "en",
+      whisperModelId: "base",
+      exportWebVtt: true,
+    });
+    const user = userEvent.setup();
+    render(<QueuePanel settings={{ ...settingsFixture, maxPendingArtifacts: 1 }} readinessComplete={true} />);
+
+    await screen.findByText("first");
+    await user.click(screen.getByTestId("start-queue"));
+    await waitFor(() => expect(transcribeArtifact).toHaveBeenCalledTimes(1));
+    await user.click(screen.getByTestId("stop-transcription"));
+    await act(async () => cancel(new Error("cancelled")));
+    await waitFor(() => expect(screen.queryByTestId("stop-all")).not.toBeInTheDocument());
+    expect(acquireMediaItem).not.toHaveBeenCalled();
+    expect(screen.getByTestId("start-queue")).toBeEnabled();
+
+    await user.click(screen.getByTestId("start-queue"));
+    await waitFor(() => expect(acquireMediaItem).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByTestId("stop-all")).not.toBeInTheDocument());
+    expect(screen.getByTestId("job-status-second")).toHaveTextContent("done");
+    expect(screen.getByTestId("job-status-third")).toHaveTextContent("done");
   });
 
   it("hides stop buttons while idle", () => {

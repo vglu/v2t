@@ -30,6 +30,7 @@ import {
 } from "../lib/queueUtils";
 import { SPEECH_LANGUAGE_OPTIONS } from "../lib/speechLanguages";
 import { reconcileProfileId } from "../lib/profiles";
+import type { PendingArtifactsBackpressure } from "../lib/queueRunners";
 import type {
   JobProgressSnapshot,
   QueueItem,
@@ -162,6 +163,7 @@ export function QueuePanel({
   const [showDownloadPercents, setShowDownloadPercents] = useState(false);
   const stopDownloadsRef = useRef(false);
   const stopTranscriptionRef = useRef(false);
+  const backpressureRef = useRef<PendingArtifactsBackpressure | null>(null);
   const [queueRunning, setQueueRunning] = useState(false);
   const [ocrEstimate, setOcrEstimate] = useState<CostEstimate | null>(null);
   const [brokenLinksPath, setBrokenLinksPath] = useState("");
@@ -637,6 +639,7 @@ export function QueuePanel({
   function stopDownloads() {
     if (!queueRunning) return;
     stopDownloadsRef.current = true;
+    backpressureRef.current?.notifyStop();
 
     // Cancel running acquire stage tokens (cooperative cancellation).
     for (const it of items) {
@@ -651,6 +654,7 @@ export function QueuePanel({
   function stopTranscription() {
     if (!queueRunning) return;
     stopTranscriptionRef.current = true;
+    backpressureRef.current?.notifyStop();
 
     for (const it of items) {
       if (it.transcribe.status === "running") {
@@ -667,6 +671,7 @@ export function QueuePanel({
     if (!queueRunning) return;
     stopDownloadsRef.current = true;
     stopTranscriptionRef.current = true;
+    backpressureRef.current?.notifyStop();
 
     const runningIds = new Set<string>();
     for (const it of items) {
@@ -709,6 +714,7 @@ export function QueuePanel({
       const { runAcquireLoop, runTranscribeLoop, PendingArtifactsBackpressure } =
         await import("../lib/queueRunners");
       const backpressure = PendingArtifactsBackpressure.fromSettings(settings, runnerItems);
+      backpressureRef.current = backpressure;
 
       const onUpdate = () => setItems((prev) => [...prev]);
       const onStageError = (
@@ -732,6 +738,7 @@ export function QueuePanel({
           settings,
           invoke,
           shouldStop: () => stopDownloadsRef.current,
+          isTranscriptionStopped: () => stopTranscriptionRef.current,
           backpressure,
           onUpdate,
           onStageError,
@@ -747,6 +754,7 @@ export function QueuePanel({
         }),
       ]);
     } finally {
+      backpressureRef.current = null;
       // Drop temp work dirs for items that will not be transcribed (Stop /
       // cancel). Successful jobs already delete work_dir in Rust; clearAll also
       // discards. Without this, Stop left pending acquire→transcribe artifacts.

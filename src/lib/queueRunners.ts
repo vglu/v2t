@@ -133,6 +133,10 @@ export class PendingArtifactsBackpressure {
     await new Promise<void>((resolve) => this.waiters.add(resolve));
   }
 
+  notifyStop(): void {
+    this.trigger();
+  }
+
   private trigger(): void {
     if (this.waiters.size === 0) return;
     const all = [...this.waiters];
@@ -165,12 +169,13 @@ export async function runAcquireLoop(args: {
   settings: AppSettings;
   invoke: QueueRunnersInvoke;
   shouldStop: QueueRunnersShouldStop;
+  isTranscriptionStopped: QueueRunnersShouldStop;
   backpressure: PendingArtifactsBackpressure;
   onUpdate: () => void;
   /** Optional: log stage failures (errors are otherwise only on the row status). */
   onStageError?: (item: QueueItem, stage: "acquire" | "transcribe", message: string) => void;
 }) {
-  const { items, settings, invoke, shouldStop, backpressure, onUpdate, onStageError } = args;
+  const { items, settings, invoke, shouldStop, isTranscriptionStopped, backpressure, onUpdate, onStageError } = args;
 
   type InFlight = { itemId: string; promise: Promise<void> };
   const inFlight = new Set<InFlight>();
@@ -192,8 +197,12 @@ export async function runAcquireLoop(args: {
       if (!backpressure.isCapacityAvailable()) {
         // Backpressure: don't start more downloads; show waiting state.
         markAcquireStatus(next, "waiting", "transcription is behind");
-        await backpressure.waitForCapacityChange(shouldStop);
+        await backpressure.waitForCapacityChange(() => shouldStop() || isTranscriptionStopped());
         if (shouldStop()) break;
+        if (isTranscriptionStopped() && !backpressure.isCapacityAvailable()) {
+          await Promise.all([...inFlight].map((inf) => inf.promise));
+          return;
+        }
         // Capacity has freed; resume.
         markAcquireStatus(next, "pending");
         continue;
@@ -392,7 +401,6 @@ export async function runTranscribeLoop(args: {
               next.transcriptPath = finishRes.transcriptPath;
               next.transcribe.status = "done";
               next.transcribe.detail = finishRes.summary;
-              backpressure.markTranscribeDone(jobId);
               onUpdate();
             } catch (e) {
               await releaseOnce();
@@ -411,7 +419,6 @@ export async function runTranscribeLoop(args: {
             next.transcriptPath = res.transcriptPath;
             next.transcribe.status = "done";
             next.transcribe.detail = res.summary;
-            backpressure.markTranscribeDone(jobId);
             onUpdate();
           } else {
             throw new Error("Missing acquired artifact / browserPrepared payload");
@@ -425,6 +432,8 @@ export async function runTranscribeLoop(args: {
             onStageError?.(next, "transcribe", msg);
           }
           onUpdate();
+        } finally {
+          backpressure.markTranscribeDone(jobId);
         }
       })();
 
