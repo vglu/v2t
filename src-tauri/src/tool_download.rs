@@ -172,7 +172,10 @@ pub async fn download_whisper_cli_managed(
 ) -> Result<DownloadedWhisperCli, String> {
     #[cfg(windows)]
     {
-        let resolved = resolve_whisper_acceleration(_acceleration);
+        let resolved =
+            tokio::task::spawn_blocking(move || resolve_whisper_acceleration(_acceleration))
+                .await
+                .map_err(|e| format!("GPU detection task: {e}"))?;
         let m = tools_manifest();
         let entry = match resolved {
             WhisperAcceleration::Cuda | WhisperAcceleration::Auto => &m.windows_whisper_zip_cublas,

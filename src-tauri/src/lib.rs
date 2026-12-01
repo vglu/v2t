@@ -102,7 +102,7 @@ fn save_settings(app: tauri::AppHandle, settings: AppSettings) -> Result<(), Str
 }
 
 #[tauri::command]
-fn check_dependencies(
+async fn check_dependencies(
     app: tauri::AppHandle,
     ffmpeg_path_override: Option<String>,
     yt_dlp_path_override: Option<String>,
@@ -110,16 +110,20 @@ fn check_dependencies(
     transcription_mode: Option<String>,
     whisper_model: Option<String>,
     whisper_models_dir: Option<String>,
-) -> deps::DependencyReport {
-    deps::check_dependencies(
-        &app,
-        ffmpeg_path_override.as_deref(),
-        yt_dlp_path_override.as_deref(),
-        whisper_cli_path_override.as_deref(),
-        transcription_mode.as_deref(),
-        whisper_model.as_deref(),
-        whisper_models_dir.as_deref(),
-    )
+) -> Result<deps::DependencyReport, String> {
+    tokio::task::spawn_blocking(move || {
+        deps::check_dependencies(
+            &app,
+            ffmpeg_path_override.as_deref(),
+            yt_dlp_path_override.as_deref(),
+            whisper_cli_path_override.as_deref(),
+            transcription_mode.as_deref(),
+            whisper_model.as_deref(),
+            whisper_models_dir.as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| format!("dependency check task: {e}"))
 }
 
 #[tauri::command]
@@ -510,8 +514,10 @@ async fn download_whisper_cli(
 }
 
 #[tauri::command]
-fn detect_gpu() -> gpu_detect::GpuInfo {
-    gpu_detect::detect_gpu()
+async fn detect_gpu() -> Result<gpu_detect::GpuInfo, String> {
+    tokio::task::spawn_blocking(gpu_detect::detect_gpu)
+        .await
+        .map_err(|e| format!("GPU detection task: {e}"))
 }
 
 #[tauri::command]

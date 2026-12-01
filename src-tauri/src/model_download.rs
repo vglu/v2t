@@ -5,8 +5,10 @@ use sha1::{Digest, Sha1};
 use tauri::AppHandle;
 use tauri::Manager;
 use tokio::io::AsyncWriteExt;
+use tokio_util::sync::CancellationToken;
 
 use crate::progress::{JobEvent, ModelDownloadEvent, SinkHandle};
+use crate::tool_install::Staging;
 use crate::whisper_catalog::{WhisperModelCatalogEntry, SILERO_VAD_MODEL};
 
 fn emit(sink: &SinkHandle, payload: ModelDownloadEvent) {
@@ -51,11 +53,24 @@ pub async fn download_whisper_model_file(
     entry: &'static WhisperModelCatalogEntry,
     models_dir: &Path,
 ) -> Result<(), String> {
-    download_catalog_bin(sink, entry, models_dir).await?;
+    download_whisper_model_file_cancellable(sink, entry, models_dir, &CancellationToken::new())
+        .await
+}
+
+pub async fn download_whisper_model_file_cancellable(
+    sink: &SinkHandle,
+    entry: &'static WhisperModelCatalogEntry,
+    models_dir: &Path,
+    cancel: &CancellationToken,
+) -> Result<(), String> {
+    download_catalog_bin(sink, entry, models_dir, cancel).await?;
     // Best-effort companion for WebVTT: Silero VAD (~1 MiB). Failure must not
     // block the ASR model the user asked for.
     if entry.id != SILERO_VAD_MODEL.id {
-        let _ = download_catalog_bin(sink, &SILERO_VAD_MODEL, models_dir).await;
+        let _ = download_catalog_bin(sink, &SILERO_VAD_MODEL, models_dir, cancel).await;
+    }
+    if cancel.is_cancelled() {
+        return Err(crate::pipeline::JOB_CANCELLED_MSG.to_string());
     }
     Ok(())
 }
@@ -78,9 +93,10 @@ mod tests {
     async fn concurrent_downloads_of_same_model_succeed() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
-        let url = Box::leak(format!("http://{}/model", listener.local_addr().unwrap()).into_boxed_str());
+        let url =
+            Box::leak(format!("http://{}/model", listener.local_addr().unwrap()).into_boxed_str());
         let entry = Box::leak(Box::new(WhisperModelCatalogEntry {
-            id: "test",
+            id: SILERO_VAD_MODEL.id,
             file_name: "test.bin",
             size_mib: 0,
             url,
@@ -91,28 +107,85 @@ mod tests {
             let mut workers = Vec::new();
             while std::time::Instant::now() < deadline {
                 match listener.accept() {
-                    Ok((mut stream, _)) => workers.push(std::thread::spawn(move || {
-                        let mut request = [0; 1024];
-                        stream.read(&mut request).unwrap();
-                        stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\na").unwrap();
-                        std::thread::sleep(Duration::from_millis(300));
-                        stream.write_all(b"bc").unwrap();
-                    })),
-                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(10)),
+                    Ok((mut stream, _)) => {
+                        workers.push(std::thread::spawn(move || {
+                            let mut request = [0; 1024];
+                            stream.read(&mut request).unwrap();
+                            stream
+                                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\na")
+                                .unwrap();
+                            std::thread::sleep(Duration::from_millis(300));
+                            stream.write_all(b"bc").unwrap();
+                        }))
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(10))
+                    }
                     Err(e) => panic!("accept: {e}"),
                 }
             }
-            for worker in workers { worker.join().unwrap(); }
+            for worker in workers {
+                worker.join().unwrap();
+            }
         });
         let dir = tempfile::tempdir().unwrap();
         let sink: SinkHandle = Arc::new(NoopSink);
+        let cancel = CancellationToken::new();
         let (a, b) = tokio::join!(
-            download_catalog_bin(&sink, entry, dir.path()),
-            download_catalog_bin(&sink, entry, dir.path())
+            download_whisper_model_file_cancellable(&sink, entry, dir.path(), &cancel),
+            download_whisper_model_file_cancellable(&sink, entry, dir.path(), &cancel)
         );
         server.join().unwrap();
         assert!(a.is_ok() && b.is_ok(), "first: {a:?}, second: {b:?}");
         assert_eq!(std::fs::read(dir.path().join("test.bin")).unwrap(), b"abc");
+    }
+
+    #[tokio::test]
+    async fn cancellation_interrupts_stream_and_removes_partial() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url =
+            Box::leak(format!("http://{}/model", listener.local_addr().unwrap()).into_boxed_str());
+        let entry = Box::leak(Box::new(WhisperModelCatalogEntry {
+            id: SILERO_VAD_MODEL.id,
+            file_name: "test.bin",
+            size_mib: 0,
+            url,
+            sha1_hex: "a9993e364706816aba3e25717850c26c9cd0d89d",
+        }));
+        let (release, wait) = std::sync::mpsc::channel();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0; 1024];
+            stream.read(&mut request).unwrap();
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\na")
+                .unwrap();
+            wait.recv_timeout(Duration::from_secs(10)).unwrap();
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let sink: SinkHandle = Arc::new(NoopSink);
+        let cancel = CancellationToken::new();
+        let trigger = async {
+            tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    if std::fs::read_dir(dir.path()).unwrap().next().is_some() {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .unwrap();
+            cancel.cancel();
+        };
+        let (result, ()) = tokio::join!(
+            download_whisper_model_file_cancellable(&sink, entry, dir.path(), &cancel),
+            trigger
+        );
+        release.send(()).unwrap();
+        server.join().unwrap();
+        assert_eq!(result.unwrap_err(), crate::pipeline::JOB_CANCELLED_MSG);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 }
 
@@ -120,11 +193,26 @@ async fn download_catalog_bin(
     sink: &SinkHandle,
     entry: &'static WhisperModelCatalogEntry,
     models_dir: &Path,
+    cancel: &CancellationToken,
 ) -> Result<(), String> {
+    if cancel.is_cancelled() {
+        return Err(crate::pipeline::JOB_CANCELLED_MSG.to_string());
+    }
     std::fs::create_dir_all(models_dir).map_err(|e| format!("create models dir: {e}"))?;
 
     let dest = models_dir.join(entry.file_name);
-    if dest.is_file() && file_matches_sha1(&dest, entry.sha1_hex)? {
+    let already_present = if dest.is_file() {
+        let path = dest.clone();
+        let verify = tokio::task::spawn_blocking(move || file_matches_sha1(&path, entry.sha1_hex));
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return Err(crate::pipeline::JOB_CANCELLED_MSG.to_string()),
+            result = verify => result.map_err(|e| format!("model verification task: {e}"))??,
+        }
+    } else {
+        false
+    };
+    if already_present {
         emit(
             sink,
             ModelDownloadEvent {
@@ -138,8 +226,8 @@ async fn download_catalog_bin(
         return Ok(());
     }
 
-    let partial = dest.with_extension("bin.partial");
-    let _ = std::fs::remove_file(&partial);
+    let staging = Staging::new(models_dir, "model", ".partial");
+    let partial = staging.path();
 
     emit(
         sink,
@@ -157,11 +245,11 @@ async fn download_catalog_bin(
         .build()
         .map_err(|e| format!("HTTP client: {e}"))?;
 
-    let resp = client
-        .get(entry.url)
-        .send()
-        .await
-        .map_err(|e| format!("Download request failed: {e}"))?;
+    let resp = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => return Err(crate::pipeline::JOB_CANCELLED_MSG.to_string()),
+        result = client.get(entry.url).send() => result.map_err(|e| format!("Download request failed: {e}"))?,
+    };
 
     if !resp.status().is_success() {
         return Err(format!("Download HTTP {}", resp.status()));
@@ -174,18 +262,29 @@ async fn download_catalog_bin(
         .and_then(|s| s.parse::<u64>().ok());
 
     let mut stream = resp.bytes_stream();
-    let mut file = tokio::fs::File::create(&partial)
+    let mut file = tokio::fs::File::create(partial)
         .await
         .map_err(|e| format!("create partial file: {e}"))?;
     let mut hasher = Sha1::new();
     let mut received: u64 = 0;
     let mut last_emit = 0u64;
 
-    while let Some(item) = stream.next().await {
+    loop {
+        let item = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => {
+                file.flush().await.map_err(|e| format!("flush partial: {e}"))?;
+                drop(file);
+                return Err(crate::pipeline::JOB_CANCELLED_MSG.to_string());
+            }
+            item = stream.next() => item,
+        };
+        let Some(item) = item else { break };
         let chunk = match item {
             Ok(c) => c,
             Err(e) => {
-                let _ = tokio::fs::remove_file(&partial).await;
+                file.flush().await.map_err(|e| format!("flush partial: {e}"))?;
+                drop(file);
                 return Err(format!("download stream: {e}"));
             }
         };
@@ -214,6 +313,9 @@ async fn download_catalog_bin(
         .await
         .map_err(|e| format!("sync partial: {e}"))?;
     drop(file);
+    if cancel.is_cancelled() {
+        return Err(crate::pipeline::JOB_CANCELLED_MSG.to_string());
+    }
 
     emit(
         sink,
@@ -228,14 +330,13 @@ async fn download_catalog_bin(
 
     let got = hex::encode(hasher.finalize());
     if !got.eq_ignore_ascii_case(entry.sha1_hex) {
-        let _ = std::fs::remove_file(&partial);
         return Err(format!(
             "Model checksum mismatch (expected {}, got {}). Upstream file may have changed — update v2t catalog.",
             entry.sha1_hex, got
         ));
     }
 
-    std::fs::rename(&partial, &dest).map_err(|e| format!("rename model file: {e}"))?;
+    std::fs::rename(partial, &dest).map_err(|e| format!("rename model file: {e}"))?;
 
     emit(
         sink,
