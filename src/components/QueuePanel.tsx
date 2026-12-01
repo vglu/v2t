@@ -67,6 +67,14 @@ function mergeRestored(restored: QueueItem[], current: QueueItem[]): QueueItem[]
   return [...restored, ...current.filter((it) => !restoredIds.has(it.id))];
 }
 
+function hasPendingWork(item: QueueItem): boolean {
+  return (
+    item.acquire.status === "pending" ||
+    item.acquire.status === "waiting" ||
+    (item.acquire.status === "done" && item.transcribe.status === "pending")
+  );
+}
+
 function shortOutputFolder(path: string | null | undefined, fallback: string): string {
   const trimmed = path?.trim();
   if (!trimmed) return fallback;
@@ -682,10 +690,8 @@ export function QueuePanel({
       return;
     }
 
-    const pendingAcquire = items.filter(
-      (it) => it.acquire.status === "pending" || it.acquire.status === "waiting",
-    );
-    if (pendingAcquire.length === 0) {
+    const pendingItems = items.filter(hasPendingWork);
+    if (pendingItems.length === 0) {
       appendLog(t("msg.nothing_to_run"));
       return;
     }
@@ -693,7 +699,7 @@ export function QueuePanel({
     stopDownloadsRef.current = false;
     stopTranscriptionRef.current = false;
     setQueueActive(true);
-    appendLog(t("msg.starting_queue", { count: pendingAcquire.length }));
+    appendLog(t("msg.starting_queue", { count: pendingItems.length }));
 
     // Same array reference the runners mutate; must be visible in `finally`
     // so Stop/cancel can discard leftover temp work dirs.
@@ -702,7 +708,7 @@ export function QueuePanel({
     try {
       const { runAcquireLoop, runTranscribeLoop, PendingArtifactsBackpressure } =
         await import("../lib/queueRunners");
-      const backpressure = PendingArtifactsBackpressure.fromSettings(settings);
+      const backpressure = PendingArtifactsBackpressure.fromSettings(settings, runnerItems);
 
       const onUpdate = () => setItems((prev) => [...prev]);
       const onStageError = (
@@ -1345,11 +1351,7 @@ export function QueuePanel({
                 !readinessComplete ||
                 queueRunning ||
                 queueLoad.status === "loading" ||
-                items.filter(
-                  (it) =>
-                    it.acquire.status === "pending" ||
-                    it.acquire.status === "waiting",
-                ).length === 0
+                !items.some(hasPendingWork)
               }
               onClick={() => void startQueue()}
             >
