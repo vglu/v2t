@@ -300,15 +300,39 @@ pub fn finish_browser_queue_job_timed(
     output_dir: &Path,
     export_webvtt: bool,
 ) -> Result<ProcessQueueItemResult, String> {
+    let sink: SinkHandle = TauriSink::handle(app.clone());
+    finish_browser_queue_job_with_sink(
+        &sink,
+        registry,
+        job_id,
+        tracks,
+        results,
+        work_dir,
+        delete_audio_after,
+        output_dir,
+        export_webvtt,
+    )
+}
+
+fn finish_browser_queue_job_with_sink(
+    sink: &SinkHandle,
+    registry: &JobCancelRegistry,
+    job_id: &str,
+    tracks: &[BrowserTrackInfo],
+    results: &[TimedTranscript],
+    work_dir: &str,
+    delete_audio_after: bool,
+    output_dir: &Path,
+    export_webvtt: bool,
+) -> Result<ProcessQueueItemResult, String> {
     if tracks.len() != results.len() {
         return Err("tracks and results length mismatch".to_string());
     }
     let Some(cancel) = registry.token_for(job_id) else {
         return Err("Job is not active".to_string());
     };
-    let sink: SinkHandle = TauriSink::handle(app.clone());
     finish_browser_tracks(
-        &sink,
+        sink,
         &cancel,
         job_id,
         tracks,
@@ -2209,6 +2233,60 @@ mod tests {
     use super::*;
     use crate::timed_transcript::{format_webvtt, outputs_complete_for_resume, TimedSegment};
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    struct NoopSink;
+
+    impl crate::progress::ProgressSink for NoopSink {
+        fn emit(&self, _: JobEvent) {}
+    }
+
+    #[test]
+    fn browser_finish_after_two_stage_acquire() {
+        let dir = test_dir("browser-stage");
+        let output = dir.join("out");
+        let work = dir.join("work");
+        fs::create_dir_all(&work).unwrap();
+        let track = BrowserTrackInfo {
+            wav_path: work.join("audio.wav").to_string_lossy().into_owned(),
+            transcript_path: output.join("track.txt").to_string_lossy().into_owned(),
+            skip_transcribe: false,
+        };
+        let registry = JobCancelRegistry::default();
+        let job_id = "browser-stage";
+        let stage_key = format!("{job_id}:acquire");
+        registry.register_job(&stage_key);
+        crate::finish_acquire_job(
+            &registry,
+            job_id,
+            &Ok(AcquireOutcome::BrowserPrepared {
+                tracks: vec![track.clone()],
+                work_dir: work.to_string_lossy().into_owned(),
+                delete_audio_after: false,
+                language: None,
+                whisper_model_id: "base".into(),
+                export_webvtt: false,
+            }),
+        );
+        let sink: SinkHandle = std::sync::Arc::new(NoopSink);
+
+        let result = finish_browser_queue_job_with_sink(
+            &sink,
+            &registry,
+            job_id,
+            &[track],
+            &[TimedTranscript::plain_text_only("hello")],
+            work.to_str().unwrap(),
+            false,
+            &output,
+            false,
+        );
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(fs::read_to_string(output.join("track.txt")).unwrap(), "hello");
+        registry.finish_job(job_id);
+        assert!(registry.token_for(job_id).is_none());
+        assert!(registry.token_for(&stage_key).is_none());
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     fn test_dir(name: &str) -> PathBuf {
         let nonce = SystemTime::now()

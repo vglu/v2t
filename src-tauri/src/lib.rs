@@ -306,12 +306,20 @@ async fn acquire_media_item(
         Some(&pacing_cfg),
     )
     .await;
-    registry.finish_job(&stage_key);
+    finish_acquire_job(&registry, &job_id_for_claims, &result);
+    result
+}
+
+fn finish_acquire_job(
+    registry: &JobCancelRegistry,
+    job_id: &str,
+    result: &Result<AcquireOutcome, String>,
+) {
+    registry.finish_job(&format!("{job_id}:acquire"));
     if !matches!(result, Ok(job::AcquireOutcome::BrowserPrepared { .. })) {
         // Only a browser job keeps names past Acquire (until its results are written).
-        output_names::release_job_claims(&job_id_for_claims);
+        output_names::release_job_claims(job_id);
     }
-    result
 }
 
 /// Stage B command: artifact → transcript. Registers a token under `<job_id>:transcribe`.
