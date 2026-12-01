@@ -91,8 +91,11 @@ export default function App() {
   /** Latest settings, also for callbacks that outlive the render that made them.
    * Change settings only through `applySettings`, which keeps both in step. */
   const settingsRef = useRef(settings);
+  const settingsRevision = useRef(0);
   const applySettings = useCallback(
     (next: AppSettings, token = settingsRef.current.apiServer.bearerToken) => {
+      // Syncing just the token must not invalidate a pending Save's rollback.
+      if (next !== settingsRef.current) settingsRevision.current += 1;
       const updated = withApiToken(next, token);
       settingsRef.current = updated;
       setSettings(updated);
@@ -321,9 +324,10 @@ export default function App() {
     // Commit before the write: whatever changes settings while it runs must
     // build on what is being saved, or it would overwrite it.
     const draft = applySettings(prefsDraft);
+    const revision = settingsRevision.current;
     const ok = await writeSettings(draft);
     // Roll back unless something newer was built on the draft meanwhile.
-    if (!ok && settingsRef.current === draft) applySettings(previous);
+    if (!ok && settingsRevision.current === revision) applySettings(previous);
     setSaving(false);
     setSavingDraft(false);
     setToast(saveToast(ok));
