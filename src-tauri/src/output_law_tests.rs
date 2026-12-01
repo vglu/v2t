@@ -1007,6 +1007,64 @@ async fn stalled_download_is_retried() {
     assert_eq!(tools.calls.load(Ordering::SeqCst), 2);
 }
 
+#[tokio::test(start_paused = true)]
+async fn stalled_download_obeys_attempt_limit_and_cancellation() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct FailingTools {
+        calls: AtomicUsize,
+        error: &'static str,
+        cancel: Option<CancellationToken>,
+    }
+
+    #[async_trait::async_trait]
+    impl pipeline::RemoteMediaTools for FailingTools {
+        async fn download(&self, _: &crate::yt_dlp_args::YtDlpArgs) -> Result<std::process::Output, String> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            if let Some(cancel) = &self.cancel {
+                cancel.cancel();
+            }
+            Err(self.error.to_string())
+        }
+
+        async fn lacks_audio(&self, _: &[PathBuf]) -> Result<bool, String> {
+            panic!("download did not succeed")
+        }
+    }
+
+    for (error, cancel_on_download, expected_calls, expected_error) in [
+        ("yt-dlp stalled (no output for 120s)", false, 3, "yt-dlp stalled"),
+        ("unexpected runner error", false, 1, "unexpected runner error"),
+        ("yt-dlp stalled (no output for 120s)", true, 1, pipeline::JOB_CANCELLED_MSG),
+    ] {
+        let env = Env::new("stalled-retry-limit");
+        let work = env.root.join("work");
+        fs::create_dir(&work).unwrap();
+        let cancel = CancellationToken::new();
+        let tools = FailingTools {
+            calls: AtomicUsize::new(0),
+            error,
+            cancel: cancel_on_download.then(|| cancel.clone()),
+        };
+        let pacing = crate::net_pacing::PacingConfig {
+            min_interval: std::time::Duration::ZERO,
+            jitter: std::time::Duration::ZERO,
+            cooldown_on_429: std::time::Duration::ZERO,
+            backoff_base: std::time::Duration::from_secs(1),
+            backoff_max: std::time::Duration::from_secs(10),
+            max_attempts: 3,
+        };
+        let result = pipeline::prepare_remote_media(
+            "https://example.com/video", &work, None, None,
+            crate::yt_dlp_args::YtDlpConfigFiles::Ignore, None, None, &cancel,
+            None, Some(&pacing), &tools, &FakeDownloader::default(),
+        ).await;
+        assert!(result.unwrap_err().contains(expected_error));
+        assert_eq!(tools.calls.load(Ordering::SeqCst), expected_calls);
+        assert!(!work.exists());
+    }
+}
+
 #[tokio::test]
 async fn best_audio_retry_is_not_copied_as_video() {
     #[cfg(unix)]
