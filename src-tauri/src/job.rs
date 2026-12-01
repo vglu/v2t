@@ -286,7 +286,7 @@ fn stable_checkpoint_key(
             // Legacy keys cannot distinguish pyannote from tinydiarize. Leave the old
             // directories untouched and start a fresh, mode-specific checkpoint set.
             format!(
-                "{LOCAL_WHISPER_PROVIDER_SCOPE}:v3:{}:{}",
+                "{LOCAL_WHISPER_PROVIDER_SCOPE}:v4:{}:{}",
                 if use_tdrz { "tdrz" } else { "plain" },
                 match vad_model {
                     Some(path) => sha256_file_hex(path)?,
@@ -2334,36 +2334,37 @@ fn build_asr_provenance(
             settings.whisper_model.trim().to_string(),
         ),
     };
-    let first = runs.first();
+    let selected: Vec<_> = runs.iter().filter(|run| run.selected).collect();
+    let first = selected.first().copied();
     let temperature = first.and_then(|first| {
-        runs.iter()
+        selected.iter()
             .all(|run| run.temperature == first.temperature)
             .then_some(first.temperature)
     });
     let vad_enabled = first.and_then(|first| {
-        runs.iter()
+        selected.iter()
             .all(|run| run.vad_enabled == first.vad_enabled)
             .then_some(first.vad_enabled)
     });
     let vad_model = first.and_then(|first| {
-        runs.iter()
+        selected.iter()
             .all(|run| run.vad_model == first.vad_model)
             .then(|| first.vad_model.clone())
             .flatten()
     });
     let vad_min_speech_ms = first.and_then(|first| {
-        runs.iter()
+        selected.iter()
             .all(|run| run.vad_min_speech_ms == first.vad_min_speech_ms)
             .then_some(first.vad_min_speech_ms)
             .flatten()
     });
     let condition_on_previous_text = first.and_then(|first| {
-        runs.iter()
+        selected.iter()
             .all(|run| run.condition_on_previous_text == first.condition_on_previous_text)
             .then_some(first.condition_on_previous_text)
     });
     let suppress_nst = first.and_then(|first| {
-        runs.iter()
+        selected.iter()
             .all(|run| run.suppress_nst == first.suppress_nst)
             .then_some(first.suppress_nst)
     });
@@ -2529,6 +2530,7 @@ mod tests {
         assert_eq!(provenance.suppress_nst, None);
         let run = crate::timed_transcript::AsrDecodeRun {
             temperature: 0.0,
+            selected: true,
             condition_on_previous_text: true,
             isolated_clip: false,
             suppress_nst: true,
@@ -2550,6 +2552,7 @@ mod tests {
         let runs = vec![
             AsrDecodeRun {
                 temperature: 0.0,
+                selected: true,
                 condition_on_previous_text: true,
                 isolated_clip: false,
                 suppress_nst: true,
@@ -2559,6 +2562,7 @@ mod tests {
             },
             AsrDecodeRun {
                 temperature: 0.2,
+                selected: true,
                 condition_on_previous_text: true,
                 isolated_clip: false,
                 suppress_nst: true,
@@ -2582,6 +2586,12 @@ mod tests {
         assert_eq!(single.vad_enabled, Some(true));
         assert_eq!(single.vad_model.as_deref(), Some("vad.bin"));
         assert_eq!(single.vad_min_speech_ms, Some(400));
+        let mut rejected = runs.clone();
+        rejected[1].selected = false;
+        let provenance = build_asr_provenance(&settings, None, &rejected).unwrap();
+        assert_eq!(provenance.temperature, Some(0.0));
+        assert_eq!(provenance.vad_enabled, Some(false));
+        assert!(!provenance.decode_runs[1].selected);
     }
 
     #[test]

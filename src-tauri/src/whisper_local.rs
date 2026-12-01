@@ -32,7 +32,11 @@ const WEBVTT_MAX_SEGMENT_CHARS: &str = "50";
 
 type DecodeRuns = Mutex<Vec<AsrDecodeRun>>;
 
-fn record_decode_run(runs: &DecodeRuns, args: &[String], isolated_clip: bool) -> Result<(), String> {
+fn record_decode_run(
+    runs: &DecodeRuns,
+    args: &[String],
+    isolated_clip: bool,
+) -> Result<usize, String> {
     let value = |flag: &str| -> Result<Option<&str>, String> {
         match args.iter().position(|arg| arg == flag) {
             Some(index) => args
@@ -69,19 +73,21 @@ fn record_decode_run(runs: &DecodeRuns, args: &[String], isolated_clip: bool) ->
         ),
         None => None,
     };
-    runs
+    let mut runs = runs
         .lock()
-        .map_err(|e| format!("Decode provenance lock failed: {e}"))?
-        .push(AsrDecodeRun {
-            temperature,
-            condition_on_previous_text: true,
-            isolated_clip,
-            suppress_nst: args.iter().any(|arg| arg == "--suppress-nst"),
-            vad_enabled,
-            vad_model,
-            vad_min_speech_ms,
-        });
-    Ok(())
+        .map_err(|e| format!("Decode provenance lock failed: {e}"))?;
+    let index = runs.len();
+    runs.push(AsrDecodeRun {
+        temperature,
+        selected: false,
+        condition_on_previous_text: true,
+        isolated_clip,
+        suppress_nst: args.iter().any(|arg| arg == "--suppress-nst"),
+        vad_enabled,
+        vad_model,
+        vad_min_speech_ms,
+    });
+    Ok(index)
 }
 
 fn safe_job_token(job_id: &str) -> String {
@@ -459,7 +465,7 @@ async fn transcribe_one_wav_opts(
         label_speakers,
         force_no_vad,
     );
-    record_decode_run(runs, &args, force_no_vad)?;
+    let mut primary_run = record_decode_run(runs, &args, force_no_vad)?;
     let mut out =
         run_whisper_cli_with_progress(cli, &args, WHISPER_TIMEOUT, cancel, sink, job_id).await?;
     if !out.status.success() {
@@ -479,7 +485,7 @@ async fn transcribe_one_wav_opts(
                         subtask_total: None,
                         subtask_percent: None,
                     }));
-                    record_decode_run(runs, &args, force_no_vad)?;
+                    primary_run = record_decode_run(runs, &args, force_no_vad)?;
                     out = run_whisper_cli_with_progress(
                         &cpu_cli,
                         &args,
@@ -504,7 +510,8 @@ async fn transcribe_one_wav_opts(
     let (transcript, quality_samples) =
         read_whisper_transcript(out_base, export_webvtt, label_speakers)?;
 
-    finish_whisper_decode(
+    let retry_run = Mutex::new(None);
+    let (transcript, quality_samples, retried) = finish_whisper_decode(
         transcript,
         quality_samples,
         export_webvtt,
@@ -522,7 +529,10 @@ async fn transcribe_one_wav_opts(
             let retry_args = build_retry_args(&args, &retry_base, force_no_vad, || {
                 vad_model.map(Path::to_path_buf)
             });
-            record_decode_run(runs, &retry_args, force_no_vad)?;
+            let index = record_decode_run(runs, &retry_args, force_no_vad)?;
+            *retry_run
+                .lock()
+                .map_err(|e| format!("Decode provenance lock failed: {e}"))? = Some(index);
             let result = match run_whisper_cli_with_progress(
                 cli, &retry_args, WHISPER_TIMEOUT, cancel, sink, job_id,
             )
@@ -543,7 +553,22 @@ async fn transcribe_one_wav_opts(
             result
         },
     )
-    .await
+    .await?;
+    let selected = if retried {
+        retry_run
+            .into_inner()
+            .map_err(|e| format!("Decode provenance lock failed: {e}"))?
+            .ok_or_else(|| "Missing retry provenance".to_string())?
+    } else {
+        primary_run
+    };
+    let mut runs = runs
+        .lock()
+        .map_err(|e| format!("Decode provenance lock failed: {e}"))?;
+    runs.get_mut(selected)
+        .ok_or_else(|| "Missing selected decode provenance".to_string())?
+        .selected = true;
+    Ok((transcript, quality_samples))
 }
 
 async fn finish_whisper_decode<F, Fut>(
@@ -554,7 +579,7 @@ async fn finish_whisper_decode<F, Fut>(
     sink: &SinkHandle,
     job_id: &str,
     retry: F,
-) -> Result<(TimedTranscript, Vec<SegmentQualitySample>), String>
+) -> Result<(TimedTranscript, Vec<SegmentQualitySample>, bool), String>
 where
     F: FnOnce() -> Fut,
     Fut: std::future::Future<
@@ -566,6 +591,7 @@ where
     }
     // One anti-loop retry: temperature bump + VAD (if not already) when the first
     // pass produced consecutive identical cues (classic silence hallucination).
+    let mut selected_retry = false;
     if has_hallucination_loops(&transcript) {
         sink.emit(JobEvent::QueueJobProgress(QueueJobProgressEvent {
             job_id: job_id.to_string(),
@@ -589,6 +615,7 @@ where
             {
                 transcript = retried;
                 quality_samples = retried_samples;
+                selected_retry = true;
             }
             other => {
                 let reason = match other {
@@ -630,7 +657,7 @@ where
     if export_webvtt {
         require_timed_segments_for_export(&transcript, true, "Local Whisper")?;
     }
-    Ok((transcript, quality_samples))
+    Ok((transcript, quality_samples, selected_retry))
 }
 
 fn retry_preserves_first(first: &TimedTranscript, retry: &TimedTranscript) -> bool {
@@ -1928,7 +1955,7 @@ fn read_whisper_checkpoint(path: &Path, timed: bool) -> Result<Option<WhisperChe
         Ok(saved) => saved,
         Err(_) => return Ok(None),
     };
-    if saved.decode_runs.is_empty()
+    if !saved.decode_runs.iter().any(|run| run.selected)
         || (timed
             && ((!saved.transcript.text.trim().is_empty() && saved.transcript.segments.is_empty())
                 || validate_segments(&saved.transcript.segments).is_err()))
@@ -2030,6 +2057,7 @@ mod tests {
             chunk_start_ms: 123,
             decode_runs: vec![AsrDecodeRun {
                 temperature: 0.2,
+                selected: true,
                 condition_on_previous_text: true,
                 isolated_clip: false,
                 suppress_nst: true,
@@ -2107,10 +2135,11 @@ mod tests {
         let cancel = CancellationToken::new();
         let original = card57_loop();
         let expected = collapse_hallucination_loops(original.clone()).0;
-        let (actual, _) = finish_whisper_decode(original, vec![], true, &cancel, &sink, "test", || async {
+        let (actual, _, selected_retry) = finish_whisper_decode(original, vec![], true, &cancel, &sink, "test", || async {
             Ok(Some((TimedTranscript::plain_text_only(""), vec![])))
         }).await.unwrap();
         assert_eq!(actual, expected);
+        assert!(!selected_retry);
     }
 
     #[tokio::test]
@@ -2135,12 +2164,13 @@ mod tests {
             compression_ratio: None,
             no_speech_prob: None,
         };
-        let (accepted, samples) = finish_whisper_decode(
+        let (accepted, samples, selected_retry) = finish_whisper_decode(
             original.clone(), vec![], true, &cancel, &sink, "test",
             || async { Ok(Some((good.clone(), vec![sample.clone()]))) },
         ).await.unwrap();
         assert_eq!(accepted, good);
         assert_eq!(samples, vec![sample.clone()]);
+        assert!(selected_retry);
 
         for candidate in [
             TimedTranscript::from_segments(good.segments[..2].to_vec()),
@@ -2153,12 +2183,13 @@ mod tests {
             }]),
             original.clone(),
         ] {
-            let (actual, actual_samples) = finish_whisper_decode(
+            let (actual, actual_samples, selected_retry) = finish_whisper_decode(
                 original.clone(), vec![sample.clone()], true, &cancel, &sink, "test",
                 || async { Ok(Some((candidate, vec![]))) },
             ).await.unwrap();
             assert_eq!(actual, fallback);
             assert_eq!(actual_samples, vec![sample.clone()]);
+            assert!(!selected_retry);
         }
     }
 

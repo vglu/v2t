@@ -938,6 +938,8 @@ impl AsrCueQuality {
 #[serde(rename_all = "camelCase")]
 pub struct AsrDecodeRun {
     pub temperature: f64,
+    /// Selected as the result of this decode; isolated clips may still be rejected during splice.
+    pub selected: bool,
     pub condition_on_previous_text: bool,
     pub isolated_clip: bool,
     pub suppress_nst: bool,
@@ -956,7 +958,7 @@ pub struct AsrProvenance {
     pub model: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
-    /// Summary values are null when attempts differ or the provider does not expose them.
+    /// Summary values are null when selected decodes differ or the provider does not expose them.
     pub temperature: Option<f64>,
     pub condition_on_previous_text: Option<bool>,
     pub suppress_nst: Option<bool>,
