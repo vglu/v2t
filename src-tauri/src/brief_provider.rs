@@ -14,6 +14,14 @@ use crate::settings::BriefDocMode;
 
 const GEMINI_BASE: &str = "https://generativelanguage.googleapis.com/v1beta";
 
+pub(crate) fn truncate_utf8_bytes(text: &str, max_bytes: usize) -> &str {
+    let mut end = text.len().min(max_bytes);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
 // ── Domain types ─────────────────────────────────────────────────────────────
 
 /// A timestamped visual moment worth screenshotting (output of pass 1).
@@ -531,7 +539,7 @@ Transcript:
         // Strip markdown code fences if model wrapped output despite responseMimeType
         let clean = text.trim().trim_start_matches("```json").trim_start_matches("```").trim_end_matches("```").trim();
         let parsed: serde_json::Value =
-            serde_json::from_str(clean).map_err(|e| format!("Failed to parse doc JSON: {e}\nRaw: {}", &clean[..clean.len().min(500)]))?;
+            serde_json::from_str(clean).map_err(|e| format!("Failed to parse doc JSON: {e}\nRaw: {}", truncate_utf8_bytes(clean, 500)))?;
 
         let mut doc = brief_doc_from_json(&parsed, source_name);
         doc.doc_mode = self.mode;
@@ -618,7 +626,7 @@ There are {n} screenshots (frame_index 0..{last}). Classify every one."#,
             .trim_end_matches("```")
             .trim();
         let parsed: serde_json::Value = serde_json::from_str(clean)
-            .map_err(|e| format!("Failed to parse gate JSON: {e}\nRaw: {}", &clean[..clean.len().min(400)]))?;
+            .map_err(|e| format!("Failed to parse gate JSON: {e}\nRaw: {}", truncate_utf8_bytes(clean, 400)))?;
 
         let mut decisions: Vec<FrameGateDecision> = frames
             .iter()

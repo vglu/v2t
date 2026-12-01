@@ -422,6 +422,9 @@ fn truncate_transcript(text: &str, max_chars: usize) -> (String, bool) {
 /// Detect hallucination loops: same line repeated 5+ times in a 100-line window.
 fn detect_transcript_gaps(text: &str) -> bool {
     let lines: Vec<&str> = text.lines().collect();
+    if lines.is_empty() {
+        return false;
+    }
     for window in lines.windows(100.min(lines.len())) {
         let mut counts = std::collections::HashMap::new();
         for line in window {
@@ -805,6 +808,30 @@ fn parse_vtt_start_time(line: &str) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn card33_empty_transcript_reaches_provider() {
+        struct NullSink;
+        impl crate::progress::ProgressSink for NullSink {
+            fn emit(&self, _: crate::progress::JobEvent) {}
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let transcript = dir.path().join("card33-empty.txt");
+        std::fs::write(&transcript, "").unwrap();
+        let sink: SinkHandle = std::sync::Arc::new(NullSink);
+        let result = run_pipeline_with_provider(
+            &sink,
+            "card33",
+            &transcript,
+            None,
+            None,
+            &AppSettings::default(),
+            &CancellationToken::new(),
+            Box::new(crate::brief_provider::MockProvider::failing_doc("provider reached")),
+        ).await;
+        assert!(result.unwrap_err().contains("provider reached"));
+    }
 
     #[test]
     fn truncate_at_boundary() {

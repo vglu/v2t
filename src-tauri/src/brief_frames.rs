@@ -668,7 +668,7 @@ fn sanitize_label(label: &str) -> String {
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
         .join("_");
-    clean[..clean.len().min(40)].to_lowercase()
+    crate::brief_provider::truncate_utf8_bytes(&clean, 40).to_lowercase()
 }
 
 #[cfg(test)]
@@ -681,6 +681,11 @@ mod tests {
         assert_eq!(sanitize_label("some_label_ok"), "some_label_ok");
         assert_eq!(sanitize_label("a-b.c"), "a_b_c");
         assert_eq!(sanitize_label("___"), "");
+    }
+
+    #[test]
+    fn card33_sanitize_label_at_unicode_boundary() {
+        assert_eq!(sanitize_label(&format!("{}яtail", "a".repeat(39))), "a".repeat(39));
     }
 
     #[test]
