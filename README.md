@@ -58,14 +58,38 @@ In-app **Help** (header) covers common cases, speakers, modes, outputs, cookies,
 |----------|---------|
 | A TikTok or YouTube link as plain text | Profile **Simple**. Paste the link, **Start batch**. If the video has manual captions in a priority language, Whisper is skipped. |
 | A meeting as timed subtitles | Profile **Quality**. **General → Also save… → Export timed transcript as WebVTT**. Mode **On this computer**, model **`large-v3`**. You get `.txt` and `.vtt`. |
-| English meeting, who spoke when | Same as timed subtitles, then **Default video language = English** (not Auto). **Tools & advanced → Speaker labels → Label speakers**. The queue row for that file must also say **English**. Re-run; the old file is not rewritten. Cues look like `<v Person 1>…</v>`. Real names are not available. |
-| Russian, Ukrainian, or any other language, who spoke when | WebVTT on. **Tools & advanced → Speakers (pyannote diarize)**: Hugging Face token, Python with pyannote, then **Diarize speakers after transcription**. Whisper language stays as you set it. Setup: [tools/diarize/README.md](tools/diarize/README.md). |
+| English meeting, who spoke when | Same as timed subtitles, then **Default video language = English** (not Auto). **Tools & advanced → Speaker labels → Label speakers (Person 1 / Person 2)**. The queue row for that file must also say **English**. Re-run; the old file is not rewritten. Cues look like `<v Person 1>…</v>`. Real names are not available. |
+| Russian, Ukrainian, or any other language, who spoke when | WebVTT on. **Tools & advanced → Speakers (pyannote diarize)**: Hugging Face token, Python with pyannote, then **Diarize speakers after transcription (pyannote)**. Whisper language stays as you set it. Setup: [tools/diarize/README.md](tools/diarize/README.md). |
 | A whole playlist or a Castbox show | Paste the playlist or channel URL. One transcript per video or episode. With **Video** kept, playlist files go to `output/<playlist title>/` at ≤720p. |
 | A folder of recordings | **Files & folders**. **Power** (or Custom) can scan subfolders. |
 | Another program on this PC should submit jobs | **Tools & advanced → REST API**. Only `127.0.0.1`. Reference: [docs/API.md](docs/API.md), Swagger at `http://127.0.0.1:8788/v1/docs`. |
 | Slides, screenshots, or PDFs to text | **Tools & advanced → Vision / OCR → Gemini Vision** plus a Google API key. Dropped images otherwise error. |
 
 Language on a row already in the queue does **not** follow **Default video language**. Change that row’s language before you start it. **Save** in Preferences, or the run uses the previous settings.
+
+---
+
+## Hugging Face setup for pyannote speaker labels
+
+[Hugging Face](https://huggingface.co/) hosts machine-learning models. v2t uses its token for the optional **pyannote** step that marks who spoke when, after transcription. You do not need a Hugging Face token for ordinary transcription or to download Whisper models. English tinydiarize speaker labels are a separate option and do not need this token.
+
+1. Create an account at [Hugging Face Sign Up](https://huggingface.co/join) and sign in.
+2. Open **both** model pages: [pyannote/segmentation-3.0](https://huggingface.co/pyannote/segmentation-3.0) and [pyannote/speaker-diarization-3.1](https://huggingface.co/pyannote/speaker-diarization-3.1). On each page, review and accept the conditions and request access as prompted. These are separate restricted models; access to one does not grant access to the other. The pages say you need to agree to share your Hugging Face information with the model authors.
+3. Open [Access Tokens](https://huggingface.co/settings/tokens), choose **New token**, give it a name, and choose the **read** role. Create and copy the token. This role can read repositories your account can access; it does not allow writing. See [Hugging Face token documentation](https://huggingface.co/docs/hub/security-tokens).
+4. Set up Python and pyannote using [the diarize setup instructions](tools/diarize/README.md#setup-windows--cuda). The example is for Windows with CUDA: replace the example project path with the folder where you have v2t.
+5. In v2t, open **Preferences**. If using **Simple**, switch to **Quality** or **Power** to show the speaker controls (they also show when the profile reads **Custom**, which appears after you change a preset's settings). Under **General → Also save…**, enable **Export timed transcript as WebVTT**.
+6. Under **Tools & advanced → Speakers (pyannote diarize)**, paste the token into **Hugging Face token** and enter your virtual environment's Python executable in **Python path (venv with pyannote)** (on Windows, its `.venv\Scripts\python.exe`). Leave **run_diarize.py path (optional)** empty to use automatic lookup, or enter the path to `tools/diarize/run_diarize.py` if it is not found. Enable **Diarize speakers after transcription (pyannote)**. Under **If diarize fails**, choose **Keep transcript without Person tags (recommended)** or **Fail the job**. Click **Save changes**.
+
+Treat the token like a password: never commit it or share it. If it leaks, delete or refresh it under **Manage** on the Access Tokens page, then put the replacement in v2t. Normally v2t stores it in the operating system's credential store, not in `settings.json`; an older plaintext value may remain there if migration to the credential store has not succeeded.
+
+**Connection and privacy:** pyannote uses the token to load the models from Hugging Face. v2t passes a local WAV file path to the Python script, which runs the pipeline on that file; the script does not itself upload the audio or transcript to Hugging Face. This does not establish what every installed Python dependency may send. Other v2t features have their own network behavior: for example, an online transcription service receives audio. Review the services you enable.
+
+**Problems?**
+
+- **Access denied or model cannot load:** sign in to the same account used for the token, check access to **both** model pages, and check that the token has read access. Save the token again in v2t.
+- **The diarize checkbox is unavailable:** enable WebVTT and fill in both the token and Python path first.
+- **Python or script not found:** check the executable path and Python setup; if automatic script lookup fails, enter the script path explicitly.
+- **Transcript has no Person tags:** check **If diarize fails**. With the default **Keep transcript without Person tags (recommended)**, a diarization failure is reported in the queue log, not the job's error details. The log is collapsed by default; click **Show log ▾** below the queue to see the `[diarize]` warning and its details. With **Fail the job**, check the job's error details.
 
 ---
 

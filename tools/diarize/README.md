@@ -16,18 +16,18 @@ You can reuse the spike venv at `spikes/diarize-pyannote-20260725\.venv` if it a
 
 ## Hugging Face
 
-1. Token: https://huggingface.co/settings/tokens  
-2. Accept: https://huggingface.co/pyannote/speaker-diarization-3.1 (and linked models)
+See the [Hugging Face setup guide](../../README.md#hugging-face-setup-for-pyannote-speaker-labels) for the account, token, model access, and v2t settings.
 
 ## v2t Preferences
 
-1. Essentials → Also save… → **Export WebVTT**
-2. Advanced → **Speakers (pyannote diarize)**  
-   - Hugging Face token  
-   - Python path → `…\Scripts\python.exe`  
-   - Optional script path (default: `tools/diarize/run_diarize.py`)  
-   - Enable **Diarize speakers after transcription**  
-   - Fail policy: keep transcript (default) or fail job
+1. **General → Also save… → Export timed transcript as WebVTT**
+2. **Tools & advanced → Speakers (pyannote diarize)**
+   - **Hugging Face token**
+   - **Python path (venv with pyannote)** → `…\Scripts\python.exe`
+   - **run_diarize.py path (optional)**: leave empty for automatic lookup of `tools/diarize/run_diarize.py`
+   - Enable **Diarize speakers after transcription (pyannote)**
+   - **If diarize fails**: **Keep transcript without Person tags (recommended)** (default) or **Fail the job**
+3. Click **Save changes**.
 
 ASR (large-v3 + `-l ru`) is unchanged; Person tags are merged after.
 
