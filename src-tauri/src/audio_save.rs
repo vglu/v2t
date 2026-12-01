@@ -190,6 +190,45 @@ pub async fn extract_audio_from_local_video(
 mod tests {
     use super::*;
 
+    struct StopAfterWrite;
+
+    #[async_trait::async_trait]
+    impl FfmpegRun for StopAfterWrite {
+        async fn run(
+            &self,
+            _ffmpeg: &Path,
+            args: &[String],
+            cancel: &CancellationToken,
+        ) -> Result<(), String> {
+            fs::write(args.last().unwrap(), b"audio").unwrap();
+            cancel.cancel();
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn stop_after_audio_extraction_does_not_publish() {
+        let dir = tempfile::tempdir().unwrap();
+        let cancel = CancellationToken::new();
+        let result = extract_audio_from_local_video(
+            &StopAfterWrite,
+            Path::new("fake-ffmpeg"),
+            None,
+            Path::new("input.mp4"),
+            dir.path(),
+            DownloadedAudioFormat::M4a,
+            |_, temp| {
+                let dest = dir.path().join("published.m4a");
+                fs::rename(temp, &dest).unwrap();
+                Ok(dest)
+            },
+            &cancel,
+        )
+        .await;
+        assert_eq!(result, Err(crate::pipeline::JOB_CANCELLED_MSG.to_string()));
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
     #[test]
     fn container_ext_known_codecs() {
         assert_eq!(container_ext_for_codec("aac"), Some("m4a"));

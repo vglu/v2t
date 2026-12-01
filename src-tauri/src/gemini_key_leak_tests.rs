@@ -222,6 +222,25 @@ async fn ocr_stop_interrupts_a_silent_server() {
     );
 }
 
+#[tokio::test(start_paused = true)]
+async fn ocr_times_out_on_a_silent_server() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/v1beta", listener.local_addr().unwrap());
+    let (connected, seen) = tokio::sync::oneshot::channel();
+    let server = tokio::spawn(async move {
+        let (_connection, _) = listener.accept().await.unwrap();
+        let _ = connected.send(());
+        std::future::pending::<()>().await;
+    });
+    let result = tokio::time::timeout(Duration::from_secs(121), run_ocr(&base, KEY)).await;
+    server.abort();
+    seen.await.expect("OCR did not connect");
+    assert_eq!(
+        result.expect("OCR had no request timeout"),
+        Err("Gemini OCR timed out".to_string())
+    );
+}
+
 #[tokio::test]
 async fn ocr_rejects_empty_and_blocked_responses() {
     for body in [
