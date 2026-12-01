@@ -579,16 +579,14 @@ pub async fn run_acquire_stage(
     // any failure (private playlist, single video, no internet, yt-dlp version
     // mismatch) is logged and silently ignored — pipeline continues unchanged.
     //
-    // Skipped for single-item URLs (TikTok /video/, youtu.be/, youtube.com/watch
-    // without list=) because pre-resolve would waste a network round-trip that
-    // returns no useful subtask list.
+    // Skip only URLs known to identify one video; ambiguous URLs must be resolved.
     //
     // When pre-resolve succeeds on a single-video URL (no entries), the raw JSON
     // is stashed for reuse by the media-info step below.
     let mut pre_resolve_single_json: Option<String> = None;
     let mut resolved_info = None;
     if (source_kind == "url" || pipeline::is_http_url(&source))
-        && !yt_dlp_metadata::is_single_item_url(&source)
+        && !(yt_dlp_metadata::is_single_item_url(&source) && is_one_video_url(&source))
         && !cancel.is_cancelled()
     {
         if let Some(yt_dlp) = deps::resolve_tool_path(yt_dlp_path_override.as_deref(), "yt-dlp") {
@@ -657,14 +655,25 @@ pub async fn run_acquire_stage(
 
     // K (Wave 5): YouTube subtitle fast-path. When the user has opted in and the
     // video has manual subs in a priority language, fetch the SRT directly and
-    // skip download + Whisper. Single-video URLs only — pure-playlist URLs would
-    // need per-entry probes that are not worth the round-trips on a 100-item list.
+    // skip download + Whisper. Only use it when the source is known to be single.
     // D5: when Brief is enabled, disable this fast-path so we always get audio
     // (and thus a proper VTT) + a video file for frame extraction.
     if let Some(outcome) = try_resolved_subs_fast_path(
-        &law, &sink, &job_id, job_index, &source, &source_kind, &display_label,
-        &date, &settings, &out_dir, yt_dlp_path_override.as_deref(), resolved_info.as_ref(),
-        &cancel, gate, pacing,
+        &law,
+        &sink,
+        &job_id,
+        job_index,
+        &source,
+        &source_kind,
+        &display_label,
+        &date,
+        &settings,
+        &out_dir,
+        yt_dlp_path_override.as_deref(),
+        resolved_info.as_ref(),
+        &cancel,
+        gate,
+        pacing,
     )
     .await?
     {
@@ -1638,7 +1647,7 @@ async fn try_resolved_subs_fast_path(
     settings: &AppSettings,
     out_dir: &Path,
     yt_dlp_path_override: Option<&str>,
-    _resolved_info: Option<&yt_dlp_metadata::PlaylistInfo>,
+    resolved_info: Option<&yt_dlp_metadata::PlaylistInfo>,
     cancel: &CancellationToken,
     gate: Option<&HostGate>,
     pacing: Option<&PacingConfig>,
@@ -1647,12 +1656,30 @@ async fn try_resolved_subs_fast_path(
         && settings.use_subtitles_when_available
         && !settings.generate_brief
         && !subs::is_pure_playlist_url(source)
+        && match resolved_info {
+            Some(info) => info
+                .entries
+                .as_ref()
+                .map_or(true, |entries| entries.len() <= 1),
+            None => is_one_video_url(source),
+        }
         && !cancel.is_cancelled()
     {
         if let Some(yt_dlp) = deps::resolve_tool_path(yt_dlp_path_override, "yt-dlp") {
             return try_subs_fast_path(
-                law, sink, job_id, job_index, source, display_label, date, settings, out_dir,
-                &yt_dlp, cancel, gate, pacing,
+                law,
+                sink,
+                job_id,
+                job_index,
+                source,
+                display_label,
+                date,
+                settings,
+                out_dir,
+                &yt_dlp,
+                cancel,
+                gate,
+                pacing,
             )
             .await;
         }

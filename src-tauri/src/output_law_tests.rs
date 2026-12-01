@@ -1688,7 +1688,7 @@ fn registry_does_not_store_links() {
 
 // ── Rework 2: early "already done" only for a source that is one track ──────
 
-fn fake_subtitle_yt_dlp(env: &Env) -> PathBuf {
+fn fake_subtitle_yt_dlp(env: &Env, fail_metadata: bool, multiple: bool) -> PathBuf {
     #[cfg(windows)]
     let (name, script) = ("fake-yt-dlp.cmd", r#"@echo off
 setlocal
@@ -1739,6 +1739,39 @@ done
 exit 2
 "#);
     let path = env.root.join(name);
+    #[cfg(windows)]
+    let script = if fail_metadata {
+        script.replace(
+            "echo {\"_type\":\"playlist\",\"entries\":[{\"id\":\"one\"},{\"id\":\"two\"}]}",
+            "exit /b 1",
+        )
+    } else {
+        script.to_string()
+    };
+    #[cfg(unix)]
+    let script = if fail_metadata {
+        script.replace(
+            "echo '{\"_type\":\"playlist\",\"entries\":[{\"id\":\"one\"},{\"id\":\"two\"}]}'",
+            "exit 1",
+        )
+    } else {
+        script.to_string()
+    };
+    #[cfg(windows)]
+    let script = if multiple {
+        script
+    } else {
+        script.replace("echo {\"id\":\"two\",\"subtitles\":{\"en\":[{\"ext\":\"srt\"}]}}\n", "")
+    };
+    #[cfg(unix)]
+    let script = if multiple {
+        script
+    } else {
+        script.replace(
+            "echo '{\"id\":\"two\",\"subtitles\":{\"en\":[{\"ext\":\"srt\"}]}}'; ",
+            "",
+        )
+    };
     fs::write(&path, script).unwrap();
     #[cfg(unix)]
     {
@@ -1751,28 +1784,32 @@ exit 2
 #[tokio::test]
 async fn resolved_channel_with_two_videos_must_not_finish_from_first_subtitle() {
     let env = Env::new("subs-channel");
-    let yt = fake_subtitle_yt_dlp(&env);
-    let source = "https://www.youtube.com/@channel/videos";
+    let yt = fake_subtitle_yt_dlp(&env, false, true);
     let mut settings = env.settings("{title}.{ext}");
     settings.use_subtitles_when_available = true;
     settings.subtitle_priority_langs = vec!["en".into()];
     let cancel = CancellationToken::new();
-    let meta = yt_dlp_metadata::resolve_playlist_metadata(
-        &yt, source, None, None, settings.yt_dlp_config_files(), &cancel, None, None,
-    ).await.unwrap();
-    assert_eq!(meta.info.entries.as_ref().unwrap().len(), 2);
-    let outcome = try_resolved_subs_fast_path(
-        &env.window(), &quiet(), "channel", 1, source, "url", "Channel", DATE,
-        &settings, &env.out, yt.to_str(), Some(&meta.info), &cancel, None, None,
-    ).await.unwrap();
-    assert!(outcome.is_none(), "channel incorrectly completed with only the first video: {outcome:?}");
+    for source in [
+        "https://www.youtube.com/@channel/videos",
+        "https://vimeo.com/showcase/123",
+    ] {
+        let meta = yt_dlp_metadata::resolve_playlist_metadata(
+            &yt, source, None, None, settings.yt_dlp_config_files(), &cancel, None, None,
+        ).await.unwrap();
+        assert_eq!(meta.info.entries.as_ref().unwrap().len(), 2);
+        let outcome = try_resolved_subs_fast_path(
+            &env.window(), &quiet(), "channel", 1, source, "url", "Channel", DATE,
+            &settings, &env.out, yt.to_str(), Some(&meta.info), &cancel, None, None,
+        ).await.unwrap();
+        assert!(outcome.is_none(), "{source} incorrectly completed with only the first video: {outcome:?}");
+    }
     assert!(env.out_names().is_empty());
 }
 
 #[tokio::test]
 async fn single_video_still_completes_from_manual_subtitles() {
     let env = Env::new("subs-single");
-    let yt = fake_subtitle_yt_dlp(&env);
+    let yt = fake_subtitle_yt_dlp(&env, false, false);
     let source = "https://www.youtube.com/watch?v=one";
     let mut settings = env.settings("{title}.{ext}");
     settings.use_subtitles_when_available = true;
@@ -1785,6 +1822,53 @@ async fn single_video_still_completes_from_manual_subtitles() {
         panic!("single video did not use subtitles");
     };
     assert!(read(Path::new(&transcript_path)).contains("First video"));
+}
+
+#[tokio::test]
+async fn unresolved_ambiguous_urls_do_not_use_subtitles() {
+    let env = Env::new("subs-unresolved");
+    let yt = fake_subtitle_yt_dlp(&env, true, true);
+    let mut settings = env.settings("{title}.{ext}");
+    settings.use_subtitles_when_available = true;
+    settings.subtitle_priority_langs = vec!["en".into()];
+    let cancel = CancellationToken::new();
+    for source in [
+        "https://www.youtube.com/@channel/videos",
+        "https://vimeo.com/showcase/123",
+        "https://example.com/youtube.com/watch?v=one",
+    ] {
+        let meta = yt_dlp_metadata::resolve_playlist_metadata(
+            &yt, source, None, None, settings.yt_dlp_config_files(), &cancel, None, None,
+        ).await;
+        assert!(meta.is_err(), "metadata should fail for {source}");
+        let outcome = try_resolved_subs_fast_path(
+            &env.window(), &quiet(), "unresolved", 1, source, "url", "Channel", DATE,
+            &settings, &env.out, yt.to_str(), None, &cancel, None, None,
+        ).await.unwrap();
+        assert!(outcome.is_none(), "unresolved {source} completed: {outcome:?}");
+    }
+    assert!(env.out_names().is_empty());
+}
+
+#[tokio::test]
+async fn resolved_single_entry_and_single_video_metadata_can_use_subtitles() {
+    for json in [
+        r#"{"entries":[{"id":"one"}]}"#,
+        r#"{"id":"one","title":"Video"}"#,
+    ] {
+        let env = Env::new("subs-resolved-one");
+        let yt = fake_subtitle_yt_dlp(&env, false, false);
+        let source = "https://example.com/video";
+        let mut settings = env.settings("{title}.{ext}");
+        settings.use_subtitles_when_available = true;
+        settings.subtitle_priority_langs = vec!["en".into()];
+        let meta = yt_dlp_metadata::parse_playlist_info(json).unwrap();
+        let outcome = try_resolved_subs_fast_path(
+            &env.window(), &quiet(), "resolved-one", 1, source, "url", "Video", DATE,
+            &settings, &env.out, yt.to_str(), Some(&meta), &CancellationToken::new(), None, None,
+        ).await.unwrap();
+        assert!(matches!(outcome, Some(ProcessQueueItemOutcome::Done { .. })), "{outcome:?}");
+    }
 }
 
 /// Runs the subtitle fast path as `run_acquire_stage` does; yt-dlp does not
