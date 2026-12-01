@@ -502,6 +502,24 @@ mod tests {
     }
 
     #[test]
+    fn card62_duplicate_skips_empty_transcript_even_with_webvtt() {
+        let dir = tempfile::tempdir().unwrap();
+        let txt = dir.path().join("old.txt");
+        fs::write(&txt, "").unwrap();
+        fs::write(txt.with_extension("vtt"), "WEBVTT\n\n").unwrap();
+        fs::write(
+            dir.path().join("old.info.json"),
+            r#"{"sourceContentHash":"abc"}"#,
+        )
+        .unwrap();
+
+        assert_eq!(
+            find_transcript_by_source_hash(dir.path(), "abc", true).unwrap(),
+            None
+        );
+    }
+
+    #[test]
     fn card62_duplicate_requires_requested_vtt_and_finds_complete_candidate() {
         let dir = tempfile::tempdir().unwrap();
         let txt = dir.path().join("partial.txt");
