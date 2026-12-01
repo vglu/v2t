@@ -684,6 +684,11 @@ mod tests {
     }
 
     #[test]
+    fn card33_sanitize_label_at_unicode_boundary() {
+        assert_eq!(sanitize_label(&format!("{}яtail", "a".repeat(39))), "a".repeat(39));
+    }
+
+    #[test]
     fn hamming64_identity() {
         assert_eq!(hamming64(0xDEADBEEF, 0xDEADBEEF), 0);
     }

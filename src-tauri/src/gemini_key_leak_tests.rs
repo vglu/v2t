@@ -226,6 +226,28 @@ async fn brief_error(base: &str, pass: Pass) -> String {
     result.expect_err("the call must fail")
 }
 
+async fn malformed_brief_response(pass: Pass, limit: usize) {
+    let raw = format!("{}яtail", "x".repeat(limit - 1));
+    let body = serde_json::json!({
+        "candidates": [{"content": {"parts": [{"text": raw}]}}]
+    }).to_string();
+    let (base, rx) = serve_once("200 OK", &body);
+    let error = brief_error(&base, pass).await;
+    received(&rx);
+    assert!(error.contains(&format!("Raw: {}", "x".repeat(limit - 1))), "{error}");
+    assert!(!error.contains('я'), "{error}");
+}
+
+#[tokio::test]
+async fn card33_doc_invalid_json_at_unicode_boundary() {
+    malformed_brief_response(Pass::GenerateDoc, 500).await;
+}
+
+#[tokio::test]
+async fn card33_gate_invalid_json_at_unicode_boundary() {
+    malformed_brief_response(Pass::GateFrames, 400).await;
+}
+
 // ── Unreachable address ───────────────────────────────────────────────────────
 
 #[tokio::test]
