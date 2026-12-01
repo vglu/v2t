@@ -337,6 +337,41 @@ mod tests {
     use crate::brief_pdf::normalize_timestamp_display;
 
     #[test]
+    fn card47_documents_do_not_overwrite_screenshots() {
+        let dir = tempfile::tempdir().unwrap();
+        let doc = BriefDoc::default();
+        let mut frame = BriefFrame {
+            index: 0,
+            seconds: 0.0,
+            label: "screen".into(),
+            path: dir.path().join("input.png"),
+            caption: String::new(),
+        };
+        let existing = dir.path().join("screenshots").join("01_screen.png");
+        std::fs::create_dir(existing.parent().unwrap()).unwrap();
+        std::fs::write(&existing, b"user file").unwrap();
+
+        let mut links = Vec::new();
+        for (stem, pixels) in [("First recording", b"first"), ("Second recording", b"other")] {
+            std::fs::write(&frame.path, pixels).unwrap();
+            let md = write_design_markdown(&doc, std::slice::from_ref(&frame), dir.path(), stem)
+                .unwrap();
+            let text = std::fs::read_to_string(md).unwrap();
+            let link = text.split_once("](").unwrap().1.split_once(')').unwrap().0;
+            links.push(dir.path().join(link));
+        }
+        assert_eq!(std::fs::read(&links[0]).unwrap(), b"first");
+        assert_eq!(std::fs::read(&links[1]).unwrap(), b"other");
+        assert_eq!(std::fs::read(&existing).unwrap(), b"user file");
+
+        frame.path = dir.path().join("replacement.png");
+        std::fs::write(&frame.path, b"replacement").unwrap();
+        write_design_markdown(&doc, &[frame], dir.path(), "First recording").unwrap();
+        assert_eq!(std::fs::read(&links[0]).unwrap(), b"first");
+        assert_eq!(std::fs::read(&links[1]).unwrap(), b"other");
+    }
+
+    #[test]
     fn normalizes_mm_ss_as_hh_mm_ss_bug() {
         assert_eq!(normalize_timestamp_display("08:55:00"), "00:08:55");
         assert_eq!(normalize_timestamp_display("00:08:55"), "00:08:55");

@@ -810,6 +810,36 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn card47_stop_during_document_generation_is_cancelled() {
+        struct NullSink;
+        impl crate::progress::ProgressSink for NullSink {
+            fn emit(&self, _: crate::progress::JobEvent) {}
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let transcript = dir.path().join("card47-cancel.txt");
+        std::fs::write(&transcript, "A discussion about the release.").unwrap();
+        let sink: SinkHandle = std::sync::Arc::new(NullSink);
+        let cancel = CancellationToken::new();
+        let result = run_pipeline_with_provider(
+            &sink,
+            "card47",
+            &transcript,
+            None,
+            None,
+            &AppSettings::default(),
+            &cancel,
+            Box::new(crate::brief_provider::MockProvider::failing_doc(
+                pipeline::JOB_CANCELLED_MSG,
+            )),
+        )
+        .await;
+
+        assert_eq!(result.unwrap_err(), pipeline::JOB_CANCELLED_MSG);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[tokio::test]
     async fn card33_empty_transcript_reaches_provider() {
         struct NullSink;
         impl crate::progress::ProgressSink for NullSink {
