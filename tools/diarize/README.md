@@ -16,8 +16,7 @@ You can reuse the spike venv at `spikes/diarize-pyannote-20260725\.venv` if it a
 
 ## Hugging Face
 
-1. Token: https://huggingface.co/settings/tokens  
-2. Accept: https://huggingface.co/pyannote/speaker-diarization-3.1 (and linked models)
+See the [Hugging Face setup guide](../../README.md#hugging-face-setup-for-pyannote-speaker-labels) for the account, token, model access, and v2t settings.
 
 ## v2t Preferences
 
