@@ -551,7 +551,7 @@ describe("queue changes during a run", () => {
     expect(lastSaved()?.find((item) => item.id === "second")?.language).toBe("uk");
   });
 
-  it("keeps restored rows after a late concurrent acquire finishes following Stop", async () => {
+  it("restores and saves queued rows after all concurrent acquires finish following Stop", async () => {
     const first = deferred<unknown>();
     const second = deferred<unknown>();
     let reads = 0;
@@ -571,10 +571,11 @@ describe("queue changes during a run", () => {
     await click(screen.getByTestId("start-queue"));
     expect(acquires).toBe(2);
     await click(screen.getByTestId("stop-all"));
-    first.resolve(completed);
-    await settle();
+    await act(async () => first.resolve(completed));
+    expect(retry()).toBeDisabled();
+    await act(async () => second.resolve(completed));
+    expect(retry()).toBeEnabled();
     await click(retry());
-    second.resolve(completed);
     await afterDebounce();
 
     expect(rows()).toHaveLength(3);
@@ -582,6 +583,9 @@ describe("queue changes during a run", () => {
       "https://example.com/restored",
       "https://example.com/first",
       "https://example.com/second",
+    ]);
+    expect(lastSaved().map((item) => item.acquire.status)).toEqual([
+      "pending", "cancelled", "cancelled",
     ]);
   });
 
