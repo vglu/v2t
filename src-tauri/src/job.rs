@@ -97,15 +97,13 @@ pub struct AcquiredArtifact {
     pub video_for_brief: Option<String>,
 }
 
-fn select_brief_video(files: &[PathBuf]) -> Option<String> {
+fn select_brief_video(files: &[PathBuf], media_are_audio: bool) -> Option<String> {
+    if media_are_audio {
+        return None;
+    }
     files
         .iter()
-        .find(|p| {
-            p.extension()
-                .and_then(|e| e.to_str())
-                .map(|e| e.eq_ignore_ascii_case("mp4"))
-                .unwrap_or(false)
-        })
+        .find(|p| p.is_file() && pipeline::is_probably_video(p))
         .map(|p| p.to_string_lossy().into_owned())
 }
 
@@ -113,8 +111,9 @@ async fn with_brief_work_dir<T>(
     work_dir: &Path,
     brief: impl std::future::Future<Output = T>,
 ) -> T {
+    let result = brief.await;
     let _ = fs::remove_dir_all(work_dir);
-    brief.await
+    result
 }
 
 /// Result of the Acquire stage (stage A).
@@ -887,17 +886,24 @@ they cannot be downloaded as a single yt-dlp playlist"
 
     // ── Brief: download video to work_dir when needed for frame extraction ────
     // Brief needs a video file but the user may not want it saved permanently.
-    // We download it into the work directory (cleaned up after the job) unless
-    // keep_downloaded_video is set (in which case the permanent copy is used).
+    // Reuse a first-pass video when possible; otherwise download a temporary copy.
     let video_for_brief: Option<String> = if settings.generate_brief {
         let is_url = source_kind == "url" || pipeline::is_http_url(&source);
 
         if is_url {
-            // If the user also wants to keep the video, the video was already
-            // downloaded to out_dir. Try to find it; otherwise download to work_dir.
-            if settings.keep_downloaded_video {
-                // Find the mp4 that was saved to out_dir
-                select_brief_video(&prep.source_media_files)
+            let prepared_video = if settings.keep_downloaded_video {
+                prep.kept_video
+                    .as_ref()
+                    .filter(|p| p.is_file())
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .or_else(|| {
+                        select_brief_video(&prep.source_media_files, prep.source_media_files_are_audio)
+                    })
+            } else {
+                None
+            };
+            if prepared_video.is_some() {
+                prepared_video
             } else {
                 // Download video to work_dir for frame extraction only
                 if let Some(yt_dlp) = deps::resolve_tool_path(yt_dlp_path_override.as_deref(), "yt-dlp") {
@@ -1320,15 +1326,18 @@ pub async fn run_transcribe_stage(
             .filter(|s| !s.is_empty())
             .map(PathBuf::from);
 
-        match with_brief_work_dir(&work_dir, brief_pipeline::run_brief_pipeline(
-            &sink,
-            &job_id,
-            Path::new(&transcript_path),
-            vtt_path.as_deref(),
-            video_pb.as_deref(),
-            &settings,
-            &cancel,
-        ))
+        match with_brief_work_dir(
+            &work_dir,
+            brief_pipeline::run_brief_pipeline(
+                &sink,
+                &job_id,
+                Path::new(&transcript_path),
+                vtt_path.as_deref(),
+                video_pb.as_deref(),
+                &settings,
+                &cancel,
+            ),
+        )
         .await
         {
             Ok(pdf) => {
@@ -2522,15 +2531,18 @@ mod tests {
 
     #[tokio::test]
     async fn brief_video_exists_until_brief_finishes_even_on_error_or_cancellation() {
-        for result in [Ok(()), Err("brief failed"), Err(pipeline::JOB_CANCELLED_MSG)] {
+        for result in [
+            Ok(()),
+            Err("brief failed"),
+            Err(pipeline::JOB_CANCELLED_MSG),
+        ] {
             let dir = test_dir("brief-lifetime");
             let work = dir.join("work");
             fs::create_dir_all(&work).unwrap();
             let video = work.join("brief_video.mp4");
             fs::write(&video, b"video").unwrap();
-            let (exists_during_brief, returned) = with_brief_work_dir(&work, async {
-                (video.is_file(), result)
-            }).await;
+            let (exists_during_brief, returned) =
+                with_brief_work_dir(&work, async { (video.is_file(), result) }).await;
             assert!(!work.exists(), "work directory must be removed after Brief");
             assert!(exists_during_brief, "video must exist during Brief");
             assert_eq!(returned, result);
@@ -2543,7 +2555,12 @@ mod tests {
         let dir = test_dir("brief-kept-video");
         let video = dir.join("video.webm");
         fs::write(&video, b"video").unwrap();
-        assert_eq!(select_brief_video(&[video.clone()]), Some(video.to_string_lossy().into_owned()));
+        assert_eq!(
+            select_brief_video(&[video.clone()], false),
+            Some(video.to_string_lossy().into_owned())
+        );
+        assert_eq!(select_brief_video(&[video.clone()], true), None);
+        assert_eq!(select_brief_video(&[dir.join("missing.mp4")], false), None);
         fs::remove_dir_all(dir).unwrap();
     }
 
