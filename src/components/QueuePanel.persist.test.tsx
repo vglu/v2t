@@ -362,6 +362,72 @@ describe("a late read cannot be dropped by work in progress", () => {
 });
 
 describe("queue changes during a run", () => {
+  it("reacquires a cancelled browser job after releasing and discarding its work", async () => {
+    const item = storedItem("browser");
+    item.acquire.status = "done";
+    item.transcribe.status = "cancelled";
+    item.browserPrepared = {
+      workDir: "C:\\Temp\\browser",
+      tracks: [{ wavPath: "C:\\Temp\\browser\\a.wav", transcriptPath: "C:\\Out\\a.txt", skipTranscribe: false }],
+      deleteAudioAfter: true,
+      language: null,
+      whisperModelId: "base",
+      exportWebVtt: false,
+    };
+    let discarded: unknown;
+    mockBackend({
+      load_ui_queue: () => [item],
+      discard_browser_prepared: (args) => { discarded = args.workDir; return null; },
+      acquire_media_item: () => completed,
+    });
+    await renderPanel();
+    await click(button("Retry this video"));
+    expect(discarded).toBe("C:\\Temp\\browser");
+    expect(calls).toContain("release_queue_job_slot");
+    await click(screen.getByTestId("start-queue"));
+    expect(screen.getByTestId("job-status-browser")).toHaveTextContent("done");
+    expect(calls).toContain("acquire_media_item");
+  });
+
+  it("reports a browser cleanup failure without restarting the item", async () => {
+    const item = storedItem("browser-error");
+    item.acquire.status = "done";
+    item.transcribe.status = "cancelled";
+    item.browserPrepared = {
+      workDir: "C:\\Temp\\browser",
+      tracks: [], deleteAudioAfter: true, language: null, whisperModelId: "base", exportWebVtt: false,
+    };
+    mockBackend({
+      load_ui_queue: () => [item],
+      discard_browser_prepared: () => { throw "cleanup failed"; },
+    });
+    await renderPanel();
+    await click(button("Retry this video"));
+    expect(logText()).toContain("cleanup failed");
+    expect(screen.getByTestId("job-status-browser-error")).toHaveTextContent("cancelled");
+    expect(screen.getByTestId("start-queue")).toBeDisabled();
+    expect(calls).not.toContain("acquire_media_item");
+  });
+
+  it("retries a stopped acquisition through the real IPC chain", async () => {
+    const first = deferred<unknown>();
+    let attempts = 0;
+    mockBackend({
+      load_ui_queue: () => [storedItem("resume")],
+      acquire_media_item: () => (++attempts === 1 ? first.promise : completed),
+    });
+    await renderPanel();
+    await click(screen.getByTestId("start-queue"));
+    await click(screen.getByTestId("stop-all"));
+    first.resolve(completed);
+    await settle();
+    expect(screen.getByTestId("job-status-resume")).toHaveTextContent("cancelled");
+    await click(button("Retry this video"));
+    await click(screen.getByTestId("start-queue"));
+    expect(screen.getByTestId("job-status-resume")).toHaveTextContent("done");
+    expect(attempts).toBe(2);
+  });
+
   it("keeps an item added during acquire in the list and saved queue", async () => {
     const acquire = deferred<unknown>();
     mockBackend({ load_ui_queue: () => [], acquire_media_item: () => acquire.promise });

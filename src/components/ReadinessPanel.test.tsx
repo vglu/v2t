@@ -4,6 +4,25 @@ import { describe, expect, it, vi } from "vitest";
 import { ReadinessPanel } from "./ReadinessPanel";
 
 describe("ReadinessPanel", () => {
+  it("explains that only links need yt-dlp when local files are ready", () => {
+    render(
+      <ReadinessPanel
+        report={{
+          ffmpegFound: true, ffmpegPath: "/bin/ffmpeg",
+          ytDlpFound: false, ytDlpPath: null,
+          whisperCliFound: false, whisperCliPath: null, whisperModelReady: false,
+        }}
+        documentsPath={null}
+        settings={{
+          outputDir: "/out", apiKey: "", transcriptionMode: "browserWhisper", whisperCliPath: null,
+        }}
+        onOpenPreferences={() => {}}
+      />,
+    );
+    expect(screen.getByText("Local files are ready")).toBeInTheDocument();
+    expect(screen.getByText("Install yt-dlp to process links. Local files can start now.")).toBeInTheDocument();
+  });
+
   it("shows unknown message when report is null", () => {
     render(
       <ReadinessPanel
