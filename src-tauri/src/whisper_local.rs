@@ -1376,14 +1376,35 @@ fn parse_whisper_clock_to_ms(value: &str) -> Result<u64, String> {
 }
 
 async fn single_whisper_pass<F, Fut>(
-    _checkpoint_dir: &Path,
+    checkpoint_dir: &Path,
     decode: F,
 ) -> Result<TimedTranscribeOutcome, String>
 where
     F: FnOnce() -> Fut,
     Fut: std::future::Future<Output = Result<TimedTranscribeOutcome, String>>,
 {
-    decode().await
+    let path = checkpoint_dir.join("chunk-single.json");
+    match std::fs::read(&path) {
+        Ok(raw) => {
+            if let Ok(mut saved) = serde_json::from_slice::<TimedTranscribeOutcome>(&raw) {
+                if validate_segments(&saved.transcript.segments).is_ok() {
+                    saved.chunk_checkpoint_dir = Some(checkpoint_dir.to_path_buf());
+                    return Ok(saved);
+                }
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("read checkpoint {}: {e}", path.display())),
+    }
+
+    let mut outcome = decode().await?;
+    std::fs::create_dir_all(checkpoint_dir)
+        .map_err(|e| format!("create checkpoint dir {}: {e}", checkpoint_dir.display()))?;
+    let json = serde_json::to_vec(&outcome).map_err(|e| format!("serialize checkpoint: {e}"))?;
+    crate::settings_file::write_atomic(&path, &json)
+        .map_err(|e| format!("write checkpoint {}: {e}", path.display()))?;
+    outcome.chunk_checkpoint_dir = Some(checkpoint_dir.to_path_buf());
+    Ok(outcome)
 }
 
 /// Same chunking strategy as HTTP path when PCM payload exceeds `MAX_UPLOAD_BYTES`.
@@ -1421,76 +1442,76 @@ pub async fn transcribe_wav_maybe_split_whisper(
         payload > MAX_UPLOAD_BYTES || (export_webvtt && duration_sec > CHUNK_SECS + 0.5);
     if !must_split {
         return single_whisper_pass(checkpoint_dir, || async move {
-        let out_base = work_dir.join(format!("v2t-whisper-{token}-0"));
-        let (transcript, quality_samples) = transcribe_one_wav(
-            wav_path,
-            cli,
-            model_path,
-            vad_model,
-            language,
-            &out_base,
-            export_webvtt,
-            label_speakers,
-            cancel,
-            sink,
-            app,
-            job_id,
-            &runs,
-        )
-        .await?;
-        let transcript = if export_webvtt {
-            constrain_whisper_transcript_to_duration(transcript, secs_to_ms(duration_sec))?
-        } else {
-            transcript
-        };
-        let (transcript, asr_loop_quality) = if export_webvtt {
-            recover_loop_spans_with_clip_retry(
-                transcript,
+            let out_base = work_dir.join(format!("v2t-whisper-{token}-0"));
+            let (transcript, quality_samples) = transcribe_one_wav(
                 wav_path,
                 cli,
                 model_path,
                 vad_model,
-                ffmpeg,
-                work_dir,
                 language,
+                &out_base,
+                export_webvtt,
                 label_speakers,
                 cancel,
                 sink,
                 app,
                 job_id,
-                &token,
                 &runs,
             )
-            .await?
-        } else {
-            (transcript, AsrLoopQuality::default())
-        };
-        let vad_enabled = export_webvtt && vad_model.is_some();
-        let vad_file = vad_model
-            .as_ref()
-            .and_then(|p| p.file_name().and_then(|n| n.to_str()).map(str::to_string));
-        let asr_vad = Some(compute_asr_vad_quality(
-            &transcript,
-            secs_to_ms(duration_sec),
-            vad_enabled,
-            vad_file,
-        ))
-        .filter(|q| !q.is_empty());
-        let asr_cue_quality = Some(summarize_cue_quality(&transcript, &quality_samples))
+            .await?;
+            let transcript = if export_webvtt {
+                constrain_whisper_transcript_to_duration(transcript, secs_to_ms(duration_sec))?
+            } else {
+                transcript
+            };
+            let (transcript, asr_loop_quality) = if export_webvtt {
+                recover_loop_spans_with_clip_retry(
+                    transcript,
+                    wav_path,
+                    cli,
+                    model_path,
+                    vad_model,
+                    ffmpeg,
+                    work_dir,
+                    language,
+                    label_speakers,
+                    cancel,
+                    sink,
+                    app,
+                    job_id,
+                    &token,
+                    &runs,
+                )
+                .await?
+            } else {
+                (transcript, AsrLoopQuality::default())
+            };
+            let vad_enabled = export_webvtt && vad_model.is_some();
+            let vad_file = vad_model
+                .as_ref()
+                .and_then(|p| p.file_name().and_then(|n| n.to_str()).map(str::to_string));
+            let asr_vad = Some(compute_asr_vad_quality(
+                &transcript,
+                secs_to_ms(duration_sec),
+                vad_enabled,
+                vad_file,
+            ))
             .filter(|q| !q.is_empty());
-        if cancel.is_cancelled() {
-            return Err(JOB_CANCELLED_MSG.to_string());
-        }
-        Ok(TimedTranscribeOutcome {
-            transcript,
-            chunk_checkpoint_dir: None,
-            asr_loop_quality: Some(asr_loop_quality).filter(|q| !q.is_empty()),
-            asr_vad,
-            asr_cue_quality,
-            asr_decode_runs: runs
-                .into_inner()
-                .map_err(|e| format!("Decode provenance lock failed: {e}"))?,
-        })
+            let asr_cue_quality = Some(summarize_cue_quality(&transcript, &quality_samples))
+                .filter(|q| !q.is_empty());
+            if cancel.is_cancelled() {
+                return Err(JOB_CANCELLED_MSG.to_string());
+            }
+            Ok(TimedTranscribeOutcome {
+                transcript,
+                chunk_checkpoint_dir: None,
+                asr_loop_quality: Some(asr_loop_quality).filter(|q| !q.is_empty()),
+                asr_vad,
+                asr_cue_quality,
+                asr_decode_runs: runs
+                    .into_inner()
+                    .map_err(|e| format!("Decode provenance lock failed: {e}"))?,
+            })
         })
         .await;
     }
@@ -2020,7 +2041,10 @@ mod tests {
             Ok(TimedTranscribeOutcome {
                 transcript: TimedTranscript::plain_text_only("single pass"),
                 chunk_checkpoint_dir: None,
-                asr_loop_quality: None,
+                asr_loop_quality: Some(AsrLoopQuality {
+                    loop_spans_found: 1,
+                    ..Default::default()
+                }),
                 asr_vad: None,
                 asr_cue_quality: None,
                 asr_decode_runs: vec![],
@@ -2030,7 +2054,10 @@ mod tests {
         let second = single_whisper_pass(dir.path(), decode).await.unwrap();
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
         assert_eq!(second.transcript, first.transcript);
+        assert_eq!(second.asr_loop_quality, first.asr_loop_quality);
         assert_eq!(second.chunk_checkpoint_dir.as_deref(), Some(dir.path()));
+        cleanup_whisper_chunk_checkpoints(dir.path());
+        assert!(!dir.path().join("chunk-single.json").exists());
     }
 
     #[test]

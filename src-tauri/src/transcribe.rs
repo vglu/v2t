@@ -1,5 +1,5 @@
 use futures_util::StreamExt;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -72,10 +72,11 @@ struct VerboseTranscriptionResponse {
 }
 
 /// Outcome of a (possibly chunked) HTTP transcription.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TimedTranscribeOutcome {
     pub transcript: TimedTranscript,
     /// Stable checkpoint directory used for resume; caller cleans up after pair save.
+    #[serde(skip)]
     pub chunk_checkpoint_dir: Option<PathBuf>,
     /// Loop detection / span-retry stats for `.info.json` (local Whisper L2).
     pub asr_loop_quality: Option<crate::timed_transcript::AsrLoopQuality>,
