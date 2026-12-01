@@ -45,6 +45,7 @@ type Props = {
   /** After an `await` (download, system call): save only the changed fields on
    * top of the latest settings, and apply them to the draft too. */
   onPersistChange: (change: (fresh: AppSettings) => AppSettings) => Promise<void>;
+  onApiToken: (token: string, previous: string) => void;
   /** After an `await` (system dialog): edit the latest draft without saving. */
   onChangeAfterWait: (change: (draft: AppSettings) => AppSettings) => void;
   /** Re-run dependency check (e.g. after model download). */
@@ -108,6 +109,7 @@ export function SettingsPanel({
   onSave,
   onPersistSettings,
   onPersistChange,
+  onApiToken,
   onChangeAfterWait,
   onRefreshReadiness,
   saving,
@@ -196,9 +198,15 @@ export function SettingsPanel({
       // backend re-reads settings.json to reconcile the server.
       await onPersistSettings(settings);
       const info = await apiServerApply();
+      onApiToken(info.bearerToken, settings.apiServer.bearerToken);
       setApiInfo(info);
       setApiMsg(info.running ? `Server running on :${info.port}` : "Server stopped");
     } catch (e) {
+      const info = await getApiServerInfo();
+      if (info) {
+        onApiToken(info.bearerToken, settings.apiServer.bearerToken);
+        setApiInfo(info);
+      }
       setApiErr(typeof e === "string" ? e : e instanceof Error ? e.message : "Apply failed");
     } finally {
       setApiBusy(false);
@@ -211,10 +219,16 @@ export function SettingsPanel({
     setApiMsg(null);
     try {
       const info = await apiServerRegenerateToken();
+      onApiToken(info.bearerToken, settings.apiServer.bearerToken);
       setApiInfo(info);
       setTokenShown(true);
       setApiMsg("New token generated");
     } catch (e) {
+      const info = await getApiServerInfo();
+      if (info) {
+        onApiToken(info.bearerToken, settings.apiServer.bearerToken);
+        setApiInfo(info);
+      }
       setApiErr(typeof e === "string" ? e : e instanceof Error ? e.message : "Regenerate failed");
     } finally {
       setApiBusy(false);

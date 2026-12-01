@@ -25,6 +25,7 @@ type Props = {
   onSave: () => Promise<boolean>;
   onPersistSettings: (s: AppSettings) => Promise<void>;
   onPersistChange: (change: (fresh: AppSettings) => AppSettings) => Promise<void>;
+  onApiToken: (token: string, previous: string) => void;
   onRefreshReadiness?: () => void;
   onLanguageChange: (lang: UiLanguage) => void;
   saving: boolean;
@@ -43,6 +44,7 @@ export function PreferencesSheet({
   onSave,
   onPersistSettings,
   onPersistChange,
+  onApiToken,
   onRefreshReadiness,
   onLanguageChange,
   saving,
@@ -220,6 +222,7 @@ export function PreferencesSheet({
               onSave={onSave}
               onPersistSettings={onPersistSettings}
               onPersistChange={onPersistChange}
+              onApiToken={onApiToken}
               onChangeAfterWait={(change) =>
                 onChange((draft) => reconcileProfileId(change(draft)))
               }

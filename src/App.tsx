@@ -89,6 +89,30 @@ export default function App() {
     settingsRef.current = next;
     setSettings(next);
   }, []);
+  const syncApiToken = useCallback((token: string, previous: string) => {
+    if (!token || settingsRef.current.apiServer.bearerToken !== previous) return;
+    applySettings({
+      ...settingsRef.current,
+      apiServer: { ...settingsRef.current.apiServer, bearerToken: token },
+    });
+    setPrefsDraft((draft) =>
+      draft.apiServer.bearerToken === previous
+        ? { ...draft, apiServer: { ...draft.apiServer, bearerToken: token } }
+        : draft,
+    );
+  }, [applySettings]);
+  async function reconcileApiServer() {
+    const previous = settingsRef.current.apiServer.bearerToken;
+    try {
+      const info = await apiServerApply();
+      syncApiToken(info.bearerToken, previous);
+      return info;
+    } catch (error) {
+      const info = await getApiServerInfo();
+      if (info) syncApiToken(info.bearerToken, previous);
+      throw error;
+    }
+  }
   /** False until the stored settings are known. Until then the state holds
    * defaults, and saving them would overwrite the user's file and keys. */
   const canSaveRef = useRef(false);
@@ -172,7 +196,7 @@ export default function App() {
     if (!ok) return;
     // The REST server could not start at launch without settings.
     try {
-      setApiInfo(await apiServerApply());
+      setApiInfo(await reconcileApiServer());
     } catch {
       // Best-effort, as after a save.
     }
@@ -285,7 +309,7 @@ export default function App() {
       // enabling the checkbox and pressing Save leaves the API off until
       // the separate "Apply / restart server" button is used.
       try {
-        setApiInfo(await apiServerApply());
+        setApiInfo(await reconcileApiServer());
       } catch {
         // Keep saved settings; badge/status stay stale until Apply or restart.
       }
@@ -303,7 +327,7 @@ export default function App() {
     if (ok) {
       await refreshDeps(next);
       try {
-        setApiInfo(await apiServerApply());
+        setApiInfo(await reconcileApiServer());
       } catch {
         // Same as handleSave — persist succeeded; reconcile is best-effort.
       }
@@ -495,6 +519,7 @@ export default function App() {
           await persistSettings(s);
         }}
         onPersistChange={persistChange}
+        onApiToken={syncApiToken}
         onRefreshReadiness={() => void refreshDeps(prefsDraft)}
         onLanguageChange={(lang) =>
           setPrefsDraft((current) => ({ ...current, uiLanguage: lang }))

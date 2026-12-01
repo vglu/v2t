@@ -625,7 +625,7 @@ describe("Preferences operations apply only their own fields to fresh settings",
 });
 
 describe("REST token synchronization", () => {
-  function backend(enabled: boolean, token: string) {
+  function backend(enabled: boolean, token: string, fail: "apply" | "regenerate" | null = null) {
     let stored = settingsWith({
       profileId: "custom",
       apiServer: { enabled, port: 8788, bearerToken: token },
@@ -646,12 +646,14 @@ describe("REST token synchronization", () => {
       get_api_server_info: info,
       api_server_regenerate_token: () => {
         stored = { ...stored, apiServer: { ...stored.apiServer, bearerToken: "new-token" } };
+        if (fail === "regenerate") throw new Error("bind failed");
         return info();
       },
       api_server_apply: () => {
         if (stored.apiServer.enabled && !stored.apiServer.bearerToken) {
           stored = { ...stored, apiServer: { ...stored.apiServer, bearerToken: "new-token" } };
         }
+        if (fail === "apply") throw new Error("bind failed");
         return info();
       },
     });
@@ -680,7 +682,7 @@ describe("REST token synchronization", () => {
     await openAdvanced();
     fireEvent.change(screen.getByTestId("api-server-port"), { target: { value: "9999" } });
     await click(button("Regenerate token"));
-    await click(button("Discard"));
+    await click(button("Discard changes"));
     await switchLanguage("de");
     expect(lastSaved()?.apiServer).toEqual({ enabled: true, port: 8788, bearerToken: "new-token" });
   });
@@ -693,10 +695,36 @@ describe("REST token synchronization", () => {
       await openAdvanced();
       await click(screen.getByTestId("api-server-toggle"));
       await click(button(action));
+      fireEvent.change(screen.getByTestId("api-server-port"), { target: { value: "9999" } });
+      await click(button("Save changes"));
+      expect(lastSaved()?.apiServer).toEqual({ enabled: true, port: 9999, bearerToken: "new-token" });
       await switchLanguage("de");
       expect(lastSaved()?.apiServer.bearerToken).toBe("new-token");
     });
   }
+
+  it("keeps a regenerated token even when restarting the server fails", async () => {
+    backend(true, "old-token", "regenerate");
+    render(<App />);
+    await settle();
+    await openAdvanced();
+    fireEvent.change(screen.getByTestId("api-server-port"), { target: { value: "9999" } });
+    await click(button("Regenerate token"));
+    expect(screen.getByText("bind failed")).toBeInTheDocument();
+    await click(button("Save changes"));
+    expect(lastSaved()?.apiServer.bearerToken).toBe("new-token");
+  });
+
+  it("keeps a first token even when starting the server fails", async () => {
+    backend(false, "", "apply");
+    render(<App />);
+    await settle();
+    await openAdvanced();
+    await click(screen.getByTestId("api-server-toggle"));
+    await click(button("Save changes"));
+    await switchLanguage("de");
+    expect(lastSaved()?.apiServer.bearerToken).toBe("new-token");
+  });
 });
 
 describe("nothing built on unread settings is ever saved", () => {
