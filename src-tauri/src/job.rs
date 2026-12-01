@@ -269,11 +269,7 @@ fn stable_checkpoint_key(wav_path: &Path, settings: &AppSettings) -> Result<Stri
     use crate::timed_transcript::{normalize_http_provider_scope, LOCAL_WHISPER_PROVIDER_SCOPE};
 
     let use_tdrz = settings.transcription_mode == TranscriptionMode::LocalWhisper
-        && crate::settings::label_speakers_effective(
-            settings.export_webvtt,
-            settings.label_speakers,
-            settings.language.as_deref(),
-        );
+        && local_label_speakers(settings);
     let (mode, provider_scope, model) = match settings.transcription_mode {
         TranscriptionMode::HttpApi => (
             "httpApi",
@@ -282,13 +278,13 @@ fn stable_checkpoint_key(wav_path: &Path, settings: &AppSettings) -> Result<Stri
         ),
         TranscriptionMode::LocalWhisper => (
             "localWhisper",
-            LOCAL_WHISPER_PROVIDER_SCOPE.to_string(),
-            // tinydiarize overrides the selected ggml — include that in the cache key.
-            if use_tdrz {
-                "small.en-tdrz"
-            } else {
-                settings.whisper_model.as_str()
-            },
+            // Legacy keys cannot distinguish pyannote from tinydiarize. Leave the old
+            // directories untouched and start a fresh, mode-specific checkpoint set.
+            format!(
+                "{LOCAL_WHISPER_PROVIDER_SCOPE}:v2:{}",
+                if use_tdrz { "tdrz" } else { "plain" }
+            ),
+            local_whisper_model(settings, use_tdrz)?.id,
         ),
         TranscriptionMode::BrowserWhisper => (
             "browserWhisper",
@@ -309,6 +305,15 @@ fn stable_checkpoint_key(wav_path: &Path, settings: &AppSettings) -> Result<Stri
         language_for_key,
         settings.export_webvtt,
     )
+}
+
+fn local_label_speakers(settings: &AppSettings) -> bool {
+    !diarize::diarize_speakers_effective(settings)
+        && crate::settings::label_speakers_effective(
+            settings.export_webvtt,
+            settings.label_speakers,
+            settings.language.as_deref(),
+        )
 }
 
 fn local_whisper_model(
@@ -1089,16 +1094,7 @@ pub async fn run_transcribe_stage(
                         std::fs::create_dir_all(&models_dir)
                             .map_err(|e| format!("create models dir: {e}"))?;
                         let diarize_on = diarize::diarize_speakers_effective(&settings);
-                        let label_speakers = if diarize_on {
-                            // Post-ASR pyannote owns Person tags; do not also force tinydiarize `-l en`.
-                            false
-                        } else {
-                            crate::settings::label_speakers_effective(
-                                settings.export_webvtt,
-                                settings.label_speakers,
-                                lang,
-                            )
-                        };
+                        let label_speakers = local_label_speakers(&settings);
                         if diarize_on && settings.label_speakers {
                             pipeline::emit_pipeline_text(
                                 &sink,
@@ -1247,7 +1243,7 @@ pub async fn run_transcribe_stage(
                 .and_then(|r| r.original_title.as_deref())
                 .filter(|s| !s.is_empty())
                 .unwrap_or(display_label.as_str());
-            let provenance = build_asr_provenance(&settings, lang, outcome.asr_vad.as_ref());
+            let provenance = build_asr_provenance(&settings, lang, outcome.asr_vad.as_ref())?;
             Some(media_info::build_document_with_asr(
                 title_for_info,
                 &source,
@@ -2308,11 +2304,13 @@ fn build_asr_provenance(
     settings: &AppSettings,
     language: Option<&str>,
     asr_vad: Option<&crate::timed_transcript::AsrVadQuality>,
-) -> AsrProvenance {
+) -> Result<AsrProvenance, String> {
     let (mode, model) = match settings.transcription_mode {
         TranscriptionMode::LocalWhisper => (
             "localWhisper".to_string(),
-            settings.whisper_model.trim().to_string(),
+            local_whisper_model(settings, local_label_speakers(settings))?
+                .id
+                .to_string(),
         ),
         TranscriptionMode::HttpApi => (
             "httpApi".to_string(),
@@ -2325,7 +2323,7 @@ fn build_asr_provenance(
     };
     let vad_enabled = asr_vad.map(|v| v.enabled).unwrap_or(false);
     let vad_model = asr_vad.and_then(|v| v.model_file.clone());
-    AsrProvenance {
+    Ok(AsrProvenance {
         mode,
         model,
         language: language
@@ -2336,13 +2334,13 @@ fn build_asr_provenance(
         temperature: 0.0,
         // Isolated span retries turn conditioning off; primary pass keeps whisper default on.
         condition_on_previous_text: true,
-        suppress_nst: settings.export_webvtt,
+        suppress_nst: settings.transcription_mode == TranscriptionMode::LocalWhisper,
         vad_enabled,
         vad_model,
         vad_min_speech_ms: if vad_enabled { Some(300) } else { None },
         seed: None,
         export_webvtt: settings.export_webvtt,
-    }
+    })
 }
 
 #[cfg(test)]
@@ -2380,11 +2378,51 @@ mod tests {
             ..AppSettings::default()
         };
         assert!(diarize::diarize_speakers_effective(&settings));
-        assert_eq!(local_whisper_model(&settings, false).unwrap().id, "base");
+        assert_eq!(
+            local_whisper_model(&settings, local_label_speakers(&settings))
+                .unwrap()
+                .id,
+            "base"
+        );
         let base_key = stable_checkpoint_key(&wav, &settings).unwrap();
         settings.whisper_model = "large-v3-turbo".into();
-        assert_eq!(local_whisper_model(&settings, false).unwrap().id, "large-v3-turbo");
+        assert_eq!(
+            local_whisper_model(&settings, local_label_speakers(&settings))
+                .unwrap()
+                .id,
+            "large-v3-turbo"
+        );
         assert_ne!(base_key, stable_checkpoint_key(&wav, &settings).unwrap());
+    }
+
+    #[test]
+    fn card10_tinydiarize_checkpoint_does_not_reuse_plain_or_legacy_chunks() {
+        let dir = tempfile::tempdir().unwrap();
+        let wav = dir.path().join("audio.wav");
+        std::fs::write(&wav, b"test audio").unwrap();
+        let mut settings = AppSettings {
+            transcription_mode: TranscriptionMode::LocalWhisper,
+            export_webvtt: true,
+            label_speakers: true,
+            language: Some("en".into()),
+            whisper_model: "small.en-tdrz".into(),
+            ..AppSettings::default()
+        };
+        let tdrz_key = stable_checkpoint_key(&wav, &settings).unwrap();
+        let legacy = transcribe::build_chunk_checkpoint_key(
+            &wav,
+            "localWhisper",
+            "localWhisper",
+            "small.en-tdrz",
+            Some("en"),
+            true,
+        )
+        .unwrap();
+        assert_ne!(tdrz_key, legacy);
+        settings.diarize_speakers = true;
+        settings.hf_token = "test-token".into();
+        settings.diarize_python_path = Some("python".into());
+        assert_ne!(tdrz_key, stable_checkpoint_key(&wav, &settings).unwrap());
     }
 
     #[test]
@@ -2397,10 +2435,19 @@ mod tests {
             whisper_model: "base".into(),
             ..AppSettings::default()
         };
-        let provenance = build_asr_provenance(&settings, Some("en"), None);
+        let provenance = build_asr_provenance(&settings, Some("en"), None).unwrap();
         assert_eq!(provenance.model, "small.en-tdrz");
+        settings.diarize_speakers = true;
+        settings.hf_token = "test-token".into();
+        settings.diarize_python_path = Some("python".into());
+        assert_eq!(
+            build_asr_provenance(&settings, Some("en"), None)
+                .unwrap()
+                .model,
+            "base"
+        );
         settings.export_webvtt = false;
-        let provenance = build_asr_provenance(&settings, Some("en"), None);
+        let provenance = build_asr_provenance(&settings, Some("en"), None).unwrap();
         assert!(provenance.suppress_nst);
     }
 
