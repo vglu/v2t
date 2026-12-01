@@ -29,6 +29,7 @@ use axum::{
 };
 use chrono::Utc;
 use futures_util::stream::Stream;
+use futures_util::StreamExt;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Semaphore;
@@ -64,10 +65,11 @@ pub struct ApiServerState {
     pub job_registry: Arc<ApiJobRegistry>,
     pub bearer_token: String,
     pub concurrency: Arc<Semaphore>,
+    shutdown: CancellationToken,
 }
 
 impl ApiServerState {
-    /// State of one server run, with its own set of job slots.
+    /// State of one server run. Supervisors share job slots across runs.
     pub fn new(
         host: Arc<dyn ApiHost>,
         job_registry: Arc<ApiJobRegistry>,
@@ -78,6 +80,7 @@ impl ApiServerState {
             job_registry,
             bearer_token,
             concurrency: Arc::new(Semaphore::new(API_MAX_CONCURRENT_JOBS)),
+            shutdown: CancellationToken::new(),
         }
     }
 }
@@ -237,7 +240,8 @@ impl Modify for BearerAuthAddon {
 /// reads the current `AppSettings` and reconciles the running state with it.
 pub struct ApiServerSupervisor {
     job_registry: Arc<ApiJobRegistry>,
-    task: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
+    concurrency: Arc<Semaphore>,
+    task: Mutex<Option<(tauri::async_runtime::JoinHandle<()>, CancellationToken)>>,
     last_port: Mutex<Option<u16>>,
 }
 
@@ -245,6 +249,7 @@ impl ApiServerSupervisor {
     pub fn new() -> Self {
         Self {
             job_registry: Arc::new(ApiJobRegistry::new()),
+            concurrency: Arc::new(Semaphore::new(API_MAX_CONCURRENT_JOBS)),
             task: Mutex::new(None),
             last_port: Mutex::new(None),
         }
@@ -260,13 +265,20 @@ impl ApiServerSupervisor {
 
     pub fn stop(&self) {
         if let Ok(mut g) = self.task.lock() {
-            if let Some(h) = g.take() {
+            if let Some((h, shutdown)) = g.take() {
+                shutdown.cancel();
                 h.abort();
             }
         }
         if let Ok(mut g) = self.last_port.lock() {
             *g = None;
         }
+    }
+
+    pub(crate) fn state_for(&self, host: Arc<dyn ApiHost>, bearer_token: String) -> ApiServerState {
+        let mut state = ApiServerState::new(host, self.job_registry.clone(), bearer_token);
+        state.concurrency = self.concurrency.clone();
+        state
     }
 
     /// Open the SQLite persistence DB and restore jobs/batches into memory.
@@ -310,11 +322,11 @@ impl ApiServerSupervisor {
             );
         }
         let port = s.api_server.port;
-        let state = Arc::new(ApiServerState::new(
+        let state = Arc::new(self.state_for(
             Arc::new(TauriApiHost { app: app.clone() }),
-            self.job_registry.clone(),
             s.api_server.bearer_token.clone(),
         ));
+        let shutdown = state.shutdown.clone();
 
         // Bind synchronously *here* so a busy port (or any bind failure) surfaces
         // immediately to the caller (`api_server_apply` → UI) instead of dying
@@ -352,7 +364,7 @@ impl ApiServerSupervisor {
             }
         });
         if let Ok(mut g) = self.task.lock() {
-            *g = Some(handle);
+            *g = Some((handle, shutdown));
         }
         if let Ok(mut g) = self.last_port.lock() {
             *g = Some(port);
@@ -378,6 +390,7 @@ pub async fn serve(
     state: Arc<ApiServerState>,
     listener: tokio::net::TcpListener,
 ) -> Result<(), String> {
+    let _shutdown_guard = state.shutdown.clone().drop_guard();
     let router = router(state);
     axum::serve(listener, router)
         .await
@@ -470,6 +483,12 @@ async fn health() -> Json<HealthResponse> {
 }
 
 fn check_auth(state: &ApiServerState, headers: &HeaderMap) -> Result<(), Response> {
+    if state.shutdown.is_cancelled() {
+        return Err(error_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "API server stopped",
+        ));
+    }
     let want = state.bearer_token.trim();
     if want.is_empty() {
         return Err(error_response(
@@ -750,35 +769,32 @@ fn spawn_api_job(state: Arc<ApiServerState>, prepared: PreparedJob) {
 
     tauri::async_runtime::spawn(async move {
         // Wait for a permit before doing anything heavy. Batches of 1000 items
-        // queue up here; cancellation still works while waiting (the spawned
-        // run_process_queue_item observes the token).
-        let _permit = match concurrency.acquire_owned().await {
+        // queue up here; cancelled jobs are finalized when a slot is available.
+        let permit = match concurrency.acquire_owned().await {
             Ok(p) => p,
             Err(_) => return, // semaphore closed → app shutting down
         };
-        if cancel.is_cancelled() {
-            registry.mark_failed(&job_id, pipeline::JOB_CANCELLED_MSG.to_string());
-            host.cancel_registry().finish_job(&job_id);
-            return;
-        }
-
-        let sink: SinkHandle = Arc::new(ApiJobSink::new(registry.clone(), job_id.clone()));
-        registry.mark_running(&job_id);
-
-        let outcome = host
-            .run_job(ApiJobRun {
-                sink,
-                job_id: job_id.clone(),
-                job_index,
-                source,
-                source_kind,
-                display_label,
-                settings: effective,
-                cancel,
-            })
-            .await;
+        let outcome = if cancel.is_cancelled() {
+            Err(pipeline::JOB_CANCELLED_MSG.to_string())
+        } else {
+            let sink: SinkHandle = Arc::new(ApiJobSink::new(registry.clone(), job_id.clone()));
+            registry.mark_running(&job_id);
+            host
+                .run_job(ApiJobRun {
+                    sink,
+                    job_id: job_id.clone(),
+                    job_index,
+                    source,
+                    source_kind,
+                    display_label,
+                    settings: effective,
+                    cancel,
+                })
+                .await
+        };
 
         host.cancel_registry().finish_job(&job_id);
+        drop(permit);
 
         let webhook_event;
         let webhook_data: serde_json::Value;
@@ -818,17 +834,26 @@ fn spawn_api_job(state: Arc<ApiServerState>, prepared: PreparedJob) {
             }
         }
 
-        if let Some(cb) = callback {
-            let target = WebhookTarget {
-                url: cb.url,
-                secret: cb.secret,
-            };
-            if let Err(err) = webhook::deliver(&target, webhook_event, &job_id, &webhook_data).await
-            {
-                host.log(Some(&job_id), "webhook", &format!("delivery failed: {err}"));
-            }
-        }
+        deliver_callback(host, callback, webhook_event, job_id, webhook_data).await;
     });
+}
+
+async fn deliver_callback(
+    host: Arc<dyn ApiHost>,
+    callback: Option<ApiJobCallback>,
+    event: &str,
+    job_id: String,
+    data: serde_json::Value,
+) {
+    if let Some(cb) = callback {
+        let target = WebhookTarget {
+            url: cb.url,
+            secret: cb.secret,
+        };
+        if let Err(err) = webhook::deliver(&target, event, &job_id, &data).await {
+            host.log(Some(&job_id), "webhook", &format!("delivery failed: {err}"));
+        }
+    }
 }
 
 #[utoipa::path(
@@ -1032,9 +1057,26 @@ async fn submit_batch(
                 // see orphans. (Best-effort; entries remain visible as Cancelled.)
                 for p in &prepared {
                     state.host.cancel_registry().cancel_job(&p.job_id);
+                    state.host.cancel_registry().finish_job(&p.job_id);
                     state
                         .job_registry
                         .mark_failed(&p.job_id, pipeline::JOB_CANCELLED_MSG.to_string());
+                    let host = state.host.clone();
+                    let callback = p.callback.clone();
+                    let job_id = p.job_id.clone();
+                    tauri::async_runtime::spawn(async move {
+                        deliver_callback(
+                            host,
+                            callback,
+                            "job.cancelled",
+                            job_id,
+                            serde_json::json!({
+                                "status": "cancelled",
+                                "error": pipeline::JOB_CANCELLED_MSG,
+                            }),
+                        )
+                        .await;
+                    });
                 }
                 return r;
             }
@@ -1106,16 +1148,12 @@ async fn job_events_sse(
     if let Err(r) = check_auth(&state, &headers) {
         return r;
     }
-    // Snapshot first, *then* subscribe — that way the receiver attaches before
-    // any further state change, but the initial event still reflects "now".
-    let Some(initial) = state.job_registry.get(&id) else {
-        return error_response(StatusCode::NOT_FOUND, format!("Unknown job: {id}"));
-    };
-    let Some(rx) = state.job_registry.subscribe(&id) else {
+    let Some((initial, rx)) = state.job_registry.subscribe(&id) else {
         return error_response(StatusCode::NOT_FOUND, format!("Unknown job: {id}"));
     };
 
-    let stream = job_events_stream(initial, rx);
+    let stream = job_events_stream(initial, rx, state.job_registry.clone())
+        .take_until(state.shutdown.clone().cancelled_owned());
     Sse::new(stream)
         .keep_alive(KeepAlive::new().interval(Duration::from_secs(15)))
         .into_response()
@@ -1124,6 +1162,7 @@ async fn job_events_sse(
 fn job_events_stream(
     initial: ApiJob,
     mut rx: tokio::sync::broadcast::Receiver<ApiJobEvent>,
+    registry: Arc<ApiJobRegistry>,
 ) -> impl Stream<Item = Result<Event, Infallible>> {
     async_stream::stream! {
         // Always emit a snapshot first so a late subscriber sees current state.
@@ -1133,9 +1172,11 @@ fn job_events_stream(
         // If the job is already terminal at subscribe time, close immediately.
         if matches!(
             initial.status,
-            ApiJobStatus::Done | ApiJobStatus::Failed | ApiJobStatus::Cancelled
+            ApiJobStatus::Done | ApiJobStatus::Failed | ApiJobStatus::Cancelled | ApiJobStatus::Interrupted
         ) {
-            let _ = sse_event_for("terminal", &ApiJobEvent::Terminal);
+            if let Ok(event) = sse_event_for("terminal", &ApiJobEvent::Terminal) {
+                yield Ok(event);
+            }
             return;
         }
         loop {
@@ -1153,9 +1194,20 @@ fn job_events_stream(
                     }
                 }
                 Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                    // Subscriber fell too far behind. Don't try to reconstruct
-                    // missed events — let the client re-fetch via GET /jobs/{id}.
-                    continue;
+                    if let Some((current, new_rx)) = registry.subscribe(&initial.id) {
+                        rx = new_rx;
+                        if let Ok(event) = sse_event_for("snapshot", &ApiJobEvent::Snapshot(current.clone())) {
+                            yield Ok(event);
+                        }
+                        if matches!(current.status, ApiJobStatus::Done | ApiJobStatus::Failed | ApiJobStatus::Cancelled | ApiJobStatus::Interrupted) {
+                            if let Ok(event) = sse_event_for("terminal", &ApiJobEvent::Terminal) {
+                                yield Ok(event);
+                            }
+                            break;
+                        }
+                    } else {
+                        break;
+                    }
                 }
                 Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
             }
