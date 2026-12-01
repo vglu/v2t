@@ -63,6 +63,7 @@ import {
 } from "../lib/invokeSafe";
 
 import { defaultAppSettings } from "../types/settings";
+import type { AcquireOutcome } from "../types/job";
 import type { QueueItem } from "../types/queue";
 import type { TimedTranscript } from "../types/timedTranscript";
 
@@ -601,6 +602,60 @@ describe("QueuePanel", () => {
     await waitFor(() => expect(screen.queryByTestId("stop-all")).not.toBeInTheDocument());
     expect(transcribeBrowserTracks).not.toHaveBeenCalled();
     expect(releaseQueueJobSlot).toHaveBeenCalledWith(item.id);
+  });
+
+  it.each(["acquire", "transcribe"] as const)("stop-all releases both browser slots during parallel %s", async (stage) => {
+    const prepared = {
+      kind: "browserPrepared",
+      tracks: [{ wavPath: "C:\\work\\track.wav", transcriptPath: "C:\\out\\track.txt", skipTranscribe: false }],
+      workDir: "C:\\work",
+      deleteAudioAfter: true,
+      language: null,
+      whisperModelId: "base",
+      exportWebVtt: false,
+    } satisfies AcquireOutcome;
+    const items = ["first", "second"].map((id) => {
+      const item = restoredArtifactItem(id);
+      item.artifact = undefined;
+      if (stage === "acquire") {
+        item.acquire = { status: "pending", attempts: 0 };
+      } else {
+        item.browserPrepared = prepared;
+      }
+      return item;
+    });
+    vi.mocked(loadUiQueue).mockResolvedValue({ status: "loaded", items });
+    const finishes = items.map(() => {
+      if (stage === "acquire") {
+        let finish!: (value: AcquireOutcome) => void;
+        vi.mocked(acquireMediaItem).mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+        return () => finish(prepared);
+      }
+      let finish!: (value: TimedTranscript[]) => void;
+      vi.mocked(transcribeBrowserTracks).mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+      return () => finish([makeTimedTranscript("hello")]);
+    });
+    const user = userEvent.setup();
+    render(<QueuePanel settings={{ ...settingsFixture, acquireConcurrency: 2, transcribeConcurrency: 2, maxPendingArtifacts: 2 }} readinessComplete={true} />);
+
+    await screen.findByText("first");
+    await user.click(screen.getByTestId("start-queue"));
+    await waitFor(() => expect(stage === "acquire" ? acquireMediaItem : transcribeBrowserTracks).toHaveBeenCalledTimes(2));
+    await user.click(screen.getByTestId("stop-all"));
+    try {
+      await act(async () => finishes[0]());
+      expect(releaseQueueJobSlot).toHaveBeenCalledWith("first");
+      expect(screen.getByTestId("queue-panel")).toHaveAttribute("data-queue-running", "true");
+    } finally {
+      await act(async () => finishes[1]());
+    }
+
+    await waitFor(() => expect(screen.queryByTestId("stop-all")).not.toBeInTheDocument());
+    expect(releaseQueueJobSlot).toHaveBeenCalledWith("second");
+    expect(browserQueueJobFinish).not.toHaveBeenCalled();
+    for (const { id } of items) {
+      expect(screen.getByTestId(`job-status-${id}`)).toHaveTextContent("cancelled");
+    }
   });
 
   it("stop transcription cancels only transcribe stage (skips browser finish)", async () => {
