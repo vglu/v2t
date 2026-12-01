@@ -93,3 +93,78 @@ pub fn extract_docx_text(path: &Path) -> Result<String, String> {
 
     Ok(result)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    fn docx(xml: &str) -> (tempfile::TempDir, std::path::PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.docx");
+        let file = std::fs::File::create(&path).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        zip.start_file("word/document.xml", zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(xml.as_bytes()).unwrap();
+        zip.finish().unwrap();
+        (dir, path)
+    }
+
+    #[test]
+    fn docx_preserves_unicode_and_decodes_text_without_tag_confusion() {
+        let (_dir, path) = docx(r#"<w:document xmlns:w="urn:test"><w:body><w:p><w:r><w:t xml:space="preserve">Привет &amp; мир</w:t></w:r></w:p><w:tbl><w:tr><w:tc><w:p><w:r><w:t>В таблице</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p><w:r><w:t>До</w:t><w:tab/><w:t>После &#x41;</w:t></w:r></w:p></w:body></w:document>"#);
+        assert_eq!(extract_docx_text(&path).unwrap(), "Привет & мир\nВ таблице\nДо\tПосле A");
+    }
+
+    #[test]
+    fn docx_rejects_malformed_xml() {
+        let (_dir, path) = docx("<w:document><w:p><w:t>text");
+        assert!(extract_docx_text(&path).is_err());
+    }
+
+    fn pdf(pages: &[Option<&str>]) -> (tempfile::TempDir, std::path::PathBuf) {
+        use lopdf::{dictionary, content::{Content, Operation}, Document, Object, Stream};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.pdf");
+        let mut doc = Document::with_version("1.5");
+        let pages_id = doc.new_object_id();
+        let font = doc.add_object(dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica" });
+        let resources = doc.add_object(dictionary! { "Font" => dictionary! { "F1" => font } });
+        let mut kids = Vec::new();
+        for page in pages {
+            let operations = match page {
+                Some(text) => vec![
+                    Operation::new("BT", vec![]),
+                    Operation::new("Tf", vec![Object::Name(b"F1".to_vec()), 12.into()]),
+                    Operation::new("Tj", vec![Object::string_literal(*text)]),
+                    Operation::new("ET", vec![]),
+                ],
+                None => vec![],
+            };
+            let content = doc.add_object(Stream::new(dictionary! {}, Content { operations }.encode().unwrap()));
+            let id = doc.add_object(dictionary! {
+                "Type" => "Page", "Parent" => pages_id, "MediaBox" => vec![0.into(), 0.into(), 300.into(), 300.into()],
+                "Resources" => resources, "Contents" => content,
+            });
+            kids.push(Object::Reference(id));
+        }
+        doc.objects.insert(pages_id, Object::Dictionary(dictionary! { "Type" => "Pages", "Kids" => kids, "Count" => pages.len() as i64 }));
+        let catalog = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+        doc.trailer.set("Root", catalog);
+        doc.save(&path).unwrap();
+        (dir, path)
+    }
+
+    #[test]
+    fn pdf_with_text_and_scanned_page_must_not_silently_drop_page() {
+        let long = "Text layer ".repeat(20);
+        let (_dir, path) = pdf(&[Some(&long), None]);
+        assert!(extract_pdf_text(&path).is_err(), "mixed PDF must report the missing page");
+    }
+
+    #[test]
+    fn pdf_without_text_uses_ocr() {
+        let (_dir, path) = pdf(&[None]);
+        assert_eq!(extract_pdf_text(&path).unwrap(), None);
+    }
+}

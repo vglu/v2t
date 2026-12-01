@@ -187,6 +187,18 @@ async fn run_ocr(base: &str, key: &str) -> Result<String, String> {
     .await
 }
 
+#[tokio::test]
+async fn ocr_rejects_empty_and_blocked_responses() {
+    for body in [
+        r#"{"candidates":[{"content":{"parts":[{"text":"  "}]}, "finishReason":"STOP"}]}"#,
+        r#"{"promptFeedback":{"blockReason":"SAFETY"}}"#,
+        r#"{"candidates":[{"finishReason":"SAFETY","content":{"parts":[{"text":"partial"}]}}]}"#,
+    ] {
+        let (base, _rx) = serve_once("200 OK", body);
+        assert!(run_ocr(&base, KEY).await.is_err(), "response was accepted: {body}");
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 enum Pass {
     DetectMoments,
