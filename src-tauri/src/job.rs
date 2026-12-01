@@ -1173,6 +1173,9 @@ pub async fn run_transcribe_stage(
         } else {
             None
         };
+        if settings.transcription_mode == TranscriptionMode::LocalWhisper && cancel.is_cancelled() {
+            return Err(pipeline::JOB_CANCELLED_MSG.to_string());
+        }
         write_planned_track(
             &sink,
             &job_id,

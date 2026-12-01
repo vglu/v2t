@@ -13,12 +13,12 @@ use crate::process_kill;
 use crate::progress::{JobEvent, QueueJobProgressEvent, SinkHandle};
 use crate::timed_transcript::{
     build_cues_from_words, clip_segments_to_range, collapse_hallucination_loops,
-    collect_loop_recovery_targets, compute_asr_vad_quality, has_hallucination_loops,
+    collect_loop_recovery_targets, compute_asr_vad_quality, find_loop_spans, has_hallucination_loops,
     merge_overlapping_chunk_transcripts, plain_text_from_segments, read_timed_checkpoint,
     replace_time_range, require_timed_segments_for_export, secs_to_ms, shift_segments_by_ms,
     summarize_cue_quality, text_compression_ratio, unrecoverable_span_segments,
-    validate_segments_against_media_duration, write_timed_checkpoint, AsrLoopQuality,
-    SegmentQualitySample, TimedSegment, TimedTranscript, TimedWord,
+    validate_segments, validate_segments_against_media_duration, write_timed_checkpoint,
+    AsrLoopQuality, SegmentQualitySample, TimedSegment, TimedTranscript, TimedWord,
     CHUNK_OVERLAP_SECS, LOOP_RETRY_MARGIN_MS, LOOP_SPAN_MAX_RETRIES,
 };
 use crate::transcribe::{
@@ -100,6 +100,9 @@ async fn run_whisper_cli_with_progress(
     sink: &SinkHandle,
     job_id: &str,
 ) -> Result<std::process::Output, String> {
+    if cancel.is_cancelled() {
+        return Err(JOB_CANCELLED_MSG.to_string());
+    }
     let mut cmd = TokioCommand::new(cli);
     cmd.args(args);
     cmd.stdout(Stdio::piped());
@@ -156,6 +159,7 @@ async fn run_whisper_cli_with_progress(
     });
 
     let status = tokio::select! {
+        biased;
         _ = cancel.cancelled() => {
             if let Some(p) = pid {
                 process_kill::kill_process_tree(p);
@@ -187,6 +191,9 @@ async fn run_whisper_cli_with_progress(
         .await
         .map_err(|e| format!("whisper stdout task: {e}"))?;
 
+    if cancel.is_cancelled() {
+        return Err(JOB_CANCELLED_MSG.to_string());
+    }
     Ok(std::process::Output {
         status,
         stdout: stdout_bytes,
@@ -409,9 +416,67 @@ async fn transcribe_one_wav_opts(
         }
     }
 
-    let (mut transcript, mut quality_samples) =
+    let (transcript, quality_samples) =
         read_whisper_transcript(out_base, export_webvtt, label_speakers)?;
 
+    finish_whisper_decode(
+        transcript,
+        quality_samples,
+        export_webvtt,
+        cancel,
+        sink,
+        job_id,
+        || async {
+            let retry_base = out_base.with_file_name(format!(
+                "{}-antiloop",
+                out_base
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("v2t-whisper")
+            ));
+            let retry_args =
+                build_retry_args(&args, &retry_base, force_no_vad, || locate_vad_model(app));
+            let result = match run_whisper_cli_with_progress(
+                cli, &retry_args, WHISPER_TIMEOUT, cancel, sink, job_id,
+            )
+            .await
+            {
+                Ok(retry_out) if retry_out.status.success() => {
+                    read_whisper_transcript(&retry_base, export_webvtt, label_speakers).map(Some)
+                }
+                Ok(retry_out) => Err(format!(
+                    "whisper-cli failed (exit {}): {}",
+                    retry_out.status.code().unwrap_or(-1),
+                    pipeline::tail_stderr(&retry_out.stderr)
+                )),
+                Err(e) => Err(e),
+            };
+            let _ = std::fs::remove_file(retry_base.with_extension("json"));
+            let _ = std::fs::remove_file(retry_base.with_extension("txt"));
+            result
+        },
+    )
+    .await
+}
+
+async fn finish_whisper_decode<F, Fut>(
+    mut transcript: TimedTranscript,
+    mut quality_samples: Vec<SegmentQualitySample>,
+    export_webvtt: bool,
+    cancel: &CancellationToken,
+    sink: &SinkHandle,
+    job_id: &str,
+    retry: F,
+) -> Result<(TimedTranscript, Vec<SegmentQualitySample>), String>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<
+        Output = Result<Option<(TimedTranscript, Vec<SegmentQualitySample>)>, String>,
+    >,
+{
+    if cancel.is_cancelled() {
+        return Err(JOB_CANCELLED_MSG.to_string());
+    }
     // One anti-loop retry: temperature bump + VAD (if not already) when the first
     // pass produced consecutive identical cues (classic silence hallucination).
     if has_hallucination_loops(&transcript) {
@@ -423,31 +488,37 @@ async fn transcribe_one_wav_opts(
             subtask_total: None,
             subtask_percent: None,
         }));
-        let retry_base = out_base.with_file_name(format!(
-            "{}-antiloop",
-            out_base
-                .file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or("v2t-whisper")
-        ));
-        let retry_args = build_retry_args(&args, &retry_base, force_no_vad, || {
-            locate_vad_model(app)
-        });
-        match run_whisper_cli_with_progress(cli, &retry_args, WHISPER_TIMEOUT, cancel, sink, job_id)
-            .await
-        {
-            Ok(retry_out) if retry_out.status.success() => {
-                if let Ok((retried, retried_samples)) =
-                    read_whisper_transcript(&retry_base, export_webvtt, label_speakers)
-                {
-                    transcript = retried;
-                    quality_samples = retried_samples;
-                }
-            }
-            _ => {}
+        if cancel.is_cancelled() {
+            return Err(JOB_CANCELLED_MSG.to_string());
         }
-        let _ = std::fs::remove_file(retry_base.with_extension("json"));
-        let _ = std::fs::remove_file(retry_base.with_extension("txt"));
+        let retry_result = retry().await;
+        if cancel.is_cancelled() {
+            return Err(JOB_CANCELLED_MSG.to_string());
+        }
+        match retry_result {
+            Err(e) if e == JOB_CANCELLED_MSG => return Err(e),
+            Ok(Some((retried, retried_samples)))
+                if retry_preserves_first(&transcript, &retried) =>
+            {
+                transcript = retried;
+                quality_samples = retried_samples;
+            }
+            other => {
+                let reason = match other {
+                    Ok(Some(_)) => "retry did not preserve the first result".to_string(),
+                    Ok(None) => "retry produced no readable result".to_string(),
+                    Err(e) => format!("retry failed: {e}"),
+                };
+                sink.emit(JobEvent::QueueJobProgress(QueueJobProgressEvent {
+                    job_id: job_id.to_string(),
+                    phase: "whisper".to_string(),
+                    message: format!("ASR {reason}; keeping the first result"),
+                    subtask_index: None,
+                    subtask_total: None,
+                    subtask_percent: None,
+                }));
+            }
+        }
     }
 
     let (transcript, loop_stats) = collapse_hallucination_loops(transcript);
@@ -466,10 +537,69 @@ async fn transcribe_one_wav_opts(
         }));
     }
 
+    if cancel.is_cancelled() {
+        return Err(JOB_CANCELLED_MSG.to_string());
+    }
     if export_webvtt {
         require_timed_segments_for_export(&transcript, true, "Local Whisper")?;
     }
     Ok((transcript, quality_samples))
+}
+
+fn retry_preserves_first(first: &TimedTranscript, retry: &TimedTranscript) -> bool {
+    let spans = find_loop_spans(first);
+    if spans.is_empty()
+        || retry.segments.is_empty()
+        || validate_segments(&retry.segments).is_err()
+        || has_hallucination_loops(retry)
+        || retry.segments.iter().any(|segment| {
+            let text = segment.text.trim_start();
+            text.starts_with("[lost ") || text.starts_with("[unrecoverable ")
+        })
+        || spans.iter().any(|span| {
+            !retry
+                .segments
+                .iter()
+                .any(|segment| segment.start_ms < span.to_ms && segment.end_ms > span.from_ms)
+        })
+    {
+        return false;
+    }
+
+    // Trust only cues wholly outside loop spans, and compare them in their time region.
+    for i in 0..=spans.len() {
+        let from = if i == 0 { 0 } else { spans[i - 1].to_ms };
+        let to = if i == spans.len() {
+            u64::MAX
+        } else {
+            spans[i].from_ms
+        };
+        let trusted: Vec<TimedSegment> = first
+            .segments
+            .iter()
+            .filter(|s| s.start_ms >= from && s.end_ms <= to)
+            .cloned()
+            .collect();
+        let candidates: Vec<TimedSegment> = retry
+            .segments
+            .iter()
+            .filter(|s| s.start_ms < to && s.end_ms > from)
+            .cloned()
+            .collect();
+        let first_text = plain_text_from_segments(&trusted).to_lowercase();
+        let retry_text = plain_text_from_segments(&candidates).to_lowercase();
+        let mut available = std::collections::HashMap::new();
+        for token in retry_text.split_whitespace() {
+            *available.entry(token).or_insert(0usize) += 1;
+        }
+        for token in first_text.split_whitespace() {
+            match available.get_mut(token) {
+                Some(count) if *count > 0 => *count -= 1,
+                _ => return false,
+            }
+        }
+    }
+    true
 }
 
 fn build_retry_args(
@@ -1151,6 +1281,9 @@ pub async fn transcribe_wav_maybe_split_whisper(
     app: &tauri::AppHandle,
     job_id: &str,
 ) -> Result<TimedTranscribeOutcome, String> {
+    if cancel.is_cancelled() {
+        return Err(JOB_CANCELLED_MSG.to_string());
+    }
     let token = safe_job_token(job_id);
     let payload = pcm_payload_bytes(wav_path)?;
     let duration_sec = (payload as f64 / PCM_BYTES_PER_SEC as f64).max(1.0);
@@ -1214,6 +1347,9 @@ pub async fn transcribe_wav_maybe_split_whisper(
         .filter(|q| !q.is_empty());
         let asr_cue_quality = Some(summarize_cue_quality(&transcript, &quality_samples))
             .filter(|q| !q.is_empty());
+        if cancel.is_cancelled() {
+            return Err(JOB_CANCELLED_MSG.to_string());
+        }
         return Ok(TimedTranscribeOutcome {
             transcript,
             chunk_checkpoint_dir: None,
@@ -1317,6 +1453,9 @@ pub async fn transcribe_wav_maybe_split_whisper(
         };
         quality_samples.extend(shift_quality_samples(&piece_samples, chunk_start_ms));
 
+        if cancel.is_cancelled() {
+            return Err(JOB_CANCELLED_MSG.to_string());
+        }
         if export_webvtt {
             write_timed_checkpoint(&checkpoint, &piece, chunk_start_ms)?;
         } else {
@@ -1394,6 +1533,9 @@ pub async fn transcribe_wav_maybe_split_whisper(
     let asr_cue_quality = Some(summarize_cue_quality(&transcript, &quality_samples))
         .filter(|q| !q.is_empty());
 
+    if cancel.is_cancelled() {
+        return Err(JOB_CANCELLED_MSG.to_string());
+    }
     Ok(TimedTranscribeOutcome {
         transcript,
         chunk_checkpoint_dir: Some(checkpoint_dir.to_path_buf()),
@@ -1408,7 +1550,7 @@ pub async fn transcribe_wav_maybe_split_whisper(
 /// splice by timestamp. Cap [`LOOP_SPAN_MAX_RETRIES`]; then mark unrecoverable.
 #[allow(clippy::too_many_arguments)]
 async fn recover_loop_spans_with_clip_retry(
-    mut transcript: TimedTranscript,
+    transcript: TimedTranscript,
     wav_path: &Path,
     cli: &Path,
     model_path: &Path,
@@ -1422,6 +1564,43 @@ async fn recover_loop_spans_with_clip_retry(
     job_id: &str,
     token: &str,
 ) -> Result<(TimedTranscript, AsrLoopQuality), String> {
+    recover_loop_spans_with(
+        transcript, wav_path, work_dir, cancel, sink, job_id, token,
+        |args| async move {
+            pipeline::run_cmd(ffmpeg, &args, FFMPEG_CHUNK_TIMEOUT, cancel)
+                .await
+                .map(|out| out.status.success())
+        },
+        |clip_path, out_base| async move {
+            transcribe_one_wav_opts(
+                &clip_path, cli, model_path, language, &out_base, true, label_speakers,
+                true, cancel, sink, app, job_id,
+            ).await
+        },
+    ).await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn recover_loop_spans_with<C, CFut, D, DFut>(
+    mut transcript: TimedTranscript,
+    wav_path: &Path,
+    work_dir: &Path,
+    cancel: &CancellationToken,
+    sink: &SinkHandle,
+    job_id: &str,
+    token: &str,
+    mut clip: C,
+    mut decode: D,
+) -> Result<(TimedTranscript, AsrLoopQuality), String>
+where
+    C: FnMut(Vec<String>) -> CFut,
+    CFut: std::future::Future<Output = Result<bool, String>>,
+    D: FnMut(PathBuf, PathBuf) -> DFut,
+    DFut: std::future::Future<Output = Result<(TimedTranscript, Vec<SegmentQualitySample>), String>>,
+{
+    if cancel.is_cancelled() {
+        return Err(JOB_CANCELLED_MSG.to_string());
+    }
     let targets = collect_loop_recovery_targets(&transcript);
     if targets.is_empty() {
         return Ok((transcript, AsrLoopQuality::default()));
@@ -1504,8 +1683,12 @@ async fn recover_loop_spans_with_clip_retry(
                 "wav".into(),
                 clip_path.to_string_lossy().into_owned(),
             ];
-            let out = pipeline::run_cmd(ffmpeg, &args, FFMPEG_CHUNK_TIMEOUT, cancel).await?;
-            if !out.status.success() {
+            let clip_result = clip(args).await;
+            if cancel.is_cancelled() {
+                let _ = std::fs::remove_file(&clip_path);
+                return Err(JOB_CANCELLED_MSG.to_string());
+            }
+            if !clip_result? {
                 let _ = std::fs::remove_file(&clip_path);
                 continue;
             }
@@ -1516,23 +1699,17 @@ async fn recover_loop_spans_with_clip_retry(
             // Isolated clip WAV ⇒ whisper has no previous-text context from the
             // rest of the file (H2: conditioning off across the surgical window).
             // No VAD on short clips (production hang on noisy/silent loop windows).
-            let piece = match transcribe_one_wav_opts(
-                &clip_path,
-                cli,
-                model_path,
-                language,
-                &out_base,
-                true,
-                label_speakers,
-                true,
-                cancel,
-                sink,
-                app,
-                job_id,
-            )
-            .await
-            {
+            let decode_result = decode(clip_path.clone(), out_base).await;
+            if cancel.is_cancelled() {
+                let _ = std::fs::remove_file(&clip_path);
+                return Err(JOB_CANCELLED_MSG.to_string());
+            }
+            let piece = match decode_result {
                 Ok((t, _)) => t,
+                Err(e) if e == JOB_CANCELLED_MSG => {
+                    let _ = std::fs::remove_file(&clip_path);
+                    return Err(e);
+                }
                 Err(_) => {
                     let _ = std::fs::remove_file(&clip_path);
                     continue;
@@ -1583,6 +1760,9 @@ async fn recover_loop_spans_with_clip_retry(
             break;
         }
 
+        if cancel.is_cancelled() {
+            return Err(JOB_CANCELLED_MSG.to_string());
+        }
         let span_min = span.duration_ms() as f64 / 60_000.0;
         if let Some(segs) = recovered {
             quality.minutes_recovered += span_min;
@@ -1614,6 +1794,9 @@ async fn recover_loop_spans_with_clip_retry(
         }));
     }
 
+    if cancel.is_cancelled() {
+        return Err(JOB_CANCELLED_MSG.to_string());
+    }
     Ok((transcript, quality))
 }
 
@@ -1648,6 +1831,169 @@ pub fn cleanup_whisper_chunk_checkpoints(checkpoint_dir: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct TestSink;
+
+    impl crate::progress::ProgressSink for TestSink {
+        fn emit(&self, _: JobEvent) {}
+    }
+
+    fn card57_loop() -> TimedTranscript {
+        let mut segments = vec![TimedSegment {
+            start_ms: 0,
+            end_ms: 1_000,
+            text: "important introduction".into(),
+            speaker: None,
+        }];
+        for i in 0..8 {
+            segments.push(TimedSegment {
+                start_ms: 1_000 + i * 1_000,
+                end_ms: 2_000 + i * 1_000,
+                text: "loop phrase".into(),
+                speaker: None,
+            });
+        }
+        segments.push(TimedSegment {
+            start_ms: 9_000,
+            end_ms: 10_000,
+            text: "important conclusion".into(),
+            speaker: None,
+        });
+        TimedTranscript::from_segments(segments)
+    }
+
+    #[tokio::test]
+    async fn card57_retry_cancel_is_not_success() {
+        let sink: SinkHandle = Arc::new(TestSink);
+        let cancel = CancellationToken::new();
+        let result = finish_whisper_decode(card57_loop(), vec![], true, &cancel, &sink, "test", || async {
+            Err(JOB_CANCELLED_MSG.to_string())
+        }).await;
+        assert_eq!(result.unwrap_err(), JOB_CANCELLED_MSG);
+    }
+
+    #[tokio::test]
+    async fn card57_empty_retry_does_not_replace_first_result() {
+        let sink: SinkHandle = Arc::new(TestSink);
+        let cancel = CancellationToken::new();
+        let original = card57_loop();
+        let expected = collapse_hallucination_loops(original.clone()).0;
+        let (actual, _) = finish_whisper_decode(original, vec![], true, &cancel, &sink, "test", || async {
+            Ok(Some((TimedTranscript::plain_text_only(""), vec![])))
+        }).await.unwrap();
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
+    async fn card57_retry_must_keep_trusted_words_and_cover_the_loop() {
+        let sink: SinkHandle = Arc::new(TestSink);
+        let cancel = CancellationToken::new();
+        let original = card57_loop();
+        let fallback = collapse_hallucination_loops(original.clone()).0;
+        let mut good = original.clone();
+        good.segments.splice(1..9, [TimedSegment {
+            start_ms: 1_000,
+            end_ms: 9_000,
+            text: "recovered speech".into(),
+            speaker: None,
+        }]);
+        good = TimedTranscript::from_segments(good.segments);
+
+        let sample = SegmentQualitySample {
+            start_ms: 1_000,
+            end_ms: 9_000,
+            avg_logprob: Some(-0.2),
+            compression_ratio: None,
+            no_speech_prob: None,
+        };
+        let (accepted, samples) = finish_whisper_decode(
+            original.clone(), vec![], true, &cancel, &sink, "test",
+            || async { Ok(Some((good.clone(), vec![sample.clone()]))) },
+        ).await.unwrap();
+        assert_eq!(accepted, good);
+        assert_eq!(samples, vec![sample.clone()]);
+
+        for candidate in [
+            TimedTranscript::from_segments(good.segments[..2].to_vec()),
+            TimedTranscript::from_segments(vec![good.segments[0].clone(), good.segments[2].clone()]),
+            TimedTranscript::from_segments(vec![TimedSegment {
+                start_ms: 1_000,
+                end_ms: 9_000,
+                text: "important introduction recovered speech important conclusion".into(),
+                speaker: None,
+            }]),
+            original.clone(),
+        ] {
+            let (actual, actual_samples) = finish_whisper_decode(
+                original.clone(), vec![sample.clone()], true, &cancel, &sink, "test",
+                || async { Ok(Some((candidate, vec![]))) },
+            ).await.unwrap();
+            assert_eq!(actual, fallback);
+            assert_eq!(actual_samples, vec![sample.clone()]);
+        }
+    }
+
+    #[tokio::test]
+    async fn card57_retry_success_after_stop_is_cancelled() {
+        let sink: SinkHandle = Arc::new(TestSink);
+        let cancel = CancellationToken::new();
+        let result = finish_whisper_decode(
+            card57_loop(), vec![], true, &cancel, &sink, "test",
+            || async {
+                cancel.cancel();
+                Ok(Some((card57_loop(), vec![])))
+            },
+        ).await;
+        assert_eq!(result.unwrap_err(), JOB_CANCELLED_MSG);
+    }
+
+    #[tokio::test]
+    async fn card57_last_clip_decode_cancel_is_not_unrecoverable() {
+        let dir = tempfile::tempdir().unwrap();
+        let wav = dir.path().join("input.wav");
+        std::fs::write(&wav, vec![0u8; 320_100]).unwrap();
+        let cancel = CancellationToken::new();
+        let sink: SinkHandle = Arc::new(TestSink);
+        let mut attempts = 0;
+        let result = recover_loop_spans_with(
+            card57_loop(), &wav, dir.path(), &cancel, &sink, "test", "test",
+            |_| async { Ok(true) },
+            |_, _| {
+                attempts += 1;
+                let last = attempts == LOOP_SPAN_MAX_RETRIES;
+                async move {
+                    if last {
+                        Err(JOB_CANCELLED_MSG.to_string())
+                    } else {
+                        Err("decode failed".to_string())
+                    }
+                }
+            },
+        ).await;
+        assert_eq!(attempts, LOOP_SPAN_MAX_RETRIES);
+        assert_eq!(result.unwrap_err(), JOB_CANCELLED_MSG);
+    }
+
+    #[tokio::test]
+    async fn card57_clip_stop_after_decode_preserves_existing_checkpoint() {
+        let dir = tempfile::tempdir().unwrap();
+        let wav = dir.path().join("input.wav");
+        let checkpoint = dir.path().join("chunk-0.json");
+        std::fs::write(&wav, vec![0u8; 320_100]).unwrap();
+        std::fs::write(&checkpoint, b"existing checkpoint").unwrap();
+        let cancel = CancellationToken::new();
+        let sink: SinkHandle = Arc::new(TestSink);
+        let result = recover_loop_spans_with(
+            card57_loop(), &wav, dir.path(), &cancel, &sink, "test", "test",
+            |_| async { Ok(true) },
+            |_, _| async {
+                cancel.cancel();
+                Ok((card57_loop(), vec![]))
+            },
+        ).await;
+        assert_eq!(result.unwrap_err(), JOB_CANCELLED_MSG);
+        assert_eq!(std::fs::read(&checkpoint).unwrap(), b"existing checkpoint");
+    }
 
     #[test]
     fn retry_args_have_single_new_of_and_keep_other_args_in_order() {
