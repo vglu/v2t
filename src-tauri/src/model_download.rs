@@ -60,6 +60,62 @@ pub async fn download_whisper_model_file(
     Ok(())
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::progress::ProgressSink;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    struct NoopSink;
+    impl ProgressSink for NoopSink {
+        fn emit(&self, _: JobEvent) {}
+    }
+
+    #[tokio::test]
+    async fn concurrent_downloads_of_same_model_succeed() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let url = Box::leak(format!("http://{}/model", listener.local_addr().unwrap()).into_boxed_str());
+        let entry = Box::leak(Box::new(WhisperModelCatalogEntry {
+            id: "test",
+            file_name: "test.bin",
+            size_mib: 0,
+            url,
+            sha1_hex: "a9993e364706816aba3e25717850c26c9cd0d89d",
+        }));
+        let server = std::thread::spawn(move || {
+            let deadline = std::time::Instant::now() + Duration::from_secs(3);
+            let mut workers = Vec::new();
+            while std::time::Instant::now() < deadline {
+                match listener.accept() {
+                    Ok((mut stream, _)) => workers.push(std::thread::spawn(move || {
+                        let mut request = [0; 1024];
+                        stream.read(&mut request).unwrap();
+                        stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\na").unwrap();
+                        std::thread::sleep(Duration::from_millis(300));
+                        stream.write_all(b"bc").unwrap();
+                    })),
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(10)),
+                    Err(e) => panic!("accept: {e}"),
+                }
+            }
+            for worker in workers { worker.join().unwrap(); }
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let sink: SinkHandle = Arc::new(NoopSink);
+        let (a, b) = tokio::join!(
+            download_catalog_bin(&sink, entry, dir.path()),
+            download_catalog_bin(&sink, entry, dir.path())
+        );
+        server.join().unwrap();
+        assert!(a.is_ok() && b.is_ok(), "first: {a:?}, second: {b:?}");
+        assert_eq!(std::fs::read(dir.path().join("test.bin")).unwrap(), b"abc");
+    }
+}
+
 async fn download_catalog_bin(
     sink: &SinkHandle,
     entry: &'static WhisperModelCatalogEntry,

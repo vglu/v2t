@@ -247,4 +247,17 @@ mod tests {
         assert_eq!(r.ffmpeg_path.as_deref(), Some(p));
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn ffprobe_uses_sibling_of_ffmpeg_override() {
+        let dir = tempfile::tempdir().unwrap();
+        let ffmpeg = dir.path().join(exe_file_name("ffmpeg"));
+        let ffprobe = dir.path().join(exe_file_name("ffprobe"));
+        File::create(&ffmpeg).unwrap();
+        File::create(&ffprobe).unwrap();
+        assert_eq!(
+            resolve_tool_path(ffmpeg.to_str(), "ffprobe"),
+            Some(ffprobe)
+        );
+    }
 }
