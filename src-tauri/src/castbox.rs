@@ -324,6 +324,19 @@ mod tests {
     }
 
     #[test]
+    fn another_channels_episodes_are_not_taken() {
+        let val: Value = serde_json::from_str(
+            r#"{"data":[{"cid":999,"episode_list":[{"eid":1}]}]}"#,
+        )
+        .unwrap();
+        assert!(parse_overview_eids(&val, 2374602).is_err());
+        // An entry that names no channel is still the answer to our one-cid request.
+        let unnamed: Value =
+            serde_json::from_str(r#"{"data":[{"episode_list":[{"eid":1}]}]}"#).unwrap();
+        assert_eq!(parse_overview_eids(&unnamed, 2374602).unwrap().0, vec![1]);
+    }
+
+    #[test]
     fn parse_details_sample() {
         let json = r#"{
           "msg":"OK","code":0,
