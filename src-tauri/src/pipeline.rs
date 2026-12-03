@@ -2429,6 +2429,22 @@ It is strongly recommended to always use the latest version.\n";
     }
 
     #[test]
+    fn tiktok_is_recognised_by_host_only() {
+        for url in [
+            "https://example.com/watch?ref=tiktok.com",
+            "https://nottiktok.com/@u/video/1",
+            "https://tiktok.com.example.net/@u/video/1",
+        ] {
+            assert!(!is_tiktok_url(url), "{url}");
+        }
+        assert!(is_tiktok_url("HTTPS://TikTok.com/@u/video/1"));
+        assert!(is_tiktok_url("vm.tiktok.com/abc"));
+        assert!(!crate::yt_dlp_metadata::is_single_item_url(
+            "https://example.com/?u=tiktok.com/video/1"
+        ));
+    }
+
+    #[test]
     fn is_tiktok_url_detects_short_links() {
         assert!(is_tiktok_url("https://vt.tiktok.com/ZSQXqHkn8"));
         assert!(is_tiktok_url("https://vm.tiktok.com/abc"));
