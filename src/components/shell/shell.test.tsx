@@ -59,7 +59,7 @@ describe("the feed", () => {
     await open();
 
     expect(within(feed()).getAllByTestId("queue-row")).toHaveLength(3);
-    expect(feedItem(/second/)).toHaveTextContent("cancelled");
+    expect(feedItem(/second/)).toHaveTextContent("stopped");
     expect(feedItem(/third/)).toHaveTextContent("error");
     // The add screen until a record is chosen.
     expect(screen.queryByTestId("record-title")).toBeNull();
@@ -133,6 +133,32 @@ describe("the feed", () => {
     }
     fireEvent.click(within(feed()).getByRole("button", { name: /New record/ }));
     expect(primaries()).toHaveLength(1);
+  });
+
+  it("makes opening the file the main action of a finished record", async () => {
+    stored.push(record("fourth", "pending", "pending"));
+    await open();
+    fireEvent.click(feedItem(/first/));
+
+    expect(screen.getByRole("button", { name: "Open file" })).toHaveClass("primary");
+    expect(screen.queryByRole("button", { name: "Start batch" })).toBeNull();
+
+    // A record still waiting keeps the run of the queue.
+    fireEvent.click(feedItem(/fourth/));
+    expect(screen.getByRole("button", { name: "Start batch" })).toHaveClass("primary");
+  });
+
+  it("offers one way on from a stopped record, the rest under More", async () => {
+    stored.push(record("fourth", "pending", "pending"));
+    await open();
+    fireEvent.click(feedItem(/second/));
+
+    expect(screen.getByRole("button", { name: "Continue" })).toHaveClass("primary");
+    expect(screen.queryByRole("button", { name: "Start batch" })).toBeNull();
+    const retry = screen.getByRole("button", { name: "Retry this video" });
+    expect(retry.closest("details")).not.toBeNull();
+    expect(retry.closest("details")).not.toHaveAttribute("open");
+    expect(retry.closest("details")?.querySelector("summary")).toHaveTextContent("More");
   });
 });
 
