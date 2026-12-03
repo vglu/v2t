@@ -1359,10 +1359,10 @@ fn partial_files_of(video: &Path) -> Vec<PathBuf> {
             let Some(rest) = name.to_str().and_then(|n| n.strip_prefix(&prefix)) else {
                 return false;
             };
+            // A format id is any text (`f137`, `fhls-950`), followed by the
+            // extension and the suffix.
             let of_this_video = rest.starts_with("mp4.")
-                || rest
-                    .strip_prefix('f')
-                    .is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit()));
+                || (rest.starts_with('f') && rest.split('.').count() >= 3);
             of_this_video
                 && (rest.ends_with(".part")
                     || rest.ends_with(".ytdl")
