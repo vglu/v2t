@@ -10,8 +10,10 @@ Domain terms of the queue. Design: `docs/adr/0001-queue-lifecycle-and-artifact-o
   its work dir, size and Brief video.
 - **Brief video** — the video Brief takes frames from. When it lives outside the work dir it
   outlives the artifact and a repeat of Brief reads it (`briefVideo`).
-- **Job index** — the row's place in the queue at its first run; `{index}` in output names. A repeat
-  keeps it.
+- **Job index** — the number behind `{index}` in output names. A row gets it at its first run: the
+  first number no row in the queue holds. A repeat keeps it. No two rows in the queue share one; a
+  number freed by removing a row may be given again (the output name reservation then adds a suffix
+  rather than overwrite another source's file).
 - **Holding** (элемент «держит») — a queue item that has an artifact, or the prepared audio of the
   in-app transcription (`browserPrepared`), not yet consumed.
 - **Release** — delete the work dir of a holding. Not the same as releasing a **stage slot**.

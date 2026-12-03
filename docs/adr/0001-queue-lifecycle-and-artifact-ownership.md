@@ -27,6 +27,9 @@ loops, the Rust restore code and the Tauri commands. Fixing one event kept break
 - The artifact's wire form is unchanged; Rust and the Tauri adapter tests share one fixture file of
   the envelopes. No type generator.
 - A row keeps the job index of its first run, so `{index}` in output names does not shift on retry.
+  A row without one gets the first number no row in the queue holds, never its place in the list: a
+  retried row may still hold that number. Uniqueness is per queue, not for all time: keeping files
+  apart is the job of the output name law, which never gives one source another source's name.
 - Stop never releases downloaded files.
 - Release of artifact files differs between the two callers:
 
