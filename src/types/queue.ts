@@ -94,7 +94,7 @@ export type QueueItem = {
   acquire: StageState;
   transcribe: StageState;
   artifact?: ArtifactRef;
-  /** Place in the list at the first run; `{index}` in output names follows it. */
+  /** Given at the first run, unique in the queue; `{index}` in output names. */
   jobIndex?: number;
   /** Brief video outside the work dir, kept after the artifact was released. */
   briefVideo?: string | null;

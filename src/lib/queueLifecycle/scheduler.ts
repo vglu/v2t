@@ -8,8 +8,8 @@ import type { AcquireResult, Holding, JobRef, QueuePorts, TranscribeResult } fro
 
 export type Run = {
   settings: AppSettings;
-  /** Item id → job index: the one the row got at its first run, else its place
-   * in the whole list at Start. Output names depend on it. */
+  /** Item id → job index: the one the row got at its first run, else a number
+   * no row of the queue holds. Output names depend on it. */
   members: ReadonlyMap<string, number>;
   stopDownloads: boolean;
   stopTranscription: boolean;
