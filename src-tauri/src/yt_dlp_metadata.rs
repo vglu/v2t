@@ -29,7 +29,7 @@ use crate::yt_dlp_args::{YtDlpArgs, YtDlpConfigFiles};
 /// - `youtu.be/` short link without `list=`
 /// - `youtube.com/watch` without `list=`
 pub fn is_single_item_url(url: &str) -> bool {
-    if url.contains("tiktok.com/") && (url.contains("/video/") || url.contains("/photo/")) {
+    if crate::pipeline::is_tiktok_url(url) && (url.contains("/video/") || url.contains("/photo/")) {
         return true;
     }
     if url.contains("youtu.be/") && !url.contains("list=") {

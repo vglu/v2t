@@ -152,8 +152,17 @@ pub(crate) const YT_DLP_TIKTOK_H264_FORMAT: &str =
     "b[vcodec^=avc1][acodec!=none]/b[vcodec^=h264][acodec!=none]/download/b";
 
 pub(crate) fn is_tiktok_url(url: &str) -> bool {
-    let lower = url.trim().to_lowercase();
-    lower.contains("tiktok.com")
+    let trimmed = url.trim();
+    let absolute = if trimmed.contains("://") {
+        trimmed.to_string()
+    } else {
+        format!("https://{trimmed}")
+    };
+    reqwest::Url::parse(&absolute).is_ok_and(|parsed| {
+        parsed
+            .host_str()
+            .is_some_and(|host| host == "tiktok.com" || host.ends_with(".tiktok.com"))
+    })
 }
 
 pub(crate) fn build_yt_dlp_download_args(
