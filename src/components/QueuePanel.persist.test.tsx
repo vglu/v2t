@@ -9,6 +9,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { defaultAppSettings } from "../types/settings";
 import type { QueueItem } from "../types/queue";
+import stageFailure from "../test-fixtures/stage-failure.json";
 import { QueuePanel } from "./QueuePanel";
 
 const LOAD_ERROR =
@@ -869,6 +870,71 @@ describe("card 60: the language of a downloaded row", () => {
 
     expect(languages).toEqual([null, "uk"]);
     expect(lastSaved().find((it) => it.id === "b")?.language).toBe("uk");
+  });
+});
+
+describe("card 60: a failed transcribe stage", () => {
+  async function failWith(failure: Record<string, unknown>) {
+    const artifacts: unknown[] = [];
+    mockBackend({
+      load_ui_queue: () => [holdingItem("brief")],
+      transcribe_artifact: (args) => {
+        artifacts.push(args.artifact);
+        if (artifacts.length === 1) throw failure;
+        return completed;
+      },
+      acquire_media_item: () => completed,
+    });
+    await renderPanel();
+    await click(screen.getByTestId("start-queue"));
+    await afterDebounce();
+    return artifacts;
+  }
+
+  const status = () => screen.getByTestId("job-status-brief").textContent;
+
+  it("Brief FailJob: the row keeps the text, offers to open it and to retry", async () => {
+    const artifacts = await failWith(stageFailure);
+
+    expect(status()).toBe("error");
+    expect(logText()).toContain("Brief generation failed: boom");
+    expect(lastSaved()[0].transcriptPath).toBe("C:\\Out\\a.txt");
+    expect(lastSaved()[0].artifact).toBeDefined();
+    expect(button("Show in folder")).toBeEnabled();
+    expect(button("Open file")).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Brief" })).not.toBeInTheDocument();
+
+    await click(button("Retry this video"));
+    await click(screen.getByTestId("start-queue"));
+    expect(status()).toBe("done");
+    expect(artifacts).toHaveLength(2);
+    expect(calls).not.toContain("acquire_media_item");
+  });
+
+  it("a cancelled stage is cancelled, not an error, and keeps the written text", async () => {
+    await failWith({ ...stageFailure, message: "Job cancelled", cancelled: true });
+
+    expect(status()).toBe("cancelled");
+    expect(lastSaved()[0].transcriptPath).toBe("C:\\Out\\a.txt");
+    expect(button("Open file")).toBeEnabled();
+  });
+
+  it("lost files are forgotten, so Retry downloads again", async () => {
+    await failWith({
+      message: "whisper failed",
+      cancelled: false,
+      transcriptPath: null,
+      artifact: "missing",
+    });
+
+    expect(status()).toBe("error");
+    expect(logText()).toContain("whisper failed");
+    expect(lastSaved()[0].artifact).toBeUndefined();
+
+    await click(button("Retry this video"));
+    await click(screen.getByTestId("start-queue"));
+    expect(calls).toContain("acquire_media_item");
+    expect(status()).toBe("done");
   });
 });
 

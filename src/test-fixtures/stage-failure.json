@@ -1,0 +1,6 @@
+{
+  "message": "Brief generation failed: boom",
+  "cancelled": false,
+  "transcriptPath": "C:\\Out\\a.txt",
+  "artifact": "kept"
+}

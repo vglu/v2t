@@ -96,6 +96,23 @@ fn a_failure_before_the_text_has_no_path_and_reports_lost_files() {
     assert_eq!(failure.artifact, artifact::Presence::Missing);
 }
 
+/// The error object `transcribe_artifact` rejects with. The panel test feeds
+/// the same file through the real `invokeSafe`.
+#[test]
+fn the_wire_form_is_what_typescript_reads() {
+    let (_work, files) = acquired();
+    let failure = StageFailure::new(
+        "Brief generation failed: boom".into(),
+        Some(PathBuf::from("C:\\Out\\a.txt")),
+        &files,
+    );
+    let recorded: serde_json::Value = serde_json::from_str(include_str!(
+        "../../src/test-fixtures/stage-failure.json"
+    ))
+    .unwrap();
+    assert_eq!(serde_json::to_value(failure).unwrap(), recorded);
+}
+
 #[tokio::test]
 async fn keep_transcript_policy_succeeds_and_releases() {
     let (work, _) = acquired();
