@@ -108,7 +108,7 @@ mod yt_dlp_progress;
 use api_server::ApiServerSupervisor;
 use cancel_registry::JobCancelRegistry;
 use net_pacing::HostGate;
-use job::{AcquiredArtifact, AcquireOutcome, BrowserTrackInfo, ProcessQueueItemOutcome, ProcessQueueItemResult};
+use job::{AcquiredArtifact, AcquireOutcome, BrowserTrackInfo, ProcessQueueItemResult};
 use progress::{SinkHandle, TauriSink};
 use serde::Serialize;
 use serde_json::Value as JsonValue;
@@ -213,46 +213,6 @@ async fn prepare_media_audio(
 }
 
 #[tauri::command]
-async fn process_queue_item(
-    app: tauri::AppHandle,
-    registry: tauri::State<'_, JobCancelRegistry>,
-    gate: tauri::State<'_, HostGate>,
-    job_id: String,
-    job_index: u32,
-    source: String,
-    source_kind: String,
-    display_label: String,
-    settings: AppSettings,
-    ffmpeg_path_override: Option<String>,
-    yt_dlp_path_override: Option<String>,
-) -> Result<ProcessQueueItemOutcome, String> {
-    let slot = artifact::StageSlot::register(&registry, &job_id, "");
-    let cancel = slot.token();
-    let sink: SinkHandle = TauriSink::handle(app.clone());
-    let pacing_cfg = net_pacing::PacingConfig::from_settings(&settings);
-    let out = job::run_process_queue_item(
-        app,
-        sink,
-        job_id.clone(),
-        job_index,
-        source,
-        source_kind,
-        display_label,
-        settings,
-        ffmpeg_path_override,
-        yt_dlp_path_override,
-        cancel,
-        Some(&gate),
-        Some(&pacing_cfg),
-    )
-    .await;
-    if matches!(out, Ok(ProcessQueueItemOutcome::BrowserPrepared { .. })) {
-        slot.keep_claims();
-    }
-    out
-}
-
-#[tauri::command]
 fn browser_queue_job_finish(
     app: tauri::AppHandle,
     registry: tauri::State<'_, JobCancelRegistry>,
@@ -345,9 +305,7 @@ async fn acquire_media_item(
     display_label: String,
     settings: AppSettings,
 ) -> Result<AcquireOutcome, String> {
-    if vision::is_vision_input(&source) && send_consent::source_sends_images(&source) {
-        consent_gate(&app)?.require(send_consent::outgoing_images(&settings).as_ref())?;
-    }
+    send_consent::admit_acquire(|| consent_gate(&app), &source, &settings)?;
     let slot = artifact::StageSlot::register(&registry, &job_id, ":acquire");
     let job_id_for_slot = job_id.clone();
     let cancel = slot.token();
@@ -400,23 +358,16 @@ async fn transcribe_artifact(
     settings: AppSettings,
 ) -> Result<ProcessQueueItemResult, job::StageFailure> {
     let files = artifact.clone();
-    let gate = consent_gate(&app)
-        .and_then(|gate| {
-            gate.require(send_consent::outgoing_recognition(&settings).as_ref())?;
-            Ok(gate)
-        })
-        .map_err(|e| job::StageFailure::new(e, None, &files))?;
     let mut settings = settings;
+    let video = artifact.video_for_brief.is_some();
+    let summary_refused =
+        send_consent::admit_transcribe(consent_gate(&app), &mut settings, video)
+            .map_err(|e| job::StageFailure::new(e, None, &files))?;
     let slot = artifact::StageSlot::register(&registry, &job_id, ":transcribe");
     let cancel = slot.token();
     let sink: SinkHandle = TauriSink::handle(app.clone());
-    // Without consent the transcript is made and the summary is left out.
-    let video = artifact.video_for_brief.is_some();
-    if settings.generate_brief {
-        if let Err(e) = gate.require(send_consent::outgoing_summary(&settings, video).as_ref()) {
-            settings.generate_brief = false;
-            pipeline::emit_pipeline_text(&sink, &job_id, "brief-warn", &e);
-        }
+    if let Some(warning) = summary_refused {
+        pipeline::emit_pipeline_text(&sink, &job_id, "brief-warn", &warning);
     }
     let mut completed_transcript = None;
     let result = job::run_transcribe_stage(
@@ -462,10 +413,7 @@ fn pending_sends(
     sources: Vec<String>,
     summary: bool,
 ) -> Result<Vec<send_consent::Outgoing>, String> {
-    let gate = consent_gate(&app)?;
-    let mut sends = send_consent::planned(&settings, &sources, summary);
-    sends.retain(|send| gate.waits(send));
-    Ok(sends)
+    Ok(send_consent::pending(&consent_gate(&app)?, &settings, &sources, summary))
 }
 
 #[tauri::command]
@@ -869,7 +817,6 @@ pub fn run() {
             scan_media_folder,
             expand_media_paths,
             prepare_media_audio,
-            process_queue_item,
             browser_queue_job_finish,
             release_queue_job_slot,
             begin_browser_queue_job,

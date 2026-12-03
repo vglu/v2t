@@ -233,8 +233,8 @@ fn src_dir() -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("src")
 }
 
-/// `process_queue_item` and `acquire_media_item` need a running application, so
-/// their shared entry is checked in the text: the refusal comes first.
+/// The REST job and `acquire_media_item` need a running application, so their
+/// shared entry is checked in the text: the refusal comes first.
 #[test]
 fn acquire_stage_checks_the_source_before_anything_else() {
     let job = source_without_whitespace(&src_dir().join("job.rs"));

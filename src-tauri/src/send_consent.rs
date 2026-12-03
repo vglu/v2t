@@ -223,6 +223,55 @@ impl Gate {
     }
 }
 
+// ── Admission of the window's stages ─────────────────────────────────────────
+
+/// Asked before Acquire: a picture or a scan goes out for text recognition
+/// there. The gate is opened only when something would go.
+pub fn admit_acquire(
+    gate: impl FnOnce() -> Result<Gate, String>,
+    source: &str,
+    settings: &AppSettings,
+) -> Result<(), String> {
+    if crate::vision::is_vision_input(source) && source_sends_images(source) {
+        gate()?.require(outgoing_images(settings).as_ref())?;
+    }
+    Ok(())
+}
+
+/// Asked before Transcribe: without consent for the sound nothing is done;
+/// without consent for the summary the transcript is made and the summary is
+/// left out, and the refusal is returned as a warning.
+pub fn admit_transcribe(
+    gate: Result<Gate, String>,
+    settings: &mut AppSettings,
+    has_video: bool,
+) -> Result<Option<String>, String> {
+    let gate = gate?;
+    gate.require(outgoing_recognition(settings).as_ref())?;
+    if !settings.generate_brief {
+        return Ok(None);
+    }
+    let warning = gate
+        .require(outgoing_summary(settings, has_video).as_ref())
+        .err();
+    if warning.is_some() {
+        settings.generate_brief = false;
+    }
+    Ok(warning)
+}
+
+/// The sends of a run over `sources` that still wait for consent.
+pub fn pending(
+    gate: &Gate,
+    settings: &AppSettings,
+    sources: &[String],
+    summary: bool,
+) -> Vec<Outgoing> {
+    let mut sends = planned(settings, sources, summary);
+    sends.retain(|send| gate.waits(send));
+    sends
+}
+
 // ── What a set of sources would send ─────────────────────────────────────────
 
 const PICTURES: [&str; 8] = ["jpg", "jpeg", "png", "gif", "webp", "bmp", "tiff", "tif"];
