@@ -49,14 +49,14 @@ use tauri::Manager;
 
 use crate::api_folders::AllowedFolders;
 use crate::api_job_registry::{
-    ApiBatchSnapshot, ApiJob, ApiJobCallback, ApiJobEvent, ApiJobProgress, ApiJobRegistry,
-    ApiJobSink, ApiJobStatus, ApiResultFile,
+    ApiBatchSnapshot, ApiJob, ApiJobCallback, ApiJobEvent, ApiJobProgress, ApiJobReason,
+    ApiJobRegistry, ApiJobSink, ApiJobStatus, ApiResultFile,
 };
 use crate::cancel_registry::JobCancelRegistry;
 use crate::effective_settings::apply_rest_output_options;
 use crate::job::{self, ProcessQueueItemOutcome};
 use crate::pipeline;
-use crate::progress::{ResultFileKind, SinkHandle};
+use crate::progress::{reason_log_line, ResultFileKind, SinkHandle};
 use crate::session_log;
 use crate::settings::{self, AppSettings, SecretSlot, TranscriptionMode};
 use crate::webhook::{self, WebhookTarget};
@@ -211,6 +211,7 @@ pub fn router(state: Arc<ApiServerState>) -> Router {
         ApiJobEvent,
         ApiBatchSnapshot,
         ApiResultFile,
+        ApiJobReason,
         ResultFileKind,
         TranscriptResponse,
         TranscriptionMode,
@@ -708,7 +709,8 @@ fn prepare_job(
         effective.whisper_model = model;
     }
     // The note is sent whenever speaker labels are asked for, forced or not.
-    apply_rest_output_options(&mut effective, options.export_webvtt, options.label_speakers);
+    let forced =
+        apply_rest_output_options(&mut effective, options.export_webvtt, options.label_speakers);
     if options.label_speakers == Some(true) {
         note = Some(WEBVTT_NOTE);
     }
@@ -766,8 +768,14 @@ fn prepare_job(
         error: None,
         batch_id: batch.map(|b| b.batch_id.clone()),
         callback: callback.clone(),
+        reasons: forced.iter().map(ApiJobReason::from).collect(),
     };
     state.job_registry.insert(job);
+    if let Some(reason) = &forced {
+        state
+            .host
+            .log(Some(&job_id), "settings", &reason_log_line(reason));
+    }
 
     let cancel = state.host.cancel_registry().register_job(&job_id);
 

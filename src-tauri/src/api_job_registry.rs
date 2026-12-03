@@ -90,6 +90,33 @@ pub struct ApiResultFile {
     pub path: String,
 }
 
+/// Something asked for that the job does not do as asked.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ApiJobReason {
+    /// Field name as in the settings JSON.
+    pub field: String,
+    #[schema(value_type = Object)]
+    pub requested: serde_json::Value,
+    #[schema(value_type = Object)]
+    pub effective: serde_json::Value,
+    pub reason_code: String,
+}
+
+impl From<&crate::effective_settings::Reason> for ApiJobReason {
+    fn from(r: &crate::effective_settings::Reason) -> Self {
+        Self {
+            field: r.field.to_string(),
+            requested: r.requested.clone(),
+            effective: r.effective.clone(),
+            reason_code: serde_json::to_value(r.reason_code)
+                .ok()
+                .and_then(|v| v.as_str().map(String::from))
+                .unwrap_or_default(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ApiJob {
@@ -115,6 +142,9 @@ pub struct ApiJob {
     /// holding a write lock for the whole delivery flow.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub callback: Option<ApiJobCallback>,
+    /// Settings or options the job does not follow as asked.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub reasons: Vec<ApiJobReason>,
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -244,10 +274,15 @@ impl ApiJobRegistry {
             );",
         )
         .map_err(|e| format!("create api tables: {e}"))?;
-        // Databases of earlier versions lack the column.
-        if conn.prepare("SELECT files_json FROM api_jobs").is_err() {
-            conn.execute("ALTER TABLE api_jobs ADD COLUMN files_json TEXT", [])
-                .map_err(|e| format!("add files column: {e}"))?;
+        // Databases of earlier versions lack the columns.
+        for column in ["files_json", "reasons_json"] {
+            if conn
+                .prepare(&format!("SELECT {column} FROM api_jobs"))
+                .is_err()
+            {
+                conn.execute(&format!("ALTER TABLE api_jobs ADD COLUMN {column} TEXT"), [])
+                    .map_err(|e| format!("add {column} column: {e}"))?;
+            }
         }
         scrub_stored_secrets(&conn)?;
 
@@ -291,8 +326,9 @@ impl ApiJobRegistry {
         let _ = conn.execute(
             "INSERT OR REPLACE INTO api_jobs
              (id, status, created_at, updated_at, source, source_kind,
-              progress_json, transcript_path, error, batch_id, callback_json, files_json)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+              progress_json, transcript_path, error, batch_id, callback_json, files_json,
+              reasons_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             params![
                 job.id,
                 job.status.as_str(),
@@ -306,6 +342,7 @@ impl ApiJobRegistry {
                 job.batch_id,
                 callback_to_json(&job.callback),
                 serde_json::to_string(&job.files).ok(),
+                serde_json::to_string(&job.reasons).ok(),
             ],
         );
     }
@@ -389,6 +426,20 @@ impl ApiJobRegistry {
                 return;
             }
             entry.job.files.push(file);
+            entry.job.clone()
+        };
+        self.persist_job(&snapshot);
+    }
+
+    /// Add a reason once. Not broadcast: the next snapshot carries it.
+    pub fn add_reason(&self, id: &str, reason: ApiJobReason) {
+        let snapshot = {
+            let Ok(mut g) = self.jobs.write() else { return };
+            let Some(entry) = g.get_mut(id) else { return };
+            if entry.job.reasons.contains(&reason) {
+                return;
+            }
+            entry.job.reasons.push(reason);
             entry.job.clone()
         };
         self.persist_job(&snapshot);
@@ -490,7 +541,8 @@ fn load_jobs(conn: &Connection) -> Result<Vec<ApiJob>, String> {
     let mut stmt = conn
         .prepare(
             "SELECT id, status, created_at, updated_at, source, source_kind,
-                    progress_json, transcript_path, error, batch_id, callback_json, files_json
+                    progress_json, transcript_path, error, batch_id, callback_json, files_json,
+                    reasons_json
              FROM api_jobs",
         )
         .map_err(|e| format!("prepare load jobs: {e}"))?;
@@ -516,6 +568,10 @@ fn load_jobs(conn: &Connection) -> Result<Vec<ApiJob>, String> {
                 error: row.get(8)?,
                 batch_id: row.get(9)?,
                 callback: callback_from_json(callback_json),
+                reasons: row
+                    .get::<_, Option<String>>(12)?
+                    .and_then(|s| serde_json::from_str(&s).ok())
+                    .unwrap_or_default(),
             })
         })
         .map_err(|e| format!("query jobs: {e}"))?;
@@ -692,6 +748,10 @@ impl ProgressSink for ApiJobSink {
                         subtask_percent: p.subtask_percent,
                     },
                 );
+            }
+            JobEvent::SettingNotApplied(e) => {
+                self.registry
+                    .add_reason(&self.job_id, ApiJobReason::from(&e.reason));
             }
             JobEvent::ResultFile(f) => {
                 self.registry.add_file(

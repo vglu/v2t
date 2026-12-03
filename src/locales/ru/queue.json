@@ -176,7 +176,14 @@
     "retry_enqueued": "Повторить в очереди: {{title}}",
     "broken_links_saving": "Сохраняем битые ссылки → {{file}}",
     "broken_links_saved": "Битые ссылки обновлены: оставлено {{count}} записей → {{file}}",
-    "session_log_unavailable": "Не удалось открыть файл журнала сессии (запустите внутри приложения или журнал недоступен)"
+    "session_log_unavailable": "Не удалось открыть файл журнала сессии (запустите внутри приложения или журнал недоступен)",
+    "setting_not_applied": "Не будет создано: {{what}} — {{why}}"
+  },
+  "not_applied": {
+    "generateBrief": "Brief",
+    "keepMediaInfo": ".info.json",
+    "browserWhisper": "распознавание внутри приложения пишет только расшифровку",
+    "visionInput": "из изображений и документов извлекается только текст"
   },
   "broken_links": {
     "path_label": "Файл со ссылками",

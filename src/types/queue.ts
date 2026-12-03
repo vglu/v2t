@@ -106,6 +106,8 @@ export type QueueItem = {
   playlistTitle?: string;
   /** Resolved playlist entries; populated by `playlist-resolved`, then mutated by `subtask-status` events. */
   subtasks?: SubtaskState[];
+  /** What the job was asked for and will not write (`setting-not-applied`). */
+  reasons?: Array<{ field: string; reasonCode: string }>;
 };
 
 /** Derived queue-level status for backward-compatible table rendering. */

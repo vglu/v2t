@@ -223,6 +223,20 @@ pub fn effective_settings(saved: &AppSettings, source: SourceKind) -> Effective 
     }
 }
 
+/// What was asked for and a job on this route will not write at all, so the job
+/// has to say it (card 52).
+pub fn unmet_requests(saved: &AppSettings, source: SourceKind) -> Vec<Reason> {
+    let mut reasons = effective_settings(saved, source).reasons;
+    reasons.retain(|r| {
+        matches!(r.field, "generateBrief" | "keepMediaInfo")
+            && matches!(
+                r.reason_code,
+                ReasonCode::BrowserWhisper | ReasonCode::VisionInput
+            )
+    });
+    reasons
+}
+
 /// Lay the REST output options over the saved settings. Speaker labels are
 /// written into the WebVTT pair, so asking for them turns the export on; the
 /// returned reason is set when that changed what was asked.

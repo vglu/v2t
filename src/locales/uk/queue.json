@@ -176,7 +176,14 @@
     "retry_enqueued": "Повтор додано в чергу: {{title}}",
     "broken_links_saving": "Збереження непрацюючих посилань → {{file}}",
     "broken_links_saved": "Список непрацюючих посилань оновлено: залишено записів {{count}} → {{file}}",
-    "session_log_unavailable": "Не вдалося відкрити файл журналу сесії (запустіть у застосунку, або журнал недоступний)"
+    "session_log_unavailable": "Не вдалося відкрити файл журналу сесії (запустіть у застосунку, або журнал недоступний)",
+    "setting_not_applied": "Не буде створено: {{what}} — {{why}}"
+  },
+  "not_applied": {
+    "generateBrief": "Brief",
+    "keepMediaInfo": ".info.json",
+    "browserWhisper": "розпізнавання в застосунку записує лише розшифровку",
+    "visionInput": "із зображень і документів видобувається лише текст"
   },
   "broken_links": {
     "path_label": "Шлях до файлу з посиланнями",

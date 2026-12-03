@@ -85,8 +85,8 @@ fn push_path(out: &mut Vec<String>, p: &Path) -> Result<(), String> {
 /// Expand a drop/paste mix of files and folders into concrete media file paths.
 ///
 /// - Directories → scanned (same rules as [`scan_media_folder`]).
-/// - Media files → included as-is.
-/// - Non-media files → skipped (listed in `skipped_non_media`).
+/// - Media files, images, PDF and DOCX → included as-is.
+/// - Other files → skipped (listed in `skipped_non_media`).
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExpandMediaPathsResult {
@@ -117,7 +117,8 @@ pub fn expand_media_paths(paths: &[String], recursive: bool) -> ExpandMediaPaths
             continue;
         }
         if p.is_file() {
-            if is_media_file(&p) {
+            // A file named directly may also be one text is read from, as over REST.
+            if is_media_file(&p) || crate::vision::has_vision_extension(trimmed) {
                 match push_path(&mut files, &p) {
                     Ok(()) => {}
                     Err(e) => errors.push(format!("{trimmed}: {e}")),

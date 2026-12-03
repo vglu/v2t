@@ -454,6 +454,7 @@ fn plain_job(id: &str, status: ApiJobStatus) -> ApiJob {
         error: None,
         batch_id: None,
         callback: None,
+        reasons: Vec::new(),
     }
 }
 

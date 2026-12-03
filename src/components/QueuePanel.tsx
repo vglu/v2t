@@ -334,6 +334,7 @@ export function QueuePanel({
     let unlistenPipeline: (() => void) | undefined;
     let unlistenPlaylist: (() => void) | undefined;
     let unlistenSubtask: (() => void) | undefined;
+    let unlistenReason: (() => void) | undefined;
     const ac = new AbortController();
     void import("@tauri-apps/api/event")
       .then(async ({ listen }) => {
@@ -411,7 +412,23 @@ export function QueuePanel({
             reason,
           });
         });
-        return [u1, u2, u3, u4] as const;
+        const u5 = await listen<{
+          jobId: string;
+          field: string;
+          reasonCode: string;
+        }>("setting-not-applied", (ev) => {
+          if (ac.signal.aborted) return;
+          const { jobId, field, reasonCode } = ev.payload;
+          if (!jobId || !field) return;
+          appendLog(
+            t("msg.setting_not_applied", {
+              what: t(`not_applied.${field}`, { defaultValue: field }),
+              why: t(`not_applied.${reasonCode}`, { defaultValue: reasonCode }),
+            }),
+          );
+          queue.applyBackendEvent({ type: "settingNotApplied", jobId, field, reasonCode });
+        });
+        return [u1, u2, u3, u4, u5] as const;
       })
       .then((tuple) => {
         if (!ac.signal.aborted && tuple) {
@@ -419,6 +436,7 @@ export function QueuePanel({
           unlistenPipeline = tuple[1];
           unlistenPlaylist = tuple[2];
           unlistenSubtask = tuple[3];
+          unlistenReason = tuple[4];
         }
       })
       .catch(() => {
@@ -430,8 +448,9 @@ export function QueuePanel({
       unlistenPipeline?.();
       unlistenPlaylist?.();
       unlistenSubtask?.();
+      unlistenReason?.();
     };
-  }, [appendLog, queue]);
+  }, [appendLog, queue, t]);
 
   async function addUrlsFromDraft() {
     const lines = parseInputLines(urlDraft);
@@ -504,6 +523,7 @@ export function QueuePanel({
       multiple: true,
       filters: [
         {
+          // Recordings, and the images and documents text is read from.
           name: "Media",
           extensions: [
             "mp4",
@@ -521,6 +541,16 @@ export function QueuePanel({
             "opus",
             "aac",
             "wma",
+            "jpg",
+            "jpeg",
+            "png",
+            "gif",
+            "webp",
+            "bmp",
+            "tiff",
+            "tif",
+            "pdf",
+            "docx",
           ],
         },
       ],

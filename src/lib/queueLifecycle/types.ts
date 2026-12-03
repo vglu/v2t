@@ -118,6 +118,12 @@ export type BackendEvent =
       subtaskIndex: number;
       status: SubtaskStatus;
       reason?: string | null;
+    }
+  | {
+      type: "settingNotApplied";
+      jobId: string;
+      field: string;
+      reasonCode: string;
     };
 
 export type Outcome =
