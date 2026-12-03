@@ -1,5 +1,5 @@
 //! Wire format of `AcquireOutcome`, the answer of `acquire_media_item` that
-//! `src/types/job.ts` and `src/lib/queueRunners.ts` read.
+//! `src/types/job.ts` and `src/lib/queueLifecycle` read.
 //!
 //! `Completed` is built the way the app builds it: the subtitle fast-path and
 //! vision OCR return `ProcessQueueItemOutcome::Done`, `run_acquire_stage` maps
