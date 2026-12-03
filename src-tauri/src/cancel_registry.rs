@@ -34,10 +34,13 @@ impl JobCancelRegistry {
         }
     }
 
+    /// Keep the browser job's slot from Acquire to Transcribe. The token is new:
+    /// a token lives for one stage, so a Stop of the download does not cancel
+    /// the transcription (I11).
     pub fn promote_acquire(&self, job_id: &str) {
         let mut jobs = self.inner.lock().unwrap();
-        if let Some(token) = jobs.remove(&format!("{job_id}:acquire")) {
-            jobs.insert(format!("{job_id}:transcribe"), token);
+        if jobs.remove(&format!("{job_id}:acquire")).is_some() {
+            jobs.insert(format!("{job_id}:transcribe"), CancellationToken::new());
         }
     }
 
@@ -131,11 +134,10 @@ mod tests {
     #[test]
     fn browser_stage_start_preserves_cancellation_and_can_restart_after_release() {
         let reg = JobCancelRegistry::default();
-        let acquire = reg.register_job("j1:acquire");
+        reg.register_job("j1:acquire");
         reg.promote_acquire("j1");
         reg.cancel_job_and_stages("j1");
         reg.ensure_browser_stage("j1");
-        assert!(acquire.is_cancelled());
         assert!(reg.token_for("j1:transcribe").unwrap().is_cancelled());
 
         reg.finish_job("j1:transcribe");
