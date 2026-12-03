@@ -2,6 +2,8 @@
 export type ProcessQueueItemResult = {
   transcriptPath: string;
   summary: string;
+  /** Brief video that outlives the artifact; absent when there is none. */
+  briefVideo?: string;
 };
 
 /** Matches Rust `StageFailure`, what `transcribe_artifact` rejects with. */

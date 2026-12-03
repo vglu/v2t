@@ -30,8 +30,10 @@ pub(crate) fn presence(artifact: &AcquiredArtifact) -> Presence {
 
 /// The Brief video that is still there after the artifact is released: a file
 /// outside the work directory. A repeat of Brief reads it.
-pub(crate) fn surviving_brief_video(_artifact: &AcquiredArtifact) -> Option<String> {
-    None
+pub(crate) fn surviving_brief_video(artifact: &AcquiredArtifact) -> Option<String> {
+    let video = artifact.video_for_brief.as_deref()?;
+    let path = Path::new(video);
+    (!path.starts_with(&artifact.work_dir) && path.is_file()).then(|| video.to_string())
 }
 
 /// Delete an artifact's work directory. Only a direct child of the system temp
