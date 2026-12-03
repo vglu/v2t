@@ -1101,10 +1101,9 @@ impl StageFailure {
         completed_transcript: Option<PathBuf>,
         files: &AcquiredArtifact,
     ) -> Self {
-        let _ = completed_transcript;
         StageFailure {
             cancelled: message == pipeline::JOB_CANCELLED_MSG,
-            transcript_path: None,
+            transcript_path: completed_transcript.map(|p| p.to_string_lossy().into_owned()),
             artifact: artifact::presence(files),
             message,
         }
@@ -1122,7 +1121,7 @@ async fn finish_brief(
     completed_transcript: &mut Option<PathBuf>,
     brief: impl std::future::Future<Output = Result<PathBuf, String>>,
 ) -> Result<(), String> {
-    let _ = (transcript, completed_transcript);
+    *completed_transcript = Some(transcript.to_path_buf());
     match with_brief_work_dir(work_dir, fail_policy, brief).await {
         Ok(pdf) => {
             emit_progress(
