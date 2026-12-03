@@ -185,6 +185,28 @@ fn unread_rows_are_counted_before_and_after_they_are_set_aside() {
 }
 
 #[test]
+fn every_work_dir_a_row_names_is_listed_until_a_save_drops_it() {
+    let (root, conn) = temp_db();
+    // A finished row of an older build, still naming a dir whose files are gone.
+    let dir = root.path().join("v2t-work-old");
+    let mut old = item("old");
+    old["acquire"]["status"] = json!("done");
+    old["transcribe"]["status"] = json!("done");
+    old["artifact"] = json!({
+        "workDir": dir.to_string_lossy(),
+        "wavPaths": [dir.join("a.wav").to_string_lossy()],
+    });
+    save_queue(&conn, &[old.clone()]).unwrap();
+    assert_eq!(listed_work_dirs(&conn).unwrap(), [dir]);
+
+    // `queueLifecycle` forgets the artifact on load and saves the row.
+    old.as_object_mut().unwrap().remove("artifact");
+    save_queue(&conn, &[old]).unwrap();
+
+    assert!(listed_work_dirs(&conn).unwrap().is_empty());
+}
+
+#[test]
 fn work_dirs_of_good_and_readable_bad_rows_stay_listed() {
     let root = tempfile::tempdir().unwrap();
     let conn = open_db(&db_path(root.path())).unwrap();
