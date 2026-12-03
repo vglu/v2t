@@ -426,6 +426,47 @@ async fn windows_spellings_of_a_path() {
     .await;
 }
 
+/// What yt-dlp would do with a path given as a link is its business; REST does
+/// not hand it one from outside.
+#[tokio::test]
+async fn a_path_given_as_a_link_is_checked_like_a_path() {
+    let api = Api::new(&[]);
+    let mut sources = vec![api.file("other/secret.mp4")];
+    if cfg!(windows) {
+        sources.push("\\\\v2t-test.invalid\\share\\secret.mp4".to_string());
+    }
+    for source in sources {
+        api.refused(json!({ "source": source, "sourceKind": "url" }), &["source"])
+            .await;
+    }
+    // Links without a scheme stay links.
+    api.accepted(json!({ "source": "youtu.be/abc", "sourceKind": "url" }))
+        .await;
+}
+
+/// NTFS keeps `Kits` and the Kelvin-sign `Kits` apart; Unicode lowercasing does
+/// not.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_look_alike_folder_name_is_another_folder() {
+    let api = Api::new(&["extra/Kits"]);
+    api.file("extra/Kits/a.mp3");
+    api.accepted(json!({ "source": api.path("extra/kits/a.mp3") }))
+        .await;
+    let look_alike = api.file("extra/\u{212A}its/secret.mp3");
+    api.refused(json!({ "source": look_alike }), &[HINT]).await;
+}
+
+#[tokio::test]
+async fn a_relative_path_is_not_offered_as_a_folder_to_add() {
+    let api = Api::new(&[]);
+    let (status, reply) = api.submit(json!({ "source": "talk.mp3" })).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{reply}");
+    let message = reply["error"].as_str().unwrap();
+    assert!(!message.contains("Add \"talk.mp3\""), "{message}");
+    assert!(message.contains("full path"), "{message}");
+}
+
 #[tokio::test]
 async fn one_forbidden_item_refuses_the_whole_batch() {
     let api = Api::new(&[]);
