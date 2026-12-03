@@ -1332,6 +1332,37 @@ fn copy_first_pass_video(
     })
 }
 
+/// yt-dlp's unfinished files for `video`: `<stem>.mp4.part`, `<stem>.f137.mp4.ytdl`,
+/// `<stem>.mp4.part-Frag3` and the like.
+fn partial_files_of(video: &Path) -> Vec<PathBuf> {
+    let (Some(dir), Some(stem)) = (video.parent(), video.file_stem().and_then(|s| s.to_str()))
+    else {
+        return Vec::new();
+    };
+    let prefix = format!("{stem}.");
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter(|entry| {
+            let name = entry.file_name();
+            let Some(rest) = name.to_str().and_then(|n| n.strip_prefix(&prefix)) else {
+                return false;
+            };
+            let of_this_video = rest.starts_with("mp4.")
+                || rest
+                    .strip_prefix('f')
+                    .is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit()));
+            of_this_video
+                && (rest.ends_with(".part")
+                    || rest.ends_with(".ytdl")
+                    || rest.contains(".part-Frag"))
+        })
+        .map(|entry| entry.path())
+        .collect()
+}
+
 /// The first pass gave audio: download the video once, to the name the law picks.
 async fn download_single_video(
     maybe_log: Option<(&SinkHandle, &str)>,
@@ -1354,7 +1385,8 @@ async fn download_single_video(
     // the file did not exist before this request (or was already this source's).
     let was_there = plan.path.exists();
     let template = plan.path.to_string_lossy().replace('\\', "/");
-    if download_kept_video(
+    let partial_before = partial_files_of(&plan.path);
+    let saved = download_kept_video(
         maybe_log,
         downloader,
         source,
@@ -1362,9 +1394,19 @@ async fn download_single_video(
         window_video_format(source),
         cancel,
     )
-    .await
-        && (!was_there || plan.write_mode == output_names::WriteMode::Replace)
-    {
+    .await;
+    if !saved && cancel.is_cancelled() {
+        // Stop: take back what this request left in the user's folder. Files
+        // that were there before it stay.
+        for left in partial_files_of(&plan.path) {
+            if !partial_before.contains(&left) {
+                if let Err(e) = fs::remove_file(&left) {
+                    log_video(maybe_log, &format!("Could not remove a partial file: {e}"));
+                }
+            }
+        }
+    }
+    if saved && (!was_there || plan.write_mode == output_names::WriteMode::Replace) {
         plan.claim.commit();
         return plan.path.is_file().then_some(plan.path);
     }
