@@ -5,45 +5,73 @@ use std::path::{Path, PathBuf};
 use crate::brief_pdf::normalize_timestamp_display;
 use crate::brief_provider::{BriefDoc, BriefFrame};
 use crate::settings::BriefDocMode;
+use crate::settings_file;
 
-/// Write `{stem}.fdd.md` / `{stem}.brief.md` and copy frames into `screenshots/`.
+/// Markdown and screenshots prepared on disk but not yet published.
+/// Dropping it removes both and leaves the previous document untouched.
+pub struct StagedMarkdown {
+    path: PathBuf,
+    file: settings_file::Staged,
+    shots_dir: Option<tempfile::TempDir>,
+}
+
+impl StagedMarkdown {
+    pub fn commit(self) -> Result<PathBuf, String> {
+        self.file.commit().map_err(|e| format!("write markdown: {e}"))?;
+        if let Some(dir) = self.shots_dir {
+            let _ = dir.keep();
+        }
+        Ok(self.path)
+    }
+}
+
+/// Prepare `{stem}.fdd.md` / `{stem}.brief.md` and copy frames into a new sibling directory.
 ///
-/// Returns the markdown path. Screenshot paths inside the MD are relative
-/// (`screenshots/01_label.png`) so the file opens cleanly next to that folder.
-pub fn write_design_markdown(
+/// Screenshot links are relative. Each export gets its own directory, including retries.
+pub fn stage_design_markdown(
     doc: &BriefDoc,
     frames: &[BriefFrame],
     out_dir: &Path,
     stem: &str,
-) -> Result<PathBuf, String> {
+) -> Result<StagedMarkdown, String> {
     let suffix = doc.doc_mode.pdf_suffix();
     let md_path = out_dir.join(format!("{stem}.{suffix}.md"));
-    let shots_dir = out_dir.join("screenshots");
-
-    if !frames.is_empty() {
-        std::fs::create_dir_all(&shots_dir)
-            .map_err(|e| format!("create screenshots dir: {e}"))?;
-    }
-
     let mut copied: Vec<(BriefFrame, String)> = Vec::new();
-    for frame in frames {
-        let safe = sanitize_file_stem(&frame.label);
-        let name = format!("{:02}_{safe}.png", frame.index + 1);
-        let dest = shots_dir.join(&name);
-        if frame.path.is_file() {
-            std::fs::copy(&frame.path, &dest)
+    let shots_dir = if frames.is_empty() {
+        None
+    } else {
+        let prefix = format!("{}-{suffix}-screenshots-", sanitize_file_stem(stem));
+        let dir = tempfile::Builder::new()
+            .prefix(&prefix)
+            .tempdir_in(out_dir)
+            .map_err(|e| format!("create screenshots dir: {e}"))?;
+        let dir_name = dir
+            .path()
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or("Invalid screenshot directory name")?;
+        for frame in frames.iter().filter(|frame| frame.path.is_file()) {
+            let safe = sanitize_file_stem(&frame.label);
+            let name = format!("{:02}_{safe}.png", frame.index + 1);
+            std::fs::copy(&frame.path, dir.path().join(&name))
                 .map_err(|e| format!("copy screenshot {}: {e}", frame.path.display()))?;
-            copied.push((frame.clone(), format!("screenshots/{name}")));
+            copied.push((frame.clone(), format!("{dir_name}/{name}")));
         }
-    }
+        Some(dir)
+    };
 
     let body = match doc.doc_mode {
         BriefDocMode::Fdd => render_fdd_md(doc, &copied),
         BriefDocMode::Brief => render_brief_md(doc, &copied),
     };
 
-    std::fs::write(&md_path, body).map_err(|e| format!("write markdown: {e}"))?;
-    Ok(md_path)
+    let file = settings_file::stage(&md_path, body.as_bytes())
+        .map_err(|e| format!("write markdown: {e}"))?;
+    Ok(StagedMarkdown {
+        path: md_path,
+        file,
+        shots_dir: shots_dir.filter(|_| !copied.is_empty()),
+    })
 }
 
 fn render_fdd_md(doc: &BriefDoc, frames: &[(BriefFrame, String)]) -> String {
@@ -335,6 +363,80 @@ fn sanitize_file_stem(label: &str) -> String {
 mod tests {
     use super::*;
     use crate::brief_pdf::normalize_timestamp_display;
+
+    fn write_design_markdown(
+        doc: &BriefDoc,
+        frames: &[BriefFrame],
+        out_dir: &Path,
+        stem: &str,
+    ) -> Result<PathBuf, String> {
+        stage_design_markdown(doc, frames, out_dir, stem)?.commit()
+    }
+
+    #[test]
+    fn card47_discarded_export_keeps_previous_files_and_leaves_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let frame = BriefFrame {
+            index: 0,
+            seconds: 0.0,
+            label: "screen".into(),
+            path: dir.path().join("input.png"),
+            caption: String::new(),
+        };
+        std::fs::write(&frame.path, b"pixels").unwrap();
+        let md = dir.path().join("recording.brief.md");
+        std::fs::write(&md, b"previous markdown").unwrap();
+        let count = || std::fs::read_dir(dir.path()).unwrap().count();
+        let before = count();
+
+        let staged = stage_design_markdown(
+            &BriefDoc::default(),
+            std::slice::from_ref(&frame),
+            dir.path(),
+            "recording",
+        )
+        .unwrap();
+        assert_eq!(std::fs::read(&md).unwrap(), b"previous markdown");
+        drop(staged);
+
+        assert_eq!(std::fs::read(&md).unwrap(), b"previous markdown");
+        assert_eq!(count(), before);
+    }
+
+    #[test]
+    fn card47_documents_do_not_overwrite_screenshots() {
+        let dir = tempfile::tempdir().unwrap();
+        let doc = BriefDoc::default();
+        let mut frame = BriefFrame {
+            index: 0,
+            seconds: 0.0,
+            label: "screen".into(),
+            path: dir.path().join("input.png"),
+            caption: String::new(),
+        };
+        let existing = dir.path().join("screenshots").join("01_screen.png");
+        std::fs::create_dir(existing.parent().unwrap()).unwrap();
+        std::fs::write(&existing, b"user file").unwrap();
+
+        let mut links = Vec::new();
+        for (stem, pixels) in [("First recording", b"first"), ("Second recording", b"other")] {
+            std::fs::write(&frame.path, pixels).unwrap();
+            let md = write_design_markdown(&doc, std::slice::from_ref(&frame), dir.path(), stem)
+                .unwrap();
+            let text = std::fs::read_to_string(md).unwrap();
+            let link = text.split_once("](").unwrap().1.split_once(')').unwrap().0;
+            links.push(dir.path().join(link));
+        }
+        assert_eq!(std::fs::read(&links[0]).unwrap(), b"first");
+        assert_eq!(std::fs::read(&links[1]).unwrap(), b"other");
+        assert_eq!(std::fs::read(&existing).unwrap(), b"user file");
+
+        frame.path = dir.path().join("replacement.png");
+        std::fs::write(&frame.path, b"replacement").unwrap();
+        write_design_markdown(&doc, &[frame], dir.path(), "First recording").unwrap();
+        assert_eq!(std::fs::read(&links[0]).unwrap(), b"first");
+        assert_eq!(std::fs::read(&links[1]).unwrap(), b"other");
+    }
 
     #[test]
     fn normalizes_mm_ss_as_hh_mm_ss_bug() {

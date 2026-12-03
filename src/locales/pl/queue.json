@@ -13,6 +13,7 @@
   },
   "drop_zone": "Upuść pliki lub foldery tutaj (nativa drop używa ścieżek systemowych).",
   "btn": {
+    "stop_brief": "Zatrzymaj Brief",
     "add_files": "Dodaj pliki…",
     "add_folder": "Dodaj folder…",
     "add_urls": "Dodaj URL'y",

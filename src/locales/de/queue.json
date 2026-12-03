@@ -13,6 +13,7 @@
   },
   "drop_zone": "Ziehen Sie Dateien oder Ordner hierher (natürliche Ziehung verwendet Systempfade).",
   "btn": {
+    "stop_brief": "Brief stoppen",
     "add_files": "Dateien hinzufügen…",
     "add_folder": "Ordner hinzufügen…",
     "add_urls": "Fügen Sie URLs hinzu",

@@ -56,6 +56,10 @@ impl BriefFrame {
     }
 }
 
+fn nonblank(text: &str) -> bool {
+    !text.trim().is_empty()
+}
+
 /// Structured output of the design-doc generation (pass 2).
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct BriefDoc {
@@ -105,6 +109,34 @@ pub struct BriefDoc {
     pub no_video_warning: Option<String>,
     /// True when transcript had detectable ASR gaps / hallucination loops.
     pub has_transcript_gaps: bool,
+}
+
+impl BriefDoc {
+    fn has_content(&self) -> bool {
+        nonblank(&self.summary)
+            || nonblank(&self.purpose)
+            || [
+                &self.attendees,
+                &self.scope_in,
+                &self.scope_out,
+                &self.acceptance_criteria,
+                &self.release_notes,
+            ]
+            .into_iter()
+            .flatten()
+            .any(|s| nonblank(s))
+            || self.decisions.iter().chain(&self.open_questions).any(|i| nonblank(&i.text))
+            || self.action_items.iter().any(|i| nonblank(&i.what))
+            || self.risks.iter().any(|r| nonblank(&r.text))
+            || self.glossary.iter().any(|g| nonblank(&g.term))
+            || self.business_rules.iter().any(|r| nonblank(&r.text))
+            || self.formulas.iter().any(|f| nonblank(&f.formula) || nonblank(&f.name))
+            || self.worked_examples.iter().any(|e| {
+                nonblank(&e.title) || e.steps.iter().any(|s| nonblank(s))
+            })
+            || self.edge_cases.iter().any(|e| nonblank(&e.case))
+            || self.work_items.iter().any(|i| nonblank(&i.id))
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -272,26 +304,30 @@ impl GeminiProvider {
         let url = format!("{}/models/{}{endpoint}", self.base_url, self.model);
         let req = with_key(self.http.post(&url), &self.api_key).json(&body);
 
-        let resp = tokio::select! {
+        tokio::select! {
+            biased;
             _ = cancel.cancelled() => return Err(crate::pipeline::JOB_CANCELLED_MSG.to_string()),
-            r = req.send() => r.map_err(|e| format!("Gemini request failed: {}", e.without_url()))?,
-        };
-
-        let status = resp.status();
-        if status.as_u16() == 429 {
-            return Err("Gemini rate limit hit. Wait and retry, or enable billing.".to_string());
+            response = async {
+                let resp = req.send().await
+                    .map_err(|e| format!("Gemini request failed: {}", e.without_url()))?;
+                let status = resp.status();
+                if status.as_u16() == 429 {
+                    return Err("Gemini rate limit hit. Wait and retry, or enable billing.".to_string());
+                }
+                if !status.is_success() {
+                    let error_body = resp.text().await
+                        .map_err(|e| format!("Gemini error {status}: could not read response: {}", e.without_url()))?;
+                    let excerpt: String = redact_key(&error_body, &self.api_key)
+                        .chars()
+                        .take(400)
+                        .collect();
+                    return Err(format!("Gemini error {status}: {excerpt}"));
+                }
+                resp.json::<serde_json::Value>()
+                    .await
+                    .map_err(|e| format!("Failed to parse Gemini response: {}", e.without_url()))
+            } => response,
         }
-        if !status.is_success() {
-            let error_body = resp.text().await.unwrap_or_default();
-            let excerpt: String = redact_key(&error_body, &self.api_key)
-                .chars()
-                .take(400)
-                .collect();
-            return Err(format!("Gemini error {status}: {excerpt}"));
-        }
-        resp.json::<serde_json::Value>()
-            .await
-            .map_err(|e| format!("Failed to parse Gemini response: {}", e.without_url()))
     }
 
     fn extract_text(resp: &serde_json::Value) -> Result<String, String> {
@@ -542,6 +578,9 @@ Transcript:
             serde_json::from_str(clean).map_err(|e| format!("Failed to parse doc JSON: {e}\nRaw: {}", truncate_utf8_bytes(clean, 500)))?;
 
         let mut doc = brief_doc_from_json(&parsed, source_name);
+        if !doc.has_content() {
+            return Err("Gemini returned an empty design document".to_string());
+        }
         doc.doc_mode = self.mode;
         Ok(doc)
     }
@@ -879,6 +918,14 @@ pub fn coerce_anchor_seconds(raw: f64, duration: f64) -> Option<f64> {
     None
 }
 
+fn document_id(value: &serde_json::Value) -> Option<String> {
+    if let Some(text) = value.as_str().filter(|s| nonblank(s)) {
+        Some(text.to_string())
+    } else {
+        value.as_u64().map(|number| number.to_string())
+    }
+}
+
 fn brief_doc_from_json(v: &serde_json::Value, source_name: &str) -> BriefDoc {
     let str_or_empty = |key: &str| v[key].as_str().unwrap_or("").to_string();
 
@@ -984,10 +1031,7 @@ fn brief_doc_from_json(v: &serde_json::Value, source_name: &str) -> BriefDoc {
                 .enumerate()
                 .filter_map(|(i, item)| {
                     let text = item["text"].as_str()?;
-                    let id = item["id"]
-                        .as_str()
-                        .map(str::to_string)
-                        .unwrap_or_else(|| format!("BR-{:02}", i + 1));
+                    let id = document_id(&item["id"]).unwrap_or_else(|| format!("BR-{:02}", i + 1));
                     Some(BriefBusinessRule {
                         id,
                         text: text.to_string(),
@@ -1093,10 +1137,7 @@ fn brief_doc_from_json(v: &serde_json::Value, source_name: &str) -> BriefDoc {
                 .map(|arr| {
                     arr.iter()
                         .filter_map(|item| {
-                            let id = item["id"].as_str()?.to_string();
-                            if id.is_empty() {
-                                return None;
-                            }
+                            let id = document_id(&item["id"])?;
                             Some(BriefWorkItem {
                                 id,
                                 title: item["title"].as_str().unwrap_or("").to_string(),

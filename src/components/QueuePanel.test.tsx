@@ -42,7 +42,6 @@ vi.mock("../lib/invokeSafe", () => ({
   discardTempWorkDir: vi.fn().mockResolvedValue(undefined),
   processQueueItem: vi.fn(), // unused in the refactored QueuePanel (kept for backwards compat in mocks)
   saveFailedLinks: vi.fn().mockResolvedValue(0),
-  runBriefForItem: vi.fn().mockResolvedValue("/tmp/brief.pdf"),
   resolveCastboxChannel: vi.fn(),
   loadUiQueue: vi.fn().mockResolvedValue({ status: "loaded", items: [] }),
   uiQueueUnreadRows: vi.fn().mockResolvedValue(0),
