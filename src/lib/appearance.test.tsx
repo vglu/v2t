@@ -132,7 +132,7 @@ describe("the application", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     await settle();
 
-    expect(saved.at(-1)).toMatchObject({ uiTheme: "light", uiSkin: "studio" });
+    expect(saved[saved.length - 1]).toMatchObject({ uiTheme: "light", uiSkin: "studio" });
     expect(look()).toBe("studio/light");
   });
 });

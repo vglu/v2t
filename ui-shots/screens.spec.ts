@@ -30,7 +30,7 @@ for (const name of names) {
             const settings = baseSettings({
               uiLanguage: language,
               uiTheme: theme,
-              ...(skin === "default" ? {} : { uiSkin: skin }),
+              uiSkin: skin,
             });
             await page.setViewportSize(size);
             await page.emulateMedia({ reducedMotion: "reduce", colorScheme: theme });
@@ -43,11 +43,15 @@ for (const name of names) {
             // The saved language is applied after the settings are read.
             const words = JSON.parse(readFileSync(`src/locales/${language}/common.json`, "utf8"));
             await expect(page.getByTestId("open-preferences-header")).toHaveText(words.preferences.open);
+            await expect(page.locator("html")).toHaveAttribute("data-mode", theme);
+            await expect(page.locator("html")).toHaveAttribute("data-skin", skin);
             await screen.open?.(page);
             await page.waitForTimeout(300);
 
             mkdirSync(path.join(out, name), { recursive: true });
-            await page.screenshot({ path: path.join(out, name, `${shot}.png`), fullPage: true });
+            // Under a modal the page is covered: only the window itself is a picture of the screen.
+            const modal = (await page.locator('[aria-modal="true"], dialog[open]').count()) > 0;
+            await page.screenshot({ path: path.join(out, name, `${shot}.png`), fullPage: !modal });
 
             const problems = [...crashes, ...(await checkLayout(page)), ...(await checkFocus(page))];
             expect(problems, problems.join("\n")).toEqual([]);

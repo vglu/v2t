@@ -20,6 +20,7 @@ import {
   validateGeminiModel,
   type ApiServerInfo,
 } from "./lib/invokeSafe";
+import { applyAppearance } from "./lib/appearance";
 import type { PrefsDepth, PrefsFocus, PrefsTarget } from "./types/preferences";
 import {
   defaultAppSettings,
@@ -59,17 +60,17 @@ function withApiToken(settings: AppSettings, bearerToken: string): AppSettings {
   return { ...settings, apiServer: { ...settings.apiServer, bearerToken } };
 }
 
-/** Compact header switcher options — flag + ISO code keeps width ~80px. */
+/** Compact header switcher options. No flag emoji: Windows draws them as two small letters. */
 const HEADER_LANG_OPTIONS: ReadonlyArray<{ value: UiLanguage; label: string }> = [
-  { value: "auto", label: "🌐 Auto" },
-  { value: "en", label: "🇬🇧 EN" },
-  { value: "uk", label: "🇺🇦 UK" },
-  { value: "ru", label: "🇷🇺 RU" },
-  { value: "de", label: "🇩🇪 DE" },
-  { value: "es", label: "🇪🇸 ES" },
-  { value: "fr", label: "🇫🇷 FR" },
-  { value: "pl", label: "🇵🇱 PL" },
-  { value: "pt", label: "🇵🇹 PT" },
+  { value: "auto", label: "Auto" },
+  { value: "en", label: "EN" },
+  { value: "uk", label: "UK" },
+  { value: "ru", label: "RU" },
+  { value: "de", label: "DE" },
+  { value: "es", label: "ES" },
+  { value: "fr", label: "FR" },
+  { value: "pl", label: "PL" },
+  { value: "pt", label: "PT" },
 ];
 
 export default function App() {
@@ -302,6 +303,13 @@ export default function App() {
       void i18next.changeLanguage(target);
     }
   }, [settingsHydrated, loadError, settings.uiLanguage]);
+
+  // Theme and skin of the stored settings. Until they are read, the look
+  // remembered by the last launch (set by index.html) stays.
+  useEffect(() => {
+    if (!settingsHydrated) return;
+    return applyAppearance(settings.uiTheme, settings.uiSkin);
+  }, [settingsHydrated, settings.uiTheme, settings.uiSkin]);
 
   // Persist immediately when language changes — both switchers (header +
   // Settings) call this. Language is a meta-setting, sticky-on-click feels

@@ -29,6 +29,8 @@ import type {
   GpuInfo,
   TranscriptionMode,
   UiLanguage,
+  UiSkin,
+  UiTheme,
   VisionMode,
   WhisperAcceleration,
   WhisperModelMeta,
@@ -796,6 +798,33 @@ export function SettingsPanel({
               </label>
             </>
           ) : null}
+
+          <p className="settings-section-title">{t("appearance.title")}</p>
+          <label className="field">
+            <span>{t("appearance.theme")}</span>
+            <select
+              data-testid="settings-theme"
+              value={settings.uiTheme}
+              onChange={(e) => onChange({ ...settings, uiTheme: e.target.value as UiTheme })}
+            >
+              <option value="system">{t("appearance.theme_system")}</option>
+              <option value="light">{t("appearance.theme_light")}</option>
+              <option value="dark">{t("appearance.theme_dark")}</option>
+            </select>
+          </label>
+          <label className="field">
+            <span>{t("appearance.skin")}</span>
+            <select
+              data-testid="settings-skin"
+              value={settings.uiSkin}
+              onChange={(e) => onChange({ ...settings, uiSkin: e.target.value as UiSkin })}
+            >
+              <option value="auto">{t("appearance.skin_auto")}</option>
+              <option value="paper">{t("appearance.skin_paper")}</option>
+              <option value="studio">{t("appearance.skin_studio")}</option>
+            </select>
+          </label>
+          <p className="hint">{t("appearance.hint")}</p>
         </>
       ) : null}
 

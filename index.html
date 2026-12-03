@@ -5,6 +5,20 @@
     <link rel="icon" type="image/svg+xml" href="/vite.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Video to Text</title>
+    <!-- The remembered look, before the first paint. Same rule as src/lib/appearance.ts. -->
+    <script>
+      (function () {
+        var saved = {};
+        try {
+          saved = JSON.parse(localStorage.getItem("v2t.appearance")) || {};
+        } catch (e) {}
+        var dark = !!window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+        var mode = saved.theme === "light" || saved.theme === "dark" ? saved.theme : dark ? "dark" : "light";
+        var skin = saved.skin === "paper" || saved.skin === "studio" ? saved.skin : mode === "dark" ? "studio" : "paper";
+        document.documentElement.dataset.mode = mode;
+        document.documentElement.dataset.skin = skin;
+      })();
+    </script>
   </head>
 
   <body>
