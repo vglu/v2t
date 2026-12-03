@@ -2183,14 +2183,42 @@ pub fn write_transcript_pair(
     transcript: &TimedTranscript,
     export_webvtt: bool,
 ) -> Result<Option<PathBuf>, String> {
+    publish_pair(output_txt, transcript, &transcript.segments, export_webvtt)
+}
+
+/// [`write_transcript_pair`] for cues read from a subtitle file: their inline
+/// tags belong to the `.vtt` only. Recognised speech is never filtered this
+/// way, since a `<word>` in it is text.
+pub fn write_subtitle_transcript_pair(
+    output_txt: &Path,
+    transcript: &TimedTranscript,
+    export_webvtt: bool,
+) -> Result<Option<PathBuf>, String> {
+    let txt_segments: Vec<TimedSegment> = transcript
+        .segments
+        .iter()
+        .map(|segment| TimedSegment {
+            text: crate::subs::clean_inline_tags(&segment.text),
+            ..segment.clone()
+        })
+        .collect();
+    publish_pair(output_txt, transcript, &txt_segments, export_webvtt)
+}
+
+fn publish_pair(
+    output_txt: &Path,
+    transcript: &TimedTranscript,
+    txt_segments: &[TimedSegment],
+    export_webvtt: bool,
+) -> Result<Option<PathBuf>, String> {
     let segments = transcript.segments.as_slice();
     // When timed cues exist, TXT is derived from the same cues as VTT (stamped paragraphs).
     let text = if segments.is_empty() {
         transcript.text.clone()
     } else if export_webvtt {
-        plain_text_from_segments_with_stamps(segments, TXT_PARAGRAPH_STAMP_MS)
+        plain_text_from_segments_with_stamps(txt_segments, TXT_PARAGRAPH_STAMP_MS)
     } else {
-        plain_text_from_segments(segments)
+        plain_text_from_segments(txt_segments)
     };
 
     // A formatting error is reported only after the new text is safely on disk.

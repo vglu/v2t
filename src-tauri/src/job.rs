@@ -2008,7 +2008,11 @@ fn publish_subs_result(
         return subs_already_done(sink, job_id, &plan.names, settings, Some(lang));
     }
     let dest_path = plan.names.txt.clone();
-    if let Err(e) = write_transcript_pair(&dest_path, timed, settings.export_webvtt) {
+    if let Err(e) = crate::timed_transcript::write_subtitle_transcript_pair(
+        &dest_path,
+        timed,
+        settings.export_webvtt,
+    ) {
         return Err(format!("Failed to write transcript pair: {e}"));
     }
 
