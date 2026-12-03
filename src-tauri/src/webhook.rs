@@ -306,6 +306,25 @@ mod tests {
         assert!(!allowed("http://example.com/x", "sub.example.com"));
     }
 
+    /// The name the addresses are pinned to must be the one the request carries,
+    /// or the client would resolve it again on its own.
+    #[test]
+    fn the_request_names_exactly_the_checked_host() {
+        let listed = ["example.com".to_string()];
+        for url in ["http://example.com./x", "http://localhost./x", "http://[::1]:8/x"] {
+            let d = check_url(url, &listed).ok().expect(url);
+            let sent = d.url.host_str().unwrap().trim_start_matches('[').trim_end_matches(']');
+            assert_eq!(sent, d.host, "{url}");
+            assert!(!d.host.ends_with('.'), "{url}");
+        }
+    }
+
+    #[test]
+    fn an_ipv4_mapped_entry_matches_the_same_address_in_a_url() {
+        let listed = ["::ffff:192.0.2.1".to_string()];
+        assert!(validate_url("http://[::ffff:192.0.2.1]/x", &listed).is_ok());
+    }
+
     #[tokio::test]
     async fn delivery_checks_the_list_itself() {
         let target = WebhookTarget {
