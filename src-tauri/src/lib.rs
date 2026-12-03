@@ -24,6 +24,8 @@ mod brief_chunks_tests;
 #[cfg(test)]
 mod brief_openai_tests;
 #[cfg(test)]
+mod brief_input_tests;
+#[cfg(test)]
 mod test_http;
 pub mod brief_pdf;
 pub mod brief_pipeline;
