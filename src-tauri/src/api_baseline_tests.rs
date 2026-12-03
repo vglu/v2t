@@ -789,6 +789,36 @@ async fn request_options_override_the_settings_for_this_job_only() {
 }
 
 #[tokio::test]
+async fn card52_a_forced_webvtt_is_in_the_job_state_and_the_log() {
+    let api = Api::new();
+    let forced = api
+        .submit(json!({ "source": "a.mp3", "options": {
+            "labelSpeakers": true, "exportWebVtt": false,
+        }}))
+        .await;
+    assert_eq!(
+        api.get(&format!("/v1/jobs/{forced}")).await.json()["reasons"],
+        json!([{
+            "field": "exportWebVtt",
+            "requested": false,
+            "effective": true,
+            "reasonCode": "restSpeakerLabelsNeedWebvtt",
+        }])
+    );
+    let logged = api.host.logs.lock().unwrap().clone();
+    assert!(
+        logged.iter().any(|(job, _, message)| job.as_deref() == Some(forced.as_str())
+            && message.contains("restSpeakerLabelsNeedWebvtt")),
+        "{logged:?}"
+    );
+
+    // A job that does what was asked has no such field.
+    let plain = api.submit_source("b.mp3").await;
+    let state = api.get(&format!("/v1/jobs/{plain}")).await.json();
+    assert!(state.get("reasons").is_none(), "{state}");
+}
+
+#[tokio::test]
 async fn only_an_explicit_label_speakers_forces_webvtt_on() {
     // (settings labelSpeakers, request options, expected exportWebVtt, expected labelSpeakers)
     let cases = [

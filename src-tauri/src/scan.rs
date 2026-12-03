@@ -179,6 +179,32 @@ mod tests {
     }
 
     #[test]
+    fn card52_a_named_image_or_document_is_taken_a_folder_gives_recordings() {
+        let dir = tempfile::tempdir().unwrap();
+        let names = [
+            "a.jpg", "b.JPEG", "c.png", "d.gif", "e.webp", "f.bmp", "g.tif", "h.tiff", "i.pdf",
+            "j.docx",
+        ];
+        let paths: Vec<String> = names
+            .iter()
+            .map(|name| {
+                let p = dir.path().join(name);
+                File::create(&p).unwrap();
+                p.to_string_lossy().into_owned()
+            })
+            .collect();
+
+        let named = expand_media_paths(&paths, false);
+        assert_eq!(named.files.len(), names.len(), "{:?}", named.skipped_non_media);
+        assert!(named.skipped_non_media.is_empty());
+
+        // A folder is still scanned for recordings only.
+        let folder = expand_media_paths(&[dir.path().to_string_lossy().into_owned()], false);
+        assert!(folder.files.is_empty(), "{:?}", folder.files);
+        assert!(scan_media_folder(dir.path(), true).unwrap().is_empty());
+    }
+
+    #[test]
     fn expand_mixes_folder_and_file() {
         let dir = std::env::temp_dir().join("v2t-scan-test-expand");
         let _ = fs::remove_dir_all(&dir);

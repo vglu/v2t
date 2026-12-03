@@ -577,7 +577,44 @@ mod tests {
             error: None,
             batch_id: Some("batch-1".to_string()),
             callback: None,
+            reasons: Vec::new(),
         }
+    }
+
+    #[test]
+    fn card52_a_reason_stays_with_the_job_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("api.db");
+        {
+            let reg = Arc::new(ApiJobRegistry::new());
+            reg.init_db(&db).unwrap();
+            reg.insert(sample_job("j", ApiJobStatus::Queued));
+            let sink = ApiJobSink::new(reg.clone(), "j".to_string());
+            for _ in 0..2 {
+                sink.emit(JobEvent::SettingNotApplied(
+                    crate::progress::SettingNotAppliedEvent {
+                        job_id: "j".to_string(),
+                        reason: crate::effective_settings::Reason {
+                            field: "generateBrief",
+                            requested: true.into(),
+                            effective: false.into(),
+                            reason_code: crate::effective_settings::ReasonCode::VisionInput,
+                        },
+                    },
+                ));
+            }
+        }
+        let reg = ApiJobRegistry::new();
+        reg.init_db(&db).unwrap();
+        assert_eq!(
+            serde_json::to_value(reg.get("j").unwrap()).unwrap()["reasons"],
+            serde_json::json!([{
+                "field": "generateBrief",
+                "requested": true,
+                "effective": false,
+                "reasonCode": "visionInput",
+            }])
+        );
     }
 
     #[test]

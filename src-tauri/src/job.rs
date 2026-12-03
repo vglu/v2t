@@ -2645,6 +2645,10 @@ mod work_dir_release_tests;
 mod stage_failure_tests;
 
 #[cfg(test)]
+#[path = "silent_effects_tests.rs"]
+mod silent_effects_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::timed_transcript::{format_webvtt, outputs_complete_for_resume, TimedSegment};

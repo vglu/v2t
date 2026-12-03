@@ -54,6 +54,7 @@ vi.mock("../lib/invokeSafe", async () => ({
   uiQueueUnreadRows: vi.fn().mockResolvedValue(0),
 }));
 
+import { open } from "@tauri-apps/plugin-dialog";
 import { transcribeBrowserTracks } from "../lib/browserWhisper";
 import {
   acquireMediaItem,
@@ -155,6 +156,21 @@ describe("QueuePanel", () => {
     await waitFor(() => {
       expect(screen.getByText("restored-clip")).toBeInTheDocument();
     });
+  });
+
+  it("offers images, PDF and DOCX in the file dialog", async () => {
+    const user = userEvent.setup();
+    render(<QueuePanel settings={settingsFixture} readinessComplete={true} />);
+    await user.click(screen.getByText("Files & folders"));
+    await user.click(screen.getByRole("button", { name: "Choose files" }));
+
+    const { filters } = vi.mocked(open).mock.calls[0][0] as { filters: { extensions: string[] }[] };
+    // The same files REST takes: recordings and what text extraction reads.
+    for (const extension of [
+      "mp4", "mp3", "jpg", "jpeg", "png", "gif", "webp", "bmp", "tiff", "tif", "pdf", "docx",
+    ]) {
+      expect(filters[0].extensions).toContain(extension);
+    }
   });
 
   it("passes the acquired Brief video to transcription", async () => {
