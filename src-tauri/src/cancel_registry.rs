@@ -115,6 +115,19 @@ mod tests {
         assert!(!reg.register_brief_retry("j1").unwrap().is_cancelled());
     }
 
+    /// Card 60: Stop downloads cancels `:acquire`, but the download still
+    /// succeeds. Its transcription must not start already cancelled.
+    #[test]
+    fn a_cancelled_acquire_does_not_cancel_the_browser_transcription() {
+        let reg = JobCancelRegistry::default();
+        reg.register_job("j1:acquire");
+        reg.cancel_job("j1:acquire");
+        reg.promote_acquire("j1");
+        reg.ensure_browser_stage("j1");
+        assert!(!reg.token_for("j1:transcribe").unwrap().is_cancelled());
+        assert!(reg.token_for("j1:acquire").is_none());
+    }
+
     #[test]
     fn browser_stage_start_preserves_cancellation_and_can_restart_after_release() {
         let reg = JobCancelRegistry::default();
