@@ -178,14 +178,17 @@ mod tests {
     use super::*;
     use std::fs;
 
+    /// A root no other test has: the clock alone repeats between threads, so
+    /// `tempfile` picks the name and creates the dir exclusively.
     fn fresh_dir() -> std::path::PathBuf {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let p = std::env::temp_dir().join(format!("v2t-cleanup-test-{nanos}"));
-        fs::create_dir_all(&p).unwrap();
-        p
+        let dir = tempfile::Builder::new()
+            .prefix("v2t-cleanup-test-")
+            .tempdir()
+            .unwrap();
+        let path = dir.path().to_path_buf();
+        // The tests remove their root themselves.
+        std::mem::forget(dir);
+        path
     }
 
     /// Card 75: tests run in parallel, so a shared root lets one of them delete
