@@ -341,10 +341,29 @@ impl ProgressSink for StopBriefOnProgress {
     }
 }
 
-async fn assert_brief_stop_during_export(stop_phase: &'static str) {
+const PREVIOUS_MD: &[u8] = b"previous markdown";
+const PREVIOUS_PDF: &[u8] = b"previous pdf";
+
+fn dir_names(dir: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+/// Re-export over an existing document pair and press Stop at `stop_phase`.
+/// `written` says whether the export is already on disk at that moment.
+async fn assert_brief_stop_during_export(stop_phase: &'static str, written: bool) {
     let dir = tempfile::tempdir().unwrap();
     let transcript = dir.path().join("recording.txt");
     std::fs::write(&transcript, "A discussion about the release.").unwrap();
+    let md = transcript.with_extension("fdd.md");
+    let pdf = transcript.with_extension("fdd.pdf");
+    std::fs::write(&md, PREVIOUS_MD).unwrap();
+    std::fs::write(&pdf, PREVIOUS_PDF).unwrap();
+    let names_before = dir_names(dir.path());
     let settings = AppSettings {
         brief_doc_mode: BriefDocMode::Fdd,
         ..AppSettings::default()
@@ -369,30 +388,49 @@ async fn assert_brief_stop_during_export(stop_phase: &'static str) {
     .await;
 
     assert!(cancel.is_cancelled(), "Stop was not reached: {result:?}");
-    assert_eq!(
-        result,
-        Err(crate::pipeline::JOB_CANCELLED_MSG.to_string()),
-        "Stop at {stop_phase} must not report a successful export"
-    );
     let phases = progress.phases.lock().unwrap();
-    assert!(!phases.iter().any(|phase| phase == "brief-done"));
-    let pdf = transcript.with_extension("fdd.pdf");
-    if stop_phase == "brief-md" {
-        assert!(!phases.iter().any(|phase| phase == "brief-pdf"));
-        assert!(!pdf.exists());
+    assert_eq!(dir_names(dir.path()), names_before, "Stop at {stop_phase} left files behind");
+    if written {
+        assert_eq!(
+            result,
+            Ok(pdf.clone()),
+            "Stop at {stop_phase} came after the export was written"
+        );
+        assert!(phases.iter().any(|phase| phase == "brief-done"));
+        assert!(std::fs::read_to_string(&md).unwrap().contains("Document the release"));
+        assert!(std::fs::read(&pdf).unwrap().starts_with(b"%PDF-"));
     } else {
-        assert!(std::fs::read(pdf).unwrap().starts_with(b"%PDF-"));
+        assert_eq!(
+            result,
+            Err(crate::pipeline::JOB_CANCELLED_MSG.to_string()),
+            "Stop at {stop_phase} must not report a successful export"
+        );
+        assert!(
+            std::fs::read(&md).unwrap() == PREVIOUS_MD,
+            "Stop at {stop_phase} changed the previous Markdown"
+        );
+        assert!(
+            std::fs::read(&pdf).unwrap() == PREVIOUS_PDF,
+            "Stop at {stop_phase} changed the previous PDF"
+        );
+        assert!(!phases.iter().any(|phase| phase == "brief-done"));
+        assert!(!phases.iter().any(|phase| phase == "brief-md-done"));
     }
 }
 
 #[tokio::test]
 async fn card47_brief_stop_during_export_markdown() {
-    assert_brief_stop_during_export("brief-md").await;
+    assert_brief_stop_during_export("brief-md", false).await;
 }
 
 #[tokio::test]
 async fn card47_brief_stop_during_export_pdf() {
-    assert_brief_stop_during_export("brief-pdf").await;
+    assert_brief_stop_during_export("brief-pdf", false).await;
+}
+
+#[tokio::test]
+async fn card47_brief_stop_after_export_is_written_reports_success() {
+    assert_brief_stop_during_export("brief-md-done", true).await;
 }
 
 async fn generate_fdd(json: serde_json::Value) -> Result<crate::brief_provider::BriefDoc, String> {
