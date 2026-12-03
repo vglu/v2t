@@ -144,6 +144,34 @@ async fn stop_at_browser_progress_cleans_acquire() {
     assert!(!work_dir.exists(), "cancelled work directory still exists");
 }
 
+#[tokio::test]
+async fn failed_browser_prepare_removes_work_dir() {
+    let (_root, work_dir, prep) = prepared_audio();
+    let settings = AppSettings {
+        keep_downloaded_audio: false,
+        transcription_mode: TranscriptionMode::BrowserWhisper,
+        ..AppSettings::default()
+    };
+    let sink: SinkHandle = std::sync::Arc::new(NullSink);
+    let result = finish_acquire(
+        &prep,
+        &work_dir,
+        &settings,
+        "2026-11-26",
+        "test",
+        &CancellationToken::new(),
+        &sink,
+        "test-acquire-browser-error",
+        async { panic!("audio saving is disabled") },
+        async { None },
+        async { Err("no free name".to_string()) },
+        async { panic!("browser Acquire must not prepare Brief video") },
+    )
+    .await;
+    assert_eq!(result.unwrap_err(), "no free name");
+    assert!(!work_dir.exists(), "nothing holds this work directory");
+}
+
 /// The JSON that Rust puts on the wire. `QueuePanel.completedWire.test.tsx`
 /// feeds the same file to the real queue panel.
 const COMPLETED_WIRE: &str =
