@@ -24,6 +24,7 @@
     "preset_ollama": "Ollama on this computer",
     "address_local": "This address does not leave this computer.",
     "address_external": "External address: the transcript and screenshots are sent to it.",
+    "key_plain_http": "The address starts with http://: the key will be sent without encryption.",
     "openai_model_label": "Model",
     "key_label": "Key (if the service needs one)",
     "key_hint": "Kept in the system credential store and sent only to the address it was saved with. For another address, clear the field, save, and enter the key again.",

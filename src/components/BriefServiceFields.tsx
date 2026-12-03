@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { isLocalAddress, OLLAMA_ADDRESS } from "../lib/briefService";
+import { isLocalAddress, isPlainHttpExternal, OLLAMA_ADDRESS } from "../lib/briefService";
 import type { AppSettings } from "../types/settings";
 
 type Check =
@@ -60,6 +60,11 @@ export function BriefServiceFields({
       {address.trim() ? (
         <p className="hint" data-testid="brief-address-note">
           {isLocalAddress(address) ? t("brief.address_local") : t("brief.address_external")}
+        </p>
+      ) : null}
+      {settings.briefApiKey.trim() && isPlainHttpExternal(address) ? (
+        <p className="hint" role="alert" data-testid="brief-plain-http-note">
+          {t("brief.key_plain_http")}
         </p>
       ) : null}
       <label className="field">

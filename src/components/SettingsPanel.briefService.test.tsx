@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { SettingsPanel } from "./SettingsPanel";
-import { briefServiceReady, isLocalAddress } from "../lib/briefService";
+import { briefServiceReady, isLocalAddress, isPlainHttpExternal } from "../lib/briefService";
 import { defaultAppSettings, type AppSettings } from "../types/settings";
 import en from "../locales/en/settings.json";
 import ru from "../locales/ru/settings.json";
@@ -70,6 +70,36 @@ describe("SettingsPanel — Brief service", () => {
     expect(screen.getByTestId("brief-address-note")).toHaveTextContent("sent to");
   });
 
+  it("warns that the key goes unencrypted over http to another computer", () => {
+    show({ ...openAi, briefBaseUrl: "http://192.168.1.10:11434/v1", briefApiKey: "sk-made-up" });
+    expect(screen.getByTestId("brief-plain-http-note")).toHaveTextContent("without encryption");
+  });
+
+  it.each([
+    ["https://api.openai.com/v1", "sk-made-up"],
+    ["http://127.0.0.1:11434/v1", "sk-made-up"],
+    ["http://192.168.1.10:11434/v1", ""],
+  ])("gives no encryption warning for %s with key '%s'", (briefBaseUrl, briefApiKey) => {
+    show({ ...openAi, briefBaseUrl, briefApiKey });
+    expect(screen.queryByTestId("brief-plain-http-note")).toBeNull();
+  });
+
+  it("knows which addresses carry the key unencrypted", () => {
+    for (const plain of ["http://api.example.com/v1", " HTTP://10.0.0.2/v1", "http://0.0.0.0/v1"]) {
+      expect(isPlainHttpExternal(plain), plain).toBe(true);
+    }
+    for (const other of [
+      "https://api.example.com/v1",
+      "http://localhost:1/v1",
+      "http://127.0.0.1/v1",
+      "http://[::1]:2/v1",
+      "",
+      "nonsense",
+    ]) {
+      expect(isPlainHttpExternal(other), other).toBe(false);
+    }
+  });
+
   it("fills in the Ollama address from the preset", () => {
     const { onChange, settings } = show({ briefProvider: "openaiCompatible", briefBaseUrl: "" });
     fireEvent.click(screen.getByTestId("brief-preset-ollama"));
@@ -130,6 +160,7 @@ describe("SettingsPanel — Brief service", () => {
         "key_hint",
         "address_local",
         "address_external",
+        "key_plain_http",
         "preset_ollama",
         "check",
         "check_ok",
