@@ -43,27 +43,61 @@ fn create_new(path: &Path) -> io::Result<fs::File> {
 /// Replace `path` with `bytes` so that readers see either the old or the new
 /// content: temp file in the same directory, sync, rename over the target.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    // Keep a symlinked settings file a symlink.
-    let is_link = fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink());
-    let target = if is_link {
-        fs::canonicalize(path)?
-    } else {
-        path.to_path_buf()
-    };
+    let target = resolve_target(path)?;
     let temp = sibling(&target, &format!(".{}.tmp", uuid::Uuid::new_v4()));
-    let result = create_new(&temp).and_then(|mut file| {
-        #[cfg(unix)]
-        if let Ok(meta) = fs::metadata(&target) {
-            file.set_permissions(meta.permissions())?;
-        }
-        write_and_sync(&mut file, bytes)?;
-        drop(file);
-        rename_over(&temp, &target)
-    });
-    if result.is_err() {
-        let _ = fs::remove_file(&temp);
+    stage_at(temp, target, bytes)?.commit()
+}
+
+/// New content written next to its target but not yet put in place.
+/// Dropping it without [`Staged::commit`] leaves the target untouched.
+pub struct Staged {
+    temp: PathBuf,
+    target: PathBuf,
+}
+
+impl Staged {
+    /// Rename the temp file over the target.
+    pub fn commit(self) -> io::Result<()> {
+        rename_over(&self.temp, &self.target)
     }
-    result
+}
+
+impl Drop for Staged {
+    fn drop(&mut self) {
+        // Nothing is left under this name after a successful rename.
+        let _ = fs::remove_file(&self.temp);
+    }
+}
+
+/// First half of [`write_atomic`] for callers that decide later whether to
+/// replace `path`. The temp name does not grow with the target name, so a
+/// target close to the file name length limit can still be staged.
+pub fn stage(path: &Path, bytes: &[u8]) -> io::Result<Staged> {
+    let target = resolve_target(path)?;
+    let temp = target.with_file_name(format!(".v2t-{}.tmp", uuid::Uuid::new_v4()));
+    stage_at(temp, target, bytes)
+}
+
+/// Keep a symlinked target a symlink.
+fn resolve_target(path: &Path) -> io::Result<PathBuf> {
+    let is_link = fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink());
+    if is_link {
+        fs::canonicalize(path)
+    } else {
+        Ok(path.to_path_buf())
+    }
+}
+
+fn stage_at(temp: PathBuf, target: PathBuf, bytes: &[u8]) -> io::Result<Staged> {
+    let mut file = create_new(&temp)?;
+    // From here on the temp file is removed on every early return.
+    let staged = Staged { temp, target };
+    #[cfg(unix)]
+    if let Ok(meta) = fs::metadata(&staged.target) {
+        file.set_permissions(meta.permissions())?;
+    }
+    write_and_sync(&mut file, bytes)?;
+    Ok(staged)
 }
 
 /// Windows refuses the replacement while another program (antivirus, indexer,

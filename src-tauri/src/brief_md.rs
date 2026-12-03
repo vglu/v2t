@@ -5,16 +5,35 @@ use std::path::{Path, PathBuf};
 use crate::brief_pdf::normalize_timestamp_display;
 use crate::brief_provider::{BriefDoc, BriefFrame};
 use crate::settings::BriefDocMode;
+use crate::settings_file;
 
-/// Write `{stem}.fdd.md` / `{stem}.brief.md` and copy frames into a new sibling directory.
+/// Markdown and screenshots prepared on disk but not yet published.
+/// Dropping it removes both and leaves the previous document untouched.
+pub struct StagedMarkdown {
+    path: PathBuf,
+    file: settings_file::Staged,
+    shots_dir: Option<tempfile::TempDir>,
+}
+
+impl StagedMarkdown {
+    pub fn commit(self) -> Result<PathBuf, String> {
+        self.file.commit().map_err(|e| format!("write markdown: {e}"))?;
+        if let Some(dir) = self.shots_dir {
+            let _ = dir.keep();
+        }
+        Ok(self.path)
+    }
+}
+
+/// Prepare `{stem}.fdd.md` / `{stem}.brief.md` and copy frames into a new sibling directory.
 ///
 /// Screenshot links are relative. Each export gets its own directory, including retries.
-pub fn write_design_markdown(
+pub fn stage_design_markdown(
     doc: &BriefDoc,
     frames: &[BriefFrame],
     out_dir: &Path,
     stem: &str,
-) -> Result<PathBuf, String> {
+) -> Result<StagedMarkdown, String> {
     let suffix = doc.doc_mode.pdf_suffix();
     let md_path = out_dir.join(format!("{stem}.{suffix}.md"));
     let mut copied: Vec<(BriefFrame, String)> = Vec::new();
@@ -46,11 +65,13 @@ pub fn write_design_markdown(
         BriefDocMode::Brief => render_brief_md(doc, &copied),
     };
 
-    std::fs::write(&md_path, body).map_err(|e| format!("write markdown: {e}"))?;
-    if let Some(dir) = shots_dir.filter(|_| !copied.is_empty()) {
-        let _ = dir.keep();
-    }
-    Ok(md_path)
+    let file = settings_file::stage(&md_path, body.as_bytes())
+        .map_err(|e| format!("write markdown: {e}"))?;
+    Ok(StagedMarkdown {
+        path: md_path,
+        file,
+        shots_dir: shots_dir.filter(|_| !copied.is_empty()),
+    })
 }
 
 fn render_fdd_md(doc: &BriefDoc, frames: &[(BriefFrame, String)]) -> String {
@@ -342,6 +363,45 @@ fn sanitize_file_stem(label: &str) -> String {
 mod tests {
     use super::*;
     use crate::brief_pdf::normalize_timestamp_display;
+
+    fn write_design_markdown(
+        doc: &BriefDoc,
+        frames: &[BriefFrame],
+        out_dir: &Path,
+        stem: &str,
+    ) -> Result<PathBuf, String> {
+        stage_design_markdown(doc, frames, out_dir, stem)?.commit()
+    }
+
+    #[test]
+    fn card47_discarded_export_keeps_previous_files_and_leaves_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let frame = BriefFrame {
+            index: 0,
+            seconds: 0.0,
+            label: "screen".into(),
+            path: dir.path().join("input.png"),
+            caption: String::new(),
+        };
+        std::fs::write(&frame.path, b"pixels").unwrap();
+        let md = dir.path().join("recording.brief.md");
+        std::fs::write(&md, b"previous markdown").unwrap();
+        let count = || std::fs::read_dir(dir.path()).unwrap().count();
+        let before = count();
+
+        let staged = stage_design_markdown(
+            &BriefDoc::default(),
+            std::slice::from_ref(&frame),
+            dir.path(),
+            "recording",
+        )
+        .unwrap();
+        assert_eq!(std::fs::read(&md).unwrap(), b"previous markdown");
+        drop(staged);
+
+        assert_eq!(std::fs::read(&md).unwrap(), b"previous markdown");
+        assert_eq!(count(), before);
+    }
 
     #[test]
     fn card47_documents_do_not_overwrite_screenshots() {

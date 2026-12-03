@@ -18,6 +18,7 @@ use crate::gemini_key_store;
 use crate::pipeline;
 use crate::progress::{QueueJobProgressEvent, SinkHandle};
 use crate::settings::{AppSettings, BriefDocMode};
+use crate::settings_file;
 
 /// Maximum transcript length (chars) sent to the LLM in a single call.
 /// Approx 50k chars ≈ 1.5h of dense speech. Above this we truncate with a note.
@@ -338,14 +339,36 @@ pub async fn run_pipeline_with_provider(
         return Err(pipeline::JOB_CANCELLED_MSG.to_string());
     }
 
+    // Both documents are prepared in temp files and published together, so Stop
+    // before publication leaves the previous export untouched.
+
     // ── Markdown (primary shareable doc, video-to-spec style) ─────────────────
     emit_brief_progress(sink, job_id, "brief-md", "Writing Markdown + screenshots…");
-    let md_path = match brief_md::write_design_markdown(
-        &doc,
-        &frames_with_captions,
-        out_dir,
-        stem,
-    ) {
+    if cancel.is_cancelled() {
+        return Err(pipeline::JOB_CANCELLED_MSG.to_string());
+    }
+    let staged_md =
+        brief_md::stage_design_markdown(&doc, &frames_with_captions, out_dir, stem);
+
+    if cancel.is_cancelled() {
+        return Err(pipeline::JOB_CANCELLED_MSG.to_string());
+    }
+
+    // ── Render PDF ────────────────────────────────────────────────────────────
+    emit_brief_progress(sink, job_id, "brief-pdf", "Rendering PDF…");
+
+    let suffix = settings.brief_doc_mode.pdf_suffix();
+    let pdf_path = out_dir.join(format!("{stem}.{suffix}.pdf"));
+    let staged_pdf = brief_pdf::render_brief_pdf_bytes(&doc, &frames_with_captions).and_then(|bytes| {
+        settings_file::stage(&pdf_path, &bytes).map_err(|e| format!("Failed to write PDF: {e}"))
+    });
+
+    // Last point where Stop wins: once publication starts, the result is reported.
+    if cancel.is_cancelled() {
+        return Err(pipeline::JOB_CANCELLED_MSG.to_string());
+    }
+
+    let md_path = match staged_md.and_then(brief_md::StagedMarkdown::commit) {
         Ok(p) => {
             emit_brief_progress(
                 sink,
@@ -365,21 +388,9 @@ pub async fn run_pipeline_with_provider(
             None
         }
     };
-
-    if cancel.is_cancelled() {
-        return Err(pipeline::JOB_CANCELLED_MSG.to_string());
-    }
-
-    // ── Render PDF ────────────────────────────────────────────────────────────
-    emit_brief_progress(sink, job_id, "brief-pdf", "Rendering PDF…");
-
-    let suffix = settings.brief_doc_mode.pdf_suffix();
-    let pdf_path = out_dir.join(format!("{stem}.{suffix}.pdf"));
-    let pdf_result = brief_pdf::render_brief_pdf(&doc, &frames_with_captions, &pdf_path);
-    if cancel.is_cancelled() {
-        return Err(pipeline::JOB_CANCELLED_MSG.to_string());
-    }
-    pdf_result.map_err(|e| format!("PDF rendering failed: {e}"))?;
+    staged_pdf
+        .and_then(|staged| staged.commit().map_err(|e| format!("Failed to write PDF: {e}")))
+        .map_err(|e| format!("PDF rendering failed: {e}"))?;
 
     let saved = md_path
         .as_ref()
