@@ -335,6 +335,21 @@ enum TranscribeAttempt {
     Ok(TimedTranscript),
     Fatal(String),
     Retry(String),
+    /// A 429 or a response with `Retry-After`: retry later than usual. Holds
+    /// the wait the server asked for, if it named one.
+    Throttled(String, Option<Duration>),
+}
+
+/// Waits after a 429 that names no `Retry-After`.
+const RATE_LIMIT_DELAYS: [Duration; 2] = [Duration::from_secs(5), Duration::from_secs(15)];
+/// A longer `Retry-After` is cut to this.
+const MAX_RETRY_AFTER: Duration = Duration::from_secs(60);
+
+/// `Retry-After` in seconds; the HTTP-date form is not read.
+fn retry_after(headers: &reqwest::header::HeaderMap) -> Option<Duration> {
+    let value = headers.get(reqwest::header::RETRY_AFTER)?.to_str().ok()?;
+    let secs = value.trim().parse().ok()?;
+    Some(Duration::from_secs(secs).min(MAX_RETRY_AFTER))
 }
 
 pub(crate) fn http_status_is_retryable(status: u16) -> bool {
@@ -458,6 +473,7 @@ async fn transcribe_wav_http_once(
     };
 
     let status = resp.status();
+    let asked_wait = retry_after(resp.headers());
     let body = match read_response_body_capped(resp).await {
         Ok(b) => b,
         Err(attempt) => return attempt,
@@ -467,6 +483,9 @@ async fn transcribe_wav_http_once(
         let tail: String = body.chars().take(800).collect();
         let msg = format!("Transcription API error {}: {}", status.as_u16(), tail);
         if http_status_is_retryable(status.as_u16()) {
+            if status.as_u16() == 429 || asked_wait.is_some() {
+                return TranscribeAttempt::Throttled(msg, asked_wait);
+            }
             return TranscribeAttempt::Retry(msg);
         }
         return TranscribeAttempt::Fatal(msg);
@@ -500,16 +519,28 @@ async fn transcribe_wav_file_inner(
     cancel: &CancellationToken,
 ) -> Result<TimedTranscript, String> {
     let mut last_err = String::new();
+    let mut next_wait = Duration::ZERO;
     for attempt in 0..3 {
         if attempt > 0 {
-            sleep_or_cancel(HTTP_RETRY_DELAYS[attempt - 1], cancel).await?;
+            sleep_or_cancel(next_wait, cancel).await?;
         }
+        let usual_wait = HTTP_RETRY_DELAYS.get(attempt).copied().unwrap_or_default();
         match transcribe_wav_http_once(wav_path, base_url, model, api_key, language, export_webvtt)
             .await
         {
             TranscribeAttempt::Ok(s) => return Ok(s),
             TranscribeAttempt::Fatal(e) => return Err(e),
-            TranscribeAttempt::Retry(msg) => last_err = msg,
+            TranscribeAttempt::Retry(msg) => {
+                last_err = msg;
+                next_wait = usual_wait;
+            }
+            TranscribeAttempt::Throttled(msg, asked) => {
+                last_err = msg;
+                let wait = asked
+                    .or_else(|| RATE_LIMIT_DELAYS.get(attempt).copied())
+                    .unwrap_or_default();
+                next_wait = wait.max(usual_wait);
+            }
         }
     }
     Err(last_err)
