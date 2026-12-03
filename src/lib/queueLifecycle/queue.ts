@@ -274,7 +274,7 @@ export function createQueue(ports: QueuePorts): Queue {
       if (busy.size > 0) return refused("busy");
       if (!settings.outputDir?.trim()) return refused("notAllowed");
       const runnable = items
-        .map((item, index) => ({ item, jobIndex: index + 1 }))
+        .map((item, index) => ({ item, jobIndex: item.jobIndex ?? index + 1 }))
         .filter(
           ({ item }) => canDownloadUrls || item.kind !== "url" || item.acquire.status === "done",
         );
