@@ -1,0 +1,297 @@
+/**
+ * One run: its membership is fixed at Start, one loop (`pump`) decides what to
+ * start next, and the run ends when no effect is left and nothing can start.
+ */
+import type { AppSettings } from "../../types/settings";
+import type { QueueItem } from "../../types/queue";
+import type { AcquireResult, Holding, JobRef, QueuePorts, TranscribeResult } from "./types";
+
+export type Run = {
+  settings: AppSettings;
+  /** Item id → place in the whole list at Start; output names depend on it. */
+  members: ReadonlyMap<string, number>;
+  stopDownloads: boolean;
+  stopTranscription: boolean;
+  acquiring: Set<string>;
+  transcribing: Set<string>;
+  /** Rows paused with files by this run: they keep their place under the cap. */
+  paused: Set<string>;
+  /** Every started stage, cancellation and slot release that has not settled. */
+  effects: Set<Promise<void>>;
+  finish: () => void;
+};
+
+/** What the run needs from the queue that owns the state. */
+export type Host = {
+  ports: QueuePorts;
+  items: () => readonly QueueItem[];
+  find: (id: string) => QueueItem | undefined;
+  update: (id: string, change: (item: QueueItem) => QueueItem) => void;
+  setBusy: (id: string, busy: boolean) => void;
+  ended: (run: Run) => void;
+};
+
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+export function holdingOf(item: QueueItem): Holding | null {
+  if (item.browserPrepared) return { browser: item.browserPrepared };
+  return item.artifact ? { artifact: item.artifact } : null;
+}
+
+export function jobRef(item: QueueItem, jobIndex: number): JobRef {
+  return {
+    id: item.id,
+    jobIndex,
+    source: item.source,
+    sourceKind: item.kind === "url" ? "url" : "file",
+    displayLabel: item.displayLabel,
+  };
+}
+
+const wantsAcquire = (item: QueueItem) =>
+  item.acquire.status === "pending" || item.acquire.status === "waiting";
+
+const wantsTranscribe = (item: QueueItem) =>
+  item.acquire.status === "done" && item.transcribe.status === "pending";
+
+/** Occupancy is derived from the state; there are no counters (I7). */
+function hasCapacity(host: Host, run: Run): boolean {
+  let count = 0;
+  let bytes = 0;
+  for (const item of host.items()) {
+    if (!run.members.has(item.id)) continue;
+    const holds =
+      (wantsTranscribe(item) && holdingOf(item) !== null) ||
+      run.transcribing.has(item.id) ||
+      (run.stopTranscription && run.paused.has(item.id) && holdingOf(item) !== null);
+    if (run.acquiring.has(item.id)) count += 1;
+    else if (holds) {
+      count += 1;
+      bytes += item.artifact?.bytesOnDisk ?? 0;
+    }
+  }
+  return (
+    count < run.settings.maxPendingArtifacts &&
+    bytes < run.settings.maxPendingArtifactsMb * 1024 * 1024
+  );
+}
+
+/** Keep the run alive until `effect` settles, whatever the row says (I3). */
+export function track(host: Host, run: Run, effect: Promise<void>) {
+  const tracked: Promise<void> = effect
+    .catch(() => {})
+    .then(() => {
+      run.effects.delete(tracked);
+      pump(host, run);
+    });
+  run.effects.add(tracked);
+}
+
+function members(host: Host, run: Run): QueueItem[] {
+  return host.items().filter((it) => run.members.has(it.id));
+}
+
+/** Start whatever can start now (I8). Safe to call after any change. */
+export function pump(host: Host, run: Run) {
+  while (!run.stopDownloads && run.acquiring.size < run.settings.acquireConcurrency) {
+    const next = members(host, run).find((it) => wantsAcquire(it) && !run.acquiring.has(it.id));
+    if (!next) break;
+    if (!hasCapacity(host, run)) {
+      if (next.acquire.status !== "waiting") {
+        host.update(next.id, (it) => ({
+          ...it,
+          acquire: { ...it.acquire, status: "waiting", detail: "transcription is behind" },
+        }));
+      }
+      break;
+    }
+    startAcquire(host, run, next);
+  }
+  while (!run.stopTranscription && run.transcribing.size < run.settings.transcribeConcurrency) {
+    const next = members(host, run).find(
+      (it) => wantsTranscribe(it) && !run.transcribing.has(it.id),
+    );
+    if (!next) break;
+    startTranscribe(host, run, next);
+  }
+  if (run.effects.size === 0) host.ended(run);
+}
+
+function startAcquire(host: Host, run: Run, item: QueueItem) {
+  const { id } = item;
+  run.acquiring.add(id);
+  host.setBusy(id, true);
+  host.update(id, (it) => ({
+    ...it,
+    acquire: { status: "running", attempts: it.acquire.attempts + 1 },
+  }));
+  const job = jobRef(item, run.members.get(id)!);
+  const effect = async () => {
+    let result: AcquireResult;
+    try {
+      result = await host.ports.stages.acquire(job, {
+        ...run.settings,
+        language: item.language,
+      });
+    } catch (e) {
+      result = { kind: "failed", message: message(e) };
+    }
+    run.acquiring.delete(id);
+    host.setBusy(id, false);
+    acquired(host, run, id, result);
+  };
+  track(host, run, effect());
+}
+
+/** A successful result is accepted even if Stop was pressed meanwhile (I4). */
+function acquired(host: Host, run: Run, id: string, result: AcquireResult) {
+  const item = host.find(id);
+  if (!item) return;
+  const finish = (change: Partial<QueueItem>) =>
+    host.update(id, (it) => ({
+      ...it,
+      ...change,
+      acquire: { status: "done", attempts: it.acquire.attempts },
+    }));
+
+  if (result.kind === "failed" || result.kind === "cancelled") {
+    const stopped = result.kind === "cancelled" || run.stopDownloads;
+    host.update(id, (it) => ({
+      ...it,
+      acquire: {
+        ...it.acquire,
+        status: stopped ? "cancelled" : "error",
+        detail: stopped ? "Cancelled" : result.message,
+      },
+    }));
+    if (!stopped) {
+      host.ports.log({
+        kind: "stageError",
+        stage: "acquire",
+        message: result.message,
+        label: item.displayLabel,
+      });
+    }
+    return;
+  }
+  if (result.kind === "completed") {
+    finish({
+      transcriptPath: result.transcriptPath,
+      transcribe: { ...item.transcribe, status: "done", detail: result.summary },
+    });
+    return;
+  }
+
+  const paused = run.stopTranscription;
+  if (paused) run.paused.add(id);
+  const transcribe: QueueItem["transcribe"] = {
+    ...item.transcribe,
+    status: paused ? "cancelled" : "pending",
+    detail: paused ? "Cancelled" : "Waiting for transcription…",
+  };
+  if (result.kind === "ready") {
+    finish({ artifact: result.artifact, transcribe });
+    return;
+  }
+  finish({ browserPrepared: result.payload, transcriptPath: null, transcribe });
+  // Nothing will transcribe it now: free the slot and the names.
+  if (paused) releaseSlot(host, run, item);
+}
+
+export function releaseSlot(host: Host, run: Run, item: QueueItem) {
+  host.setBusy(item.id, true);
+  const effect = async () => {
+    try {
+      await host.ports.stages.releaseSlot(item.id);
+    } catch (e) {
+      host.ports.log({
+        kind: "stageError",
+        stage: "transcribe",
+        message: message(e),
+        label: item.displayLabel,
+      });
+    } finally {
+      host.setBusy(item.id, false);
+    }
+  };
+  track(host, run, effect());
+}
+
+function startTranscribe(host: Host, run: Run, item: QueueItem) {
+  const { id } = item;
+  run.transcribing.add(id);
+  host.setBusy(id, true);
+  host.update(id, (it) => ({
+    ...it,
+    transcribe: { status: "running", attempts: it.transcribe.attempts + 1 },
+  }));
+  const job = jobRef(item, run.members.get(id)!);
+  const holding = holdingOf(item);
+  const effect = async () => {
+    let result: TranscribeResult;
+    try {
+      if (!holding) throw new Error("Missing acquired artifact / browserPrepared payload");
+      result = await host.ports.stages.transcribe(
+        job,
+        holding,
+        { ...run.settings, language: item.language },
+        () => run.stopTranscription,
+      );
+    } catch (e) {
+      result = { kind: "failed", message: message(e), holding: "kept" };
+    }
+    run.transcribing.delete(id);
+    host.setBusy(id, false);
+    transcribed(host, run, id, result);
+  };
+  track(host, run, effect());
+}
+
+function transcribed(host: Host, run: Run, id: string, result: TranscribeResult) {
+  const item = host.find(id);
+  if (!item) return;
+  const { attempts } = item.transcribe;
+
+  if (result.kind === "done") {
+    // Success released the files: only the Brief video may outlive them (I5).
+    host.update(id, ({ artifact: _a, browserPrepared: _b, ...it }) => ({
+      ...it,
+      transcriptPath: result.transcriptPath,
+      briefVideo: result.briefVideo ?? null,
+      transcribe: { status: "done", attempts, detail: result.summary },
+    }));
+    return;
+  }
+
+  const cancelled = result.kind === "cancelled";
+  if (cancelled && run.stopTranscription && result.holding === "kept") run.paused.add(id);
+  host.update(id, (it) => {
+    const next: QueueItem = {
+      ...it,
+      transcribe: {
+        status: cancelled ? "cancelled" : "error",
+        attempts,
+        detail: cancelled ? "Cancelled" : result.message,
+      },
+    };
+    // The text may be written although the stage failed (Brief FailJob).
+    if (result.transcriptPath) next.transcriptPath = result.transcriptPath;
+    if (next.browserPrepared && result.browserTracks) {
+      next.browserPrepared = { ...next.browserPrepared, tracks: result.browserTracks };
+    }
+    // Nothing left to retry with: Retry will download again.
+    if (result.holding === "missing") {
+      delete next.artifact;
+      delete next.browserPrepared;
+    }
+    return next;
+  });
+  if (result.kind === "failed") {
+    host.ports.log({
+      kind: "stageError",
+      stage: "transcribe",
+      message: result.message,
+      label: item.displayLabel,
+    });
+  }
+}

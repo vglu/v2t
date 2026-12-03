@@ -174,7 +174,7 @@ describe("stage results", () => {
       );
       await tick();
       h.queue.setLanguage("a", "de");
-      await h.queue.start(settings, all);
+      void h.queue.start(settings, all);
       await tick();
 
       expect(h.transcribe[0].language).toBe("de");
