@@ -72,6 +72,13 @@ function queueLogLine(entry: QueueLogEntry, t: TFunction<"queue">): string {
     case "briefCancelled":
       return `Brief: cancelled for ${entry.label}`;
     case "briefFailed":
+      // Rust refuses a transcript file with a code in front of the English text.
+      if (entry.message.startsWith("transcript-not-utf8:")) {
+        return t("msg.brief_not_utf8", { label: entry.label });
+      }
+      if (entry.message.startsWith("transcript-too-large:")) {
+        return t("msg.brief_too_large", { label: entry.label });
+      }
       return `Brief: failed for ${entry.label}: ${entry.message}`;
   }
 }

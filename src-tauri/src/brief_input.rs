@@ -1,6 +1,7 @@
 //! A finished transcript as the input of a summary (card 85): TXT, SRT or VTT,
 //! ours or the user's. The file is only read.
 
+use std::collections::HashSet;
 use std::path::Path;
 
 use crate::brief_provider::BriefDoc;
@@ -43,11 +44,64 @@ fn without_bom(text: String) -> String {
     }
 }
 
+/// Far above any real transcript (tens of hours of speech); a larger file is
+/// something else, and is not read into memory.
+const MAX_BYTES: u64 = 5 * 1024 * 1024;
+
+/// The refusals begin with a code the window translates.
 fn read(path: &Path) -> Result<String, String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("Could not read transcript: {e}"))?;
+    let unreadable = |e: std::io::Error| format!("Could not read transcript: {e}");
+    if std::fs::metadata(path).map_err(unreadable)?.len() > MAX_BYTES {
+        return Err(
+            "transcript-too-large: The transcript file is over 5 MB; \
+             a summary is made from smaller files"
+                .to_string(),
+        );
+    }
+    let bytes = std::fs::read(path).map_err(unreadable)?;
     String::from_utf8(bytes)
         .map(without_bom)
-        .map_err(|_| "The transcript is not UTF-8 text".to_string())
+        .map_err(|_| "transcript-not-utf8: The transcript is not UTF-8 text".to_string())
+}
+
+/// The words of a text, lower case; numbers (times, counters) are left out.
+fn words(text: &str) -> HashSet<String> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|word| word.chars().any(char::is_alphabetic))
+        .map(str::to_lowercase)
+        .collect()
+}
+
+/// Whether a WebVTT says what the text says: four words of five, both ways.
+/// A file that only shares the name (other subtitles, another take) does not.
+fn is_pair_of(vtt: &str, text: &str) -> bool {
+    let mut in_cue = false;
+    let mut said = String::new();
+    for line in vtt.lines() {
+        if line.contains("-->") {
+            in_cue = true;
+        } else if line.trim().is_empty() {
+            in_cue = false;
+        } else if in_cue {
+            // Without `<v Name>` and other tags.
+            let mut tag = false;
+            said.extend(line.chars().filter(|&c| match c {
+                '<' => {
+                    tag = true;
+                    false
+                }
+                '>' => {
+                    tag = false;
+                    false
+                }
+                _ => !tag,
+            }));
+            said.push('\n');
+        }
+    }
+    let (said, written) = (words(&said), words(text));
+    let shared = said.intersection(&written).count();
+    shared > 0 && shared * 5 >= said.len() * 4 && shared * 5 >= written.len() * 4
 }
 
 /// SubRip → WebVTT: the counters go, the comma of a time becomes a point.
@@ -99,13 +153,14 @@ pub(crate) fn read_input(path: &Path) -> Result<TranscriptInput, String> {
             if text.trim().is_empty() {
                 return Err(empty());
             }
-            // The timed pair of our own transcripts.
+            // The timed pair of our own transcripts; a neighbour with other
+            // words is left alone.
             let pair = path.with_extension("vtt");
             let vtt = pair
                 .is_file()
                 .then(|| read(&pair).ok())
                 .flatten()
-                .filter(|vtt| has_cue_text(vtt));
+                .filter(|vtt| is_pair_of(vtt, &text));
             Ok(TranscriptInput { text, vtt })
         }
         "srt" | "vtt" => {
