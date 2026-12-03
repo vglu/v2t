@@ -686,6 +686,96 @@ describe("queue changes during a run", () => {
   });
 });
 
+const ready = {
+  kind: "ready",
+  workDir: "C:\\Temp\\v2t-work-1",
+  wavPaths: ["C:\\Temp\\v2t-work-1\\a.wav"],
+  sourceMediaFiles: [],
+  sourceMediaFilesAreAudio: false,
+  date: "2026-12-03",
+  displayLabel: "late",
+  nTracks: 1,
+  bytesOnDisk: 4,
+};
+
+describe("card 60: a download that finishes after Stop is not thrown away", () => {
+  async function startAndStop(stopButton: string, items = [storedItem("late")]) {
+    const acquire = deferred<unknown>();
+    const transcribed: unknown[] = [];
+    mockBackend({
+      load_ui_queue: () => items,
+      acquire_media_item: () => acquire.promise,
+      transcribe_artifact: (args) => {
+        transcribed.push(args);
+        return { transcriptPath: "C:\\Out\\late.txt", summary: "Saved" };
+      },
+    });
+    await renderPanel();
+    await click(screen.getByTestId("start-queue"));
+    await click(screen.getByTestId(stopButton));
+    return { acquire, transcribed };
+  }
+
+  const status = () => screen.getByTestId("job-status-late").textContent;
+
+  it("Stop downloads: the audio goes on to transcription", async () => {
+    const { acquire, transcribed } = await startAndStop("stop-downloads");
+    await act(async () => acquire.resolve(ready));
+    await afterDebounce();
+
+    expect(transcribed).toHaveLength(1);
+    expect(status()).toBe("done");
+  });
+
+  it.each(["stop-transcription", "stop-all"])("%s: the audio is paused", async (stopButton) => {
+    const { acquire, transcribed } = await startAndStop(stopButton);
+    await act(async () => acquire.resolve(ready));
+    await afterDebounce();
+
+    expect(transcribed).toHaveLength(0);
+    expect(lastSaved()[0].acquire.status).toBe("done");
+    expect(lastSaved()[0].transcribe.status).toBe("cancelled");
+  });
+
+  it("a finished transcript is shown as done", async () => {
+    const { acquire } = await startAndStop("stop-all");
+    await act(async () => acquire.resolve(completed));
+    await afterDebounce();
+
+    expect(status()).toBe("done");
+    expect(lastSaved()[0].transcriptPath).toBe(completed.transcriptPath);
+  });
+});
+
+describe("card 60: the language of a downloaded row", () => {
+  it("changed while the row waits, is the one transcription gets", async () => {
+    const first = deferred<unknown>();
+    const languages: unknown[] = [];
+    const waiting = (id: string): QueueItem => ({
+      ...storedItem(id),
+      acquire: { status: "done", attempts: 1 },
+      artifact: { ...ready, displayLabel: id },
+    });
+    mockBackend({
+      load_ui_queue: () => [waiting("a"), waiting("b")],
+      transcribe_artifact: (args) => {
+        languages.push((args.settings as { language: unknown }).language);
+        return languages.length === 1 ? first.promise : completed;
+      },
+    });
+    await renderPanel();
+    await click(screen.getByTestId("start-queue"));
+    const row = rows().find((r) => r.textContent?.includes("stored-b"))!;
+    fireEvent.change(within(row).getByRole("combobox"), { target: { value: "uk" } });
+    await settle();
+    await act(async () => first.resolve(completed));
+    await afterDebounce();
+
+    expect(languages).toEqual([null, "uk"]);
+    expect(lastSaved().find((it) => it.id === "b")?.language).toBe("uk");
+  });
+});
+
 describe("jobIndex of a retried row", () => {
   // Card 12 / design C6: records today's behaviour. `{index}` in the filename
   // template follows this number (see compose_tests.rs for the name).

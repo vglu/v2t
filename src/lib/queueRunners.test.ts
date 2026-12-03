@@ -186,5 +186,54 @@ describe("a runner returns only when every call it started has settled", () => {
     release.resolve();
     await tick();
     expect(run.returned).toBe(true);
+    // Neither result is thrown away.
+    expect(items.map((it) => [it.acquire.status, it.transcribe.status])).toEqual([
+      ["done", "cancelled"],
+      ["done", "done"],
+    ]);
+    expect(items[0].browserPrepared?.workDir).toBe("C:\\Temp\\v2t-work-b");
   });
+});
+
+describe("a result that arrives after Stop is kept", () => {
+  async function acquireOne(stop: { downloads: boolean; transcription: boolean }) {
+    const call = deferred<AcquireOutcome>();
+    const releaseSlot = vi.fn(() => Promise.resolve());
+    const stopped = { downloads: false, transcription: false };
+    const items = [item("a")];
+    const run = runAcquireLoop({
+      items,
+      jobIndexItems: items,
+      settings,
+      invoke: fakeInvoke({
+        acquireMediaItem: () => call.promise,
+        releaseQueueJobSlot: releaseSlot,
+      }),
+      shouldStop: () => stopped.downloads,
+      isTranscriptionStopped: () => stopped.transcription,
+      backpressure: PendingArtifactsBackpressure.fromSettings(settings, items),
+      onUpdate: () => {},
+    });
+    await tick();
+    Object.assign(stopped, stop);
+    call.resolve(prepared);
+    await run;
+    return { row: items[0], releaseSlot };
+  }
+
+  it("browser audio waits for transcription when only downloads stopped", async () => {
+    const { row, releaseSlot } = await acquireOne({ downloads: true, transcription: false });
+    expect([row.acquire.status, row.transcribe.status]).toEqual(["done", "pending"]);
+    expect(releaseSlot).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])(
+    "browser audio is paused and its slot released when transcription stopped (downloads %s)",
+    async (downloads) => {
+      const { row, releaseSlot } = await acquireOne({ downloads, transcription: true });
+      expect([row.acquire.status, row.transcribe.status]).toEqual(["done", "cancelled"]);
+      expect(row.browserPrepared).toBeDefined();
+      expect(releaseSlot).toHaveBeenCalledWith("a");
+    },
+  );
 });

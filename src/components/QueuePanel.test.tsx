@@ -600,6 +600,30 @@ describe("QueuePanel", () => {
     expect(releaseQueueJobSlot).toHaveBeenCalledTimes(2);
   });
 
+  // Card 60: the row's language wins over the one stored when the audio was prepared.
+  it("transcribes prepared browser audio in the row's current language", async () => {
+    const item = restoredArtifactItem("browser-language");
+    item.language = "uk";
+    item.artifact = undefined;
+    item.browserPrepared = {
+      tracks: [{ wavPath: "C:\\work\\track.wav", transcriptPath: "C:\\out\\track.txt", skipTranscribe: false }],
+      workDir: "C:\\work",
+      deleteAudioAfter: true,
+      language: "en",
+      whisperModelId: "base",
+      exportWebVtt: false,
+    };
+    vi.mocked(loadUiQueue).mockResolvedValue({ status: "loaded", items: [item] });
+    vi.mocked(transcribeBrowserTracks).mockResolvedValue([makeTimedTranscript("hello")]);
+    const user = userEvent.setup();
+    render(<QueuePanel settings={settingsFixture} readinessComplete={true} />);
+
+    await screen.findByText("browser-language");
+    await user.click(screen.getByTestId("start-queue"));
+    await waitFor(() => expect(transcribeBrowserTracks).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(transcribeBrowserTracks).mock.calls[0][0].language).toBe("uk");
+  });
+
   it("releases the browser slot when stopped during its initialization", async () => {
     const item = restoredArtifactItem("restored-browser");
     item.artifact = undefined;
