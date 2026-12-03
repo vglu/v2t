@@ -407,7 +407,7 @@ describe("queue changes during a run", () => {
     await click(screen.getByTestId("stop-all"));
     first.reject("Job cancelled");
     await settle();
-    expect(screen.getByTestId("job-status-resume")).toHaveTextContent("cancelled");
+    expect(screen.getByTestId("job-status-resume")).toHaveTextContent("stopped");
     openRecord(); await click(button("Retry this video"));
     await click(screen.getByTestId("start-queue"));
     expect(screen.getByTestId("job-status-resume")).toHaveTextContent("done");
@@ -461,7 +461,7 @@ describe("queue changes during a run", () => {
       await act(async () => stopStage(first));
 
       try {
-        expect(screen.getByTestId("job-status-first")).toHaveTextContent("cancelled");
+        expect(screen.getByTestId("job-status-first")).toHaveTextContent("stopped");
         expect(screen.getByTestId("stop-all")).toBeInTheDocument();
         openRecord("stored-first");
         expect(button("Retry this video")).toBeDisabled();
@@ -470,12 +470,12 @@ describe("queue changes during a run", () => {
       }
 
       expect(screen.queryByTestId("stop-all")).not.toBeInTheDocument();
-      expect(screen.getByTestId("job-status-second")).toHaveTextContent("cancelled");
+      expect(screen.getByTestId("job-status-second")).toHaveTextContent("stopped");
       openRecord("stored-first");
       await click(button("Retry this video"));
       await click(screen.getByTestId("start-queue"));
       await waitFor(() => expect(screen.getByTestId("job-status-first")).toHaveTextContent("done"));
-      expect(screen.getByTestId("job-status-second")).toHaveTextContent("cancelled");
+      expect(screen.getByTestId("job-status-second")).toHaveTextContent("stopped");
       expect(screen.queryByTestId("stop-all")).not.toBeInTheDocument();
     },
   );
@@ -928,7 +928,7 @@ describe("card 60: a failed transcribe stage", () => {
   it("a cancelled stage is cancelled, not an error, and keeps the written text", async () => {
     await failWith({ ...stageFailure, message: "Job cancelled", cancelled: true });
 
-    expect(status()).toBe("cancelled");
+    expect(status()).toBe("stopped");
     expect(lastSaved()[0].transcriptPath).toBe("C:\\Out\\a.txt");
     openRecord();
     expect(button("Open file")).toBeEnabled();

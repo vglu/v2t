@@ -927,17 +927,19 @@ export function QueuePanel({
     !startable;
 
   // One main action on the screen.
-  const selectedStopped = selected !== undefined && itemStatus(selected) === "cancelled";
+  const selectedStatus = selected && itemStatus(selected);
+  // A finished or stopped record has its own way on: no run of the queue there.
+  const ownWayOn = selectedStatus === "done" || selectedStatus === "cancelled";
   const startIsPrimary = selected
-    ? !selectedStopped && (startable || queueRunning)
+    ? !ownWayOn && (startable || queueRunning)
     : pendingUrlCount === 0 && startable;
   const recordPrimary: RecordPrimary = !selected
     ? null
-    : selectedStopped
+    : selectedStatus === "cancelled"
       ? "continue"
       : startIsPrimary
         ? null
-        : itemStatus(selected) === "error"
+        : selectedStatus === "error"
           ? "retry"
           : "open";
 
@@ -1238,16 +1240,21 @@ export function QueuePanel({
         ) : null}
 
         {/* Always in sight: the run of the whole queue. */}
-        <div className="queue-run-row batch-bar" hidden={items.length === 0}>
-          <button
-            type="button"
-            className={startIsPrimary ? "primary motion-button--start" : "motion-button--start"}
-            data-testid="start-queue"
-            disabled={startDisabled}
-            onClick={() => void startQueue()}
-          >
-            {t("btn.start")}
-          </button>
+        <div
+          className="queue-run-row batch-bar"
+          hidden={items.length === 0 || (ownWayOn && !queueRunning)}
+        >
+          {ownWayOn ? null : (
+            <button
+              type="button"
+              className={startIsPrimary ? "primary motion-button--start" : "motion-button--start"}
+              data-testid="start-queue"
+              disabled={startDisabled}
+              onClick={() => void startQueue()}
+            >
+              {t("btn.start")}
+            </button>
+          )}
 
           {queueRunning ? (
             <>

@@ -109,6 +109,18 @@ export function RecordView({
       ? progress
       : undefined;
   const button = (name: RecordPrimary) => (primary === name ? "primary" : undefined);
+  const retry = canRetry ? (
+    <button
+      type="button"
+      className={button("retry")}
+      title={tQueue("subtask.retry_title")}
+      aria-label={tQueue("subtask.retry_aria")}
+      disabled={retryDisabled}
+      onClick={onRetry}
+    >
+      ↻ {tQueue("load_error.retry")}
+    </button>
+  ) : null;
 
   return (
     <article className="record">
@@ -185,18 +197,7 @@ export function RecordView({
               {t("record.continue")}
             </button>
           ) : null}
-          {canRetry ? (
-            <button
-              type="button"
-              className={button("retry")}
-              title={tQueue("subtask.retry_title")}
-              aria-label={tQueue("subtask.retry_aria")}
-              disabled={retryDisabled}
-              onClick={onRetry}
-            >
-              ↻ {tQueue("load_error.retry")}
-            </button>
-          ) : null}
+          {stopped ? null : retry}
           {result ? (
             <>
               <button type="button" className={button("open")} onClick={() => onOpenFile(result)}>
@@ -215,6 +216,13 @@ export function RecordView({
             <button type="button" onClick={onBrief}>
               Brief
             </button>
+          ) : null}
+          {/* "Continue" is the way on; starting the step over is out of the way. */}
+          {stopped && retry ? (
+            <details className="record-more">
+              <summary>{t("record.more")}</summary>
+              {retry}
+            </details>
           ) : null}
         </div>
       </div>

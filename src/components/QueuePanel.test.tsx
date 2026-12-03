@@ -308,8 +308,8 @@ describe("QueuePanel", () => {
     await user.click(screen.getByTestId("start-queue"));
     await expect.poll(() => vi.mocked(acquireMediaItem).mock.calls.length).toBe(2);
     await waitFor(() => expect(screen.queryByTestId("stop-all")).not.toBeInTheDocument());
-    expect(screen.getByTestId("job-status-first")).toHaveTextContent(message === "cancelled" ? "cancelled" : "error");
-    expect(screen.getByTestId("job-status-second")).toHaveTextContent(message === "cancelled" ? "cancelled" : "error");
+    expect(screen.getByTestId("job-status-first")).toHaveTextContent(message === "cancelled" ? "stopped" : "error");
+    expect(screen.getByTestId("job-status-second")).toHaveTextContent(message === "cancelled" ? "stopped" : "error");
   });
 
   it.each(["stop-downloads", "stop-all"])("%s cancels a held download before transcription finishes", async (button) => {
@@ -328,7 +328,7 @@ describe("QueuePanel", () => {
       await user.click(screen.getByTestId("start-queue"));
       await waitFor(() => expect(transcribeArtifact).toHaveBeenCalledTimes(1));
       await user.click(screen.getByTestId(button));
-      expect(screen.getByTestId("job-status-second")).toHaveTextContent("cancelled");
+      expect(screen.getByTestId("job-status-second")).toHaveTextContent("stopped");
       expect(acquireMediaItem).not.toHaveBeenCalled();
     } finally {
       await act(async () => finish({ transcriptPath: "/out/transcript.txt", summary: "Saved" }));
@@ -715,7 +715,7 @@ describe("QueuePanel", () => {
     expect(releaseQueueJobSlot).toHaveBeenCalledWith("second");
     expect(browserQueueJobFinish).not.toHaveBeenCalled();
     for (const { id } of items) {
-      expect(screen.getByTestId(`job-status-${id}`)).toHaveTextContent("cancelled");
+      expect(screen.getByTestId(`job-status-${id}`)).toHaveTextContent("stopped");
     }
   });
 
@@ -733,7 +733,7 @@ describe("QueuePanel", () => {
     await user.click(screen.getByTestId("stop-all"));
     await act(async () => stopAcquire(new Error("Job cancelled")));
     await waitFor(() => expect(screen.getByTestId("queue-panel")).toHaveAttribute("data-queue-running", "false"));
-    expect(screen.getByTestId(/^job-status-/)).toHaveTextContent("cancelled");
+    expect(screen.getByTestId(/^job-status-/)).toHaveTextContent("stopped");
     openRecord(); await user.click(screen.getByRole("button", { name: "Retry this video" }));
     await user.click(screen.getByTestId("start-queue"));
     await waitFor(() => expect(screen.getByTestId(/^job-status-/)).toHaveTextContent("done"));
@@ -784,7 +784,7 @@ describe("QueuePanel", () => {
     await act(async () => stopAcquire(new Error("Job cancelled")));
     await waitFor(() => expect(screen.getByTestId("queue-panel")).toHaveAttribute("data-queue-running", "false"));
     expect(screen.getByTestId("job-status-remote")).toHaveTextContent("pending");
-    expect(screen.getByTestId("job-status-local")).toHaveTextContent("cancelled");
+    expect(screen.getByTestId("job-status-local")).toHaveTextContent("stopped");
   });
 
   it("stop transcription cancels only transcribe stage (skips browser finish)", async () => {
@@ -837,7 +837,7 @@ describe("QueuePanel", () => {
 
     await waitFor(() => {
       const el = document.querySelector('[data-testid^="job-status-"]');
-      expect(el?.textContent).toBe("cancelled");
+      expect(el?.textContent).toBe("stopped");
     });
 
     expect(browserQueueJobFinish).not.toHaveBeenCalled();
@@ -1059,7 +1059,7 @@ describe("QueuePanel", () => {
 
     await waitFor(() => {
       const el = document.querySelector('[data-testid^="job-status-"]');
-      expect(el?.textContent).toBe("cancelled");
+      expect(el?.textContent).toBe("stopped");
     });
 
     expect(browserQueueJobFinish).not.toHaveBeenCalled();
@@ -1129,7 +1129,7 @@ describe("QueuePanel", () => {
 
     await waitFor(() => {
       const el = document.querySelector('[data-testid^="job-status-"]');
-      expect(el?.textContent).toBe("cancelled");
+      expect(el?.textContent).toBe("stopped");
     });
 
     expect(finishInvokeCount).toBe(0);
