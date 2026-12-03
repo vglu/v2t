@@ -101,6 +101,20 @@ it("the application styles take every colour from the tokens", () => {
   expect(found).toEqual([]);
 });
 
+it("every var(--x) in the sources names a token", () => {
+  const sources = import.meta.glob(["../**/*.{ts,tsx,css}", "!../**/*.test.{ts,tsx}"], {
+    query: "?raw",
+    import: "default",
+    eager: true,
+  }) as Record<string, string>;
+  expect(Object.keys(sources).length).toBeGreaterThan(20);
+  const tokens = new Set([...tokensCss.matchAll(/(--[\w-]+)\s*:/g)].map((m) => m[1]));
+  const unknown = Object.entries(sources).flatMap(([file, text]) =>
+    [...text.matchAll(/var\(\s*(--[\w-]+)/g)].filter((m) => !tokens.has(m[1])).map((m) => `${file}: ${m[1]}`),
+  );
+  expect(unknown).toEqual([]);
+});
+
 it("nothing is set smaller than 12px", () => {
   const sizes = [...appCss.matchAll(/font(?:-size)?:\s*(?:\d{3} )?([\d.]+)px/g)].map((m) => Number(m[1]));
   expect(sizes.filter((size) => size < 12)).toEqual([]);
