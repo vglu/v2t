@@ -148,6 +148,70 @@ async fn an_empty_input_fails_before_any_request() {
 }
 
 #[tokio::test]
+async fn bytes_that_are_not_utf8_are_refused_with_a_code_the_window_translates() {
+    let server = service();
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("talk.txt");
+    std::fs::write(&input, [0xff, 0xfe, 0x41]).unwrap();
+
+    let error = summarize(&server, &input).await.unwrap_err();
+
+    assert!(error.starts_with("transcript-not-utf8: "), "{error}");
+    assert!(server.requests().is_empty());
+}
+
+#[tokio::test]
+async fn a_file_over_the_limit_is_refused_before_any_request() {
+    let server = service();
+    let dir = tempfile::tempdir().unwrap();
+    let input = file(dir.path(), "talk.txt", &"a".repeat(5 * 1024 * 1024 + 1));
+
+    let error = summarize(&server, &input).await.unwrap_err();
+
+    assert!(error.starts_with("transcript-too-large: "), "{error}");
+    assert!(error.contains("5 MB"), "{error}");
+    assert!(server.requests().is_empty());
+}
+
+/// Subtitles that merely share the name (another language, another take) are
+/// neither sent nor taken for the times of this text.
+#[tokio::test]
+async fn a_neighbouring_vtt_of_other_words_is_not_mixed_into_a_txt() {
+    let server = service();
+    let dir = tempfile::tempdir().unwrap();
+    let input = file(dir.path(), "talk.txt", "We agreed to ship on Friday.");
+    file(
+        dir.path(),
+        "talk.vtt",
+        "WEBVTT\n\n00:12:30.000 --> 00:12:40.000\nCompletely unrelated subtitles here.\n",
+    );
+
+    let pdf = summarize(&server, &input).await.unwrap();
+
+    assert!(sent(&server).contains("ship on Friday"));
+    assert!(!sent(&server).contains("unrelated subtitles"));
+    assert!(!markdown_of(&pdf).contains("12:34"));
+}
+
+/// The timed pair of our own transcripts says the same words.
+#[tokio::test]
+async fn the_timed_pair_of_a_txt_is_used() {
+    let server = service();
+    let dir = tempfile::tempdir().unwrap();
+    let input = file(dir.path(), "talk.txt", "We agreed to ship on Friday.");
+    file(
+        dir.path(),
+        "talk.vtt",
+        "WEBVTT\n\n00:12:30.000 --> 00:12:40.000\n<v Ann>We agreed to ship on Friday.</v>\n",
+    );
+
+    let pdf = summarize(&server, &input).await.unwrap();
+
+    assert!(sent(&server).contains("00:12:30.000 --> 00:12:40.000"));
+    assert!(markdown_of(&pdf).contains("12:34"));
+}
+
+#[tokio::test]
 async fn files_already_there_are_never_written_over() {
     let server = service();
     let dir = tempfile::tempdir().unwrap();

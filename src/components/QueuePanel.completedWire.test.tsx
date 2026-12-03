@@ -148,6 +148,44 @@ describe("a completed Acquire answer keeps the transcript path", () => {
     expect(screen.getByRole("button", { name: "Brief" })).toBeEnabled();
   });
 
+  it.each([
+    ["transcript-not-utf8: The transcript is not UTF-8 text", "not saved as UTF-8"],
+    ["transcript-too-large: The transcript file is over 5 MB", "larger than 5 MB"],
+  ])("explains a refused transcript file in the words of the window: %s", async (refusal, shown) => {
+    const item: QueueItem = {
+      id: "brief-refused",
+      kind: "url",
+      source: "https://example.com/video",
+      displayLabel: "brief-refused",
+      language: null,
+      acquire: { status: "done", attempts: 1 },
+      transcribe: { status: "done", attempts: 1 },
+      transcriptPath: PATH,
+    };
+    mockIPC((cmd) => {
+      if (cmd === "load_ui_queue_state") return { items: [item], disk: {} };
+      if (cmd === "run_brief_for_item") return Promise.reject(refusal);
+      return null;
+    });
+
+    const user = userEvent.setup();
+    render(
+      <QueuePanel
+        settings={{ ...settings, generateBrief: true, geminiApiKey: "test-key" }}
+        readinessComplete={true}
+      />,
+    );
+    await screen.findByText("brief-refused");
+    openRecord("brief-refused");
+    await user.click(screen.getByRole("button", { name: "Brief" }));
+    await user.click(screen.getByRole("button", { name: /show log/i }));
+
+    await waitFor(() => expect(screen.getByTestId("queue-log")).toHaveTextContent(shown), {
+      timeout: WAIT_MS,
+    });
+    expect(screen.getByTestId("queue-log")).not.toHaveTextContent("transcript-");
+  });
+
   it("offers to show the file in its folder", async () => {
     await runOneUrl();
 
