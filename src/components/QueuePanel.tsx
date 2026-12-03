@@ -171,7 +171,6 @@ export function QueuePanel({
   const runnerItemsRef = useRef<QueueItem[]>([]);
   const stopRequestsRef = useRef<Promise<void>[]>([]);
   const [queueRunning, setQueueRunning] = useState(false);
-  const [retryingBrowser, setRetryingBrowser] = useState(false);
   const briefRetriesRef = useRef(new Set<string>());
   const [briefRetries, setBriefRetries] = useState<ReadonlySet<string>>(new Set());
   const [ocrEstimate, setOcrEstimate] = useState<CostEstimate | null>(null);
@@ -755,7 +754,6 @@ export function QueuePanel({
         browserQueueJobFinish,
         beginBrowserQueueJob,
         releaseQueueJobSlot,
-        discardTempWorkDir,
       };
 
       await Promise.allSettled([
@@ -785,31 +783,10 @@ export function QueuePanel({
       backpressureRef.current = null;
       runnerItemsRef.current = [];
       // Late Stop requests must not cancel a retry or release its new names.
+      // Downloaded files stay: only success, Clear all and Retry download
+      // release them (I6).
       await Promise.allSettled(stopRequestsRef.current);
       stopRequestsRef.current = [];
-      // Drop temp work dirs for items that will not be transcribed (Stop /
-      // cancel). Successful jobs already delete work_dir in Rust; clearAll also
-      // discards. Without this, Stop left pending acquire→transcribe artifacts.
-      const leftovers = runnerItems.filter(
-        (it) =>
-          !!it.artifact &&
-          (it.transcribe.status === "cancelled" ||
-            it.acquire.status === "cancelled" ||
-            it.acquire.status === "error"),
-      );
-      for (const it of leftovers) {
-        if (!it.artifact) continue;
-        try {
-          await discardArtifact(it.artifact);
-        } catch {
-          // Best-effort: do not block queue idle on a stuck temp lock.
-        }
-        it.artifact = undefined;
-      }
-      if (leftovers.length) {
-        setItems((prev) => [...prev]);
-      }
-
       setQueueActive(false);
       stopDownloadsRef.current = false;
       stopTranscriptionRef.current = false;
@@ -835,18 +812,33 @@ export function QueuePanel({
     appendLog(t("msg.cleared_done"));
   }
 
+  /** Delete whatever a row holds. Never throws: every failure goes to the log,
+   * and the startup sweep takes the directory later. */
+  const releaseFiles = useCallback(
+    async (item: QueueItem) => {
+      const { artifact, browserPrepared } = item;
+      const attempt = async (release: () => Promise<void>) => {
+        try {
+          await release();
+        } catch (e) {
+          appendLog(`Error [release]: ${e instanceof Error ? e.message : String(e)} — ${item.displayLabel}`);
+        }
+      };
+      if (artifact) await attempt(() => discardArtifact(artifact));
+      if (browserPrepared) {
+        await attempt(() => releaseQueueJobSlot(item.id));
+        await attempt(() => discardTempWorkDir(browserPrepared.workDir));
+      }
+    },
+    [appendLog],
+  );
+
   async function clearAll() {
     if (queueRunning) return;
 
-    const toDiscard =
-      items.filter((it) => it.artifact && it.transcribe.status !== "done");
-    for (const it of toDiscard) {
-      if (!it.artifact) continue;
-      await discardArtifact(it.artifact);
-    }
     for (const it of items) {
-      if (it.browserPrepared && it.transcribe.status === "pending") {
-        await releaseQueueJobSlot(it.id);
+      if (it.transcribe.status !== "done") {
+        await releaseFiles(it);
       }
     }
 
@@ -905,12 +897,8 @@ export function QueuePanel({
 
   const retryAcquireStage = useCallback(
     (item: QueueItem) => {
-      const staleArtifact = item.artifact;
-      if (staleArtifact) {
-        void discardArtifact(staleArtifact).catch(() => {
-          // Best-effort: temp may already be gone.
-        });
-      }
+      // Reads the row before the update below drops the references.
+      void releaseFiles(item);
 
       setItems((prev) => {
         const it = prev.find((x) => x.id === item.id);
@@ -932,25 +920,14 @@ export function QueuePanel({
       });
       appendLog(t("msg.retry_enqueued", { title: item.displayLabel }));
     },
-    [appendLog, t],
+    [appendLog, releaseFiles, t],
   );
 
   const retryTranscribeStage = useCallback(
-    async (item: QueueItem) => {
-      if (item.transcribe.status === "cancelled" && item.browserPrepared) {
-        setRetryingBrowser(true);
-        try {
-          await releaseQueueJobSlot(item.id);
-          await discardTempWorkDir(item.browserPrepared.workDir);
-          retryAcquireStage(item);
-        } catch (e) {
-          appendLog(`Error [retry]: ${e instanceof Error ? e.message : String(e)} — ${item.displayLabel}`);
-        } finally {
-          setRetryingBrowser(false);
-        }
-        return;
-      }
-      if (item.transcribe.status === "cancelled" && !item.artifact) {
+    (item: QueueItem) => {
+      // Without files there is nothing to transcribe: download again. With
+      // them, browser audio included, only the transcription is repeated.
+      if (!item.artifact && !item.browserPrepared) {
         retryAcquireStage(item);
         return;
       }
@@ -1418,7 +1395,6 @@ export function QueuePanel({
               disabled={
                 !readinessComplete ||
                 queueRunning ||
-                retryingBrowser ||
                 queueLoad.status === "loading" ||
                 !items.some((item) =>
                   hasPendingWork(item) &&
@@ -1538,7 +1514,7 @@ export function QueuePanel({
                             onLanguageChange={changeItemLanguage}
                             onOpenSubtaskLink={openSubtaskLink}
                             onRetryStage={retryAcquireStage}
-                            retryDisabled={queueRunning || retryingBrowser}
+                            retryDisabled={queueRunning}
                             onRetrySubtask={() => retryTranscribeStage(it)}
                           />
                         ))}
@@ -1576,8 +1552,11 @@ export function QueuePanel({
                         .filter((it) => it.acquire.status === "done")
                         .map((it) => {
                           const outPath = it.transcriptPath;
+                          // A failed or stopped row has a path only when its
+                          // text was written.
                           const canOpenResult =
-                            it.transcribe.status === "done" &&
+                            it.transcribe.status !== "pending" &&
+                            it.transcribe.status !== "running" &&
                             Boolean(outPath?.trim());
                           const briefRunning = briefRetries.has(it.id);
                           const snapshot = itemProgress[it.id];
@@ -1608,7 +1587,7 @@ export function QueuePanel({
                               onLanguageChange={changeItemLanguage}
                               onOpenSubtaskLink={openSubtaskLink}
                               onRetryStage={retryTranscribeStage}
-                              retryDisabled={queueRunning || retryingBrowser}
+                              retryDisabled={queueRunning}
                               onRetrySubtask={() => retryTranscribeStage(it)}
                               showRetryBrief={settings.generateBrief && Boolean(settings.geminiApiKey)}
                               briefRunning={briefRunning}
@@ -1846,7 +1825,7 @@ function QueueItemRow({
               >
                 {tQueue("btn.stop_brief")}
               </button>
-            ) : showRetryBrief && onRetryBrief && canOpenResult ? (
+            ) : showRetryBrief && onRetryBrief && canOpenResult && item.transcribe.status === "done" ? (
               <button
                 type="button"
                 className="queue-table-action-btn queue-table-action-btn--brief"

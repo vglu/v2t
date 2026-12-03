@@ -4,6 +4,22 @@ export type ProcessQueueItemResult = {
   summary: string;
 };
 
+/** Matches Rust `StageFailure`, what `transcribe_artifact` rejects with. */
+export type StageFailure = {
+  message: string;
+  cancelled: boolean;
+  /** Set when the text was written and only a later step failed. */
+  transcriptPath: string | null;
+  artifact: "kept" | "missing";
+};
+
+export class StageError extends Error {
+  constructor(readonly failure: StageFailure) {
+    super(failure.message);
+    this.name = "StageError";
+  }
+}
+
 export type BrowserTrackInfo = {
   wavPath: string;
   transcriptPath: string;

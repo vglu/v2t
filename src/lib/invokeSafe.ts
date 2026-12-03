@@ -4,7 +4,9 @@ import type {
   BrowserTrackInfo,
   ProcessQueueItemOutcome,
   ProcessQueueItemResult,
+  StageFailure,
 } from "../types/job";
+import { StageError } from "../types/job";
 import type { PrepareAudioResult } from "../types/pipeline";
 import type {
   AppSettings,
@@ -362,6 +364,15 @@ export async function browserQueueJobFinish(args: {
   }
 }
 
+function isStageFailure(e: unknown): e is StageFailure {
+  if (typeof e !== "object" || e === null) return false;
+  const failure = e as Partial<StageFailure>;
+  return (
+    typeof failure.message === "string" &&
+    (failure.artifact === "kept" || failure.artifact === "missing")
+  );
+}
+
 export async function transcribeArtifact(args: {
   jobId: string;
   jobIndex: number;
@@ -382,6 +393,7 @@ export async function transcribeArtifact(args: {
       settings,
     });
   } catch (e) {
+    if (isStageFailure(e)) throw new StageError(e);
     const msg =
       typeof e === "string"
         ? e
@@ -393,12 +405,8 @@ export async function transcribeArtifact(args: {
 }
 
 export async function discardArtifact(artifact: AcquiredArtifact): Promise<void> {
-  try {
-    const { invoke } = await import("@tauri-apps/api/core");
-    await invoke("discard_artifact", { artifact });
-  } catch {
-    /* web / tests */
-  }
+  const { invoke } = await import("@tauri-apps/api/core");
+  await invoke("discard_artifact", { artifact });
 }
 
 export async function discardTempWorkDir(workDir: string): Promise<void> {

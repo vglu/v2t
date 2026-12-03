@@ -5,6 +5,7 @@ import type {
   BrowserTrackInfo,
   ProcessQueueItemResult,
 } from "../types/job";
+import { StageError } from "../types/job";
 import type { QueueItem, StageStatus } from "../types/queue";
 import type { TimedTranscript } from "../types/timedTranscript";
 import { transcribeBrowserTracks } from "./browserWhisper";
@@ -41,7 +42,6 @@ export type QueueRunnersInvoke = {
   }) => Promise<ProcessQueueItemResult>;
   beginBrowserQueueJob: typeof beginBrowserQueueJob;
   releaseQueueJobSlot: (jobId: string) => Promise<void>;
-  discardTempWorkDir: (workDir: string) => Promise<void>;
 };
 
 type Deferred = () => void;
@@ -181,8 +181,8 @@ export async function runAcquireLoop(args: {
 }) {
   const { items, jobIndexItems, settings, invoke, shouldStop, isTranscriptionStopped, backpressure, onUpdate, onStageError } = args;
 
-  type InFlight = { itemId: string; promise: Promise<void> };
-  const inFlight = new Set<InFlight>();
+  // A call stays here until its promise settles, whatever the row says (I3).
+  const inFlight = new Set<Promise<void>>();
 
   const markAcquireStatus = (item: QueueItem, status: StageStatus, detail?: string) => {
     item.acquire.status = status;
@@ -204,7 +204,7 @@ export async function runAcquireLoop(args: {
         await backpressure.waitForCapacityChange(() => shouldStop() || isTranscriptionStopped());
         if (shouldStop()) break;
         if (isTranscriptionStopped() && !backpressure.isCapacityAvailable()) {
-          await Promise.all([...inFlight].map((inf) => inf.promise));
+          await Promise.all(inFlight);
           return;
         }
         // Capacity has freed; resume.
@@ -222,7 +222,7 @@ export async function runAcquireLoop(args: {
 
       backpressure.reserveAcquireStart();
 
-      const promise = (async () => {
+      const promise: Promise<void> = (async () => {
         try {
           const outcome = await invoke.acquireMediaItem({
             jobId,
@@ -233,25 +233,17 @@ export async function runAcquireLoop(args: {
             settings: { ...settings, language: next.language },
           });
 
-          if (shouldStop()) {
-            try {
-              if (outcome.kind === "browserPrepared") {
-                await invoke.releaseQueueJobSlot(jobId);
-                await invoke.discardTempWorkDir(outcome.workDir);
-              } else if (outcome.kind === "ready") {
-                await invoke.discardTempWorkDir(outcome.workDir);
-              }
-            } catch (e) {
-              onStageError?.(next, "acquire", e instanceof Error ? e.message : String(e));
-            }
-            markAcquireStatus(next, "cancelled", "Cancelled");
-            backpressure.releaseAcquireReservation();
-            return;
-          }
-
+          // A successful result is kept even if Stop was pressed meanwhile (I4).
           next.acquire.status = "done";
           next.acquire.detail = undefined;
           next.acquire.failureKind = undefined;
+
+          // With transcription stopped, downloaded audio is paused for a Retry.
+          const paused = isTranscriptionStopped();
+          const waitForTranscription = () => {
+            next.transcribe.status = paused ? "cancelled" : "pending";
+            next.transcribe.detail = paused ? "Cancelled" : "Waiting for transcription…";
+          };
 
           switch (outcome.kind) {
             case "ready": {
@@ -267,8 +259,7 @@ export async function runAcquireLoop(args: {
                 bytesOnDisk: outcome.bytesOnDisk,
                 videoForBrief: outcome.videoForBrief,
               };
-              next.transcribe.status = "pending";
-              next.transcribe.detail = "Waiting for transcription…";
+              waitForTranscription();
               backpressure.addPendingReady(next.id, outcome.bytesOnDisk);
               onUpdate();
               break;
@@ -292,10 +283,17 @@ export async function runAcquireLoop(args: {
                 exportWebVtt: outcome.exportWebVtt,
               };
               next.transcriptPath = null;
-              next.transcribe.status = "pending";
-              next.transcribe.detail = "Waiting for transcription…";
+              waitForTranscription();
               backpressure.addPendingBrowserPrepared(next.id);
               onUpdate();
+              if (paused) {
+                // Nothing will transcribe it now: free the slot and the names.
+                try {
+                  await invoke.releaseQueueJobSlot(jobId);
+                } catch (e) {
+                  onStageError?.(next, "transcribe", e instanceof Error ? e.message : String(e));
+                }
+              }
               break;
             }
           }
@@ -311,30 +309,18 @@ export async function runAcquireLoop(args: {
           backpressure.releaseAcquireReservation();
           onUpdate();
         }
-      })();
+      })().finally(() => inFlight.delete(promise));
 
-      inFlight.add({ itemId: jobId, promise });
+      inFlight.add(promise);
     }
 
     if (inFlight.size === 0) break;
 
-    await Promise.race(
-      [...inFlight].map((inf) =>
-        inf.promise.then(() => inf.itemId).catch(() => inf.itemId),
-      ),
-    );
-
-    // Remove completed promises (based on stage status).
-    for (const inf of [...inFlight]) {
-      const it = items.find((x) => x.id === inf.itemId);
-      if (!it || it.acquire.status !== "running") {
-        inFlight.delete(inf);
-      }
-    }
+    await Promise.race(inFlight);
   }
 
   // Keep the stop flags and backpressure alive until every started job settles.
-  await Promise.allSettled([...inFlight].map((inf) => inf.promise));
+  await Promise.allSettled(inFlight);
 }
 
 export async function runTranscribeLoop(args: {
@@ -351,8 +337,7 @@ export async function runTranscribeLoop(args: {
   const outDir = settings.outputDir?.trim();
   if (!outDir) throw new Error("Output folder is not set");
 
-  type InFlight = { itemId: string; promise: Promise<void> };
-  const inFlight = new Set<InFlight>();
+  const inFlight = new Set<Promise<void>>();
 
   const markTranscribeStatus = (item: QueueItem, status: StageStatus, detail?: string) => {
     item.transcribe.status = status;
@@ -373,10 +358,11 @@ export async function runTranscribeLoop(args: {
       const jobId = next.id;
       const jobIndex = jobIndexByItem(jobIndexItems, jobId);
 
-      const promise = (async () => {
+      const promise: Promise<void> = (async () => {
         try {
           if (next.browserPrepared) {
             const bp = next.browserPrepared;
+            const language = next.language;
             let released = false;
             const releaseOnce = async () => {
               if (released) return;
@@ -391,7 +377,7 @@ export async function runTranscribeLoop(args: {
                 jobIndex,
                 source: next.source,
                 displayLabel: next.displayLabel,
-                settings: { ...settings, exportWebVtt: bp.exportWebVtt },
+                settings: { ...settings, language, exportWebVtt: bp.exportWebVtt },
                 tracks: bp.tracks,
               });
               if (shouldStop()) throw new Error("Job cancelled");
@@ -399,7 +385,7 @@ export async function runTranscribeLoop(args: {
               results = await transcribeBrowserTracks({
                 whisperModelId: bp.whisperModelId,
                 tracks: bp.tracks,
-                language: bp.language,
+                language,
                 exportWebVtt: bp.exportWebVtt,
                 shouldStop,
                 onProgress: () => {},
@@ -454,7 +440,12 @@ export async function runTranscribeLoop(args: {
           }
         } catch (e) {
           const msg = e instanceof Error ? e.message : String(e);
-          if (isCancelledError(e)) {
+          const failure = e instanceof StageError ? e.failure : null;
+          // The text may be written although the stage failed (Brief FailJob).
+          if (failure?.transcriptPath) next.transcriptPath = failure.transcriptPath;
+          // Nothing left to retry with: Retry will download again.
+          if (failure?.artifact === "missing") next.artifact = undefined;
+          if (failure?.cancelled || isCancelledError(e)) {
             markTranscribeStatus(next, "cancelled", "Cancelled");
           } else {
             markTranscribeStatus(next, "error", msg);
@@ -462,11 +453,16 @@ export async function runTranscribeLoop(args: {
           }
           onUpdate();
         } finally {
-          backpressure.markTranscribeDone(jobId);
+          // Files paused by Stop transcription keep their place for this run,
+          // so downloading does not pile up more of them (I7).
+          const holds = Boolean(next.artifact || next.browserPrepared);
+          if (!(shouldStop() && next.transcribe.status === "cancelled" && holds)) {
+            backpressure.markTranscribeDone(jobId);
+          }
         }
-      })();
+      })().finally(() => inFlight.delete(promise));
 
-      inFlight.add({ itemId: jobId, promise });
+      inFlight.add(promise);
     }
 
     if (inFlight.size === 0) {
@@ -482,20 +478,9 @@ export async function runTranscribeLoop(args: {
       continue;
     }
 
-    await Promise.race(
-      [...inFlight].map((inf) =>
-        inf.promise.then(() => inf.itemId).catch(() => inf.itemId),
-      ),
-    );
-
-    for (const inf of [...inFlight]) {
-      const it = items.find((x) => x.id === inf.itemId);
-      if (!it || it.transcribe.status !== "running") {
-        inFlight.delete(inf);
-      }
-    }
+    await Promise.race(inFlight);
   }
 
-  await Promise.allSettled([...inFlight].map((inf) => inf.promise));
+  await Promise.allSettled(inFlight);
 }
 

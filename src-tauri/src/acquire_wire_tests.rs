@@ -16,9 +16,11 @@ impl crate::progress::ProgressSink for NullSink {
 }
 
 fn prepared_audio() -> (tempfile::TempDir, PathBuf, pipeline::PrepareAudioResult) {
-    let root = tempfile::tempdir().unwrap();
-    let work_dir = root.path().join("work");
-    fs::create_dir(&work_dir).unwrap();
+    let root = tempfile::Builder::new()
+        .prefix("v2t-work-")
+        .tempdir()
+        .unwrap();
+    let work_dir = root.path().to_path_buf();
     let wav = work_dir.join("audio.wav");
     fs::write(&wav, b"audio").unwrap();
     let prep = pipeline::PrepareAudioResult {

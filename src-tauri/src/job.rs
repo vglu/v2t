@@ -4,6 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use tokio_util::sync::CancellationToken;
 
+use crate::artifact;
 use crate::audio_save;
 use crate::brief_pipeline;
 use crate::cancel_registry::JobCancelRegistry;
@@ -22,7 +23,7 @@ use crate::progress::{
     emit_result_file, JobEvent, QueueJobProgressEvent, ResultFileKind, SinkHandle,
     SubtaskStatusEvent, TauriSink,
 };
-use crate::settings::{AppSettings, TranscriptionMode};
+use crate::settings::{AppSettings, BriefFailPolicy, TranscriptionMode};
 use crate::subs;
 use crate::timed_transcript::{
     sha256_file_hex, transcript_content_hash, write_transcript_pair, AsrProvenance,
@@ -110,12 +111,20 @@ fn select_brief_video(files: &[PathBuf], media_are_audio: bool) -> Option<String
         .map(|p| p.to_string_lossy().into_owned())
 }
 
+/// Run the Brief step and release the work directory only if the transcribe
+/// stage goes on to succeed. After a cancelled Brief, or a failed one that fails
+/// the job, the files stay for a retry.
 async fn with_brief_work_dir<T>(
     work_dir: &Path,
-    brief: impl std::future::Future<Output = T>,
-) -> T {
+    fail_policy: BriefFailPolicy,
+    brief: impl std::future::Future<Output = Result<T, String>>,
+) -> Result<T, String> {
     let result = brief.await;
-    let _ = fs::remove_dir_all(work_dir);
+    let stage_fails = matches!(&result, Err(e) if e == pipeline::JOB_CANCELLED_MSG
+        || matches!(fail_policy, BriefFailPolicy::FailJob));
+    if !stage_fails {
+        let _ = artifact::release(work_dir);
+    }
     result
 }
 
@@ -133,7 +142,7 @@ async fn acquire_optional_step<T>(
         }
     }
     output_names::release_job_claims(job_id);
-    if let Err(e) = fs::remove_dir_all(work_dir) {
+    if let Err(e) = artifact::release(work_dir) {
         pipeline::emit_pipeline_text(
             sink,
             job_id,
@@ -531,10 +540,7 @@ fn finish_browser_tracks(
     // output folder (`keep_downloaded_audio` / `keep_downloaded_video`); leaving
     // `v2t-work-*` when `delete_audio_after` was false filled %TEMP%.
     let _ = delete_audio_after; // retained on BrowserPrepared for API compat
-    let wd = Path::new(work_dir);
-    if wd.is_dir() {
-        let _ = fs::remove_dir_all(wd);
-    }
+    let _ = artifact::release(Path::new(work_dir));
 
     let summary = if n_tracks == 1 {
         format!("Saved: {transcript_path}")
@@ -1078,6 +1084,75 @@ mod reused_result_tests {
     }
 }
 
+/// How a transcribe stage failed, and what survived it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StageFailure {
+    pub message: String,
+    pub cancelled: bool,
+    /// Set when every track was written and only a later step failed.
+    pub transcript_path: Option<String>,
+    pub artifact: artifact::Presence,
+}
+
+impl StageFailure {
+    pub fn new(
+        message: String,
+        completed_transcript: Option<PathBuf>,
+        files: &AcquiredArtifact,
+    ) -> Self {
+        StageFailure {
+            cancelled: message == pipeline::JOB_CANCELLED_MSG,
+            transcript_path: completed_transcript.map(|p| p.to_string_lossy().into_owned()),
+            artifact: artifact::presence(files),
+            message,
+        }
+    }
+}
+
+/// Brief post-step of the transcribe stage. All transcripts are written by now;
+/// `completed_transcript` receives the path so a failure here does not lose it.
+async fn finish_brief(
+    sink: &SinkHandle,
+    job_id: &str,
+    work_dir: &Path,
+    fail_policy: BriefFailPolicy,
+    transcript: &Path,
+    completed_transcript: &mut Option<PathBuf>,
+    brief: impl std::future::Future<Output = Result<PathBuf, String>>,
+) -> Result<(), String> {
+    *completed_transcript = Some(transcript.to_path_buf());
+    match with_brief_work_dir(work_dir, fail_policy, brief).await {
+        Ok(pdf) => {
+            emit_progress(
+                sink,
+                job_id,
+                "brief-ok",
+                &format!("Brief saved: {}", pdf.display()),
+            );
+        }
+        Err(e) if e == pipeline::JOB_CANCELLED_MSG => {
+            return Err(e);
+        }
+        Err(e) => match fail_policy {
+            BriefFailPolicy::FailJob => {
+                emit_progress(sink, job_id, "brief-error", &format!("Brief failed: {e}"));
+                return Err(format!("Brief generation failed: {e}"));
+            }
+            BriefFailPolicy::KeepTranscript => {
+                // Soft fail: transcript is kept, PDF is not generated.
+                pipeline::emit_pipeline_text(
+                    sink,
+                    job_id,
+                    "brief-warn",
+                    &format!("Brief generation failed (transcript is kept): {e}"),
+                );
+            }
+        },
+    }
+    Ok(())
+}
+
 /// Stage B: wav artifact → txt/vtt/info.json. Does not call yt-dlp.
 #[allow(clippy::too_many_arguments)]
 pub async fn run_transcribe_stage(
@@ -1091,6 +1166,7 @@ pub async fn run_transcribe_stage(
     settings: AppSettings,
     ffmpeg_path_override: Option<String>,
     cancel: CancellationToken,
+    completed_transcript: &mut Option<PathBuf>,
 ) -> Result<ProcessQueueItemResult, String> {
     let out_dir = require_output_dir(&settings)?;
     let law = OutputLaw::for_app(&app);
@@ -1430,8 +1506,13 @@ pub async fn run_transcribe_stage(
             .filter(|s| !s.is_empty())
             .map(PathBuf::from);
 
-        match with_brief_work_dir(
+        finish_brief(
+            &sink,
+            &job_id,
             &work_dir,
+            settings.brief_fail_policy,
+            Path::new(&transcript_path),
+            completed_transcript,
             brief_pipeline::run_brief_pipeline(
                 &sink,
                 &job_id,
@@ -1442,40 +1523,9 @@ pub async fn run_transcribe_stage(
                 &cancel,
             ),
         )
-        .await
-        {
-            Ok(pdf) => {
-                emit_progress(
-                    &sink,
-                    &job_id,
-                    "brief-ok",
-                    &format!("Brief saved: {}", pdf.display()),
-                );
-            }
-            Err(e) if e == pipeline::JOB_CANCELLED_MSG => {
-                return Err(e);
-            }
-            Err(e) => {
-                use crate::settings::BriefFailPolicy;
-                match settings.brief_fail_policy {
-                    BriefFailPolicy::FailJob => {
-                        emit_progress(&sink, &job_id, "brief-error", &format!("Brief failed: {e}"));
-                        return Err(format!("Brief generation failed: {e}"));
-                    }
-                    BriefFailPolicy::KeepTranscript => {
-                        // Soft fail: transcript is kept, PDF is not generated.
-                        pipeline::emit_pipeline_text(
-                            &sink,
-                            &job_id,
-                            "brief-warn",
-                            &format!("Brief generation failed (transcript is kept): {e}"),
-                        );
-                    }
-                }
-            }
-        }
+        .await?;
     } else {
-        let _ = fs::remove_dir_all(&work_dir);
+        let _ = artifact::release(&work_dir);
     }
 
     let summary = if n_tracks == 1 {
@@ -1509,7 +1559,7 @@ pub async fn run_process_queue_item(
     gate: Option<&HostGate>,
     pacing: Option<&PacingConfig>,
 ) -> Result<ProcessQueueItemOutcome, String> {
-    let acquire_outcome = run_acquire_stage(
+    let acquire = run_acquire_stage(
         app.clone(),
         sink.clone(),
         job_id.clone(),
@@ -1523,24 +1573,49 @@ pub async fn run_process_queue_item(
         cancel.clone(),
         gate,
         pacing,
-    )
-    .await?;
+    );
+    // REST reports only the message, so the completed path is not used here.
+    let transcribe = move |artifact| async move {
+        run_transcribe_stage(
+            app,
+            sink,
+            job_id,
+            job_index,
+            source,
+            source_kind,
+            artifact,
+            settings,
+            ffmpeg_path_override,
+            cancel,
+            &mut None,
+        )
+        .await
+    };
+    compose_process_queue_item(acquire, transcribe, |work_dir: &Path| {
+        let _ = artifact::release(work_dir);
+    })
+    .await
+}
 
-    match acquire_outcome {
+/// The composition behind [`run_process_queue_item`], with the stages as
+/// arguments so it can be tested without an application. `release` deletes the
+/// work directory of an artifact whose transcription ended, however it ended.
+/// `BrowserPrepared` keeps its directory: the browser step still needs it.
+async fn compose_process_queue_item<T>(
+    acquire: impl std::future::Future<Output = Result<AcquireOutcome, String>>,
+    transcribe: impl FnOnce(AcquiredArtifact) -> T,
+    release: impl FnOnce(&Path),
+) -> Result<ProcessQueueItemOutcome, String>
+where
+    T: std::future::Future<Output = Result<ProcessQueueItemResult, String>>,
+{
+    match acquire.await? {
         AcquireOutcome::Ready(artifact) => {
-            let result = run_transcribe_stage(
-                app,
-                sink,
-                job_id,
-                job_index,
-                source,
-                source_kind,
-                artifact,
-                settings,
-                ffmpeg_path_override,
-                cancel,
-            )
-            .await?;
+            let work_dir = PathBuf::from(&artifact.work_dir);
+            let result = transcribe(artifact).await;
+            // Nobody can retry here, so nothing is kept (GUI keeps on error).
+            release(&work_dir);
+            let result = result?;
             Ok(ProcessQueueItemOutcome::Done {
                 transcript_path: result.transcript_path,
                 summary: result.summary,
@@ -2546,6 +2621,18 @@ mod output_law_tests;
 mod rest_names_tests;
 
 #[cfg(test)]
+#[path = "compose_tests.rs"]
+mod compose_tests;
+
+#[cfg(test)]
+#[path = "work_dir_release_tests.rs"]
+mod work_dir_release_tests;
+
+#[cfg(test)]
+#[path = "stage_failure_tests.rs"]
+mod stage_failure_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::timed_transcript::{format_webvtt, outputs_complete_for_resume, TimedSegment};
@@ -2965,22 +3052,36 @@ mod tests {
 
     #[tokio::test]
     async fn brief_video_exists_until_brief_finishes_even_on_error_or_cancellation() {
-        for result in [
-            Ok(()),
-            Err("brief failed"),
-            Err(pipeline::JOB_CANCELLED_MSG),
+        let failed = || Err("brief failed".to_string());
+        let cancelled = || Err(pipeline::JOB_CANCELLED_MSG.to_string());
+        for (policy, result, kept) in [
+            (BriefFailPolicy::FailJob, Ok(()), false),
+            (BriefFailPolicy::FailJob, failed(), true),
+            (BriefFailPolicy::FailJob, cancelled(), true),
+            (BriefFailPolicy::KeepTranscript, failed(), false),
+            (BriefFailPolicy::KeepTranscript, cancelled(), true),
         ] {
-            let dir = test_dir("brief-lifetime");
-            let work = dir.join("work");
-            fs::create_dir_all(&work).unwrap();
+            let dir = tempfile::Builder::new()
+                .prefix("v2t-work-")
+                .tempdir()
+                .unwrap();
+            let work = dir.path().to_path_buf();
             let video = work.join("brief_video.mp4");
             fs::write(&video, b"video").unwrap();
-            let (exists_during_brief, returned) =
-                with_brief_work_dir(&work, async { (video.is_file(), result) }).await;
-            assert!(!work.exists(), "work directory must be removed after Brief");
+            let expected = result.clone();
+            let mut exists_during_brief = false;
+            let returned = with_brief_work_dir(&work, policy, async {
+                exists_during_brief = video.is_file();
+                result
+            })
+            .await;
+            assert_eq!(
+                work.exists(),
+                kept,
+                "a failed or cancelled Brief keeps the files for a retry"
+            );
             assert!(exists_during_brief, "video must exist during Brief");
-            assert_eq!(returned, result);
-            fs::remove_dir_all(dir).unwrap();
+            assert_eq!(returned, expected);
         }
     }
 

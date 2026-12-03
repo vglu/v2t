@@ -9,6 +9,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { defaultAppSettings } from "../types/settings";
 import type { QueueItem } from "../types/queue";
+import stageFailure from "../test-fixtures/stage-failure.json";
 import { QueuePanel } from "./QueuePanel";
 
 const LOAD_ERROR =
@@ -362,7 +363,7 @@ describe("a late read cannot be dropped by work in progress", () => {
 });
 
 describe("queue changes during a run", () => {
-  it("reacquires a cancelled browser job after releasing and discarding its work", async () => {
+  it("retries a paused browser job without releasing or downloading its audio", async () => {
     const item = storedItem("browser");
     item.acquire.status = "done";
     item.transcribe.status = "cancelled";
@@ -374,39 +375,16 @@ describe("queue changes during a run", () => {
       whisperModelId: "base",
       exportWebVtt: false,
     };
-    let discarded: unknown;
-    mockBackend({
-      load_ui_queue: () => [item],
-      discard_temp_work_dir: (args) => { discarded = args.workDir; return null; },
-      acquire_media_item: () => completed,
-    });
+    mockBackend({ load_ui_queue: () => [item] });
     await renderPanel();
     await click(button("Retry this video"));
-    expect(discarded).toBe("C:\\Temp\\browser");
-    expect(calls).toContain("release_queue_job_slot");
-    await click(screen.getByTestId("start-queue"));
-    expect(screen.getByTestId("job-status-browser")).toHaveTextContent("done");
-    expect(calls).toContain("acquire_media_item");
-  });
+    await afterDebounce();
 
-  it("reports a browser cleanup failure without restarting the item", async () => {
-    const item = storedItem("browser-error");
-    item.acquire.status = "done";
-    item.transcribe.status = "cancelled";
-    item.browserPrepared = {
-      workDir: "C:\\Temp\\browser",
-      tracks: [], deleteAudioAfter: true, language: null, whisperModelId: "base", exportWebVtt: false,
-    };
-    mockBackend({
-      load_ui_queue: () => [item],
-      discard_temp_work_dir: () => { throw "cleanup failed"; },
-    });
-    await renderPanel();
-    await click(button("Retry this video"));
-    expect(logText()).toContain("cleanup failed");
-    expect(screen.getByTestId("job-status-browser-error")).toHaveTextContent("cancelled");
-    expect(screen.getByTestId("start-queue")).toBeDisabled();
+    expect(calls).not.toContain("discard_temp_work_dir");
     expect(calls).not.toContain("acquire_media_item");
+    expect(lastSaved()[0].transcribe.status).toBe("pending");
+    expect(lastSaved()[0].browserPrepared?.workDir).toBe("C:\\Temp\\browser");
+    expect(screen.getByTestId("start-queue")).toBeEnabled();
   });
 
   it("retries a stopped acquisition through the real IPC chain", async () => {
@@ -419,7 +397,7 @@ describe("queue changes during a run", () => {
     await renderPanel();
     await click(screen.getByTestId("start-queue"));
     await click(screen.getByTestId("stop-all"));
-    first.resolve(completed);
+    first.reject("Job cancelled");
     await settle();
     expect(screen.getByTestId("job-status-resume")).toHaveTextContent("cancelled");
     await click(button("Retry this video"));
@@ -456,7 +434,9 @@ describe("queue changes during a run", () => {
             bytesOnDisk: 4,
           };
         },
-        transcribe_artifact: () => (++transcriptions === 1 ? first.promise : second.promise),
+        // A retried row still has its files, so it comes back here (card 60).
+        transcribe_artifact: () =>
+          [first.promise, second.promise][transcriptions++] ?? completed,
       });
       render(
         <QueuePanel
@@ -468,10 +448,7 @@ describe("queue changes during a run", () => {
       fireEvent.click(screen.getByTestId("start-queue"));
       await waitFor(() => expect(stage === "acquire" ? acquisitions : transcriptions).toBe(2));
 
-      const stopStage = (job: typeof first) => {
-        if (stage === "acquire") job.resolve(completed);
-        else job.reject("Job cancelled");
-      };
+      const stopStage = (job: typeof first) => job.reject("Job cancelled");
       await click(screen.getByTestId("stop-all"));
       await act(async () => stopStage(first));
 
@@ -571,10 +548,10 @@ describe("queue changes during a run", () => {
     await click(screen.getByTestId("start-queue"));
     expect(acquires).toBe(2);
     await click(screen.getByTestId("stop-all"));
-    first.resolve(completed);
+    first.reject("Job cancelled");
     await settle();
     expect(retry()).toBeDisabled();
-    second.resolve(completed);
+    second.reject("Job cancelled");
     await settle();
     expect(retry()).toBeEnabled();
     await click(retry());
@@ -639,50 +616,354 @@ describe("queue changes during a run", () => {
     expect(retryBrowser).toBeEnabled();
   });
 
-  it("discards cancelled artifacts without dropping items added during cleanup", async () => {
-    const acquire = deferred<unknown>();
+});
+
+const holdingItem = (id: string, transcribe: "pending" | "cancelled" | "error" = "pending"): QueueItem => ({
+  ...storedItem(id),
+  acquire: { status: "done", attempts: 1 },
+  transcribe: { status: transcribe, attempts: 0 },
+  artifact: {
+    workDir: `C:\\Temp\\v2t-work-${id}`,
+    wavPaths: [`C:\\Temp\\v2t-work-${id}\\a.wav`],
+    sourceMediaFiles: [],
+    sourceMediaFilesAreAudio: false,
+    date: "2026-12-03",
+    displayLabel: id,
+    nTracks: 1,
+    bytesOnDisk: 4,
+  },
+});
+
+const browserItem = (id: string, transcribe: "cancelled" | "error"): QueueItem => ({
+  ...holdingItem(id, transcribe),
+  artifact: undefined,
+  browserPrepared: {
+    workDir: `C:\\Temp\\v2t-work-${id}`,
+    tracks: [],
+    deleteAudioAfter: true,
+    language: null,
+    whisperModelId: "base",
+    exportWebVtt: false,
+  },
+});
+
+describe("card 60: Stop keeps what was downloaded", () => {
+  it.each(["stop-transcription", "stop-all"])(
+    "%s: Retry transcribes the same files without downloading",
+    async (stopButton) => {
+      const first = deferred<unknown>();
+      const artifacts: unknown[] = [];
+      mockBackend({
+        load_ui_queue: () => [holdingItem("kept")],
+        transcribe_artifact: (args) => {
+          artifacts.push(args.artifact);
+          return artifacts.length === 1 ? first.promise : completed;
+        },
+      });
+      await renderPanel();
+      await click(screen.getByTestId("start-queue"));
+      await click(screen.getByTestId(stopButton));
+      await act(async () => first.reject("Job cancelled"));
+      await afterDebounce();
+
+      expect(calls).not.toContain("discard_artifact");
+      expect(lastSaved()[0].artifact?.workDir).toBe("C:\\Temp\\v2t-work-kept");
+
+      await click(button("Retry this video"));
+      await click(screen.getByTestId("start-queue"));
+
+      expect(screen.getByTestId("job-status-kept")).toHaveTextContent("done");
+      expect(artifacts).toHaveLength(2);
+      expect(artifacts[1]).toEqual(artifacts[0]);
+      expect(calls).not.toContain("acquire_media_item");
+    },
+  );
+
+  it("stop transcription with full cap ends the run", async () => {
     const transcribe = deferred<unknown>();
-    const discard = deferred<null>();
-    const ready = storedItem("ready");
-    ready.acquire.status = "done";
-    ready.artifact = {
-      workDir: "C:\\Temp\\v2t-work-1",
-      wavPaths: ["C:\\Temp\\v2t-work-1\\a.wav"],
-      sourceMediaFiles: [],
-      sourceMediaFilesAreAudio: false,
-      date: "2026-11-26",
-      displayLabel: "ready",
-      nTracks: 1,
-      bytesOnDisk: 4,
-    };
-    const discarded: unknown[] = [];
+    const acquire = deferred<unknown>();
+    let acquires = 0;
     mockBackend({
-      load_ui_queue: () => [ready, storedItem("pending")],
-      acquire_media_item: () => acquire.promise,
+      load_ui_queue: () => [holdingItem("a"), storedItem("b"), storedItem("c")],
       transcribe_artifact: () => transcribe.promise,
+      acquire_media_item: () => (++acquires === 1 ? acquire.promise : completed),
+    });
+    render(
+      <QueuePanel
+        settings={{ ...settings, acquireConcurrency: 1, maxPendingArtifacts: 2 }}
+        readinessComplete={true}
+      />,
+    );
+    await settle();
+    await click(screen.getByTestId("start-queue"));
+    await click(screen.getByTestId("stop-transcription"));
+    await act(async () => transcribe.reject("Job cancelled"));
+    await act(async () => acquire.resolve(ready));
+    await afterDebounce();
+
+    // The paused files of this run still take their place.
+    expect(acquires).toBe(1);
+    expect(screen.queryByTestId("stop-all")).not.toBeInTheDocument();
+    expect(lastSaved().find((it) => it.id === "c")?.acquire.status).toBe("waiting");
+
+    // Paused files of an earlier run do not.
+    await click(screen.getByTestId("start-queue"));
+    expect(acquires).toBeGreaterThan(1);
+  });
+});
+
+describe("card 60: releasing the files", () => {
+  const items = () => [
+    holdingItem("paused", "cancelled"),
+    holdingItem("failed", "error"),
+    browserItem("browserPaused", "cancelled"),
+    browserItem("browserFailed", "error"),
+  ];
+
+  it("Clear all releases every row that holds files", async () => {
+    const released: string[] = [];
+    const slots: unknown[] = [];
+    mockBackend({
+      load_ui_queue: items,
       discard_artifact: (args) => {
-        discarded.push(args);
-        return discard.promise;
+        released.push((args.artifact as { workDir: string }).workDir);
+        return null;
+      },
+      discard_temp_work_dir: (args) => {
+        released.push(args.workDir as string);
+        return null;
+      },
+      release_queue_job_slot: (args) => {
+        slots.push(args.jobId);
+        return null;
+      },
+    });
+    await renderPanel();
+    await click(button("Clear all"));
+
+    expect(released.sort()).toEqual(
+      ["browserFailed", "browserPaused", "failed", "paused"].map((id) => `C:\\Temp\\v2t-work-${id}`),
+    );
+    expect(slots.sort()).toEqual(["browserFailed", "browserPaused"]);
+    expect(rows()).toHaveLength(0);
+  });
+
+  it("Clear all logs every failed release and still clears", async () => {
+    const fail = (what: string) => () => {
+      throw `locked ${what}`;
+    };
+    mockBackend({
+      load_ui_queue: items,
+      discard_artifact: (args) => fail((args.artifact as { workDir: string }).workDir)(),
+      discard_temp_work_dir: (args) => fail(args.workDir as string)(),
+    });
+    await renderPanel();
+    await click(button("Clear all"));
+
+    for (const id of ["paused", "failed", "browserPaused", "browserFailed"]) {
+      expect(logText()).toContain(`locked C:\\Temp\\v2t-work-${id}`);
+    }
+    expect(rows()).toHaveLength(0);
+  });
+
+  it("Retry download releases what the row held", async () => {
+    const stale = browserItem("stale", "cancelled");
+    stale.acquire.status = "error";
+    mockBackend({
+      load_ui_queue: () => [stale],
+      discard_temp_work_dir: () => {
+        throw "locked stale";
+      },
+    });
+    await renderPanel();
+    await click(button("Retry this video"));
+
+    expect(calls).toContain("discard_temp_work_dir");
+    expect(logText()).toContain("locked stale");
+  });
+});
+
+const ready = {
+  kind: "ready",
+  workDir: "C:\\Temp\\v2t-work-1",
+  wavPaths: ["C:\\Temp\\v2t-work-1\\a.wav"],
+  sourceMediaFiles: [],
+  sourceMediaFilesAreAudio: false,
+  date: "2026-12-03",
+  displayLabel: "late",
+  nTracks: 1,
+  bytesOnDisk: 4,
+};
+
+describe("card 60: a download that finishes after Stop is not thrown away", () => {
+  async function startAndStop(stopButton: string, items = [storedItem("late")]) {
+    const acquire = deferred<unknown>();
+    const transcribed: unknown[] = [];
+    mockBackend({
+      load_ui_queue: () => items,
+      acquire_media_item: () => acquire.promise,
+      transcribe_artifact: (args) => {
+        transcribed.push(args);
+        return { transcriptPath: "C:\\Out\\late.txt", summary: "Saved" };
       },
     });
     await renderPanel();
     await click(screen.getByTestId("start-queue"));
-    await click(screen.getByTestId("stop-all"));
-    transcribe.reject(new Error("Cancelled"));
-    acquire.resolve(completed);
-    await settle();
-    expect(discarded).toHaveLength(1);
-    await addUrl("https://example.com/new");
-    discard.resolve(null);
+    await click(screen.getByTestId(stopButton));
+    return { acquire, transcribed };
+  }
+
+  const status = () => screen.getByTestId("job-status-late").textContent;
+
+  it("Stop downloads: the audio goes on to transcription", async () => {
+    const { acquire, transcribed } = await startAndStop("stop-downloads");
+    await act(async () => acquire.resolve(ready));
     await afterDebounce();
 
-    expect(rows()).toHaveLength(3);
-    expect(savedSources()).toEqual([
-      "https://example.com/ready",
-      "https://example.com/pending",
-      "https://example.com/new",
-    ]);
-    expect(lastSaved()?.find((item) => item.id === "ready")?.artifact).toBeUndefined();
+    expect(transcribed).toHaveLength(1);
+    expect(status()).toBe("done");
+  });
+
+  it.each(["stop-transcription", "stop-all"])("%s: the audio is paused", async (stopButton) => {
+    const { acquire, transcribed } = await startAndStop(stopButton);
+    await act(async () => acquire.resolve(ready));
+    await afterDebounce();
+
+    expect(transcribed).toHaveLength(0);
+    expect(lastSaved()[0].acquire.status).toBe("done");
+    expect(lastSaved()[0].transcribe.status).toBe("cancelled");
+  });
+
+  it("a finished transcript is shown as done", async () => {
+    const { acquire } = await startAndStop("stop-all");
+    await act(async () => acquire.resolve(completed));
+    await afterDebounce();
+
+    expect(status()).toBe("done");
+    expect(lastSaved()[0].transcriptPath).toBe(completed.transcriptPath);
+  });
+});
+
+describe("card 60: the language of a downloaded row", () => {
+  it("changed while the row waits, is the one transcription gets", async () => {
+    const first = deferred<unknown>();
+    const languages: unknown[] = [];
+    const waiting = (id: string): QueueItem => ({
+      ...storedItem(id),
+      acquire: { status: "done", attempts: 1 },
+      artifact: { ...ready, displayLabel: id },
+    });
+    mockBackend({
+      load_ui_queue: () => [waiting("a"), waiting("b")],
+      transcribe_artifact: (args) => {
+        languages.push((args.settings as { language: unknown }).language);
+        return languages.length === 1 ? first.promise : completed;
+      },
+    });
+    await renderPanel();
+    await click(screen.getByTestId("start-queue"));
+    const row = rows().find((r) => r.textContent?.includes("stored-b"))!;
+    fireEvent.change(within(row).getByRole("combobox"), { target: { value: "uk" } });
+    await settle();
+    await act(async () => first.resolve(completed));
+    await afterDebounce();
+
+    expect(languages).toEqual([null, "uk"]);
+    expect(lastSaved().find((it) => it.id === "b")?.language).toBe("uk");
+  });
+});
+
+describe("card 60: a failed transcribe stage", () => {
+  async function failWith(failure: Record<string, unknown>) {
+    const artifacts: unknown[] = [];
+    mockBackend({
+      load_ui_queue: () => [holdingItem("brief")],
+      transcribe_artifact: (args) => {
+        artifacts.push(args.artifact);
+        if (artifacts.length === 1) throw failure;
+        return completed;
+      },
+      acquire_media_item: () => completed,
+    });
+    const brief = { ...settings, generateBrief: true, geminiApiKey: "test-key" };
+    render(<QueuePanel settings={brief} readinessComplete={true} />);
+    await settle();
+    await click(screen.getByTestId("start-queue"));
+    await afterDebounce();
+    return artifacts;
+  }
+
+  const status = () => screen.getByTestId("job-status-brief").textContent;
+
+  it("Brief FailJob: the row keeps the text, offers to open it and to retry", async () => {
+    const artifacts = await failWith(stageFailure);
+
+    expect(status()).toBe("error");
+    expect(logText()).toContain("Brief generation failed: boom");
+    expect(lastSaved()[0].transcriptPath).toBe("C:\\Out\\a.txt");
+    expect(lastSaved()[0].artifact).toBeDefined();
+    expect(button("Show in folder")).toBeEnabled();
+    expect(button("Open file")).toBeEnabled();
+    // Brief alone is repeated by Retry; its own button is for finished rows.
+    expect(within(rows()[0]).queryByRole("button", { name: "Brief" })).toBeNull();
+
+    await click(button("Retry this video"));
+    await click(screen.getByTestId("start-queue"));
+    expect(status()).toBe("done");
+    expect(within(rows()[0]).getByRole("button", { name: "Brief" })).toBeEnabled();
+    expect(artifacts).toHaveLength(2);
+    expect(calls).not.toContain("acquire_media_item");
+  });
+
+  it("a cancelled stage is cancelled, not an error, and keeps the written text", async () => {
+    await failWith({ ...stageFailure, message: "Job cancelled", cancelled: true });
+
+    expect(status()).toBe("cancelled");
+    expect(lastSaved()[0].transcriptPath).toBe("C:\\Out\\a.txt");
+    expect(button("Open file")).toBeEnabled();
+  });
+
+  it("lost files are forgotten, so Retry downloads again", async () => {
+    await failWith({
+      message: "whisper failed",
+      cancelled: false,
+      transcriptPath: null,
+      artifact: "missing",
+    });
+
+    expect(status()).toBe("error");
+    expect(logText()).toContain("whisper failed");
+    expect(lastSaved()[0].artifact).toBeUndefined();
+
+    await click(button("Retry this video"));
+    await click(screen.getByTestId("start-queue"));
+    expect(calls).toContain("acquire_media_item");
+    expect(status()).toBe("done");
+  });
+});
+
+describe("jobIndex of a retried row", () => {
+  // Card 12 / design C6: records today's behaviour. `{index}` in the filename
+  // template follows this number (see compose_tests.rs for the name).
+  it("is the row's place at Start, so it shifts after Clear done", async () => {
+    const indexes: unknown[] = [];
+    let attempts = 0;
+    mockBackend({
+      load_ui_queue: () => [storedItem("a"), storedItem("b")],
+      acquire_media_item: (args) => {
+        indexes.push(args.jobIndex);
+        attempts += 1;
+        if (attempts === 2) throw "boom";
+        return completed;
+      },
+    });
+    await renderPanel();
+    await click(screen.getByTestId("start-queue"));
+    await click(button("Clear done"));
+    await click(button("Retry this video"));
+    await click(screen.getByTestId("start-queue"));
+
+    expect(indexes).toEqual([1, 2, 1]);
   });
 });
 
