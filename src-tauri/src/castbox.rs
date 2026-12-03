@@ -43,13 +43,15 @@ pub fn parse_channel_cid(url: &str) -> Option<u64> {
     if !(lower.contains("/channel/") || lower.contains("/ch/")) {
         return None;
     }
-    // Prefer trailing `-idNNNN` or `/idNNNN` / `/ch/NNNN`.
-    let re_tail = regex_lite_cid_tail(&lower)?;
+    // Prefer trailing `-idNNNN` or `/idNNNN` / `/ch/NNNN` of the path: a query
+    // or fragment may carry an `-id` of its own.
+    let path = lower.split(['?', '#']).next().unwrap_or_default();
+    let re_tail = regex_lite_cid_tail(path)?;
     Some(re_tail)
 }
 
 fn regex_lite_cid_tail(lower: &str) -> Option<u64> {
-    // ...-id2374602 or .../id2374602 (with optional query)
+    // ...-id2374602 or .../id2374602
     if let Some(i) = lower.rfind("-id") {
         let rest = &lower[i + 3..];
         let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
