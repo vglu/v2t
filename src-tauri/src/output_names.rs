@@ -1002,6 +1002,39 @@ mod tests {
         source_identity(a) == source_identity(b)
     }
 
+    /// Card 90: "make it again" writes a new file and never replaces the old one.
+    #[test]
+    fn redo_ignores_the_finished_result_and_takes_a_free_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let law = OutputLaw::with_reservations(
+            Some(dir.path().join("owners.json")),
+            Reservations::new(),
+        );
+        let request = TranscriptRequest {
+            out_dir: dir.path(),
+            file_name: "talk.txt",
+            srt_file_name: None,
+            source: "https://example.com/talk",
+            track: 1,
+            purpose: TranscriptUse::Asr,
+            export_webvtt: false,
+            writes_info: false,
+        };
+        let first = law.plan_transcript(&request).unwrap();
+        fs::write(&first.names.txt, "edited by the user").unwrap();
+        first.claim.commit();
+        assert!(law.plan_transcript(&request).unwrap().skip);
+
+        let again = law.clone().redoing(true).plan_transcript(&request).unwrap();
+        assert!(!again.skip);
+        assert_eq!(again.names.txt, dir.path().join("talk (2).txt"));
+        assert!(law
+            .redoing(true)
+            .find_finished_transcript(&request)
+            .unwrap()
+            .is_none());
+    }
+
     #[test]
     fn youtube_links_of_one_video_are_one_source() {
         let id = "dQw4w9WgXcQ";
