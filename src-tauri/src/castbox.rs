@@ -287,6 +287,17 @@ mod tests {
     }
 
     #[test]
+    fn the_query_and_fragment_do_not_choose_the_channel() {
+        for url in [
+            "https://castbox.fm/channel/Show-id2374602?utm_source=app-id999",
+            "https://castbox.fm/channel/id2374602?ref=/ch/999",
+            "https://castbox.fm/ch/2374602#from-id999",
+        ] {
+            assert_eq!(parse_channel_cid(url), Some(2374602), "{url}");
+        }
+    }
+
+    #[test]
     fn episode_url_is_not_channel() {
         assert!(parse_channel_cid("https://castbox.fm/episode/id2374602-id653290517").is_none());
     }
