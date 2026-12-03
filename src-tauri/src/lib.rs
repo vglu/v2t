@@ -379,6 +379,8 @@ async fn transcribe_artifact(
     let stage_key = format!("{job_id}:transcribe");
     let cancel = registry.register_job(&stage_key);
     let sink: SinkHandle = TauriSink::handle(app.clone());
+    let files = artifact.clone();
+    let mut completed_transcript = None;
     let result = job::run_transcribe_stage(
         app,
         sink,
@@ -390,10 +392,11 @@ async fn transcribe_artifact(
         settings.clone(),
         settings.ffmpeg_path.clone(),
         cancel,
+        &mut completed_transcript,
     )
     .await;
     registry.finish_job(&stage_key);
-    result
+    result.map_err(|e| job::StageFailure::new(e, completed_transcript, &files).message)
 }
 
 /// Delete a temp artifact's work_dir. Refuses anything but a work directory.

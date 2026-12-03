@@ -2,7 +2,31 @@
 
 use std::path::Path;
 
+use serde::Serialize;
+
+use crate::job::AcquiredArtifact;
 use crate::queue_persist::WORK_DIR_PREFIX;
+
+/// Whether an artifact's files can still be transcribed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Presence {
+    Kept,
+    Missing,
+}
+
+/// The same rule as the queue restore: the directory and every WAV are there.
+pub(crate) fn presence(artifact: &AcquiredArtifact) -> Presence {
+    let wavs = &artifact.wav_paths;
+    if Path::new(&artifact.work_dir).is_dir()
+        && !wavs.is_empty()
+        && wavs.iter().all(|wav| Path::new(wav).is_file())
+    {
+        Presence::Kept
+    } else {
+        Presence::Missing
+    }
+}
 
 /// Delete an artifact's work directory. Only a direct child of the system temp
 /// directory named `v2t-work-*` is ever deleted (I9); a missing directory is

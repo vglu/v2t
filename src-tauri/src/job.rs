@@ -1084,6 +1084,76 @@ mod reused_result_tests {
     }
 }
 
+/// How a transcribe stage failed, and what survived it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StageFailure {
+    pub message: String,
+    pub cancelled: bool,
+    /// Set when every track was written and only a later step failed.
+    pub transcript_path: Option<String>,
+    pub artifact: artifact::Presence,
+}
+
+impl StageFailure {
+    pub fn new(
+        message: String,
+        completed_transcript: Option<PathBuf>,
+        files: &AcquiredArtifact,
+    ) -> Self {
+        let _ = completed_transcript;
+        StageFailure {
+            cancelled: message == pipeline::JOB_CANCELLED_MSG,
+            transcript_path: None,
+            artifact: artifact::presence(files),
+            message,
+        }
+    }
+}
+
+/// Brief post-step of the transcribe stage. All transcripts are written by now;
+/// `completed_transcript` receives the path so a failure here does not lose it.
+async fn finish_brief(
+    sink: &SinkHandle,
+    job_id: &str,
+    work_dir: &Path,
+    fail_policy: BriefFailPolicy,
+    transcript: &Path,
+    completed_transcript: &mut Option<PathBuf>,
+    brief: impl std::future::Future<Output = Result<PathBuf, String>>,
+) -> Result<(), String> {
+    let _ = (transcript, completed_transcript);
+    match with_brief_work_dir(work_dir, fail_policy, brief).await {
+        Ok(pdf) => {
+            emit_progress(
+                sink,
+                job_id,
+                "brief-ok",
+                &format!("Brief saved: {}", pdf.display()),
+            );
+        }
+        Err(e) if e == pipeline::JOB_CANCELLED_MSG => {
+            return Err(e);
+        }
+        Err(e) => match fail_policy {
+            BriefFailPolicy::FailJob => {
+                emit_progress(sink, job_id, "brief-error", &format!("Brief failed: {e}"));
+                return Err(format!("Brief generation failed: {e}"));
+            }
+            BriefFailPolicy::KeepTranscript => {
+                // Soft fail: transcript is kept, PDF is not generated.
+                pipeline::emit_pipeline_text(
+                    sink,
+                    job_id,
+                    "brief-warn",
+                    &format!("Brief generation failed (transcript is kept): {e}"),
+                );
+            }
+        },
+    }
+    Ok(())
+}
+
 /// Stage B: wav artifact → txt/vtt/info.json. Does not call yt-dlp.
 #[allow(clippy::too_many_arguments)]
 pub async fn run_transcribe_stage(
@@ -1097,6 +1167,7 @@ pub async fn run_transcribe_stage(
     settings: AppSettings,
     ffmpeg_path_override: Option<String>,
     cancel: CancellationToken,
+    completed_transcript: &mut Option<PathBuf>,
 ) -> Result<ProcessQueueItemResult, String> {
     let out_dir = require_output_dir(&settings)?;
     let law = OutputLaw::for_app(&app);
@@ -1436,9 +1507,13 @@ pub async fn run_transcribe_stage(
             .filter(|s| !s.is_empty())
             .map(PathBuf::from);
 
-        match with_brief_work_dir(
+        finish_brief(
+            &sink,
+            &job_id,
             &work_dir,
             settings.brief_fail_policy,
+            Path::new(&transcript_path),
+            completed_transcript,
             brief_pipeline::run_brief_pipeline(
                 &sink,
                 &job_id,
@@ -1449,37 +1524,7 @@ pub async fn run_transcribe_stage(
                 &cancel,
             ),
         )
-        .await
-        {
-            Ok(pdf) => {
-                emit_progress(
-                    &sink,
-                    &job_id,
-                    "brief-ok",
-                    &format!("Brief saved: {}", pdf.display()),
-                );
-            }
-            Err(e) if e == pipeline::JOB_CANCELLED_MSG => {
-                return Err(e);
-            }
-            Err(e) => {
-                match settings.brief_fail_policy {
-                    BriefFailPolicy::FailJob => {
-                        emit_progress(&sink, &job_id, "brief-error", &format!("Brief failed: {e}"));
-                        return Err(format!("Brief generation failed: {e}"));
-                    }
-                    BriefFailPolicy::KeepTranscript => {
-                        // Soft fail: transcript is kept, PDF is not generated.
-                        pipeline::emit_pipeline_text(
-                            &sink,
-                            &job_id,
-                            "brief-warn",
-                            &format!("Brief generation failed (transcript is kept): {e}"),
-                        );
-                    }
-                }
-            }
-        }
+        .await?;
     } else {
         let _ = artifact::release(&work_dir);
     }
@@ -1530,7 +1575,8 @@ pub async fn run_process_queue_item(
         gate,
         pacing,
     );
-    let transcribe = move |artifact| {
+    // REST reports only the message, so the completed path is not used here.
+    let transcribe = move |artifact| async move {
         run_transcribe_stage(
             app,
             sink,
@@ -1542,7 +1588,9 @@ pub async fn run_process_queue_item(
             settings,
             ffmpeg_path_override,
             cancel,
+            &mut None,
         )
+        .await
     };
     compose_process_queue_item(acquire, transcribe, |work_dir: &Path| {
         let _ = artifact::release(work_dir);
@@ -2580,6 +2628,10 @@ mod compose_tests;
 #[cfg(test)]
 #[path = "work_dir_release_tests.rs"]
 mod work_dir_release_tests;
+
+#[cfg(test)]
+#[path = "stage_failure_tests.rs"]
+mod stage_failure_tests;
 
 #[cfg(test)]
 mod tests {
