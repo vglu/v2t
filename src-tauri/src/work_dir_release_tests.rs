@@ -140,6 +140,8 @@ async fn cancelled_acquire_does_not_delete_an_unrelated_directory() {
 #[tokio::test]
 async fn brief_step_does_not_delete_an_unrelated_directory() {
     let dir = unrelated();
-    with_brief_work_dir(dir.path(), async {}).await;
+    with_brief_work_dir(dir.path(), BriefFailPolicy::FailJob, async { Ok(()) })
+        .await
+        .unwrap();
     assert!(dir.path().is_dir());
 }

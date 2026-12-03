@@ -23,7 +23,7 @@ use crate::progress::{
     emit_result_file, JobEvent, QueueJobProgressEvent, ResultFileKind, SinkHandle,
     SubtaskStatusEvent, TauriSink,
 };
-use crate::settings::{AppSettings, TranscriptionMode};
+use crate::settings::{AppSettings, BriefFailPolicy, TranscriptionMode};
 use crate::subs;
 use crate::timed_transcript::{
     sha256_file_hex, transcript_content_hash, write_transcript_pair, AsrProvenance,
@@ -111,12 +111,20 @@ fn select_brief_video(files: &[PathBuf], media_are_audio: bool) -> Option<String
         .map(|p| p.to_string_lossy().into_owned())
 }
 
+/// Run the Brief step and release the work directory only if the transcribe
+/// stage goes on to succeed. After a cancelled Brief, or a failed one that fails
+/// the job, the files stay for a retry.
 async fn with_brief_work_dir<T>(
     work_dir: &Path,
-    brief: impl std::future::Future<Output = T>,
-) -> T {
+    fail_policy: BriefFailPolicy,
+    brief: impl std::future::Future<Output = Result<T, String>>,
+) -> Result<T, String> {
     let result = brief.await;
-    let _ = artifact::release(work_dir);
+    let stage_fails = matches!(&result, Err(e) if e == pipeline::JOB_CANCELLED_MSG
+        || matches!(fail_policy, BriefFailPolicy::FailJob));
+    if !stage_fails {
+        let _ = artifact::release(work_dir);
+    }
     result
 }
 
@@ -1430,6 +1438,7 @@ pub async fn run_transcribe_stage(
 
         match with_brief_work_dir(
             &work_dir,
+            settings.brief_fail_policy,
             brief_pipeline::run_brief_pipeline(
                 &sink,
                 &job_id,
@@ -1454,7 +1463,6 @@ pub async fn run_transcribe_stage(
                 return Err(e);
             }
             Err(e) => {
-                use crate::settings::BriefFailPolicy;
                 match settings.brief_fail_policy {
                     BriefFailPolicy::FailJob => {
                         emit_progress(&sink, &job_id, "brief-error", &format!("Brief failed: {e}"));
@@ -1544,7 +1552,8 @@ pub async fn run_process_queue_item(
 
 /// The composition behind [`run_process_queue_item`], with the stages as
 /// arguments so it can be tested without an application. `release` deletes the
-/// work directory of a finished artifact.
+/// work directory of an artifact whose transcription ended, however it ended.
+/// `BrowserPrepared` keeps its directory: the browser step still needs it.
 async fn compose_process_queue_item<T>(
     acquire: impl std::future::Future<Output = Result<AcquireOutcome, String>>,
     transcribe: impl FnOnce(AcquiredArtifact) -> T,
@@ -1556,8 +1565,10 @@ where
     match acquire.await? {
         AcquireOutcome::Ready(artifact) => {
             let work_dir = PathBuf::from(&artifact.work_dir);
-            let result = transcribe(artifact).await?;
+            let result = transcribe(artifact).await;
+            // Nobody can retry here, so nothing is kept (GUI keeps on error).
             release(&work_dir);
+            let result = result?;
             Ok(ProcessQueueItemOutcome::Done {
                 transcript_path: result.transcript_path,
                 summary: result.summary,
@@ -2990,10 +3001,14 @@ mod tests {
 
     #[tokio::test]
     async fn brief_video_exists_until_brief_finishes_even_on_error_or_cancellation() {
-        for result in [
-            Ok(()),
-            Err("brief failed"),
-            Err(pipeline::JOB_CANCELLED_MSG),
+        let failed = || Err("brief failed".to_string());
+        let cancelled = || Err(pipeline::JOB_CANCELLED_MSG.to_string());
+        for (policy, result, kept) in [
+            (BriefFailPolicy::FailJob, Ok(()), false),
+            (BriefFailPolicy::FailJob, failed(), true),
+            (BriefFailPolicy::FailJob, cancelled(), true),
+            (BriefFailPolicy::KeepTranscript, failed(), false),
+            (BriefFailPolicy::KeepTranscript, cancelled(), true),
         ] {
             let dir = tempfile::Builder::new()
                 .prefix("v2t-work-")
@@ -3002,15 +3017,20 @@ mod tests {
             let work = dir.path().to_path_buf();
             let video = work.join("brief_video.mp4");
             fs::write(&video, b"video").unwrap();
-            let (exists_during_brief, returned) =
-                with_brief_work_dir(&work, async { (video.is_file(), result) }).await;
+            let expected = result.clone();
+            let mut exists_during_brief = false;
+            let returned = with_brief_work_dir(&work, policy, async {
+                exists_during_brief = video.is_file();
+                result
+            })
+            .await;
             assert_eq!(
                 work.exists(),
-                result.is_err(),
+                kept,
                 "a failed or cancelled Brief keeps the files for a retry"
             );
             assert!(exists_during_brief, "video must exist during Brief");
-            assert_eq!(returned, result);
+            assert_eq!(returned, expected);
         }
     }
 
