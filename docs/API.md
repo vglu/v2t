@@ -195,6 +195,20 @@
 - У задач, выполненных прежней версией, поля `files` нет.
 - В тело webhook список не входит.
 
+### Что задача не сделает (`reasons`)
+
+Необязательное поле статуса задачи: настройка или параметр запроса, которые не будут выполнены так, как заданы.
+
+```json
+"reasons": [
+  { "field": "exportWebVtt", "requested": false, "effective": true, "reasonCode": "restSpeakerLabelsNeedWebvtt" }
+]
+```
+
+- `restSpeakerLabelsNeedWebvtt`: `labelSpeakers: true` включил WebVTT.
+- `visionInput`: из изображения или документа извлекается только текст, Brief (`generateBrief`) и `.info.json` (`keepMediaInfo`) не создаются.
+- Если таких нет, поля нет. В тело webhook поле не входит.
+
 ### `GET /v1/jobs/{id}`
 
 ```json
