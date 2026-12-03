@@ -885,7 +885,9 @@ describe("card 60: a failed transcribe stage", () => {
       },
       acquire_media_item: () => completed,
     });
-    await renderPanel();
+    const brief = { ...settings, generateBrief: true, geminiApiKey: "test-key" };
+    render(<QueuePanel settings={brief} readinessComplete={true} />);
+    await settle();
     await click(screen.getByTestId("start-queue"));
     await afterDebounce();
     return artifacts;
@@ -902,11 +904,13 @@ describe("card 60: a failed transcribe stage", () => {
     expect(lastSaved()[0].artifact).toBeDefined();
     expect(button("Show in folder")).toBeEnabled();
     expect(button("Open file")).toBeEnabled();
-    expect(screen.queryByRole("button", { name: "Brief" })).not.toBeInTheDocument();
+    // Brief alone is repeated by Retry; its own button is for finished rows.
+    expect(within(rows()[0]).queryByRole("button", { name: "Brief" })).toBeNull();
 
     await click(button("Retry this video"));
     await click(screen.getByTestId("start-queue"));
     expect(status()).toBe("done");
+    expect(within(rows()[0]).getByRole("button", { name: "Brief" })).toBeEnabled();
     expect(artifacts).toHaveLength(2);
     expect(calls).not.toContain("acquire_media_item");
   });

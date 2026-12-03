@@ -375,7 +375,7 @@ async fn transcribe_artifact(
     source_kind: String,
     artifact: AcquiredArtifact,
     settings: AppSettings,
-) -> Result<ProcessQueueItemResult, String> {
+) -> Result<ProcessQueueItemResult, job::StageFailure> {
     let stage_key = format!("{job_id}:transcribe");
     let cancel = registry.register_job(&stage_key);
     let sink: SinkHandle = TauriSink::handle(app.clone());
@@ -396,7 +396,7 @@ async fn transcribe_artifact(
     )
     .await;
     registry.finish_job(&stage_key);
-    result.map_err(|e| job::StageFailure::new(e, completed_transcript, &files).message)
+    result.map_err(|e| job::StageFailure::new(e, completed_transcript, &files))
 }
 
 /// Delete a temp artifact's work_dir. Refuses anything but a work directory.

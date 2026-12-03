@@ -5,6 +5,7 @@ import type {
   BrowserTrackInfo,
   ProcessQueueItemResult,
 } from "../types/job";
+import { StageError } from "../types/job";
 import type { QueueItem, StageStatus } from "../types/queue";
 import type { TimedTranscript } from "../types/timedTranscript";
 import { transcribeBrowserTracks } from "./browserWhisper";
@@ -439,7 +440,12 @@ export async function runTranscribeLoop(args: {
           }
         } catch (e) {
           const msg = e instanceof Error ? e.message : String(e);
-          if (isCancelledError(e)) {
+          const failure = e instanceof StageError ? e.failure : null;
+          // The text may be written although the stage failed (Brief FailJob).
+          if (failure?.transcriptPath) next.transcriptPath = failure.transcriptPath;
+          // Nothing left to retry with: Retry will download again.
+          if (failure?.artifact === "missing") next.artifact = undefined;
+          if (failure?.cancelled || isCancelledError(e)) {
             markTranscribeStatus(next, "cancelled", "Cancelled");
           } else {
             markTranscribeStatus(next, "error", msg);
@@ -449,7 +455,8 @@ export async function runTranscribeLoop(args: {
         } finally {
           // Files paused by Stop transcription keep their place for this run,
           // so downloading does not pile up more of them (I7).
-          if (!(shouldStop() && next.transcribe.status === "cancelled")) {
+          const holds = Boolean(next.artifact || next.browserPrepared);
+          if (!(shouldStop() && next.transcribe.status === "cancelled" && holds)) {
             backpressure.markTranscribeDone(jobId);
           }
         }

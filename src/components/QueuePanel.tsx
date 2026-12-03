@@ -1552,8 +1552,11 @@ export function QueuePanel({
                         .filter((it) => it.acquire.status === "done")
                         .map((it) => {
                           const outPath = it.transcriptPath;
+                          // A failed or stopped row has a path only when its
+                          // text was written.
                           const canOpenResult =
-                            it.transcribe.status === "done" &&
+                            it.transcribe.status !== "pending" &&
+                            it.transcribe.status !== "running" &&
                             Boolean(outPath?.trim());
                           const briefRunning = briefRetries.has(it.id);
                           const snapshot = itemProgress[it.id];
@@ -1822,7 +1825,7 @@ function QueueItemRow({
               >
                 {tQueue("btn.stop_brief")}
               </button>
-            ) : showRetryBrief && onRetryBrief && canOpenResult ? (
+            ) : showRetryBrief && onRetryBrief && canOpenResult && item.transcribe.status === "done" ? (
               <button
                 type="button"
                 className="queue-table-action-btn queue-table-action-btn--brief"
