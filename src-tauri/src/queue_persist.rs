@@ -174,6 +174,18 @@ pub fn load_queue(conn: &Connection) -> Result<Vec<Value>, String> {
         .collect())
 }
 
+/// The stored queue for `queueLifecycle`: rows as saved, plus facts about the
+/// disk by item id.
+#[derive(Debug, Default, serde::Serialize)]
+pub struct QueueState {
+    pub items: Vec<Value>,
+    pub disk: serde_json::Map<String, Value>,
+}
+
+pub fn load_queue_state(_conn: &Connection) -> Result<QueueState, String> {
+    Ok(QueueState::default())
+}
+
 /// Payloads already moved out of the queue table.
 fn quarantined_payloads(conn: &Connection) -> Result<Vec<Vec<u8>>, String> {
     let read_error = |e: rusqlite::Error| format!("read unreadable queue rows: {e}");
