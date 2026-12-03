@@ -423,3 +423,21 @@ pub(crate) async fn ocr_via_gemini(
         )) => result.map_err(|_| "Gemini OCR timed out".to_string())?,
     }
 }
+
+#[cfg(test)]
+mod routing_tests {
+    use super::is_vision_input;
+
+    #[test]
+    fn a_link_with_a_document_extension_is_not_an_ocr_file() {
+        for link in [
+            "https://example.com/report.pdf",
+            "http://example.com/photo.JPG",
+            " https://example.com/a.docx",
+        ] {
+            assert!(!is_vision_input(link), "{link}");
+        }
+        assert!(is_vision_input("C:\\docs\\report.pdf"));
+        assert!(is_vision_input("/home/u/photo.jpg"));
+    }
+}
