@@ -173,7 +173,9 @@ export function createQueue(ports: QueuePorts): Queue {
     const released = await releaseFiles(item);
     setBusy(itemId, false);
     if (!released) return refused("releaseFailed");
-    update(itemId, ({ artifact: _a, browserPrepared: _b, ...it }) => ({
+    // The row may have been removed while its files were being released.
+    if (!find(itemId)) return refused("notAllowed");
+    update(itemId,({ artifact: _a, browserPrepared: _b, ...it }) => ({
       ...it,
       transcriptPath: null,
       briefVideo: null,
@@ -205,6 +207,8 @@ export function createQueue(ports: QueuePorts): Queue {
     getSnapshot: () => snapshot,
 
     async load() {
+      // A ready queue is newer than the stored one: reading again would undo it.
+      if (load.status === "ready") return;
       const seq = ++loadSeq;
       load = { status: "loading", error: load.status === "failed" ? load.error : null };
       emit();
