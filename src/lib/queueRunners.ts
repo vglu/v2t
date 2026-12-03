@@ -447,7 +447,11 @@ export async function runTranscribeLoop(args: {
           }
           onUpdate();
         } finally {
-          backpressure.markTranscribeDone(jobId);
+          // Files paused by Stop transcription keep their place for this run,
+          // so downloading does not pile up more of them (I7).
+          if (!(shouldStop() && next.transcribe.status === "cancelled")) {
+            backpressure.markTranscribeDone(jobId);
+          }
         }
       })().finally(() => inFlight.delete(promise));
 

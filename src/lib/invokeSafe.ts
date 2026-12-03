@@ -393,12 +393,8 @@ export async function transcribeArtifact(args: {
 }
 
 export async function discardArtifact(artifact: AcquiredArtifact): Promise<void> {
-  try {
-    const { invoke } = await import("@tauri-apps/api/core");
-    await invoke("discard_artifact", { artifact });
-  } catch {
-    /* web / tests */
-  }
+  const { invoke } = await import("@tauri-apps/api/core");
+  await invoke("discard_artifact", { artifact });
 }
 
 export async function discardTempWorkDir(workDir: string): Promise<void> {

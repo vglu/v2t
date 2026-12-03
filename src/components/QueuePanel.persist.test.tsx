@@ -433,7 +433,9 @@ describe("queue changes during a run", () => {
             bytesOnDisk: 4,
           };
         },
-        transcribe_artifact: () => (++transcriptions === 1 ? first.promise : second.promise),
+        // A retried row still has its files, so it comes back here (card 60).
+        transcribe_artifact: () =>
+          [first.promise, second.promise][transcriptions++] ?? completed,
       });
       render(
         <QueuePanel
