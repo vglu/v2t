@@ -182,6 +182,17 @@ describe("persistence", () => {
     expect(h.stored.saved[0]).toHaveLength(4);
   });
 
+  it("a row keeps the job index of its first run after a restart", async () => {
+    const h = harness();
+    await h.seed(row("a", "pending", "pending", { jobIndex: 7 }), row("b"));
+
+    void h.queue.start(settings, { canDownloadUrls: true });
+    await tick();
+
+    expect(h.acquire.map((call) => call.job.jobIndex)).toEqual([7, 2]);
+    expect(h.items().map((it) => it.jobIndex)).toEqual([7, 2]);
+  });
+
   it("only the newest read applies", async () => {
     const h = harness();
     h.stored.load = loaded([row("first")]);

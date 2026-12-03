@@ -950,9 +950,9 @@ describe("card 60: a failed transcribe stage", () => {
 });
 
 describe("jobIndex of a retried row", () => {
-  // Card 12 / design C6: records today's behaviour. `{index}` in the filename
-  // template follows this number (see compose_tests.rs for the name).
-  it("is the row's place at Start, so it shifts after Clear done", async () => {
+  // Card 12 / design C6: `{index}` in the filename template follows this number
+  // (see compose_tests.rs for the name), so a repeat must not shift it.
+  it("is the row's place at its first run, so Clear done does not shift it", async () => {
     const indexes: unknown[] = [];
     let attempts = 0;
     mockBackend({
@@ -970,7 +970,7 @@ describe("jobIndex of a retried row", () => {
     await click(button("Retry this video"));
     await click(screen.getByTestId("start-queue"));
 
-    expect(indexes).toEqual([1, 2, 1]);
+    expect(indexes).toEqual([1, 2, 2]);
   });
 });
 
