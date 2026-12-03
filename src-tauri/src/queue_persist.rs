@@ -1,14 +1,9 @@
 //! UI queue persistence (TASK-Q2-6).
 //!
 //! Saves the workbench queue to SQLite under `app_data/v2t-queue.db` so closing
-//! the app does not drop hundreds of pending URLs. On load:
-//! - stages left `running` become `pending` (the process is gone);
-//! - `waiting` with an expired `nextAttemptAt` becomes `pending`;
-//! - with `transcribe=done`, an unfinished `acquire` (damage saved by older
-//!   builds) becomes `done`;
-//! - `acquire=done` artifacts are checked on disk; missing files clear the
-//!   artifact / browserPrepared payload and demote acquire back to `pending`,
-//!   unless `transcribe=done` (a successful job removes its own work dir).
+//! the app does not drop hundreds of pending URLs. It only stores: rows are
+//! returned as saved, with facts about the disk. The restore rules live in
+//! `src/lib/queueLifecycle/restore.ts`.
 //!
 //! A row that cannot be shown to the UI or saved back (see `read_rows`) is not
 //! returned, and the next save moves it unchanged into
@@ -105,7 +100,7 @@ struct UnreadableRow {
 }
 
 struct StoredRows {
-    /// Parsed items in queue order, not yet sanitized.
+    /// Parsed items in queue order, as saved.
     items: Vec<Value>,
     unreadable: Vec<UnreadableRow>,
 }
@@ -163,15 +158,6 @@ fn is_queue_item(value: &Value) -> bool {
         && string_at("/source").is_some()
         && string_at("/acquire/status").is_some()
         && string_at("/transcribe/status").is_some()
-}
-
-/// Load queue items in sort order, sanitize in-flight stages, verify artifacts.
-pub fn load_queue(conn: &Connection) -> Result<Vec<Value>, String> {
-    Ok(read_rows(conn)?
-        .items
-        .into_iter()
-        .map(sanitize_item)
-        .collect())
 }
 
 /// The stored queue for `queueLifecycle`: rows as saved, plus facts about the
@@ -234,8 +220,9 @@ pub fn unread_row_count(conn: &Connection) -> Result<usize, String> {
     Ok(read_rows(conn)?.unreadable.len() + quarantined_payloads(conn)?.len())
 }
 
-/// Work dirs still referenced by a saved `acquire=done` artifact (for temp protect).
-/// Includes those an unreadable row still names, if its payload is JSON.
+/// Work dirs named by any stored row (for temp protect): an extra protected dir
+/// is harmless, an extra deleted one loses data. Includes those an unreadable
+/// row still names, if its payload is JSON.
 pub fn listed_work_dirs(conn: &Connection) -> Result<Vec<PathBuf>, String> {
     let rows = read_rows(conn)?;
     let unreadable = rows
@@ -245,7 +232,7 @@ pub fn listed_work_dirs(conn: &Connection) -> Result<Vec<PathBuf>, String> {
         .chain(quarantined_payloads(conn)?)
         .filter_map(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
     let mut dirs = Vec::new();
-    for item in rows.items.into_iter().map(sanitize_item).chain(unreadable) {
+    for item in rows.items.into_iter().chain(unreadable) {
         if let Some(wd) = item
             .pointer("/artifact/workDir")
             .and_then(|v| v.as_str())
@@ -301,140 +288,6 @@ fn work_dir_name_starts(bytes: &[u8]) -> Vec<String> {
             WORK_DIR_PREFIX.chars().chain(rest).collect()
         })
         .collect()
-}
-
-fn sanitize_item(mut item: Value) -> Value {
-    demote_stage(item.get_mut("acquire"));
-    demote_stage(item.get_mut("transcribe"));
-    repair_finished_acquire(&mut item);
-
-    let acquire_done = item
-        .pointer("/acquire/status")
-        .and_then(|v| v.as_str())
-        == Some("done");
-
-    if acquire_done {
-        let artifact_ok = artifact_present(item.get("artifact"));
-        let browser_ok = browser_prepared_present(item.get("browserPrepared"));
-        // A successful job deletes its work dir, so a finished item has no files.
-        let transcribe_done = item
-            .pointer("/transcribe/status")
-            .and_then(|v| v.as_str())
-            == Some("done");
-        if !artifact_ok && !browser_ok && transcribe_done {
-            // Nothing left to acquire; only drop stale payloads.
-            if let Some(obj) = item.as_object_mut() {
-                obj.remove("artifact");
-                obj.remove("browserPrepared");
-            }
-        } else if !artifact_ok && !browser_ok {
-            // Re-acquire from source; drop stale payloads.
-            if let Some(acq) = item.get_mut("acquire") {
-                set_status(acq, "pending");
-                if let Some(obj) = acq.as_object_mut() {
-                    obj.remove("detail");
-                    obj.remove("failureKind");
-                    obj.remove("nextAttemptAt");
-                }
-            }
-            if let Some(obj) = item.as_object_mut() {
-                obj.remove("artifact");
-                obj.remove("browserPrepared");
-            }
-            // Transcribe was waiting on the lost artifact — reset unless already terminal.
-            let tr_status = item
-                .pointer("/transcribe/status")
-                .and_then(|v| v.as_str())
-                .unwrap_or("pending");
-            if matches!(tr_status, "pending" | "waiting" | "running") {
-                if let Some(tr) = item.get_mut("transcribe") {
-                    set_status(tr, "pending");
-                }
-            }
-        } else if !artifact_ok {
-            if let Some(obj) = item.as_object_mut() {
-                obj.remove("artifact");
-            }
-        } else if !browser_ok {
-            if let Some(obj) = item.as_object_mut() {
-                obj.remove("browserPrepared");
-            }
-        }
-    }
-
-    // Subtasks left mid-run: demote running → pending so playlist resume is safe.
-    if let Some(Value::Array(subs)) = item.get_mut("subtasks") {
-        for sub in subs {
-            if sub.get("status").and_then(|v| v.as_str()) == Some("running") {
-                if let Some(obj) = sub.as_object_mut() {
-                    obj.insert("status".into(), json!("pending"));
-                }
-            }
-        }
-    }
-
-    item
-}
-
-/// Older builds demoted `acquire` of a finished item to `pending` and saved it;
-/// a later Start could leave it `waiting`, `running`, `cancelled` or `error`.
-/// The UI sets `transcribe=done` only together with or after `acquire=done`, and
-/// its acquire retry resets `transcribe`, so a finished transcription proves the
-/// acquire stage is done. `unsupported` never follows from that damage.
-fn repair_finished_acquire(item: &mut Value) {
-    let transcribe_done = item
-        .pointer("/transcribe/status")
-        .and_then(|v| v.as_str())
-        == Some("done");
-    if !transcribe_done {
-        return;
-    }
-    let Some(acq) = item.get_mut("acquire") else {
-        return;
-    };
-    let status = acq.get("status").and_then(|v| v.as_str()).unwrap_or("");
-    if !matches!(status, "pending" | "waiting" | "cancelled" | "error") {
-        return;
-    }
-    set_status(acq, "done");
-    if let Some(obj) = acq.as_object_mut() {
-        obj.remove("detail");
-        obj.remove("failureKind");
-        obj.remove("nextAttemptAt");
-    }
-}
-
-fn demote_stage(stage: Option<&mut Value>) {
-    let Some(stage) = stage else { return };
-    let status = stage.get("status").and_then(|v| v.as_str()).unwrap_or("");
-    match status {
-        "running" => {
-            set_status(stage, "pending");
-            if let Some(obj) = stage.as_object_mut() {
-                obj.remove("nextAttemptAt");
-            }
-        }
-        "waiting" => {
-            let now_ms = Utc::now().timestamp_millis();
-            let next = stage
-                .get("nextAttemptAt")
-                .and_then(|v| v.as_i64())
-                .unwrap_or(0);
-            if next <= now_ms {
-                set_status(stage, "pending");
-                if let Some(obj) = stage.as_object_mut() {
-                    obj.remove("nextAttemptAt");
-                }
-            }
-        }
-        _ => {}
-    }
-}
-
-fn set_status(stage: &mut Value, status: &str) {
-    if let Some(obj) = stage.as_object_mut() {
-        obj.insert("status".into(), json!(status));
-    }
 }
 
 fn artifact_present(artifact: Option<&Value>) -> bool {
@@ -510,49 +363,7 @@ mod tests {
     }
 
     #[test]
-    fn save_load_round_trip_and_running_demotion() {
-        let (dir, conn) = temp_db();
-        let items = vec![
-            sample_item("a", "running", "pending"),
-            sample_item("b", "done", "running"),
-            sample_item("c", "done", "done"),
-        ];
-        save_queue(&conn, &items).unwrap();
-
-        let loaded = load_queue(&conn).unwrap();
-        assert_eq!(loaded.len(), 3);
-        assert_eq!(loaded[0]["acquire"]["status"], "pending");
-        assert_eq!(loaded[1]["transcribe"]["status"], "pending");
-        assert_eq!(loaded[2]["transcribe"]["status"], "done");
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn missing_artifact_demotes_acquire() {
-        let (dir, conn) = temp_db();
-        let mut item = sample_item("x", "done", "pending");
-        item["artifact"] = json!({
-            "workDir": dir.join("missing-work").to_string_lossy(),
-            "wavPaths": [dir.join("missing.wav").to_string_lossy()],
-            "sourceMediaFiles": [],
-            "sourceMediaFilesAreAudio": false,
-            "date": "2026-11-25",
-            "displayLabel": "x",
-            "nTracks": 1,
-            "bytesOnDisk": 0,
-        });
-        save_queue(&conn, &[item]).unwrap();
-
-        let loaded = load_queue(&conn).unwrap();
-        assert_eq!(loaded[0]["acquire"]["status"], "pending");
-        assert!(loaded[0].get("artifact").is_none());
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn present_artifact_kept() {
+    fn work_dir_of_a_present_artifact_is_listed() {
         let (dir, conn) = temp_db();
         let work = dir.join("v2t-work-keep");
         std::fs::create_dir_all(&work).unwrap();
@@ -572,10 +383,6 @@ mod tests {
         });
         save_queue(&conn, &[item]).unwrap();
 
-        let loaded = load_queue(&conn).unwrap();
-        assert_eq!(loaded[0]["acquire"]["status"], "done");
-        assert!(loaded[0].get("artifact").is_some());
-
         let dirs = listed_work_dirs(&conn).unwrap();
         assert!(dirs.iter().any(|p| p == &work));
 
@@ -587,7 +394,7 @@ mod tests {
         let (dir, conn) = temp_db();
         save_queue(&conn, &[sample_item("z", "pending", "pending")]).unwrap();
         save_queue(&conn, &[]).unwrap();
-        assert!(load_queue(&conn).unwrap().is_empty());
+        assert!(load_queue_state(&conn).unwrap().items.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

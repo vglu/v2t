@@ -41,8 +41,6 @@ pub mod progress;
 mod queue_keep_rows_tests;
 mod queue_persist;
 #[cfg(test)]
-mod queue_restore_tests;
-#[cfg(test)]
 mod queue_state_tests;
 #[cfg(test)]
 mod rest_folders_tests;
@@ -424,22 +422,7 @@ fn queue_db_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(queue_persist::db_path(&dir))
 }
 
-/// Load the persisted UI queue. In-flight stages return to `pending`; missing
-/// artifacts demote `acquire` unless the item is already transcribed (see
-/// `queue_persist`).
-#[tauri::command]
-fn load_ui_queue(app: tauri::AppHandle) -> Result<Vec<JsonValue>, String> {
-    let path = queue_db_path(&app)?;
-    if !path.exists() {
-        return Ok(Vec::new());
-    }
-    queue_persist::open_db(&path)
-        .and_then(|conn| queue_persist::load_queue(&conn))
-        .map_err(|e| format!("{e}\nQueue database: {}", path.display()))
-}
-
-/// The stored queue as saved, plus facts about the disk. Replaces
-/// `load_ui_queue` when the panel moves to `queueLifecycle`.
+/// The stored queue as saved, plus facts about the disk.
 #[tauri::command]
 fn load_ui_queue_state(app: tauri::AppHandle) -> Result<queue_persist::QueueState, String> {
     let path = queue_db_path(&app)?;
@@ -777,7 +760,6 @@ pub fn run() {
             transcribe_artifact,
             discard_artifact,
             discard_temp_work_dir,
-            load_ui_queue,
             load_ui_queue_state,
             ui_queue_unread_rows,
             save_ui_queue,
