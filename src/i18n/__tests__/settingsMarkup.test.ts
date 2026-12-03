@@ -29,7 +29,7 @@ describe("settings texts with markup", () => {
     const raw = Object.entries(locales).flatMap(([file, texts]) =>
       markupKeys(texts)
         .filter((key) => printed.has(key))
-        .map((key) => `${file.split("/").at(-2)}: ${key}`),
+        .map((key) => `${file}: ${key}`),
     );
     expect(raw).toEqual([]);
   });
