@@ -4,6 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use tokio_util::sync::CancellationToken;
 
+use crate::artifact;
 use crate::audio_save;
 use crate::brief_pipeline;
 use crate::cancel_registry::JobCancelRegistry;
@@ -115,7 +116,7 @@ async fn with_brief_work_dir<T>(
     brief: impl std::future::Future<Output = T>,
 ) -> T {
     let result = brief.await;
-    let _ = fs::remove_dir_all(work_dir);
+    let _ = artifact::release(work_dir);
     result
 }
 
@@ -133,7 +134,7 @@ async fn acquire_optional_step<T>(
         }
     }
     output_names::release_job_claims(job_id);
-    if let Err(e) = fs::remove_dir_all(work_dir) {
+    if let Err(e) = artifact::release(work_dir) {
         pipeline::emit_pipeline_text(
             sink,
             job_id,
@@ -531,10 +532,7 @@ fn finish_browser_tracks(
     // output folder (`keep_downloaded_audio` / `keep_downloaded_video`); leaving
     // `v2t-work-*` when `delete_audio_after` was false filled %TEMP%.
     let _ = delete_audio_after; // retained on BrowserPrepared for API compat
-    let wd = Path::new(work_dir);
-    if wd.is_dir() {
-        let _ = fs::remove_dir_all(wd);
-    }
+    let _ = artifact::release(Path::new(work_dir));
 
     let summary = if n_tracks == 1 {
         format!("Saved: {transcript_path}")
@@ -1475,7 +1473,7 @@ pub async fn run_transcribe_stage(
             }
         }
     } else {
-        let _ = fs::remove_dir_all(&work_dir);
+        let _ = artifact::release(&work_dir);
     }
 
     let summary = if n_tracks == 1 {
@@ -1539,7 +1537,7 @@ pub async fn run_process_queue_item(
         )
     };
     compose_process_queue_item(acquire, transcribe, |work_dir: &Path| {
-        let _ = fs::remove_dir_all(work_dir);
+        let _ = artifact::release(work_dir);
     })
     .await
 }
@@ -2997,9 +2995,11 @@ mod tests {
             Err("brief failed"),
             Err(pipeline::JOB_CANCELLED_MSG),
         ] {
-            let dir = test_dir("brief-lifetime");
-            let work = dir.join("work");
-            fs::create_dir_all(&work).unwrap();
+            let dir = tempfile::Builder::new()
+                .prefix("v2t-work-")
+                .tempdir()
+                .unwrap();
+            let work = dir.path().to_path_buf();
             let video = work.join("brief_video.mp4");
             fs::write(&video, b"video").unwrap();
             let (exists_during_brief, returned) =
@@ -3007,7 +3007,6 @@ mod tests {
             assert!(!work.exists(), "work directory must be removed after Brief");
             assert!(exists_during_brief, "video must exist during Brief");
             assert_eq!(returned, result);
-            fs::remove_dir_all(dir).unwrap();
         }
     }
 

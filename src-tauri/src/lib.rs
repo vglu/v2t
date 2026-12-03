@@ -6,6 +6,7 @@ mod api_job_registry;
 mod api_key_store;
 mod api_server;
 mod api_token_store;
+mod artifact;
 mod audio_save;
 pub mod brief_ado;
 pub mod brief_frames;
@@ -395,7 +396,7 @@ async fn transcribe_artifact(
     result
 }
 
-/// Delete a temp artifact's work_dir. Refuses to delete paths outside system temp.
+/// Delete a temp artifact's work_dir. Refuses anything but a work directory.
 #[tauri::command]
 fn discard_artifact(artifact: AcquiredArtifact) -> Result<(), String> {
     discard_work_dir(&artifact.work_dir)
@@ -407,22 +408,7 @@ fn discard_temp_work_dir(work_dir: String) -> Result<(), String> {
 }
 
 fn discard_work_dir(path: &str) -> Result<(), String> {
-    let work_dir = std::path::Path::new(path);
-    if !work_dir.exists() {
-        return Ok(());
-    }
-    let work_canon = work_dir
-        .canonicalize()
-        .map_err(|e| format!("canonicalize work_dir: {e}"))?;
-    let temp_canon = std::env::temp_dir()
-        .canonicalize()
-        .map_err(|e| format!("canonicalize temp_dir: {e}"))?;
-    if !work_canon.starts_with(&temp_canon) {
-        return Err(
-            "artifact work_dir is not inside system temp — refusing to delete".to_string(),
-        );
-    }
-    std::fs::remove_dir_all(work_dir).map_err(|e| e.to_string())
+    artifact::release(std::path::Path::new(path))
 }
 
 fn queue_db_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
