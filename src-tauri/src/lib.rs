@@ -17,6 +17,7 @@ mod brief_key;
 mod brief_key_store;
 mod brief_openai;
 pub mod brief_md;
+mod brief_input;
 #[cfg(test)]
 mod brief_minor_tests;
 #[cfg(test)]
@@ -629,23 +630,19 @@ async fn run_brief_for_item(
     let cancel = registry.register_brief_retry(&job_id)?;
     let sink: SinkHandle = TauriSink::handle(app.clone());
 
-    let vtt_path: Option<std::path::PathBuf> = {
-        let p = std::path::Path::new(&transcript_path).with_extension("vtt");
-        if p.is_file() { Some(p) } else { None }
-    };
     let video_pb: Option<std::path::PathBuf> = video_path
         .as_deref()
         .filter(|s| !s.is_empty())
         .map(std::path::PathBuf::from);
 
-    let result = brief_pipeline::run_brief_pipeline(
+    let result = brief_pipeline::run_brief_from_file(
         &sink,
         &job_id,
         std::path::Path::new(&transcript_path),
-        vtt_path.as_deref(),
         video_pb.as_deref(),
         &settings,
         &cancel,
+        &settings::OsSecretStore,
     )
     .await;
     registry.finish_job(&format!("{job_id}:brief"));

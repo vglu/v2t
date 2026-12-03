@@ -560,6 +560,10 @@ export async function uiQueueUnreadRows(): Promise<number> {
  * Run Brief (design-doc PDF) generation for a completed job item.
  * Returns the path to the generated PDF. Cancellation and failures are rejected.
  */
+/** A summary of any finished TXT, SRT or VTT file; no recording is needed. */
+export const briefFromTranscript = (jobId: string, path: string, settings: AppSettings) =>
+  runBriefForItem(jobId, path, null, settings);
+
 export async function runBriefForItem(
   jobId: string,
   transcriptPath: string,

@@ -32,6 +32,8 @@ export type Host = {
   ended: (run: Run) => void;
   /** Free the files a removed row held, or those a late answer brought for it. */
   drop: (item: QueueItem, holding: Holding | null) => Promise<void>;
+  /** A summary of the row's finished text. */
+  brief: (id: string, settings: AppSettings) => Promise<unknown>;
   /** The row as it was when it was removed. */
   removed: (id: string) => QueueItem | undefined;
 };
@@ -164,6 +166,13 @@ function startAcquire(host: Host, run: Run, item: QueueItem) {
   track(host, run, effect());
 }
 
+/** Subtitles, text recognition and the in-app transcription write the text
+ * without a summary: it is asked for here. */
+function summarize(host: Host, run: Run, id: string) {
+  if (!run.settings.generateBrief || run.stopTranscription) return;
+  track(host, run, host.brief(id, run.settings).then(() => {}));
+}
+
 /** A successful result is accepted even if Stop was pressed meanwhile (I4). */
 function acquired(host: Host, run: Run, id: string, result: AcquireResult) {
   const item = host.find(id);
@@ -201,6 +210,7 @@ function acquired(host: Host, run: Run, id: string, result: AcquireResult) {
       transcriptPath: result.transcriptPath,
       transcribe: { ...item.transcribe, status: "done", detail: result.summary },
     });
+    summarize(host, run, id);
     return;
   }
 
@@ -273,6 +283,7 @@ function startTranscribe(host: Host, run: Run, item: QueueItem) {
       return;
     }
     transcribed(host, run, id, result);
+    if (result.kind === "done" && holding && "browser" in holding) summarize(host, run, id);
   };
   track(host, run, effect());
 }

@@ -1,4 +1,5 @@
 import type { QueueItem, StageState, StageStatus } from "../../types/queue";
+import type { AppSettings } from "../../types/settings";
 import { isUnsupportedMediaUrl } from "../queueUtils";
 import { restore } from "./restore";
 import { type Host, holdingOf, jobRef, pump, releaseSlot, type Run, track } from "./scheduler";
@@ -283,12 +284,43 @@ export function createQueue(ports: QueuePorts): Queue {
     return done;
   }
 
+  async function retryBrief(itemId: string, settings: AppSettings): Promise<Outcome> {
+    const item = find(itemId);
+    if (!item?.transcriptPath) return refused("notAllowed");
+    if (briefs.has(itemId)) return refused("busy");
+    const brief = { cancelled: false };
+    briefs.set(itemId, brief);
+    emit();
+    const label = item.displayLabel;
+    log({ kind: "briefStarted", label });
+    try {
+      const path = await stages.brief(
+        jobRef(item, jobIndexes(items).get(itemId)!),
+        item.transcriptPath,
+        item.briefVideo ?? item.artifact?.videoForBrief ?? null,
+        settings,
+      );
+      log({ kind: "briefSaved", label, path });
+    } catch (e) {
+      log(
+        brief.cancelled
+          ? { kind: "briefCancelled", label }
+          : { kind: "briefFailed", label, message: message(e) },
+      );
+    } finally {
+      briefs.delete(itemId);
+      emit();
+    }
+    return done;
+  }
+
   const host: Host = {
     ports,
     items: () => items,
     find,
     update,
     setBusy,
+    brief: retryBrief,
     removed: (id) => removed.get(id),
     async drop(item, holding) {
       await releaseFiles(item, holding);
@@ -419,35 +451,7 @@ export function createQueue(ports: QueuePorts): Queue {
     retry,
     cancelBrief,
 
-    async retryBrief(itemId, settings) {
-      const item = find(itemId);
-      if (!item?.transcriptPath) return refused("notAllowed");
-      if (briefs.has(itemId)) return refused("busy");
-      const brief = { cancelled: false };
-      briefs.set(itemId, brief);
-      emit();
-      const label = item.displayLabel;
-      log({ kind: "briefStarted", label });
-      try {
-        const path = await stages.brief(
-          jobRef(item, jobIndexes(items).get(itemId)!),
-          item.transcriptPath,
-          item.briefVideo ?? item.artifact?.videoForBrief ?? null,
-          settings,
-        );
-        log({ kind: "briefSaved", label, path });
-      } catch (e) {
-        log(
-          brief.cancelled
-            ? { kind: "briefCancelled", label }
-            : { kind: "briefFailed", label, message: message(e) },
-        );
-      } finally {
-        briefs.delete(itemId);
-        emit();
-      }
-      return done;
-    },
+    retryBrief,
 
     clearDone() {
       items = items.filter((it) => it.transcribe.status !== "done");
