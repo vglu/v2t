@@ -96,6 +96,8 @@ export type QueueItem = {
   acquire: StageState;
   transcribe: StageState;
   artifact?: AcquiredArtifact;
+  /** Brief video outside the work dir, kept after the artifact was released. */
+  briefVideo?: string | null;
   /** Filled when transcribe stage is `done` — path to primary .txt transcript */
   transcriptPath?: string | null;
   /** When acquire stage ends with BrowserWhisper mode, we keep WASM input here. */

@@ -74,6 +74,9 @@ pub enum ProcessQueueItemOutcome {
 pub struct ProcessQueueItemResult {
     pub transcript_path: String,
     pub summary: String,
+    /// The Brief video that outlives the artifact, for a repeat of Brief.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub brief_video: Option<String>,
 }
 
 /// All data produced by the Acquire stage that the Transcribe stage needs.
@@ -552,6 +555,7 @@ fn finish_browser_tracks(
     Ok(ProcessQueueItemResult {
         transcript_path,
         summary,
+        brief_video: None,
     })
 }
 
@@ -1538,6 +1542,7 @@ pub async fn run_transcribe_stage(
     Ok(ProcessQueueItemResult {
         transcript_path,
         summary,
+        brief_video: artifact::surviving_brief_video(&artifact),
     })
 }
 

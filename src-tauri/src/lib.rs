@@ -43,6 +43,8 @@ mod queue_persist;
 #[cfg(test)]
 mod queue_restore_tests;
 #[cfg(test)]
+mod queue_state_tests;
+#[cfg(test)]
 mod rest_folders_tests;
 #[cfg(test)]
 mod rest_secrets_tests;
@@ -436,6 +438,19 @@ fn load_ui_queue(app: tauri::AppHandle) -> Result<Vec<JsonValue>, String> {
         .map_err(|e| format!("{e}\nQueue database: {}", path.display()))
 }
 
+/// The stored queue as saved, plus facts about the disk. Replaces
+/// `load_ui_queue` when the panel moves to `queueLifecycle`.
+#[tauri::command]
+fn load_ui_queue_state(app: tauri::AppHandle) -> Result<queue_persist::QueueState, String> {
+    let path = queue_db_path(&app)?;
+    if !path.exists() {
+        return Ok(Default::default());
+    }
+    queue_persist::open_db(&path)
+        .and_then(|conn| queue_persist::load_queue_state(&conn))
+        .map_err(|e| format!("{e}\nQueue database: {}", path.display()))
+}
+
 /// Stored queue rows that cannot be read. They are preserved, not shown.
 #[tauri::command]
 fn ui_queue_unread_rows(app: tauri::AppHandle) -> Result<usize, String> {
@@ -763,6 +778,7 @@ pub fn run() {
             discard_artifact,
             discard_temp_work_dir,
             load_ui_queue,
+            load_ui_queue_state,
             ui_queue_unread_rows,
             save_ui_queue,
             resolve_castbox_channel,

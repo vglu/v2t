@@ -28,6 +28,14 @@ pub(crate) fn presence(artifact: &AcquiredArtifact) -> Presence {
     }
 }
 
+/// The Brief video that is still there after the artifact is released: a file
+/// outside the work directory. A repeat of Brief reads it.
+pub(crate) fn surviving_brief_video(artifact: &AcquiredArtifact) -> Option<String> {
+    let video = artifact.video_for_brief.as_deref()?;
+    let path = Path::new(video);
+    (!path.starts_with(&artifact.work_dir) && path.is_file()).then(|| video.to_string())
+}
+
 /// Delete an artifact's work directory. Only a direct child of the system temp
 /// directory named `v2t-work-*` is ever deleted (I9); a missing directory is
 /// already released.
@@ -66,6 +74,44 @@ fn release_in(work_dir: &Path, temp_root: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn artifact_with_video(work_dir: &Path, video: Option<&Path>) -> AcquiredArtifact {
+        AcquiredArtifact {
+            work_dir: work_dir.to_string_lossy().into_owned(),
+            wav_paths: vec![],
+            source_media_files: vec![],
+            source_media_files_are_audio: false,
+            remote_media_info: None,
+            date: "2026-12-03".into(),
+            display_label: "label".into(),
+            n_tracks: 1,
+            bytes_on_disk: 0,
+            video_for_brief: video.map(|v| v.to_string_lossy().into_owned()),
+        }
+    }
+
+    #[test]
+    fn only_a_video_outside_the_work_dir_survives_the_release() {
+        let root = tempfile::tempdir().unwrap();
+        let work = root.path().join("v2t-work-1");
+        std::fs::create_dir(&work).unwrap();
+        let inside = work.join("video.mp4");
+        let outside = root.path().join("video.mp4");
+        std::fs::write(&inside, b"v").unwrap();
+        std::fs::write(&outside, b"v").unwrap();
+        let gone = root.path().join("gone.mp4");
+        let survives =
+            |video: Option<&Path>| surviving_brief_video(&artifact_with_video(&work, video));
+
+        assert_eq!(
+            survives(Some(&outside)),
+            Some(outside.to_string_lossy().into_owned())
+        );
+        // Inside the work directory, even while the release has not happened.
+        assert_eq!(survives(Some(&inside)), None);
+        assert_eq!(survives(Some(&gone)), None);
+        assert_eq!(survives(None), None);
+    }
 
     /// A stand-in for TEMP, so that a failing check cannot touch the real one.
     #[test]

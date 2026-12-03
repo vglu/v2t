@@ -1,0 +1,373 @@
+import type { QueueItem, StageState, StageStatus } from "../../types/queue";
+import { isUnsupportedMediaUrl } from "../queueUtils";
+import { restore } from "./restore";
+import { type Host, holdingOf, jobRef, pump, releaseSlot, type Run, track } from "./scheduler";
+import type { Outcome, Queue, QueuePorts, QueueSnapshot, StoreLoad } from "./types";
+
+const done: Outcome = { ok: true };
+const refused = (reason: Extract<Outcome, { ok: false }>["reason"]): Outcome => ({
+  ok: false,
+  reason,
+});
+
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+function stage(status: StageStatus, detail?: string): StageState {
+  return { status, attempts: 0, detail };
+}
+
+const hasPendingWork = (item: QueueItem) =>
+  item.acquire.status === "pending" ||
+  item.acquire.status === "waiting" ||
+  (item.acquire.status === "done" && item.transcribe.status === "pending");
+
+export function createQueue(ports: QueuePorts): Queue {
+  const { stages, store, log } = ports;
+
+  let items: readonly QueueItem[] = [];
+  let load: QueueSnapshot["load"] = { status: "loading", error: null };
+  /** Item id → effects in progress on it. */
+  const busy = new Map<string, number>();
+  /** Item id → a repeat of Brief, and whether its cancellation was asked. */
+  const briefs = new Map<string, { cancelled: boolean }>();
+  let run: Run | null = null;
+  const listeners = new Set<() => void>();
+  let snapshot: QueueSnapshot = takeSnapshot();
+
+  function takeSnapshot(): QueueSnapshot {
+    return {
+      items,
+      load,
+      running: run !== null,
+      busyItemIds: new Set(busy.keys()),
+      briefItemIds: new Set(briefs.keys()),
+    };
+  }
+
+  let saveTimer: ReturnType<typeof setTimeout> | undefined;
+  let savedItems: readonly QueueItem[] | null = null;
+  /** Only the newest read may apply its result. */
+  let loadSeq = 0;
+
+  function emit() {
+    snapshot = takeSnapshot();
+    scheduleSave();
+    for (const listener of listeners) listener();
+  }
+
+  /** Debounced write of the whole queue; never before the load is ready (I12). */
+  function scheduleSave() {
+    if (load.status !== "ready" || items === savedItems) return;
+    savedItems = items;
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      store.save(items).catch((e) => log({ kind: "saveFailed", error: message(e) }));
+    }, 400);
+  }
+
+  const find = (id: string) => items.find((it) => it.id === id);
+
+  /** Rows are never mutated: a change replaces the row (I1). */
+  function update(id: string, change: (item: QueueItem) => QueueItem) {
+    items = items.map((it) => (it.id === id ? change(it) : it));
+    emit();
+  }
+
+  function setBusy(id: string, isBusy: boolean) {
+    const count = (busy.get(id) ?? 0) + (isBusy ? 1 : -1);
+    if (count > 0) busy.set(id, count);
+    else busy.delete(id);
+    emit();
+  }
+
+  /** Delete whatever a row holds. Every failure goes to the log; false if any. */
+  async function releaseFiles(item: QueueItem): Promise<boolean> {
+    const holding = holdingOf(item);
+    if (!holding) return true;
+    let released = true;
+    const attempt = async (effect: () => Promise<void>) => {
+      try {
+        await effect();
+      } catch (e) {
+        released = false;
+        log({ kind: "releaseError", message: message(e), label: item.displayLabel });
+      }
+    };
+    if ("browser" in holding) await attempt(() => stages.releaseSlot(item.id));
+    await attempt(() => stages.release(item.id, holding));
+    return released;
+  }
+
+  function cancelBrief(itemId: string) {
+    const brief = briefs.get(itemId);
+    if (!brief) return;
+    brief.cancelled = true;
+    const effect = stages.cancel(itemId, "brief");
+    if (run) track(host, run, effect);
+    else void effect.catch(() => {});
+  }
+
+  function stop(scope: "downloads" | "transcription" | "all") {
+    if (scope === "all") for (const id of briefs.keys()) cancelBrief(id);
+    const current = run;
+    if (!current) return;
+    const downloads = scope !== "transcription";
+    const transcription = scope !== "downloads";
+    if (downloads) current.stopDownloads = true;
+    if (transcription) current.stopTranscription = true;
+
+    const cancel = (id: string, cancelScope: "acquire" | "transcribe" | "item") => {
+      setBusy(id, true);
+      track(
+        host,
+        current,
+        stages.cancel(id, cancelScope).finally(() => setBusy(id, false)),
+      );
+    };
+    if (scope === "all") {
+      for (const id of new Set([...current.acquiring, ...current.transcribing])) cancel(id, "item");
+    } else if (downloads) {
+      for (const id of current.acquiring) cancel(id, "acquire");
+    } else {
+      for (const id of current.transcribing) cancel(id, "transcribe");
+    }
+
+    for (const item of items) {
+      if (!current.members.has(item.id)) continue;
+      const { acquire, transcribe } = item;
+      if (downloads && (acquire.status === "pending" || acquire.status === "waiting")) {
+        update(item.id, (it) => ({
+          ...it,
+          acquire: { ...it.acquire, status: "cancelled", detail: "Cancelled" },
+        }));
+      } else if (transcription && acquire.status === "done" && transcribe.status === "pending") {
+        current.paused.add(item.id);
+        update(item.id, (it) => ({
+          ...it,
+          transcribe: { ...it.transcribe, status: "cancelled", detail: "Cancelled" },
+        }));
+        if (item.browserPrepared) releaseSlot(host, current, item);
+      }
+    }
+    pump(host, current);
+  }
+
+  async function retry(itemId: string, stage: "acquire" | "transcribe"): Promise<Outcome> {
+    if (run) return refused("running");
+    if (busy.has(itemId)) return refused("busy");
+    const item = find(itemId);
+    if (!item || item.acquire.status === "unsupported") return refused("notAllowed");
+
+    // With files only the transcription is repeated, browser audio included.
+    if (stage === "transcribe" && holdingOf(item)) {
+      update(itemId, (it) => ({
+        ...it,
+        transcriptPath: null,
+        transcribe: { status: "pending", attempts: it.transcribe.attempts },
+        subtasks: it.subtasks?.map((s) => ({ ...s, status: "pending", reason: undefined })),
+      }));
+      return done;
+    }
+
+    setBusy(itemId, true);
+    const released = await releaseFiles(item);
+    setBusy(itemId, false);
+    if (!released) return refused("releaseFailed");
+    update(itemId, ({ artifact: _a, browserPrepared: _b, ...it }) => ({
+      ...it,
+      transcriptPath: null,
+      briefVideo: null,
+      acquire: { status: "pending", attempts: 0 },
+      transcribe: { status: "pending", attempts: it.transcribe.attempts },
+    }));
+    return done;
+  }
+
+  const host: Host = {
+    ports,
+    items: () => items,
+    find,
+    update,
+    setBusy,
+    ended(finished) {
+      if (run !== finished) return;
+      run = null;
+      emit();
+      finished.finish();
+    },
+  };
+
+  return {
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    getSnapshot: () => snapshot,
+
+    async load() {
+      const seq = ++loadSeq;
+      load = { status: "loading", error: load.status === "failed" ? load.error : null };
+      emit();
+      const result = await store.load().catch(
+        (e): StoreLoad => ({ status: "failed", error: message(e) }),
+      );
+      if (seq !== loadSeq) return;
+      if (result.status === "failed") {
+        load = { status: "failed", error: result.error };
+        log({ kind: "loadFailed", error: result.error });
+        emit();
+        return;
+      }
+      if (result.status === "loaded" && result.items.length > 0) {
+        const restored = result.items.map((it) => restore(it, result.disk[it.id]));
+        const ids = new Set(restored.map((it) => it.id));
+        items = [...restored, ...items.filter((it) => !ids.has(it.id))];
+        log({ kind: "restored", count: restored.length });
+      }
+      load = { status: "ready", error: null };
+      emit();
+      if (result.status === "loaded" && result.unreadRows > 0) {
+        log({ kind: "unreadRows", count: result.unreadRows });
+      }
+    },
+
+    add(sources, language) {
+      if (sources.length === 0) return;
+      items = [
+        ...items,
+        ...sources.map((source): QueueItem => {
+          const unsupported = source.kind === "url" && isUnsupportedMediaUrl(source.source);
+          return {
+            ...source,
+            id: ports.newId(),
+            language,
+            acquire: unsupported ? stage("unsupported", "Unsupported") : stage("pending"),
+            transcribe: unsupported ? stage("cancelled", "Cancelled") : stage("pending"),
+          };
+        }),
+      ];
+      emit();
+    },
+
+    setLanguage(itemId, language) {
+      const item = find(itemId);
+      if (
+        !item ||
+        item.acquire.status === "running" ||
+        item.acquire.status === "unsupported" ||
+        item.transcribe.status === "running" ||
+        item.transcribe.status === "done"
+      ) {
+        return refused("notAllowed");
+      }
+      update(itemId, (it) => ({ ...it, language }));
+      return done;
+    },
+
+    async start(settings, { canDownloadUrls }) {
+      if (load.status === "loading") return refused("notLoaded");
+      if (run) return refused("running");
+      if (busy.size > 0) return refused("busy");
+      if (!settings.outputDir?.trim()) return refused("notAllowed");
+      const runnable = items
+        .map((item, index) => ({ item, jobIndex: index + 1 }))
+        .filter(
+          ({ item }) => canDownloadUrls || item.kind !== "url" || item.acquire.status === "done",
+        );
+      if (!runnable.some(({ item }) => hasPendingWork(item))) return refused("nothingToRun");
+
+      const ended = new Promise<void>((finish) => {
+        run = {
+          settings,
+          members: new Map(runnable.map(({ item, jobIndex }) => [item.id, jobIndex])),
+          stopDownloads: false,
+          stopTranscription: false,
+          acquiring: new Set(),
+          transcribing: new Set(),
+          paused: new Set(),
+          effects: new Set(),
+          finish,
+        };
+      });
+      emit();
+      pump(host, run!);
+      await ended;
+      return done;
+    },
+    stop,
+    retry,
+    cancelBrief,
+
+    async retryBrief(itemId, settings) {
+      const index = items.findIndex((it) => it.id === itemId);
+      const item = items[index];
+      if (!item?.transcriptPath) return refused("notAllowed");
+      if (briefs.has(itemId)) return refused("busy");
+      const brief = { cancelled: false };
+      briefs.set(itemId, brief);
+      emit();
+      const label = item.displayLabel;
+      log({ kind: "briefStarted", label });
+      try {
+        const path = await stages.brief(
+          jobRef(item, index + 1),
+          item.transcriptPath,
+          item.briefVideo ?? item.artifact?.videoForBrief ?? null,
+          settings,
+        );
+        log({ kind: "briefSaved", label, path });
+      } catch (e) {
+        log(
+          brief.cancelled
+            ? { kind: "briefCancelled", label }
+            : { kind: "briefFailed", label, message: message(e) },
+        );
+      } finally {
+        briefs.delete(itemId);
+        emit();
+      }
+      return done;
+    },
+
+    clearDone() {
+      items = items.filter((it) => it.transcribe.status !== "done");
+      emit();
+    },
+
+    async clearAll() {
+      if (run) return refused("running");
+      if (busy.size > 0) return refused("busy");
+      // Only what was there on the call: rows may be added meanwhile.
+      const cleared = items;
+      for (const item of cleared) setBusy(item.id, true);
+      for (const item of cleared) {
+        if (item.transcribe.status !== "done") await releaseFiles(item);
+      }
+      const ids = new Set(cleared.map((it) => it.id));
+      items = items.filter((it) => !ids.has(it.id));
+      for (const id of ids) setBusy(id, false);
+      emit();
+      return done;
+    },
+
+    applyBackendEvent(event) {
+      if (event.type === "playlistResolved") {
+        if (event.subtasks.length === 0) return;
+        update(event.jobId, (it) => ({
+          ...it,
+          playlistTitle: event.playlistTitle ?? undefined,
+          subtasks: event.subtasks.map((s) => ({ ...s, status: "pending" })),
+        }));
+        return;
+      }
+      update(event.jobId, (it) => ({
+        ...it,
+        subtasks: it.subtasks?.map((s) =>
+          s.index === event.subtaskIndex
+            ? { ...s, status: event.status, reason: event.reason ?? undefined }
+            : s,
+        ),
+      }));
+    },
+  };
+}
