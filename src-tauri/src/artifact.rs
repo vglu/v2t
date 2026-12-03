@@ -113,6 +113,30 @@ mod tests {
         assert_eq!(survives(None), None);
     }
 
+    #[test]
+    fn slot_drop_releases_claims_except_prepared() {
+        let registry = JobCancelRegistry::default();
+        let job = "slot-drop-claims";
+        let key = format!("{job}:acquire");
+
+        let slot = StageSlot::register(&registry, job, ":acquire");
+        let token = slot.token();
+        output_names::hold_for_job(job, vec![]);
+        registry.cancel_job(&key);
+        assert!(token.is_cancelled());
+        drop(slot);
+        assert!(registry.token_for(&key).is_none());
+        assert!(!output_names::has_job_claims(job, &[]));
+
+        // Prepared browser audio: the slot and the names outlive the stage.
+        let slot = StageSlot::register(&registry, job, ":acquire");
+        output_names::hold_for_job(job, vec![]);
+        slot.keep_claims();
+        assert!(registry.token_for(&key).is_some());
+        assert!(output_names::has_job_claims(job, &[]));
+        output_names::release_job_claims(job);
+    }
+
     /// A stand-in for TEMP, so that a failing check cannot touch the real one.
     #[test]
     fn temp_itself_a_sibling_and_a_foreign_parent_are_refused() {
