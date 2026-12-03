@@ -1,14 +1,14 @@
 import type { AppSettings } from "../../types/settings";
 import type { BrowserTrackInfo } from "../../types/job";
 import type {
-  AcquiredArtifact,
+  ArtifactRef,
   BrowserPreparedPayload,
   QueueItem,
   SubtaskStatus,
 } from "../../types/queue";
 
 /** The files a row keeps between the stages. */
-export type Holding = { artifact: AcquiredArtifact } | { browser: BrowserPreparedPayload };
+export type Holding = { artifact: ArtifactRef } | { browser: BrowserPreparedPayload };
 
 export type JobRef = {
   id: string;
@@ -19,7 +19,7 @@ export type JobRef = {
 };
 
 export type AcquireResult =
-  | { kind: "ready"; artifact: AcquiredArtifact }
+  | { kind: "ready"; artifact: ArtifactRef }
   | { kind: "browserPrepared"; payload: BrowserPreparedPayload }
   | { kind: "completed"; transcriptPath: string; summary: string }
   | { kind: "failed"; message: string }

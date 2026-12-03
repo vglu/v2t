@@ -1,7 +1,7 @@
 //! Card 54: one bad row must neither be lost nor fail the whole queue.
 //!
 //! Rows are planted with plain SQL; everything else goes through the same
-//! `open_db` / `save_queue` / `load_queue` calls the Tauri commands use. Only
+//! `open_db` / `save_queue` / `load_queue_state` calls the Tauri commands use. Only
 //! temp directories are touched.
 
 use std::path::{Path, PathBuf};
@@ -10,7 +10,7 @@ use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 
 use crate::queue_persist::{
-    db_path, listed_work_dirs, load_queue, open_db, save_queue, unread_row_count,
+    db_path, listed_work_dirs, load_queue_state, open_db, save_queue, unread_row_count,
 };
 
 fn item(id: &str) -> Value {
@@ -65,7 +65,7 @@ fn ids(items: &[Value]) -> Vec<&str> {
 /// What the UI does after a start: load, then save the snapshot it got.
 fn load_then_save(root: &Path) -> Vec<Value> {
     let conn = open_db(&db_path(root)).unwrap();
-    let loaded = load_queue(&conn).unwrap();
+    let loaded = load_queue_state(&conn).unwrap().items;
     save_queue(&conn, &loaded).unwrap();
     loaded
 }
@@ -182,6 +182,28 @@ fn unread_rows_are_counted_before_and_after_they_are_set_aside() {
     load_then_save(root.path());
 
     assert_eq!(unread_row_count(&conn).unwrap(), 2);
+}
+
+#[test]
+fn every_work_dir_a_row_names_is_listed_until_a_save_drops_it() {
+    let (root, conn) = temp_db();
+    // A finished row of an older build, still naming a dir whose files are gone.
+    let dir = root.path().join("v2t-work-old");
+    let mut old = item("old");
+    old["acquire"]["status"] = json!("done");
+    old["transcribe"]["status"] = json!("done");
+    old["artifact"] = json!({
+        "workDir": dir.to_string_lossy(),
+        "wavPaths": [dir.join("a.wav").to_string_lossy()],
+    });
+    save_queue(&conn, &[old.clone()]).unwrap();
+    assert_eq!(listed_work_dirs(&conn).unwrap(), [dir]);
+
+    // `queueLifecycle` forgets the artifact on load and saves the row.
+    old.as_object_mut().unwrap().remove("artifact");
+    save_queue(&conn, &[old]).unwrap();
+
+    assert!(listed_work_dirs(&conn).unwrap().is_empty());
 }
 
 #[test]

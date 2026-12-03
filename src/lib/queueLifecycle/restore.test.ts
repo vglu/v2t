@@ -89,6 +89,30 @@ describe("restore", () => {
     }
   });
 
+  it("a lost file resets a waiting transcription, whatever its next attempt", async () => {
+    const nextAttemptAt = Date.now() + 60_000;
+    const h = await restartWithoutFiles(
+      row("a", "done", "waiting", {
+        artifact: artifact("a"),
+        transcribe: { status: "waiting", attempts: 1, nextAttemptAt },
+      }),
+    );
+
+    expect(h.item("a").transcribe).toEqual({ status: "pending", attempts: 1, nextAttemptAt });
+  });
+
+  it("a second load of a ready queue keeps the rows in memory", async () => {
+    const h = harness();
+    await h.seed(row("a"));
+    h.queue.setLanguage("a", "uk");
+    h.stored.load = loaded([row("a"), row("b")]);
+
+    await h.queue.load();
+
+    expect(h.items().map((it) => [it.id, it.language])).toEqual([["a", "uk"]]);
+    expect(h.queue.getSnapshot().load).toEqual({ status: "ready", error: null });
+  });
+
   it("keeps the payload that is on disk and drops the other", async () => {
     const h = harness();
     const both = row("a", "done", "running", { artifact: artifact("a"), browserPrepared: browserPayload("a") });
@@ -156,6 +180,34 @@ describe("persistence", () => {
 
     expect(h.stored.saved).toHaveLength(1);
     expect(h.stored.saved[0]).toHaveLength(4);
+  });
+
+  it("a row keeps the job index of its first run after a restart", async () => {
+    const h = harness();
+    await h.seed(row("a", "pending", "pending", { jobIndex: 7 }), row("b"));
+
+    void h.queue.start(settings, { canDownloadUrls: true });
+    await tick();
+
+    // A row without one gets the first free number, not its place.
+    expect(h.acquire.map((call) => call.job.jobIndex)).toEqual([7, 1]);
+    expect(h.items().map((it) => it.jobIndex)).toEqual([7, 1]);
+  });
+
+  it("an event for an unknown row changes nothing and saves nothing", async () => {
+    vi.useFakeTimers();
+    const h = harness();
+    h.stored.load = loaded([row("a")]);
+    await h.queue.load();
+    await vi.advanceTimersByTimeAsync(400);
+    const before = h.items();
+    const saves = h.stored.saved.length;
+
+    h.queue.applyBackendEvent({ type: "subtaskStatus", jobId: "gone", subtaskIndex: 1, status: "done" });
+    await vi.advanceTimersByTimeAsync(400);
+
+    expect(h.items()).toBe(before);
+    expect(h.stored.saved).toHaveLength(saves);
   });
 
   it("only the newest read applies", async () => {

@@ -11,7 +11,7 @@ use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 use tempfile::TempDir;
 
-use crate::queue_persist::{db_path, load_queue, open_db, save_queue};
+use crate::queue_persist::{db_path, load_queue_state, open_db, save_queue};
 use crate::temp_cleanup::prepare_startup_cleanup;
 
 struct Fixture {
@@ -160,7 +160,7 @@ fn a_row_set_aside_keeps_the_work_dir_it_names() {
         let conn = fx.queue();
         plant(&conn, "broken", &broken.into_bytes());
         // What the UI does after a start; it moves the row out of the queue.
-        let loaded = load_queue(&conn).unwrap();
+        let loaded = load_queue_state(&conn).unwrap().items;
         save_queue(&conn, &loaded).unwrap();
     }
 

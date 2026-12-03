@@ -1,44 +1,29 @@
 import { open } from "@tauri-apps/plugin-dialog";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { TFunction } from "i18next";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  browserQueueJobFinish,
-  cancelQueueJob,
-  acquireMediaItem,
-  transcribeArtifact,
-  discardArtifact,
-  discardTempWorkDir,
   estimateOcrBatch,
-  loadUiQueue,
   openSessionLog,
-  releaseQueueJobSlot,
-  beginBrowserQueueJob,
   resolveCastboxChannel,
-  runBriefForItem,
   saveFailedLinks,
-  saveUiQueue,
   expandMediaPaths,
   scanMediaFolder,
   sessionLogAppendUi,
-  uiQueueUnreadRows,
 } from "../lib/invokeSafe";
 import {
   fileBasenameNoExt,
   isCastboxChannelUrl,
-  isUnsupportedMediaUrl,
   newJobId,
   parseInputLines,
   shortLabel,
 } from "../lib/queueUtils";
 import { SPEECH_LANGUAGE_OPTIONS } from "../lib/speechLanguages";
 import { reconcileProfileId } from "../lib/profiles";
-import type { PendingArtifactsBackpressure } from "../lib/queueRunners";
-import type {
-  JobProgressSnapshot,
-  QueueItem,
-  SubtaskState,
-  SubtaskStatus,
-} from "../types/queue";
+import { createQueue } from "../lib/queueLifecycle/queue";
+import { tauriStages, tauriStore } from "../lib/queueLifecycle/tauriAdapter";
+import type { NewSource, Outcome, QueueLogEntry } from "../lib/queueLifecycle/types";
+import type { JobProgressSnapshot, QueueItem, SubtaskStatus } from "../types/queue";
 import { itemStatus } from "../types/queue";
 import type { AppSettings, CostEstimate } from "../types/settings";
 import { JobProgressBar } from "./JobProgressBar";
@@ -57,18 +42,29 @@ type Props = {
 
 const MAX_LOG = 200;
 
-/** State of reading the stored queue. Nothing is saved before `ready`, or the
- * stored queue would be overwritten. */
-type QueueLoad =
-  /** `error` is the previous failure while a Retry is running. */
-  | { status: "loading"; error: string | null }
-  | { status: "failed"; error: string }
-  | { status: "ready" };
-
-/** Stored items first, then those added while the queue was not read yet. */
-function mergeRestored(restored: QueueItem[], current: QueueItem[]): QueueItem[] {
-  const restoredIds = new Set(restored.map((it) => it.id));
-  return [...restored, ...current.filter((it) => !restoredIds.has(it.id))];
+function queueLogLine(entry: QueueLogEntry, t: TFunction<"queue">): string {
+  switch (entry.kind) {
+    case "stageError":
+      return `Error [${entry.stage}]: ${entry.message} — ${entry.label}`;
+    case "releaseError":
+      return `Error [release]: ${entry.message} — ${entry.label}`;
+    case "saveFailed":
+      return `Error [save]: ${entry.error}`;
+    case "loadFailed":
+      return t("msg.queue_load_failed", { error: entry.error });
+    case "restored":
+      return t("msg.queue_restored", { count: entry.count });
+    case "unreadRows":
+      return t("msg.queue_unread_rows", { count: entry.count });
+    case "briefStarted":
+      return `Brief: generating design doc for ${entry.label}…`;
+    case "briefSaved":
+      return `Brief: PDF saved → ${entry.path}`;
+    case "briefCancelled":
+      return `Brief: cancelled for ${entry.label}`;
+    case "briefFailed":
+      return `Brief: failed for ${entry.label}: ${entry.message}`;
+  }
 }
 
 function hasPendingWork(item: QueueItem): boolean {
@@ -158,33 +154,40 @@ export function QueuePanel({
   const [batchLanguage, setBatchLanguage] = useState<string | null>(
     settings.language,
   );
-  const [items, setItems] = useState<QueueItem[]>([]);
   const [logLines, setLogLines] = useState<string[]>([]);
   const [itemProgress, setItemProgress] = useState<
     Record<string, JobProgressSnapshot>
   >({});
+  /** The row whose Retry could not delete its old files. */
+  const [retryError, setRetryError] = useState<QueueItem | null>(null);
   const [logVisible, setLogVisible] = useState(false);
   const [showDownloadPercents, setShowDownloadPercents] = useState(false);
-  const stopDownloadsRef = useRef(false);
-  const stopTranscriptionRef = useRef(false);
-  const backpressureRef = useRef<PendingArtifactsBackpressure | null>(null);
-  const runnerItemsRef = useRef<QueueItem[]>([]);
-  const stopRequestsRef = useRef<Promise<void>[]>([]);
-  const [queueRunning, setQueueRunning] = useState(false);
-  const briefRetriesRef = useRef(new Set<string>());
-  const [briefRetries, setBriefRetries] = useState<ReadonlySet<string>>(new Set());
   const [ocrEstimate, setOcrEstimate] = useState<CostEstimate | null>(null);
   const [brokenLinksPath, setBrokenLinksPath] = useState("");
-  const [queueLoad, setQueueLoad] = useState<QueueLoad>({
-    status: "loading",
-    error: null,
-  });
-  /** Only the newest read may apply its result. */
-  const queueLoadSeqRef = useRef(0);
-
-  const setQueueActive = useCallback((active: boolean) => {
-    setQueueRunning(active);
-  }, []);
+  const mountedRef = useRef(true);
+  const queueLogRef = useRef<(entry: QueueLogEntry) => void>(() => {});
+  // The only owner of the queue state; the panel reads snapshots of it.
+  const [queue] = useState(() =>
+    createQueue({
+      stages: tauriStages,
+      store: {
+        load: tauriStore.load,
+        // A save still waiting when the panel goes away is dropped.
+        save: async (rows) => {
+          if (mountedRef.current) await tauriStore.save(rows);
+        },
+      },
+      newId: newJobId,
+      log: (entry) => queueLogRef.current(entry),
+    }),
+  );
+  const {
+    items,
+    load: queueLoad,
+    running: queueRunning,
+    busyItemIds,
+    briefItemIds: briefRetries,
+  } = useSyncExternalStore(queue.subscribe, queue.getSnapshot);
 
   useEffect(() => {
     const IMAGE_DOC_EXTS = new Set([
@@ -214,49 +217,17 @@ export function QueuePanel({
     void sessionLogAppendUi(line);
   }, []);
 
+  queueLogRef.current = (entry) => appendLog(queueLogLine(entry, t));
+
   // TASK-Q2-6: restore the queue from SQLite. Start is off while reading, and
   // Retry is off while the queue is running.
-  const restoreQueue = useCallback(async () => {
-    const seq = ++queueLoadSeqRef.current;
-    setQueueLoad((prev) => ({
-      status: "loading",
-      error: prev.status === "failed" ? prev.error : null,
-    }));
-    const result = await loadUiQueue();
-    if (seq !== queueLoadSeqRef.current) return;
-    if (result.status === "failed") {
-      setQueueLoad({ status: "failed", error: result.error });
-      appendLog(t("msg.queue_load_failed", { error: result.error }));
-      return;
-    }
-    const restored = result.status === "loaded" ? result.items : [];
-    if (restored.length > 0) {
-      setItems((prev) => mergeRestored(restored, prev));
-      appendLog(t("msg.queue_restored", { count: restored.length }));
-    }
-    setQueueLoad({ status: "ready" });
-    if (result.status !== "loaded") return;
-    const unread = await uiQueueUnreadRows();
-    if (seq !== queueLoadSeqRef.current || unread === 0) return;
-    appendLog(t("msg.queue_unread_rows", { count: unread }));
-  }, [appendLog, t]);
-
   useEffect(() => {
-    void restoreQueue();
+    mountedRef.current = true;
+    void queue.load();
     return () => {
-      queueLoadSeqRef.current += 1;
+      mountedRef.current = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- mount-only hydrate
-  }, []);
-
-  // Debounced write-through of the full queue snapshot.
-  useEffect(() => {
-    if (queueLoad.status !== "ready") return;
-    const handle = window.setTimeout(() => {
-      void saveUiQueue(items);
-    }, 400);
-    return () => window.clearTimeout(handle);
-  }, [items, queueLoad.status]);
+  }, [queue]);
 
   const queueLoadError = queueLoad.status === "ready" ? null : queueLoad.error;
 
@@ -265,42 +236,8 @@ export function QueuePanel({
   }, [settings.language]);
 
   const addItems = useCallback(
-    (
-      incoming: Array<{
-        kind: QueueItem["kind"];
-        source: string;
-        displayLabel: string;
-      }>,
-    ) => {
-      if (incoming.length === 0) return;
-      setItems((prev) => [
-        ...prev,
-        ...incoming.map((j) => {
-          const unsupported =
-            j.kind === "url" && isUnsupportedMediaUrl(j.source);
-          return {
-            id: newJobId(),
-            ...j,
-            language: batchLanguage,
-            acquire: {
-              status: unsupported ? ("unsupported" as const) : ("pending" as const),
-              attempts: 0,
-              detail: unsupported ? "Unsupported" : undefined,
-            },
-            transcribe: {
-              status: unsupported ? ("cancelled" as const) : ("pending" as const),
-              attempts: 0,
-              detail: unsupported ? "Cancelled" : undefined,
-            },
-            transcriptPath: undefined,
-            subtasks: undefined,
-            artifact: undefined,
-            browserPrepared: undefined,
-          } as QueueItem;
-        }),
-      ]);
-    },
-    [batchLanguage],
+    (incoming: NewSource[]) => queue.add(incoming, batchLanguage),
+    [batchLanguage, queue],
   );
 
   const changeBatchLanguage = useCallback((next: string | null) => {
@@ -308,20 +245,12 @@ export function QueuePanel({
     setBatchLanguage(next);
   }, []);
 
-  const changeItemLanguage = useCallback((itemId: string, next: string | null) => {
-    setItems((prev) => {
-      const it = prev.find((item) => item.id === itemId);
-      if (
-        !it ||
-        it.acquire.status === "running" ||
-        it.transcribe.status === "running" ||
-        it.transcribe.status === "done" ||
-        it.acquire.status === "unsupported"
-      ) return prev;
-      it.language = next;
-      return [...prev];
-    });
-  }, []);
+  const changeItemLanguage = useCallback(
+    (itemId: string, next: string | null) => {
+      queue.setLanguage(itemId, next);
+    },
+    [queue],
+  );
 
   const onPathsDropped = useCallback(
     (paths: string[]) => {
@@ -448,20 +377,16 @@ export function QueuePanel({
           if (ac.signal.aborted) return;
           const { jobId, playlistTitle, subtasks } = ev.payload;
           if (!jobId || !Array.isArray(subtasks) || subtasks.length === 0) return;
-          const initial: SubtaskState[] = subtasks.map((s) => ({
-            id: s.id,
-            index: s.index,
-            title: s.title,
-            originalUrl: s.originalUrl,
-            status: "pending",
-          }));
-          setItems((prev) => {
-            const it = prev.find((x) => x.id === jobId);
-            if (it) {
-              it.playlistTitle = playlistTitle ?? undefined;
-              it.subtasks = initial;
-            }
-            return [...prev];
+          queue.applyBackendEvent({
+            type: "playlistResolved",
+            jobId,
+            playlistTitle,
+            subtasks: subtasks.map(({ id, index, title, originalUrl }) => ({
+              id,
+              index,
+              title,
+              originalUrl,
+            })),
           });
         });
         const u4 = await listen<{
@@ -473,20 +398,12 @@ export function QueuePanel({
           if (ac.signal.aborted) return;
           const { jobId, subtaskIndex, status, reason } = ev.payload;
           if (!jobId || !subtaskIndex) return;
-          setItems((prev) => {
-            const it = prev.find((x) => x.id === jobId);
-            if (it?.subtasks) {
-              it.subtasks = it.subtasks.map((s) =>
-                s.index === subtaskIndex
-                  ? {
-                      ...s,
-                      status,
-                      reason: reason ?? undefined,
-                    }
-                  : s,
-              );
-            }
-            return [...prev];
+          queue.applyBackendEvent({
+            type: "subtaskStatus",
+            jobId,
+            subtaskIndex,
+            status,
+            reason,
           });
         });
         return [u1, u2, u3, u4] as const;
@@ -509,7 +426,7 @@ export function QueuePanel({
       unlistenPlaylist?.();
       unlistenSubtask?.();
     };
-  }, [appendLog]);
+  }, [appendLog, queue]);
 
   async function addUrlsFromDraft() {
     const lines = parseInputLines(urlDraft);
@@ -616,192 +533,63 @@ export function QueuePanel({
     appendLog(t("msg.added_files_picker", { count: list.length }));
   }
 
-  const cancelAcquirePendingSnapshot = useCallback((slice: QueueItem[]) => {
-    const ids = new Set(slice.map((j) => j.id));
-    setItems((prev) => {
-      for (const it of prev) {
-        if (!ids.has(it.id)) continue;
-        if (it.acquire.status === "pending" || it.acquire.status === "waiting") {
-          it.acquire.status = "cancelled";
-          it.acquire.detail = "Cancelled";
-        }
-      }
-      return [...prev];
-    });
-  }, []);
-
-  const cancelTranscribePendingSnapshot = useCallback((slice: QueueItem[]) => {
-    const ids = new Set(slice.map((j) => j.id));
-    setItems((prev) => {
-      for (const it of prev) {
-        if (!ids.has(it.id)) continue;
-        if (it.transcribe.status === "pending") {
-          it.transcribe.status = "cancelled";
-          it.transcribe.detail = "Cancelled";
-        }
-      }
-      return [...prev];
-    });
-  }, []);
-
-  function releaseStoppedBrowserJob(item: QueueItem) {
-    stopRequestsRef.current.push(releaseQueueJobSlot(item.id).catch((e) => {
-      appendLog(`Error [transcribe]: ${e instanceof Error ? e.message : String(e)} — ${item.displayLabel}`);
-    }));
-  }
-
-  function stopDownloads() {
-    if (!queueRunning) return;
-    stopDownloadsRef.current = true;
-    backpressureRef.current?.notifyStop();
-
-    // Cancel running acquire stage tokens (cooperative cancellation).
-    for (const it of runnerItemsRef.current) {
-      if (it.acquire.status === "running") {
-        stopRequestsRef.current.push(cancelQueueJob(`${it.id}:acquire`));
-      }
-    }
-    cancelAcquirePendingSnapshot(runnerItemsRef.current);
+  function stop(scope: "downloads" | "transcription" | "all") {
+    if (!queue.getSnapshot().running) return;
+    queue.stop(scope);
     appendLog(t("msg.stop_requested"));
   }
 
-  function stopTranscription() {
-    if (!queueRunning) return;
-    stopTranscriptionRef.current = true;
-    backpressureRef.current?.notifyStop();
-
-    for (const it of runnerItemsRef.current) {
-      if (it.transcribe.status === "running") {
-        stopRequestsRef.current.push(cancelQueueJob(`${it.id}:transcribe`));
-      } else if (it.acquire.status === "done" && it.transcribe.status === "pending" && it.browserPrepared) {
-        releaseStoppedBrowserJob(it);
-      }
-    }
-    cancelTranscribePendingSnapshot(
-      runnerItemsRef.current.filter((it) => it.acquire.status === "done"),
-    );
-    appendLog(t("msg.stop_requested"));
-  }
-
-  function stopAll() {
-    if (!queueRunning) return;
-    stopDownloadsRef.current = true;
-    stopTranscriptionRef.current = true;
-    backpressureRef.current?.notifyStop();
-
-    const runningIds = new Set<string>();
-    for (const it of runnerItemsRef.current) {
-      if (it.acquire.status === "running" || it.transcribe.status === "running") {
-        runningIds.add(it.id);
-      } else if (it.acquire.status === "done" && it.transcribe.status === "pending" && it.browserPrepared) {
-        releaseStoppedBrowserJob(it);
-      }
-    }
-    for (const id of runningIds) {
-      stopRequestsRef.current.push(cancelQueueJob(id));
-    }
-    for (const id of briefRetriesRef.current) {
-      stopRequestsRef.current.push(cancelQueueJob(`${id}:brief`));
-    }
-    cancelAcquirePendingSnapshot(runnerItemsRef.current);
-    cancelTranscribePendingSnapshot(runnerItemsRef.current.filter((it) => it.acquire.status === "done"));
-    appendLog(t("msg.stop_requested"));
-  }
+  /** Whether the next Start would take this row. */
+  const canStart = (item: QueueItem) =>
+    hasPendingWork(item) &&
+    (ytDlpAvailable || item.kind !== "url" || item.acquire.status === "done");
 
   async function startQueue() {
-    // Start both loops together; they run independently and stop buttons
-    // target different stage tokens.
-    if (queueRunning) {
+    const current = queue.getSnapshot();
+    if (current.running) {
       appendLog(t("msg.queue_already_running"));
       return;
     }
-
-    const runnerItems = items.filter(
-      (item) => ytDlpAvailable || item.kind !== "url" || item.acquire.status === "done",
-    );
-    const pendingItems = runnerItems.filter(hasPendingWork);
-    if (pendingItems.length === 0) {
+    const pendingCount = current.items.filter(canStart).length;
+    if (pendingCount === 0) {
       appendLog(t("msg.nothing_to_run"));
       return;
     }
+    const run = queue.start(settings, { canDownloadUrls: ytDlpAvailable });
+    // A refused start never becomes running: nothing began.
+    if (queue.getSnapshot().running) {
+      appendLog(t("msg.starting_queue", { count: pendingCount }));
+    }
+    const outcome = await run;
+    appendLog(
+      outcome.ok
+        ? t("msg.queue_idle")
+        : t("msg.start_refused", { reason: refusalText(outcome.reason) }),
+    );
+  }
 
-    stopDownloadsRef.current = false;
-    stopTranscriptionRef.current = false;
-    runnerItemsRef.current = runnerItems;
-    setQueueActive(true);
-    appendLog(t("msg.starting_queue", { count: pendingItems.length }));
-
-    // Same array reference the runners mutate; must be visible in `finally`
-    // so Stop/cancel can discard leftover temp work dirs.
-    try {
-      const { runAcquireLoop, runTranscribeLoop, PendingArtifactsBackpressure } =
-        await import("../lib/queueRunners");
-      const backpressure = PendingArtifactsBackpressure.fromSettings(settings, runnerItems);
-      backpressureRef.current = backpressure;
-
-      const onUpdate = () => setItems((prev) => [...prev]);
-      const onStageError = (
-        item: QueueItem,
-        stage: "acquire" | "transcribe",
-        message: string,
-      ) => {
-        appendLog(`Error [${stage}]: ${message} — ${item.displayLabel}`);
-      };
-
-      const invoke = {
-        acquireMediaItem,
-        transcribeArtifact,
-        browserQueueJobFinish,
-        beginBrowserQueueJob,
-        releaseQueueJobSlot,
-      };
-
-      await Promise.allSettled([
-        runAcquireLoop({
-          items: runnerItems,
-          jobIndexItems: items,
-          settings,
-          invoke,
-          shouldStop: () => stopDownloadsRef.current,
-          isTranscriptionStopped: () => stopTranscriptionRef.current,
-          backpressure,
-          onUpdate,
-          onStageError,
-        }),
-        runTranscribeLoop({
-          items: runnerItems,
-          jobIndexItems: items,
-          settings,
-          invoke,
-          shouldStop: () => stopTranscriptionRef.current,
-          backpressure,
-          onUpdate,
-          onStageError,
-        }),
-      ]);
-    } finally {
-      backpressureRef.current = null;
-      runnerItemsRef.current = [];
-      // Late Stop requests must not cancel a retry or release its new names.
-      // Downloaded files stay: only success, Clear all and Retry download
-      // release them (I6).
-      await Promise.allSettled(stopRequestsRef.current);
-      stopRequestsRef.current = [];
-      setQueueActive(false);
-      stopDownloadsRef.current = false;
-      stopTranscriptionRef.current = false;
-      appendLog(t("msg.queue_idle"));
+  /** Why Start or Clear all was refused. */
+  function refusalText(reason: Extract<Outcome, { ok: false }>["reason"]) {
+    switch (reason) {
+      case "running":
+        return t("msg.queue_already_running");
+      case "nothingToRun":
+        return t("msg.nothing_to_run");
+      case "notAllowed":
+        return t("error.output_dir_required");
+      case "notLoaded":
+        return t("refusal.not_loaded");
+      default:
+        return t("refusal.busy");
     }
   }
 
   function clearDone() {
-    let droppedIds: string[] = [];
-    setItems((prev) => {
-      droppedIds = prev
-        .filter((j) => j.transcribe.status === "done")
-        .map((j) => j.id);
-      return prev.filter((j) => j.transcribe.status !== "done");
-    });
+    const droppedIds = queue
+      .getSnapshot()
+      .items.filter((j) => j.transcribe.status === "done")
+      .map((j) => j.id);
+    queue.clearDone();
     if (droppedIds.length) {
       setItemProgress((prev) => {
         const next = { ...prev };
@@ -812,40 +600,12 @@ export function QueuePanel({
     appendLog(t("msg.cleared_done"));
   }
 
-  /** Delete whatever a row holds. Never throws: every failure goes to the log,
-   * and the startup sweep takes the directory later. */
-  const releaseFiles = useCallback(
-    async (item: QueueItem) => {
-      const { artifact, browserPrepared } = item;
-      const attempt = async (release: () => Promise<void>) => {
-        try {
-          await release();
-        } catch (e) {
-          appendLog(`Error [release]: ${e instanceof Error ? e.message : String(e)} — ${item.displayLabel}`);
-        }
-      };
-      if (artifact) await attempt(() => discardArtifact(artifact));
-      if (browserPrepared) {
-        await attempt(() => releaseQueueJobSlot(item.id));
-        await attempt(() => discardTempWorkDir(browserPrepared.workDir));
-      }
-    },
-    [appendLog],
-  );
-
   async function clearAll() {
-    if (queueRunning) return;
-
-    for (const it of items) {
-      if (it.transcribe.status !== "done") {
-        await releaseFiles(it);
-      }
+    const outcome = await queue.clearAll();
+    if (!outcome.ok) {
+      appendLog(t("msg.clear_all_refused", { reason: refusalText(outcome.reason) }));
+      return;
     }
-
-    // Only what was there on click: a Retry may restore the stored queue while
-    // the temp files are being discarded.
-    const cleared = new Set(items.map((it) => it.id));
-    setItems((prev) => prev.filter((it) => !cleared.has(it.id)));
     setItemProgress({});
     appendLog(t("msg.cleared_all"));
   }
@@ -895,90 +655,19 @@ export function QueuePanel({
     [appendLog, t],
   );
 
-  const retryAcquireStage = useCallback(
-    (item: QueueItem) => {
-      // Reads the row before the update below drops the references.
-      void releaseFiles(item);
-
-      setItems((prev) => {
-        const it = prev.find((x) => x.id === item.id);
-        if (!it) return prev;
-
-        it.acquire.status = "pending";
-        it.acquire.detail = undefined;
-        it.acquire.failureKind = undefined;
-        // Spec: retry for acquire resets attempts.
-        it.acquire.attempts = 0;
-
-        // Restart stage B from scratch after a successful re-acquire.
-        it.transcribe.status = "pending";
-        it.transcribe.detail = undefined;
-        it.transcriptPath = null;
-        it.artifact = undefined;
-        it.browserPrepared = undefined;
-        return [...prev];
-      });
-      appendLog(t("msg.retry_enqueued", { title: item.displayLabel }));
+  const retryStage = useCallback(
+    async (item: QueueItem, stage: "acquire" | "transcribe") => {
+      setRetryError(null);
+      const outcome = await queue.retry(item.id, stage);
+      if (outcome.ok) appendLog(t("msg.retry_enqueued", { title: item.displayLabel }));
+      // The other refusals have no button to press: Retry is disabled then.
+      else if (outcome.reason === "releaseFailed") setRetryError(item);
     },
-    [appendLog, releaseFiles, t],
+    [appendLog, queue, t],
   );
-
-  const retryTranscribeStage = useCallback(
-    (item: QueueItem) => {
-      // Without files there is nothing to transcribe: download again. With
-      // them, browser audio included, only the transcription is repeated.
-      if (!item.artifact && !item.browserPrepared) {
-        retryAcquireStage(item);
-        return;
-      }
-      setItems((prev) => {
-        const it = prev.find((x) => x.id === item.id);
-        if (!it) return prev;
-
-        it.transcribe.status = "pending";
-        it.transcribe.detail = undefined;
-        it.transcriptPath = null;
-
-        if (it.subtasks) {
-          it.subtasks = it.subtasks.map((s) => ({
-            ...s,
-            status: "pending",
-            reason: undefined,
-          }));
-        }
-
-        return [...prev];
-      });
-      appendLog(t("msg.retry_enqueued", { title: item.displayLabel }));
-    },
-    [appendLog, retryAcquireStage, t],
-  );
-
-  const retryBriefForItem = useCallback(
-    async (item: QueueItem) => {
-      const active = briefRetriesRef.current;
-      if (!item.transcriptPath || active.has(item.id)) return;
-      active.add(item.id);
-      setBriefRetries(new Set(active));
-      const videoPath = item.artifact?.videoForBrief ?? null;
-      appendLog(`Brief: generating design doc for ${item.displayLabel}…`);
-      try {
-        const pdfPath = await runBriefForItem(item.id, item.transcriptPath, videoPath, settings);
-        appendLog(`Brief: PDF saved → ${pdfPath}`);
-      } catch (e) {
-        const message = e instanceof Error ? e.message : String(e);
-        appendLog(
-          message === "Job cancelled"
-            ? `Brief: cancelled for ${item.displayLabel}`
-            : `Brief: failed for ${item.displayLabel}: ${message}`,
-        );
-      } finally {
-        active.delete(item.id);
-        setBriefRetries(new Set(active));
-      }
-    },
-    [appendLog, settings],
-  );
+  const retryAcquireStage = (item: QueueItem) => void retryStage(item, "acquire");
+  const retryTranscribeStage = (item: QueueItem) => void retryStage(item, "transcribe");
+  const retryBriefForItem = (item: QueueItem) => void queue.retryBrief(item.id, settings);
 
   const visibleLogLines = useMemo(() => {
     if (showDownloadPercents) return logLines;
@@ -1206,7 +895,7 @@ export function QueuePanel({
           details={queueLoadError}
           retrying={queueLoad.status === "loading"}
           retryDisabled={queueRunning}
-          onRetry={() => void restoreQueue()}
+          onRetry={() => void queue.load()}
         />
       ) : null}
 
@@ -1396,10 +1085,8 @@ export function QueuePanel({
                 !readinessComplete ||
                 queueRunning ||
                 queueLoad.status === "loading" ||
-                !items.some((item) =>
-                  hasPendingWork(item) &&
-                  (ytDlpAvailable || item.kind !== "url" || item.acquire.status === "done"),
-                )
+                busyItemIds.size > 0 ||
+                !items.some(canStart)
               }
               onClick={() => void startQueue()}
             >
@@ -1411,18 +1098,18 @@ export function QueuePanel({
                 <button
                   type="button"
                   data-testid="stop-downloads"
-                  onClick={stopDownloads}
+                  onClick={() => stop("downloads")}
                 >
                   {t("btn.stop_downloads")}
                 </button>
                 <button
                   type="button"
                   data-testid="stop-transcription"
-                  onClick={stopTranscription}
+                  onClick={() => stop("transcription")}
                 >
                   {t("btn.stop_transcription")}
                 </button>
-                <button type="button" data-testid="stop-all" onClick={stopAll}>
+                <button type="button" data-testid="stop-all" onClick={() => stop("all")}>
                   {t("btn.stop_all")}
                 </button>
               </>
@@ -1473,6 +1160,16 @@ export function QueuePanel({
           </div>
         </div>
 
+        {retryError && items.some((it) => it.id === retryError.id) ? (
+          <div
+            className="settings-alert settings-alert--error"
+            role="alert"
+            data-testid="queue-retry-error"
+          >
+            <p>{t("error.release_failed", { title: retryError.displayLabel })}</p>
+          </div>
+        ) : null}
+
         {items.length > 0 ? (
           <div className="queue-lanes">
             <div className="queue-lane queue-lane--downloads">
@@ -1514,7 +1211,7 @@ export function QueuePanel({
                             onLanguageChange={changeItemLanguage}
                             onOpenSubtaskLink={openSubtaskLink}
                             onRetryStage={retryAcquireStage}
-                            retryDisabled={queueRunning}
+                            retryDisabled={queueRunning || busyItemIds.has(it.id)}
                             onRetrySubtask={() => retryTranscribeStage(it)}
                           />
                         ))}
@@ -1587,11 +1284,12 @@ export function QueuePanel({
                               onLanguageChange={changeItemLanguage}
                               onOpenSubtaskLink={openSubtaskLink}
                               onRetryStage={retryTranscribeStage}
-                              retryDisabled={queueRunning}
+                              retryDisabled={queueRunning || busyItemIds.has(it.id)}
                               onRetrySubtask={() => retryTranscribeStage(it)}
                               showRetryBrief={settings.generateBrief && Boolean(settings.geminiApiKey)}
                               briefRunning={briefRunning}
                               onRetryBrief={retryBriefForItem}
+                              onCancelBrief={queue.cancelBrief}
                             />
                           );
                         })}
@@ -1668,6 +1366,7 @@ type QueueItemRowProps = {
   retryDisabled: boolean;
   onRetrySubtask: () => void;
   onRetryBrief?: (item: QueueItem) => void;
+  onCancelBrief?: (itemId: string) => void;
   showRetryBrief?: boolean;
   briefRunning?: boolean;
 };
@@ -1686,6 +1385,7 @@ function QueueItemRow({
   retryDisabled,
   onRetrySubtask,
   onRetryBrief,
+  onCancelBrief,
   showRetryBrief,
   briefRunning = false,
 }: QueueItemRowProps) {
@@ -1821,7 +1521,7 @@ function QueueItemRow({
               <button
                 type="button"
                 className="queue-table-action-btn queue-table-action-btn--brief"
-                onClick={() => void cancelQueueJob(`${item.id}:brief`)}
+                onClick={() => onCancelBrief?.(item.id)}
               >
                 {tQueue("btn.stop_brief")}
               </button>

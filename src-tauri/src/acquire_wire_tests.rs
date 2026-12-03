@@ -1,5 +1,5 @@
 //! Wire format of `AcquireOutcome`, the answer of `acquire_media_item` that
-//! `src/types/job.ts` and `src/lib/queueRunners.ts` read.
+//! `src/types/job.ts` and `src/lib/queueLifecycle` read.
 //!
 //! `Completed` is built the way the app builds it: the subtitle fast-path and
 //! vision OCR return `ProcessQueueItemOutcome::Done`, `run_acquire_stage` maps
@@ -144,6 +144,34 @@ async fn stop_at_browser_progress_cleans_acquire() {
     assert!(!work_dir.exists(), "cancelled work directory still exists");
 }
 
+#[tokio::test]
+async fn failed_browser_prepare_removes_work_dir() {
+    let (_root, work_dir, prep) = prepared_audio();
+    let settings = AppSettings {
+        keep_downloaded_audio: false,
+        transcription_mode: TranscriptionMode::BrowserWhisper,
+        ..AppSettings::default()
+    };
+    let sink: SinkHandle = std::sync::Arc::new(NullSink);
+    let result = finish_acquire(
+        &prep,
+        &work_dir,
+        &settings,
+        "2026-11-26",
+        "test",
+        &CancellationToken::new(),
+        &sink,
+        "test-acquire-browser-error",
+        async { panic!("audio saving is disabled") },
+        async { None },
+        async { Err("no free name".to_string()) },
+        async { panic!("browser Acquire must not prepare Brief video") },
+    )
+    .await;
+    assert_eq!(result.unwrap_err(), "no free name");
+    assert!(!work_dir.exists(), "nothing holds this work directory");
+}
+
 /// The JSON that Rust puts on the wire. `QueuePanel.completedWire.test.tsx`
 /// feeds the same file to the real queue panel.
 const COMPLETED_WIRE: &str =
@@ -218,6 +246,56 @@ fn ready_uses_the_field_names_typescript_reads() {
             "wavPaths",
             "workDir",
         ]
+    );
+}
+
+/// One answer of each kind; the Tauri adapter tests of `queueLifecycle` decode
+/// the same file.
+const STAGE_WIRE: &str = include_str!("../../src/types/stage-wire.fixtures.json");
+
+#[test]
+fn every_wire_envelope_is_what_the_adapter_decodes() {
+    let ready = AcquireOutcome::Ready(AcquiredArtifact {
+        work_dir: "C:\\Temp\\v2t-work-1".to_string(),
+        wav_paths: vec!["C:\\Temp\\v2t-work-1\\a.wav".to_string()],
+        source_media_files: vec!["C:\\Temp\\v2t-work-1\\a.mp4".to_string()],
+        source_media_files_are_audio: false,
+        remote_media_info: None,
+        date: "2026-12-03".to_string(),
+        display_label: "a".to_string(),
+        n_tracks: 1,
+        bytes_on_disk: 4,
+        video_for_brief: Some("C:\\Temp\\v2t-work-1\\brief_video.mp4".to_string()),
+    });
+    let browser = outcome_to_acquire(ProcessQueueItemOutcome::BrowserPrepared {
+        tracks: vec![BrowserTrackInfo {
+            wav_path: "C:\\Temp\\v2t-work-2\\a.wav".to_string(),
+            transcript_path: "C:\\Out\\a.txt".to_string(),
+            skip_transcribe: false,
+        }],
+        work_dir: "C:\\Temp\\v2t-work-2".to_string(),
+        delete_audio_after: true,
+        language: None,
+        whisper_model_id: "base".to_string(),
+        export_webvtt: false,
+    });
+    let failure = StageFailure {
+        message: "Brief generation failed: boom".to_string(),
+        cancelled: false,
+        transcript_path: Some("C:\\Out\\a.txt".to_string()),
+        artifact: artifact::Presence::Kept,
+    };
+
+    let recorded: Value = serde_json::from_str(STAGE_WIRE).unwrap();
+
+    assert_eq!(
+        json!({
+            "ready": serde_json::to_value(ready).unwrap(),
+            "completed": completed_wire(),
+            "browserPrepared": serde_json::to_value(browser).unwrap(),
+            "stageFailure": serde_json::to_value(failure).unwrap(),
+        }),
+        recorded
     );
 }
 

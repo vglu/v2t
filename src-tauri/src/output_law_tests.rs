@@ -1630,6 +1630,7 @@ fn browser_finish_cannot_overwrite_another_job_after_releasing_its_name() {
         )
         .unwrap();
         crate::finish_acquire_job(
+            crate::artifact::StageSlot::register(&registry, job_id, ":acquire"),
             &registry,
             job_id,
             &Ok(AcquireOutcome::BrowserPrepared {

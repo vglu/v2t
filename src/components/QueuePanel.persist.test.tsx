@@ -9,6 +9,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { defaultAppSettings } from "../types/settings";
 import type { QueueItem } from "../types/queue";
+import { asArtifact, storedState } from "../lib/queueLifecycle/testPorts";
 import stageFailure from "../test-fixtures/stage-failure.json";
 import { QueuePanel } from "./QueuePanel";
 
@@ -34,6 +35,12 @@ function mockBackend(handlers: Record<string, Handler>) {
       // Snapshot: the panel keeps mutating its item objects in place.
       saved.push(structuredClone((args as { items: QueueItem[] }).items));
       return null;
+    }
+    if (cmd === "load_ui_queue_state") {
+      // The `load_ui_queue` handlers below answer with the stored rows; the
+      // command adds what is on disk.
+      const rows = handlers.load_ui_queue?.({}) as QueueItem[] | Promise<QueueItem[]> | null;
+      return rows instanceof Promise ? rows.then(storedState) : rows && storedState(rows);
     }
     const handler = handlers[cmd];
     return handler ? handler((args ?? {}) as Record<string, unknown>) : null;
@@ -574,7 +581,7 @@ describe("queue changes during a run", () => {
     const first = storedItem("first");
     const browser = storedItem("browser");
     first.acquire.status = "done";
-    first.artifact = {
+    first.artifact = asArtifact({
       workDir: "C:\\Temp\\first",
       wavPaths: ["C:\\Temp\\first\\a.wav"],
       sourceMediaFiles: [],
@@ -583,7 +590,7 @@ describe("queue changes during a run", () => {
       displayLabel: "first",
       nTracks: 1,
       bytesOnDisk: 4,
-    };
+    });
     browser.acquire.status = "done";
     browser.browserPrepared = {
       workDir: "C:\\Temp\\browser",
@@ -622,7 +629,7 @@ const holdingItem = (id: string, transcribe: "pending" | "cancelled" | "error" =
   ...storedItem(id),
   acquire: { status: "done", attempts: 1 },
   transcribe: { status: transcribe, attempts: 0 },
-  artifact: {
+  artifact: asArtifact({
     workDir: `C:\\Temp\\v2t-work-${id}`,
     wavPaths: [`C:\\Temp\\v2t-work-${id}\\a.wav`],
     sourceMediaFiles: [],
@@ -631,7 +638,7 @@ const holdingItem = (id: string, transcribe: "pending" | "cancelled" | "error" =
     displayLabel: id,
     nTracks: 1,
     bytesOnDisk: 4,
-  },
+  }),
 });
 
 const browserItem = (id: string, transcribe: "cancelled" | "error"): QueueItem => ({
@@ -851,7 +858,7 @@ describe("card 60: the language of a downloaded row", () => {
     const waiting = (id: string): QueueItem => ({
       ...storedItem(id),
       acquire: { status: "done", attempts: 1 },
-      artifact: { ...ready, displayLabel: id },
+      artifact: asArtifact({ ...ready, displayLabel: id }),
     });
     mockBackend({
       load_ui_queue: () => [waiting("a"), waiting("b")],
@@ -943,9 +950,9 @@ describe("card 60: a failed transcribe stage", () => {
 });
 
 describe("jobIndex of a retried row", () => {
-  // Card 12 / design C6: records today's behaviour. `{index}` in the filename
-  // template follows this number (see compose_tests.rs for the name).
-  it("is the row's place at Start, so it shifts after Clear done", async () => {
+  // Card 12 / design C6: `{index}` in the filename template follows this number
+  // (see compose_tests.rs for the name), so a repeat must not shift it.
+  it("is the row's place at its first run, so Clear done does not shift it", async () => {
     const indexes: unknown[] = [];
     let attempts = 0;
     mockBackend({
@@ -963,7 +970,79 @@ describe("jobIndex of a retried row", () => {
     await click(button("Retry this video"));
     await click(screen.getByTestId("start-queue"));
 
-    expect(indexes).toEqual([1, 2, 1]);
+    expect(indexes).toEqual([1, 2, 2]);
+  });
+});
+
+describe("a refused intent is said, not passed over", () => {
+  it("Retry download that cannot delete the old files tells why", async () => {
+    let locked = true;
+    // Only a row stored by an older build holds files while it needs a download.
+    mockBackend({
+      load_ui_queue: () => [
+        {
+          ...storedItem("a"),
+          acquire: { status: "error", attempts: 1 },
+          artifact: asArtifact({ ...ready, displayLabel: "a" }),
+        },
+      ],
+      discard_artifact: () => {
+        if (locked) throw "file is in use";
+        return null;
+      },
+    });
+    await renderPanel();
+
+    await click(button("Retry this video"));
+
+    const alert = screen.getByTestId("queue-retry-error");
+    expect(alert).toHaveAttribute("role", "alert");
+    expect(alert).toHaveTextContent("stored-a");
+    expect(alert).toHaveTextContent("could not delete the old files");
+    expect(logText()).toContain("file is in use");
+    expect(logText()).not.toContain("Retry enqueued");
+
+    locked = false;
+    await click(button("Retry this video"));
+
+    expect(screen.queryByTestId("queue-retry-error")).not.toBeInTheDocument();
+    expect(logText()).toContain("Retry enqueued: stored-a");
+  });
+
+  it("a refused Start logs the reason, not a run", async () => {
+    mockBackend({ load_ui_queue: () => [storedItem("a")] });
+    render(<QueuePanel settings={{ ...settings, outputDir: "" }} readinessComplete={true} />);
+    await settle();
+
+    await click(screen.getByTestId("start-queue"));
+
+    expect(logText()).toContain("Queue not started: Choose output folder in Settings");
+    expect(logText()).not.toContain("Starting queue");
+    expect(logText()).not.toContain("Queue idle");
+  });
+
+  it("an accepted Start still logs its beginning and end", async () => {
+    mockBackend({ load_ui_queue: () => [storedItem("a")], acquire_media_item: () => completed });
+    await renderPanel();
+
+    await click(screen.getByTestId("start-queue"));
+
+    expect(logText()).toContain("Starting queue (1 job(s))");
+    expect(logText()).toContain("Queue idle");
+  });
+
+  it("Clear all during a run logs why nothing was cleared", async () => {
+    const acquire = deferred<unknown>();
+    mockBackend({ load_ui_queue: () => [storedItem("a")], acquire_media_item: () => acquire.promise });
+    await renderPanel();
+    await click(screen.getByTestId("start-queue"));
+
+    await click(button("Clear all"));
+
+    expect(logText()).toContain("Queue not cleared: Queue is already running");
+    expect(logText()).not.toContain("Cleared queue");
+    expect(rows()).toHaveLength(1);
+    await act(async () => acquire.resolve(completed));
   });
 });
 

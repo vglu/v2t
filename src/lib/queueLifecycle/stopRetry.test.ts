@@ -234,6 +234,17 @@ describe("retry", () => {
     expect(h.log).toContainEqual({ kind: "releaseError", message: "file is busy", label: "a" });
   });
 
+  it("is refused when the row was removed while its files were being released", async () => {
+    const h = harness();
+    await h.seed(row("a", "done", "done"));
+
+    const retried = h.queue.retry("a", "acquire");
+    h.queue.clearDone();
+
+    expect(await retried).toEqual({ ok: false, reason: "notAllowed" });
+    expect(h.items()).toEqual([]);
+  });
+
   it("is refused for an unsupported row", async () => {
     const h = harness();
     await h.seed(row("a", "unsupported", "cancelled"));

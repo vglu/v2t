@@ -1,11 +1,86 @@
 //! Ownership of the files of a queue artifact.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
+use tokio_util::sync::CancellationToken;
 
+use crate::cancel_registry::JobCancelRegistry;
 use crate::job::AcquiredArtifact;
+use crate::output_names;
 use crate::queue_persist::WORK_DIR_PREFIX;
+
+/// A work directory that Acquire is still filling: dropping the guard removes
+/// it. The guard owns a directory this process created, so I9 is not checked.
+pub(crate) struct WorkDirGuard(Option<PathBuf>);
+
+impl WorkDirGuard {
+    pub(crate) fn new(work_dir: PathBuf) -> Self {
+        WorkDirGuard(Some(work_dir))
+    }
+
+    /// The artifact holds the directory from here on.
+    pub(crate) fn into_kept(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for WorkDirGuard {
+    fn drop(&mut self) {
+        if let Some(path) = &self.0 {
+            if let Err(error) = std::fs::remove_dir_all(path) {
+                if error.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!(
+                        "Failed to remove work directory {}: {error}",
+                        path.display()
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// The cancel token of one stage (I11) and the names the job reserved (I13).
+/// Dropping it frees both, however the stage ended.
+pub(crate) struct StageSlot<'r> {
+    registry: &'r JobCancelRegistry,
+    job_id: String,
+    key: String,
+    token: CancellationToken,
+    keep: bool,
+}
+
+impl<'r> StageSlot<'r> {
+    /// `stage` is the suffix of the token key: "", ":acquire" or ":transcribe".
+    pub(crate) fn register(registry: &'r JobCancelRegistry, job_id: &str, stage: &str) -> Self {
+        let key = format!("{job_id}{stage}");
+        StageSlot {
+            registry,
+            job_id: job_id.to_string(),
+            token: registry.register_job(&key),
+            key,
+            keep: false,
+        }
+    }
+
+    pub(crate) fn token(&self) -> CancellationToken {
+        self.token.clone()
+    }
+
+    /// Prepared browser audio waits for the webview: the token and the names stay.
+    pub(crate) fn keep_claims(mut self) {
+        self.keep = true;
+    }
+}
+
+impl Drop for StageSlot<'_> {
+    fn drop(&mut self) {
+        if !self.keep {
+            self.registry.finish_job(&self.key);
+            output_names::release_job_claims(&self.job_id);
+        }
+    }
+}
 
 /// Whether an artifact's files can still be transcribed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -111,6 +186,30 @@ mod tests {
         assert_eq!(survives(Some(&inside)), None);
         assert_eq!(survives(Some(&gone)), None);
         assert_eq!(survives(None), None);
+    }
+
+    #[test]
+    fn slot_drop_releases_claims_except_prepared() {
+        let registry = JobCancelRegistry::default();
+        let job = "slot-drop-claims";
+        let key = format!("{job}:acquire");
+
+        let slot = StageSlot::register(&registry, job, ":acquire");
+        let token = slot.token();
+        output_names::hold_for_job(job, vec![]);
+        registry.cancel_job(&key);
+        assert!(token.is_cancelled());
+        drop(slot);
+        assert!(registry.token_for(&key).is_none());
+        assert!(!output_names::has_job_claims(job, &[]));
+
+        // Prepared browser audio: the slot and the names outlive the stage.
+        let slot = StageSlot::register(&registry, job, ":acquire");
+        output_names::hold_for_job(job, vec![]);
+        slot.keep_claims();
+        assert!(registry.token_for(&key).is_some());
+        assert!(output_names::has_job_claims(job, &[]));
+        output_names::release_job_claims(job);
     }
 
     /// A stand-in for TEMP, so that a failing check cannot touch the real one.

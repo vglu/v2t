@@ -1,0 +1,41 @@
+{
+  "ready": {
+    "kind": "ready",
+    "workDir": "C:\\Temp\\v2t-work-1",
+    "wavPaths": ["C:\\Temp\\v2t-work-1\\a.wav"],
+    "sourceMediaFiles": ["C:\\Temp\\v2t-work-1\\a.mp4"],
+    "sourceMediaFilesAreAudio": false,
+    "remoteMediaInfo": null,
+    "date": "2026-12-03",
+    "displayLabel": "a",
+    "nTracks": 1,
+    "bytesOnDisk": 4,
+    "videoForBrief": "C:\\Temp\\v2t-work-1\\brief_video.mp4"
+  },
+  "completed": {
+    "kind": "completed",
+    "transcriptPath": "C:\\Out\\a.txt",
+    "summary": "Saved: C:\\Out\\a.txt"
+  },
+  "browserPrepared": {
+    "kind": "browserPrepared",
+    "tracks": [
+      {
+        "wavPath": "C:\\Temp\\v2t-work-2\\a.wav",
+        "transcriptPath": "C:\\Out\\a.txt",
+        "skipTranscribe": false
+      }
+    ],
+    "workDir": "C:\\Temp\\v2t-work-2",
+    "deleteAudioAfter": true,
+    "language": null,
+    "whisperModelId": "base",
+    "exportWebVtt": false
+  },
+  "stageFailure": {
+    "message": "Brief generation failed: boom",
+    "cancelled": false,
+    "transcriptPath": "C:\\Out\\a.txt",
+    "artifact": "kept"
+  }
+}

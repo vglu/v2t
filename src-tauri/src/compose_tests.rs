@@ -139,9 +139,72 @@ async fn browser_prepared_is_passed_on_with_its_work_directory() {
     assert!(!released);
 }
 
-/// Card 12 / design C6: `{index}` is the row's place at Start. A retry after
-/// Clear done gets a smaller index, so the template asks for another name and the
-/// finished transcript is not found there. Records today's behaviour.
+/// Cards 12/13: a template made of `{index}` alone gives two sources the same
+/// name; neither a running job nor a written file of one is taken by the other.
+#[test]
+fn two_sources_with_the_same_index_never_share_a_name() {
+    struct Quiet;
+    impl crate::progress::ProgressSink for Quiet {
+        fn emit(&self, _: JobEvent) {}
+    }
+    let out = tempfile::tempdir().unwrap();
+    let registry = out.path().join("owners.json");
+    let sink: SinkHandle = std::sync::Arc::new(Quiet);
+    let settings = AppSettings {
+        filename_template: "{index}.{ext}".into(),
+        export_webvtt: false,
+        ..AppSettings::default()
+    };
+    let law = OutputLaw::with_reservations(Some(registry), output_names::Reservations::new());
+    let plan = |source| {
+        plan_transcript_track(
+            &law,
+            &sink,
+            "job",
+            &settings,
+            out.path(),
+            "title",
+            "2026-12-03",
+            2,
+            1,
+            1,
+            source,
+            false,
+        )
+        .unwrap()
+    };
+    let write = |planned, text: &str| {
+        write_planned_track(
+            &sink,
+            "job",
+            1,
+            planned,
+            &TimedTranscript::plain_text_only(text),
+            false,
+            None,
+        )
+        .unwrap();
+    };
+
+    let first = plan("https://example.com/a");
+    let first_name = first.names.txt.clone();
+    let second = plan("https://example.com/b");
+    let second_name = second.names.txt.clone();
+    assert_ne!(second_name, first_name, "the name is reserved by a running job");
+    write(first, "first");
+    write(second, "second");
+
+    let third = plan("https://example.com/c");
+    assert!(!third.skip);
+    assert_ne!(third.names.txt, first_name);
+    assert_ne!(third.names.txt, second_name);
+    assert!(std::fs::read_to_string(first_name).unwrap().contains("first"));
+    assert!(std::fs::read_to_string(second_name).unwrap().contains("second"));
+}
+
+/// Card 12 / design C6: `{index}` follows `jobIndex`. Another index asks for
+/// another name and the finished transcript is not found there, which is why a
+/// row keeps its index.
 #[test]
 fn index_in_the_template_changes_the_name_when_the_job_index_shifts() {
     struct Quiet;

@@ -1,6 +1,7 @@
 /** Cards 12/13, B6: the Tauri adapter of the two ports, with a fake `invoke`. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import stageFailure from "../../test-fixtures/stage-failure.json";
+import stageWire from "../../types/stage-wire.fixtures.json";
 import { transcribeBrowserTracks } from "../browserWhisper";
 import { tauriStages, tauriStore } from "./tauriAdapter";
 import { artifact, browserPayload, row, settings } from "./testPorts";
@@ -44,6 +45,28 @@ describe("acquire", () => {
     expect(await tauriStages.acquire(job, settings)).toEqual({ kind: "cancelled" });
     invoke.mockRejectedValueOnce("HTTP 404");
     expect(await tauriStages.acquire(job, settings)).toEqual({ kind: "failed", message: "HTTP 404" });
+  });
+});
+
+describe("the envelopes Rust records", () => {
+  it("decodes every kind and hands the artifact back whole", async () => {
+    invoke.mockResolvedValueOnce(stageWire.ready);
+    const acquired = await tauriStages.acquire(job, settings);
+    if (acquired.kind !== "ready") throw new Error(acquired.kind);
+    // @ts-expect-error TypeScript reads only workDir, bytesOnDisk and videoForBrief.
+    void acquired.artifact.wavPaths;
+
+    invoke.mockRejectedValueOnce(stageWire.stageFailure);
+    const failed = await tauriStages.transcribe(job, { artifact: acquired.artifact }, settings, running);
+    const { kind: _, ...sent } = stageWire.ready;
+    expect((invoke.mock.calls[1][1] as { artifact: unknown }).artifact).toEqual(sent);
+    expect(failed).toMatchObject({ kind: "failed", holding: "kept", transcriptPath: "C:\\Out\\a.txt" });
+
+    invoke.mockResolvedValueOnce(stageWire.completed);
+    expect(await tauriStages.acquire(job, settings)).toEqual(stageWire.completed);
+    invoke.mockResolvedValueOnce(stageWire.browserPrepared);
+    const { kind, ...payload } = stageWire.browserPrepared;
+    expect(await tauriStages.acquire(job, settings)).toEqual({ kind, payload });
   });
 });
 

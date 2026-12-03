@@ -8,6 +8,7 @@ import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
+import { storedState } from "./lib/queueLifecycle/testPorts";
 import { applyPreset } from "./lib/profiles";
 import { defaultAppSettings, type AppSettings } from "./types/settings";
 
@@ -32,7 +33,8 @@ function mockBackend(handlers: Record<string, Handler>) {
     }
     const handler = handlers[cmd];
     if (handler) return handler((args ?? {}) as Record<string, unknown>);
-    if (cmd === "load_ui_queue" || cmd === "list_whisper_models") return [];
+    if (cmd === "load_ui_queue_state") return { items: [], disk: {} };
+    if (cmd === "list_whisper_models") return [];
     if (cmd === "default_documents_dir") return "C:\\Docs";
     return null;
   });
@@ -117,7 +119,7 @@ describe("settings that were not read are never written", () => {
       mockBackend({
         load_settings: () => settingsWith({ onboardingCompleted: true, transcriptionMode: "browserWhisper" }),
         check_dependencies: () => ({ ffmpegFound: true, ytDlpFound: false, whisperCliFound: false, whisperModelReady: false }),
-        load_ui_queue: () => [item("remote", "url", "https://example.com/a"), item("local", "file", "C:\\media\\a.mp4")],
+        load_ui_queue_state: () => storedState([item("remote", "url", "https://example.com/a"), item("local", "file", "C:\\media\\a.mp4")]),
         acquire_media_item: (args) => {
           acquired.push(args.source as string);
           indexes.push(args.jobIndex as number);
@@ -139,12 +141,12 @@ describe("settings that were not read are never written", () => {
       mockBackend({
         load_settings: () => settingsWith({ onboardingCompleted: true, transcriptionMode: "browserWhisper" }),
         check_dependencies: () => ({ ffmpegFound: true, ytDlpFound: false, whisperCliFound: false, whisperModelReady: false }),
-        load_ui_queue: () => [{
+        load_ui_queue_state: () => storedState([{
           id: "acquired", kind: "url", source: "https://example.com/a", displayLabel: "acquired",
           language: null, acquire: { status: "done", attempts: 1 }, transcribe: { status: "pending", attempts: 0 },
           artifact: { workDir: "C:\\Temp\\a", wavPaths: ["C:\\Temp\\a\\a.wav"], sourceMediaFiles: [],
             sourceMediaFilesAreAudio: false, date: "2026-01-01", displayLabel: "acquired", nTracks: 1, bytesOnDisk: 1 },
-        }],
+        }]),
         transcribe_artifact: () => ({ transcriptPath: "C:\\Out\\a.txt", summary: "saved" }),
       });
       render(<App />);

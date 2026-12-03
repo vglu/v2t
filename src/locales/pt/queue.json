@@ -51,6 +51,8 @@
     "starting_queue": "Iniciando fila ({{count}} trabalho(s))",
     "queue_stopped": "Fila parada (tarefas restantes canceladas)",
     "queue_idle": "Fila ociosa",
+    "start_refused": "A fila não foi iniciada: {{reason}}",
+    "clear_all_refused": "A fila não foi limpa: {{reason}}",
     "stop_requested": "Solicitação de parada recebida — encerrando o passo atual se possível; os trabalhos restantes serão cancelados.",
     "scanning_folder": "Scanning folder: {{caminho}}",
     "no_media_found": "Nenhum arquivo de mídia encontrado (ou escaneamento falhou)",
@@ -73,7 +75,12 @@
     "open_link": "Não foi possível abrir o link: {{message}}",
     "stopped_by_user": "Interrompido pelo usuário",
     "process_failed": "Falha ao processar item da fila",
-    "output_dir_required": "Escolha a pasta de saída nas Configurações"
+    "output_dir_required": "Escolha a pasta de saída nas Configurações",
+    "release_failed": "{{title}}: não foi possível excluir os arquivos antigos (talvez estejam abertos em outro programa). Feche-os e tente novamente."
+  },
+  "refusal": {
+    "busy": "Um item da fila ainda está ocupado. Aguarde terminar e tente novamente.",
+    "not_loaded": "A fila salva ainda está sendo lida. Tente novamente em instantes."
   },
   "subtask": {
     "retry_label": "↻ tentar novamente",

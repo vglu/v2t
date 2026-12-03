@@ -51,6 +51,8 @@
     "starting_queue": "Rozpoczęcie kolejki ({{count}} zadanie|zadania|zadań)",
     "queue_stopped": "Kolejka zatrzymana (zostały anulowane pozostałe zadania)",
     "queue_idle": "Kolejka pusta",
+    "start_refused": "Nie uruchomiono kolejki: {{reason}}",
+    "clear_all_refused": "Nie wyczyszczono kolejki: {{reason}}",
     "stop_requested": "Zaproszenie do zatrzymania — jeśli to możliwe, zabij aktualny krok; pozostałe zadania zostaną anulowane.",
     "scanning_folder": "Przeszukiwanie folderu: {{path}}",
     "no_media_found": "Nie znaleziono plików multimedialnych (lub skanowanie nie powiodło się)",
@@ -73,7 +75,12 @@
     "open_link": "Nie można otworzyć linku: {{message}}",
     "stopped_by_user": "Zatrzymano przez użytkownika",
     "process_failed": "Przetłumaczenie do języka polskiego:\n\nNie udało się przetłumaczyć elementu w kolejce",
-    "output_dir_required": "Wybierz folder wyjściowy w Ustawieniach"
+    "output_dir_required": "Wybierz folder wyjściowy w Ustawieniach",
+    "release_failed": "{{title}}: nie udało się usunąć starych plików (mogą być otwarte w innym programie). Zamknij je i spróbuj ponownie."
+  },
+  "refusal": {
+    "busy": "Element kolejki jest jeszcze zajęty. Poczekaj, aż skończy, i spróbuj ponownie.",
+    "not_loaded": "Zapisana kolejka jest jeszcze odczytywana. Spróbuj za chwilę."
   },
   "subtask": {
     "retry_label": "restart",

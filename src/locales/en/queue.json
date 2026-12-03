@@ -157,6 +157,8 @@
     "starting_queue": "Starting queue ({{count}} job(s))",
     "queue_stopped": "Queue stopped (remaining jobs cancelled)",
     "queue_idle": "Queue idle",
+    "start_refused": "Queue not started: {{reason}}",
+    "clear_all_refused": "Queue not cleared: {{reason}}",
     "stop_requested": "Stop requested — killing current step if possible; remaining jobs will be cancelled",
     "scanning_folder": "Scanning folder: {{path}}",
     "no_media_found": "No media files found (or scan failed)",
@@ -186,7 +188,12 @@
     "open_link": "Could not open link: {{message}}",
     "stopped_by_user": "Stopped by user",
     "process_failed": "process_queue_item failed",
-    "output_dir_required": "Choose output folder in Settings"
+    "output_dir_required": "Choose output folder in Settings",
+    "release_failed": "{{title}}: could not delete the old files (they may be open in another program). Close them and retry."
+  },
+  "refusal": {
+    "busy": "A queue item is still busy. Wait for it to finish and try again.",
+    "not_loaded": "The saved queue is still being read. Try again in a moment."
   },
   "subtask": {
     "retry_label": "↻ retry",

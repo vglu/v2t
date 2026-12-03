@@ -6,7 +6,14 @@ Domain terms of the queue. Design: `docs/adr/0001-queue-lifecycle-and-artifact-o
 - **Stage** (стадия) — **acquire** (get audio, or a ready text from subtitles/OCR) or
   **transcribe** (artifact → transcript).
 - **Artifact** — the temporary files acquire leaves for transcribe, in one **work dir**
-  (`%TEMP%/v2t-work-*`). Owned by Rust; opaque to the UI.
+  (`%TEMP%/v2t-work-*`). Defined and owned by Rust. The UI carries it back unchanged and reads only
+  its work dir, size and Brief video.
+- **Brief video** — the video Brief takes frames from. When it lives outside the work dir it
+  outlives the artifact and a repeat of Brief reads it (`briefVideo`).
+- **Job index** — the number behind `{index}` in output names. A row gets it at its first run: the
+  first number no row in the queue holds. A repeat keeps it. No two rows in the queue share one; a
+  number freed by removing a row may be given again (the output name reservation then adds a suffix
+  rather than overwrite another source's file).
 - **Holding** (элемент «держит») — a queue item that has an artifact, or the prepared audio of the
   in-app transcription (`browserPrepared`), not yet consumed.
 - **Release** — delete the work dir of a holding. Not the same as releasing a **stage slot**.

@@ -48,7 +48,7 @@ export async function transcribeInBrowser(
       exportWebVtt: payload.exportWebVtt,
       shouldStop: stopped,
     });
-    return { kind: "done", ...saved };
+    return { ...saved, kind: "done" };
   } catch (e) {
     let message = e instanceof Error ? e.message : String(e);
     try {

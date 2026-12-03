@@ -1,7 +1,9 @@
 # 0001. Queue lifecycle in TypeScript, artifact ownership in Rust
 
-Status: proposed (cards 12 and 13; stage A is in release/3.0; independent architect review: accept
-with changes).
+Status: proposed (cards 12 and 13; stages A and B are in release/3.0; stage C, which connects the
+queue panel, is on `feat/queue-lifecycle-v` and not merged; not tried in the running app;
+independent architect review of the design: accept with changes). Becomes accepted once stage C is
+merged and green.
 
 ## Context
 
@@ -19,7 +21,15 @@ loops, the Rust restore code and the Tauri commands. Fixing one event kept break
 - The Rust test seam is arguments (temp root, stages passed as functions), not a trait: there is
   one adapter.
 - `WorkDirGuard` moves into the artifact module; no second guard type is added.
-- Persistence only stores rows and reports what is on disk.
+- Persistence only stores rows and reports what is on disk. The restore rules live in the
+  TypeScript module; temp cleanup protects every work dir any stored row names.
+- The UI reads the module's immutable snapshots and sends intents; it never changes queue items.
+- The artifact's wire form is unchanged; Rust and the Tauri adapter tests share one fixture file of
+  the envelopes. No type generator.
+- A row keeps the job index of its first run, so `{index}` in output names does not shift on retry.
+  A row without one gets the first number no row in the queue holds, never its place in the list: a
+  retried row may still hold that number. Uniqueness is per queue, not for all time: keeping files
+  apart is the job of the output name law, which never gives one source another source's name.
 - Stop never releases downloaded files.
 - Release of artifact files differs between the two callers:
 

@@ -3,19 +3,19 @@
  * and the wire forms of the commands stays here.
  */
 import { StageError } from "../../types/job";
-import type { QueueItem } from "../../types/queue";
 import {
   acquireMediaItem,
   cancelQueueJob,
   discardArtifact,
   discardTempWorkDir,
+  loadUiQueueState,
   releaseQueueJobSlot,
   runBriefForItem,
   transcribeArtifact,
   uiQueueUnreadRows,
 } from "../invokeSafe";
 import { transcribeInBrowser } from "./browserTranscribe";
-import type { DiskFacts, StagePort, StorePort } from "./types";
+import type { StagePort, StorePort } from "./types";
 
 const text = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const isCancelled = (message: string) => message.toLowerCase().includes("cancelled");
@@ -57,7 +57,8 @@ export const tauriStages: StagePort = {
         artifact: holding.artifact,
         settings,
       });
-      return { kind: "done", ...saved };
+      // `kind` last: the command's answer must not rename the result.
+      return { ...saved, kind: "done" };
     } catch (e) {
       const message = text(e);
       const failure = e instanceof StageError ? e.failure : null;
@@ -89,16 +90,9 @@ const inTauri = () => "__TAURI_INTERNALS__" in window;
 
 export const tauriStore: StorePort = {
   async load() {
-    try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      const state = await invoke<{ items: QueueItem[]; disk: Record<string, DiskFacts> }>(
-        "load_ui_queue_state",
-      );
-      if (!Array.isArray(state?.items)) throw new Error("load_ui_queue_state returned no list");
-      return { status: "loaded", ...state, unreadRows: await uiQueueUnreadRows() };
-    } catch (e) {
-      return inTauri() ? { status: "failed", error: text(e) } : { status: "unavailable" };
-    }
+    const result = await loadUiQueueState();
+    if (result.status !== "loaded") return result;
+    return { ...result, unreadRows: await uiQueueUnreadRows() };
   },
 
   async save(items) {

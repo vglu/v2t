@@ -8,7 +8,8 @@ import type { AcquireResult, Holding, JobRef, QueuePorts, TranscribeResult } fro
 
 export type Run = {
   settings: AppSettings;
-  /** Item id → place in the whole list at Start; output names depend on it. */
+  /** Item id → job index: the one the row got at its first run, else a number
+   * no row of the queue holds. Output names depend on it. */
   members: ReadonlyMap<string, number>;
   stopDownloads: boolean;
   stopTranscription: boolean;
@@ -123,6 +124,7 @@ function startAcquire(host: Host, run: Run, item: QueueItem) {
   host.setBusy(id, true);
   host.update(id, (it) => ({
     ...it,
+    jobIndex: run.members.get(id),
     acquire: { status: "running", attempts: it.acquire.attempts + 1 },
   }));
   const job = jobRef(item, run.members.get(id)!);
@@ -223,6 +225,7 @@ function startTranscribe(host: Host, run: Run, item: QueueItem) {
   host.setBusy(id, true);
   host.update(id, (it) => ({
     ...it,
+    jobIndex: run.members.get(id),
     transcribe: { status: "running", attempts: it.transcribe.attempts + 1 },
   }));
   const job = jobRef(item, run.members.get(id)!);

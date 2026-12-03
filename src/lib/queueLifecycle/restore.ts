@@ -48,7 +48,12 @@ export function restore(saved: QueueItem, disk: DiskFacts | undefined): QueueIte
   if (!hasArtifact) delete item.artifact;
   if (!hasBrowser) delete item.browserPrepared;
   // Nothing to transcribe: download again. A stopped or failed transcription
-  // keeps its status (Requeued).
-  if (!hasArtifact && !hasBrowser) item.acquire = withStatus(item.acquire, "pending");
+  // keeps its status (Requeued); a waiting one is reset with the download.
+  if (!hasArtifact && !hasBrowser) {
+    item.acquire = withStatus(item.acquire, "pending");
+    if (item.transcribe.status === "waiting") {
+      item.transcribe = { ...item.transcribe, status: "pending" };
+    }
+  }
   return item;
 }

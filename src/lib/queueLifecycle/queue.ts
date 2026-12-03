@@ -21,6 +21,23 @@ const hasPendingWork = (item: QueueItem) =>
   item.acquire.status === "waiting" ||
   (item.acquire.status === "done" && item.transcribe.status === "pending");
 
+/**
+ * Item id → job index: the row's own, else the first number no row of the queue
+ * holds. Two rows never share one, so `{index}` stays unique.
+ */
+function jobIndexes(items: readonly QueueItem[]): ReadonlyMap<string, number> {
+  const taken = new Set(items.map((it) => it.jobIndex));
+  let free = 1;
+  return new Map(
+    items.map((item) => {
+      if (item.jobIndex !== undefined) return [item.id, item.jobIndex];
+      while (taken.has(free)) free += 1;
+      taken.add(free);
+      return [item.id, free];
+    }),
+  );
+}
+
 export function createQueue(ports: QueuePorts): Queue {
   const { stages, store, log } = ports;
 
@@ -69,6 +86,7 @@ export function createQueue(ports: QueuePorts): Queue {
 
   /** Rows are never mutated: a change replaces the row (I1). */
   function update(id: string, change: (item: QueueItem) => QueueItem) {
+    if (!find(id)) return;
     items = items.map((it) => (it.id === id ? change(it) : it));
     emit();
   }
@@ -173,7 +191,9 @@ export function createQueue(ports: QueuePorts): Queue {
     const released = await releaseFiles(item);
     setBusy(itemId, false);
     if (!released) return refused("releaseFailed");
-    update(itemId, ({ artifact: _a, browserPrepared: _b, ...it }) => ({
+    // The row may have been removed while its files were being released.
+    if (!find(itemId)) return refused("notAllowed");
+    update(itemId,({ artifact: _a, browserPrepared: _b, ...it }) => ({
       ...it,
       transcriptPath: null,
       briefVideo: null,
@@ -205,6 +225,8 @@ export function createQueue(ports: QueuePorts): Queue {
     getSnapshot: () => snapshot,
 
     async load() {
+      // A ready queue is newer than the stored one: reading again would undo it.
+      if (load.status === "ready") return;
       const seq = ++loadSeq;
       load = { status: "loading", error: load.status === "failed" ? load.error : null };
       emit();
@@ -269,8 +291,9 @@ export function createQueue(ports: QueuePorts): Queue {
       if (run) return refused("running");
       if (busy.size > 0) return refused("busy");
       if (!settings.outputDir?.trim()) return refused("notAllowed");
+      const indexes = jobIndexes(items);
       const runnable = items
-        .map((item, index) => ({ item, jobIndex: index + 1 }))
+        .map((item) => ({ item, jobIndex: indexes.get(item.id)! }))
         .filter(
           ({ item }) => canDownloadUrls || item.kind !== "url" || item.acquire.status === "done",
         );
@@ -299,8 +322,7 @@ export function createQueue(ports: QueuePorts): Queue {
     cancelBrief,
 
     async retryBrief(itemId, settings) {
-      const index = items.findIndex((it) => it.id === itemId);
-      const item = items[index];
+      const item = find(itemId);
       if (!item?.transcriptPath) return refused("notAllowed");
       if (briefs.has(itemId)) return refused("busy");
       const brief = { cancelled: false };
@@ -310,7 +332,7 @@ export function createQueue(ports: QueuePorts): Queue {
       log({ kind: "briefStarted", label });
       try {
         const path = await stages.brief(
-          jobRef(item, index + 1),
+          jobRef(item, jobIndexes(items).get(itemId)!),
           item.transcriptPath,
           item.briefVideo ?? item.artifact?.videoForBrief ?? null,
           settings,

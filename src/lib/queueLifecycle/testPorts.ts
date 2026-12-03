@@ -1,5 +1,5 @@
 /** In-memory adapter of the two ports: every stage call waits for the test. */
-import type { AcquiredArtifact, BrowserPreparedPayload, QueueItem } from "../../types/queue";
+import type { ArtifactRef, BrowserPreparedPayload, QueueItem } from "../../types/queue";
 import { defaultAppSettings } from "../../types/settings";
 import { createQueue } from "./queue";
 import type {
@@ -35,8 +35,11 @@ function calls<A, R>() {
   return { list, next };
 }
 
-export function artifact(id: string, bytesOnDisk = 4): AcquiredArtifact {
-  return {
+/** An artifact as Rust would answer it; only tests build one in TypeScript. */
+export const asArtifact = (wire: Record<string, unknown>) => wire as unknown as ArtifactRef;
+
+export function artifact(id: string, bytesOnDisk = 4): ArtifactRef {
+  return asArtifact({
     workDir: `C:\\Temp\\v2t-work-${id}`,
     wavPaths: ["a.wav"],
     sourceMediaFiles: [],
@@ -45,7 +48,7 @@ export function artifact(id: string, bytesOnDisk = 4): AcquiredArtifact {
     displayLabel: id,
     nTracks: 1,
     bytesOnDisk,
-  };
+  });
 }
 
 export function browserPayload(id: string): BrowserPreparedPayload {
@@ -77,12 +80,19 @@ export function row(
   };
 }
 
-export function present(item: QueueItem): DiskFacts {
+export function present(item: { artifact?: unknown; browserPrepared?: unknown }): DiskFacts {
   return {
     artifact: item.artifact ? "present" : "none",
     browser: item.browserPrepared ? "present" : "none",
     briefVideoOutsideWorkDir: false,
   };
+}
+
+/** What `load_ui_queue_state` answers when every stored file is on disk. */
+export function storedState<T extends { id: string; artifact?: unknown; browserPrepared?: unknown }>(
+  items: T[],
+) {
+  return { items, disk: Object.fromEntries(items.map((it) => [it.id, present(it)])) };
 }
 
 export function loaded(
@@ -93,7 +103,7 @@ export function loaded(
   return {
     status: "loaded",
     items,
-    disk: Object.fromEntries(items.map((it) => [it.id, disk[it.id] ?? present(it)])),
+    disk: { ...storedState(items).disk, ...disk },
     unreadRows,
   };
 }
