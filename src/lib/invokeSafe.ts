@@ -1,5 +1,4 @@
 import type {
-  AcquiredArtifact,
   AcquireOutcome,
   BrowserTrackInfo,
   ProcessQueueItemOutcome,
@@ -20,7 +19,7 @@ import type {
   WhisperAcceleration,
   WhisperModelMeta,
 } from "../types/settings";
-import type { QueueItem as PersistedQueueItem } from "../types/queue";
+import type { ArtifactRef, QueueItem as PersistedQueueItem } from "../types/queue";
 import type { TimedTranscript } from "../types/timedTranscript";
 import type { DiskFacts } from "./queueLifecycle/types";
 
@@ -379,7 +378,7 @@ export async function transcribeArtifact(args: {
   jobIndex: number;
   source: string;
   sourceKind: "url" | "file";
-  artifact: AcquiredArtifact;
+  artifact: ArtifactRef;
   settings: AppSettings;
 }): Promise<ProcessQueueItemResult> {
   try {
@@ -405,7 +404,7 @@ export async function transcribeArtifact(args: {
   }
 }
 
-export async function discardArtifact(artifact: AcquiredArtifact): Promise<void> {
+export async function discardArtifact(artifact: ArtifactRef): Promise<void> {
   const { invoke } = await import("@tauri-apps/api/core");
   await invoke("discard_artifact", { artifact });
 }

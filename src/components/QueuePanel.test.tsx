@@ -66,6 +66,7 @@ import {
   transcribeArtifact,
 } from "../lib/invokeSafe";
 
+import { asArtifact } from "../lib/queueLifecycle/testPorts";
 import { defaultAppSettings } from "../types/settings";
 import type { AcquireOutcome } from "../types/job";
 import type { QueueItem } from "../types/queue";
@@ -93,7 +94,7 @@ function restoredArtifactItem(id: string): QueueItem {
     language: null,
     acquire: { status: "done", attempts: 1 },
     transcribe: { status: "pending", attempts: 0 },
-    artifact: {
+    artifact: asArtifact({
       workDir: "C:\\work",
       wavPaths: ["C:\\work\\track.wav"],
       sourceMediaFiles: [],
@@ -102,7 +103,7 @@ function restoredArtifactItem(id: string): QueueItem {
       displayLabel: id,
       nTracks: 1,
       bytesOnDisk: 2 * 1024 * 1024,
-    },
+    }),
   };
 }
 

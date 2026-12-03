@@ -9,7 +9,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { defaultAppSettings } from "../types/settings";
 import type { QueueItem } from "../types/queue";
-import { storedState } from "../lib/queueLifecycle/testPorts";
+import { asArtifact, storedState } from "../lib/queueLifecycle/testPorts";
 import stageFailure from "../test-fixtures/stage-failure.json";
 import { QueuePanel } from "./QueuePanel";
 
@@ -581,7 +581,7 @@ describe("queue changes during a run", () => {
     const first = storedItem("first");
     const browser = storedItem("browser");
     first.acquire.status = "done";
-    first.artifact = {
+    first.artifact = asArtifact({
       workDir: "C:\\Temp\\first",
       wavPaths: ["C:\\Temp\\first\\a.wav"],
       sourceMediaFiles: [],
@@ -590,7 +590,7 @@ describe("queue changes during a run", () => {
       displayLabel: "first",
       nTracks: 1,
       bytesOnDisk: 4,
-    };
+    });
     browser.acquire.status = "done";
     browser.browserPrepared = {
       workDir: "C:\\Temp\\browser",
@@ -629,7 +629,7 @@ const holdingItem = (id: string, transcribe: "pending" | "cancelled" | "error" =
   ...storedItem(id),
   acquire: { status: "done", attempts: 1 },
   transcribe: { status: transcribe, attempts: 0 },
-  artifact: {
+  artifact: asArtifact({
     workDir: `C:\\Temp\\v2t-work-${id}`,
     wavPaths: [`C:\\Temp\\v2t-work-${id}\\a.wav`],
     sourceMediaFiles: [],
@@ -638,7 +638,7 @@ const holdingItem = (id: string, transcribe: "pending" | "cancelled" | "error" =
     displayLabel: id,
     nTracks: 1,
     bytesOnDisk: 4,
-  },
+  }),
 });
 
 const browserItem = (id: string, transcribe: "cancelled" | "error"): QueueItem => ({
@@ -858,7 +858,7 @@ describe("card 60: the language of a downloaded row", () => {
     const waiting = (id: string): QueueItem => ({
       ...storedItem(id),
       acquire: { status: "done", attempts: 1 },
-      artifact: { ...ready, displayLabel: id },
+      artifact: asArtifact({ ...ready, displayLabel: id }),
     });
     mockBackend({
       load_ui_queue: () => [waiting("a"), waiting("b")],

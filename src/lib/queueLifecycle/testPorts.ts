@@ -1,5 +1,5 @@
 /** In-memory adapter of the two ports: every stage call waits for the test. */
-import type { AcquiredArtifact, BrowserPreparedPayload, QueueItem } from "../../types/queue";
+import type { ArtifactRef, BrowserPreparedPayload, QueueItem } from "../../types/queue";
 import { defaultAppSettings } from "../../types/settings";
 import { createQueue } from "./queue";
 import type {
@@ -35,8 +35,11 @@ function calls<A, R>() {
   return { list, next };
 }
 
-export function artifact(id: string, bytesOnDisk = 4): AcquiredArtifact {
-  return {
+/** An artifact as Rust would answer it; only tests build one in TypeScript. */
+export const asArtifact = (wire: Record<string, unknown>) => wire as unknown as ArtifactRef;
+
+export function artifact(id: string, bytesOnDisk = 4): ArtifactRef {
+  return asArtifact({
     workDir: `C:\\Temp\\v2t-work-${id}`,
     wavPaths: ["a.wav"],
     sourceMediaFiles: [],
@@ -45,7 +48,7 @@ export function artifact(id: string, bytesOnDisk = 4): AcquiredArtifact {
     displayLabel: id,
     nTracks: 1,
     bytesOnDisk,
-  };
+  });
 }
 
 export function browserPayload(id: string): BrowserPreparedPayload {

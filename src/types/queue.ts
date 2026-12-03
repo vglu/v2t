@@ -58,19 +58,17 @@ export type SubtaskState = {
   reason?: string;
 };
 
-export type AcquiredArtifact = {
-  workDir: string;
-  wavPaths: string[];
-  sourceMediaFiles: string[];
-  sourceMediaFilesAreAudio: boolean;
-  remoteMediaInfo?: unknown | null;
-  date: string;
-  displayLabel: string;
-  nTracks: number;
-  bytesOnDisk: number;
-  /** Path to video kept for Brief frame extraction (populated when generateBrief=true). */
-  videoForBrief?: string | null;
-};
+/**
+ * What Acquire left on disk. Rust alone defines it (`job.rs::AcquiredArtifact`);
+ * TypeScript carries it back unchanged and reads only these fields.
+ */
+export type ArtifactRef = {
+  readonly workDir: string;
+  /** Approximate size of the audio, for the cap on held files. */
+  readonly bytesOnDisk: number;
+  /** Video kept for Brief frame extraction. */
+  readonly videoForBrief?: string | null;
+} & { readonly __brand: "artifact" };
 
 export type BrowserPreparedPayload = {
   tracks: Array<{
@@ -95,7 +93,7 @@ export type QueueItem = {
   language: string | null;
   acquire: StageState;
   transcribe: StageState;
-  artifact?: AcquiredArtifact;
+  artifact?: ArtifactRef;
   /** Brief video outside the work dir, kept after the artifact was released. */
   briefVideo?: string | null;
   /** Filled when transcribe stage is `done` — path to primary .txt transcript */
