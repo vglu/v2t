@@ -1054,7 +1054,8 @@ async fn finish_acquire(
 /// the file name: folders may carry people's names.
 fn reused_result_line(track: u32, n_tracks: u32, existing: &Path) -> String {
     format!(
-        "Track {track}/{n_tracks}: duplicate source media — using {}",
+        "Track {track}/{n_tracks}: used the finished result of another file with the same audio: \
+         {} (not transcribed again)",
         existing
             .file_name()
             .and_then(|n| n.to_str())
