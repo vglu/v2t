@@ -89,6 +89,30 @@ describe("restore", () => {
     }
   });
 
+  it("a lost file resets a waiting transcription, whatever its next attempt", async () => {
+    const nextAttemptAt = Date.now() + 60_000;
+    const h = await restartWithoutFiles(
+      row("a", "done", "waiting", {
+        artifact: artifact("a"),
+        transcribe: { status: "waiting", attempts: 1, nextAttemptAt },
+      }),
+    );
+
+    expect(h.item("a").transcribe).toEqual({ status: "pending", attempts: 1, nextAttemptAt });
+  });
+
+  it("a second load of a ready queue keeps the rows in memory", async () => {
+    const h = harness();
+    await h.seed(row("a"));
+    h.queue.setLanguage("a", "uk");
+    h.stored.load = loaded([row("a"), row("b")]);
+
+    await h.queue.load();
+
+    expect(h.items().map((it) => [it.id, it.language])).toEqual([["a", "uk"]]);
+    expect(h.queue.getSnapshot().load).toEqual({ status: "ready", error: null });
+  });
+
   it("keeps the payload that is on disk and drops the other", async () => {
     const h = harness();
     const both = row("a", "done", "running", { artifact: artifact("a"), browserPrepared: browserPayload("a") });
