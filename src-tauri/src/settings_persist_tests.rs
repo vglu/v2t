@@ -9,7 +9,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::settings::{load_from, save_to, AppSettings, SecretSlot, SecretStore};
+use crate::settings::{
+    load_from, load_with_documents, save_to, AppSettings, SecretSlot, SecretStore,
+};
 
 const SLOTS: [SecretSlot; 3] = [
     SecretSlot::ApiKey,
@@ -608,6 +610,199 @@ fn a_chosen_download_interval_survives_a_reload() {
 
     assert_eq!(loaded.download_min_interval_ms, 1_000);
     assert_eq!(loaded.download_jitter_ms, 500);
+}
+
+// ── New installation and files of 2.x (card 79) ──────────────────────────────
+
+/// The copy made before the first write of the numbered format.
+fn pre_schema_copy(fx: &Fixture) -> PathBuf {
+    fx.dir.path().join("settings.json.pre-3.0")
+}
+
+/// A file as 2.x wrote it, with every value made up. `full` adds the fields that
+/// an older build may not have written.
+fn write_2x_file(fx: &Fixture, full: bool) -> serde_json::Value {
+    let mut doc = serde_json::json!({
+        "outputDir": "Z:/made-up/out",
+        "filenameTemplate": "{title}-made-up.{ext}",
+        "ffmpegPath": "Z:/made-up/ffmpeg.exe",
+        "ytDlpPath": "Z:/made-up/yt-dlp.exe",
+        "deleteAudioAfter": false,
+        "apiBaseUrl": "https://made-up.example/v1",
+        "apiModel": "made-up-model",
+        "apiKey": "sk-made-up",
+        "language": "de"
+    });
+    if full {
+        let more = serde_json::json!({
+            "transcriptionMode": "localWhisper",
+            "whisperCliPath": "Z:/made-up/whisper-cli.exe",
+            "whisperModelsDir": "Z:/made-up/models",
+            "whisperModel": "small",
+            "geminiApiKey": "gm-made-up",
+            "hfToken": "hf-made-up",
+            "diarizePythonPath": "Z:/made-up/python.exe",
+            "profileId": "custom"
+        });
+        for (key, value) in more.as_object().unwrap() {
+            doc[key] = value.clone();
+        }
+    }
+    fs::write(fx.path(), serde_json::to_vec_pretty(&doc).unwrap()).unwrap();
+    doc
+}
+
+#[test]
+fn card79_new_installation_transcribes_locally_into_documents() {
+    let fx = Fixture::new();
+    let documents = fx.dir.path().join("Documents");
+
+    let s = load_with_documents(&fx.path(), &FakeStore::default(), Some(&documents)).unwrap();
+
+    let wire = serde_json::to_value(&s).unwrap();
+    assert_eq!(wire["transcriptionMode"], "localWhisper");
+    assert_eq!(wire["whisperModel"], "large-v3-turbo");
+    assert_eq!(wire["outputDir"], documents.join("v2t").to_str().unwrap());
+    assert_eq!(wire["language"], serde_json::Value::Null);
+    assert_eq!(wire["uiTheme"], "system");
+    assert_eq!(wire["uiSkin"], "auto");
+    assert_eq!(wire["copyWithTimestamps"], false);
+    assert_eq!(wire["onboardingCompleted"], false);
+    // Reading is not writing.
+    assert!(!fx.path().exists());
+}
+
+#[test]
+fn card79_unknown_documents_folder_leaves_the_output_folder_unset() {
+    let fx = Fixture::new();
+    let s = load_with_documents(&fx.path(), &FakeStore::default(), None).unwrap();
+    assert_eq!(s.output_dir, None);
+}
+
+#[test]
+fn card79_settings_of_2x_keep_their_values_through_load_and_save() {
+    for full in [true, false] {
+        let fx = Fixture::new();
+        let written = write_2x_file(&fx, full);
+        let store = FakeStore::default();
+        let documents = fx.dir.path().join("Documents");
+
+        let loaded = load_with_documents(&fx.path(), &store, Some(&documents)).unwrap();
+        save_to(&fx.path(), &store, &through_webview(&loaded)).unwrap();
+        let again = load_with_documents(&fx.path(), &store, Some(&documents)).unwrap();
+
+        let wire = serde_json::to_value(&again).unwrap();
+        for (key, value) in written.as_object().unwrap() {
+            assert_eq!(&wire[key], value, "full={full} {key}");
+        }
+        if !full {
+            // Missing fields are read as they were before.
+            assert_eq!(wire["transcriptionMode"], "httpApi");
+            assert_eq!(wire["whisperModel"], "base");
+            assert_eq!(wire["whisperCliPath"], serde_json::Value::Null);
+            assert_eq!(wire["onboardingCompleted"], true);
+        }
+    }
+}
+
+#[test]
+fn card79_saved_file_carries_the_schema_number() {
+    let fx = Fixture::new();
+    write_2x_file(&fx, false);
+    let store = FakeStore::default();
+    let loaded = load_from(&fx.path(), &store).unwrap();
+
+    save_to(&fx.path(), &store, &through_webview(&loaded)).unwrap();
+
+    assert_eq!(json_at(&fx.path())["schemaVersion"], 1);
+}
+
+#[test]
+fn card79_the_2x_file_is_copied_once_without_the_keys() {
+    let fx = Fixture::new();
+    write_2x_file(&fx, true);
+    let store = FakeStore::default();
+    let mut loaded = load_from(&fx.path(), &store).unwrap();
+    loaded.filename_template = "first-{title}.{ext}".into();
+
+    save_to(&fx.path(), &store, &loaded).unwrap();
+    let copy = json_at(&pre_schema_copy(&fx));
+    assert_eq!(copy["filenameTemplate"], "{title}-made-up.{ext}");
+    assert_eq!(copy["outputDir"], "Z:/made-up/out");
+    assert!(copy.get("schemaVersion").is_none());
+
+    loaded.filename_template = "second-{title}.{ext}".into();
+    save_to(&fx.path(), &store, &loaded).unwrap();
+
+    assert_eq!(json_at(&pre_schema_copy(&fx)), copy);
+    for key in ["sk-made-up", "gm-made-up", "hf-made-up"] {
+        assert_eq!(fx.file_names_containing(key), Vec::<String>::new());
+    }
+}
+
+#[test]
+fn card79_an_earlier_copy_is_not_overwritten() {
+    let fx = Fixture::new();
+    write_2x_file(&fx, false);
+    fs::write(pre_schema_copy(&fx), "{\"earlier\":true}").unwrap();
+    let store = FakeStore::default();
+    let loaded = load_from(&fx.path(), &store).unwrap();
+
+    save_to(&fx.path(), &store, &loaded).unwrap();
+
+    assert_eq!(json_at(&pre_schema_copy(&fx))["earlier"], true);
+}
+
+#[test]
+fn card79_a_new_installation_has_nothing_to_copy() {
+    let fx = Fixture::new();
+    let store = FakeStore::default();
+    let loaded = load_from(&fx.path(), &store).unwrap();
+
+    save_to(&fx.path(), &store, &loaded).unwrap();
+    save_to(&fx.path(), &store, &loaded).unwrap();
+
+    assert!(!pre_schema_copy(&fx).exists());
+}
+
+#[test]
+fn card79_a_key_the_store_took_later_also_leaves_the_copy() {
+    let fx = Fixture::new();
+    write_2x_file(&fx, false);
+    let mut store = FakeStore {
+        get_fails: true,
+        set_fails: true,
+        ..FakeStore::default()
+    };
+    let loaded = load_from(&fx.path(), &store).unwrap();
+    save_to(&fx.path(), &store, &loaded).unwrap();
+    // The store could not take the key: the copy is as complete as the file.
+    assert_eq!(json_at(&pre_schema_copy(&fx))["apiKey"], "sk-made-up");
+
+    store.get_fails = false;
+    store.set_fails = false;
+    load_from(&fx.path(), &store).unwrap();
+
+    assert_eq!(fx.file_names_containing("sk-made-up"), Vec::<String>::new());
+}
+
+#[test]
+fn card79_chosen_interface_fields_survive_a_save() {
+    let fx = Fixture::new();
+    let mut doc = write_2x_file(&fx, false);
+    doc["uiTheme"] = "dark".into();
+    doc["uiSkin"] = "studio".into();
+    doc["copyWithTimestamps"] = true.into();
+    fs::write(fx.path(), serde_json::to_vec_pretty(&doc).unwrap()).unwrap();
+    let store = FakeStore::default();
+
+    let loaded = load_from(&fx.path(), &store).unwrap();
+    save_to(&fx.path(), &store, &through_webview(&loaded)).unwrap();
+
+    let file = json_at(&fx.path());
+    assert_eq!(file["uiTheme"], "dark");
+    assert_eq!(file["uiSkin"], "studio");
+    assert_eq!(file["copyWithTimestamps"], true);
 }
 
 #[test]

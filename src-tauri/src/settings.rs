@@ -759,6 +759,15 @@ fn remove_from_file(path: &Path, current: &[u8], slots: &[SecretSlot]) -> Result
     write_settings_file(path, &bytes)
 }
 
+/// [`load_from`] that is told where the user's Documents folder is.
+pub fn load_with_documents(
+    path: &Path,
+    store: &dyn SecretStore,
+    _documents: Option<&Path>,
+) -> Result<AppSettings, String> {
+    load_from(path, store)
+}
+
 /// Read settings from `path` and overlay the secrets held by `store`.
 ///
 /// Defaults are returned only when the file does not exist; the API address is

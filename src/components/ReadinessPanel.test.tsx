@@ -23,6 +23,32 @@ describe("ReadinessPanel", () => {
     expect(screen.getByText("Install yt-dlp to process links. Local files can start now.")).toBeInTheDocument();
   });
 
+  // Card 79: a new installation transcribes locally, so the panel has to name
+  // what local transcription still lacks.
+  it.each([
+    ["whisper-cli", false, true],
+    ["the model", true, false],
+  ])("names %s when local transcription lacks it", (_what, cli, model) => {
+    render(
+      <ReadinessPanel
+        report={{
+          ffmpegFound: true, ffmpegPath: "/bin/ffmpeg",
+          ytDlpFound: true, ytDlpPath: "/bin/yt-dlp",
+          whisperCliFound: cli, whisperCliPath: null, whisperModelReady: model,
+        }}
+        documentsPath={null}
+        settings={{
+          outputDir: "/out", apiKey: "", transcriptionMode: "localWhisper", whisperCliPath: null,
+        }}
+        onOpenPreferences={() => {}}
+      />,
+    );
+    expect(screen.getByText("One setup step needs attention")).toBeInTheDocument();
+    const label = cli ? "Whisper model (.bin)" : "whisper-cli (executable)";
+    const row = screen.getByText(label).closest("li");
+    expect(row).toHaveTextContent("Missing");
+  });
+
   it("shows unknown message when report is null", () => {
     render(
       <ReadinessPanel
