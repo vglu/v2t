@@ -27,6 +27,8 @@
     "openai_model_label": "Model",
     "key_label": "Key (if the service needs one)",
     "key_hint": "Kept in the system credential store and sent only to the address it was saved with. For another address, clear the field, save, and enter the key again.",
+    "part_label": "Transcript part size, characters",
+    "part_hint": "A long transcript is sent in parts of this size and the results are combined. Empty = 8000, suited to a small local model. The model's context must hold a part plus the instructions.",
     "check": "Check the service",
     "check_ok": "The service answers.",
     "mode_label": "Document type",

@@ -82,6 +82,21 @@ export function BriefServiceFields({
         />
         <p className="hint">{t("brief.key_hint")}</p>
       </label>
+      <label className="field">
+        <span>{t("brief.part_label")}</span>
+        <input
+          type="number"
+          data-testid="brief-part-chars"
+          min={0}
+          step={1000}
+          value={settings.briefPartChars || ""}
+          placeholder="8000"
+          onChange={(e) =>
+            edit({ briefPartChars: Math.max(0, Math.floor(Number(e.target.value) || 0)) })
+          }
+        />
+        <p className="hint">{t("brief.part_hint")}</p>
+      </label>
       <button
         type="button"
         className="ghost"

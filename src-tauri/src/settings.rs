@@ -484,6 +484,10 @@ pub struct AppSettings {
     /// together with the address it was saved with.
     #[serde(default)]
     pub brief_api_key: String,
+    /// Longest part of a transcript sent in one Brief request, in characters;
+    /// 0 → the default of the service, see `brief_part_limit`.
+    #[serde(default)]
+    pub brief_part_chars: u32,
 
     /// Secrets the credential store failed to read at load time. An empty value
     /// for such a secret means "unknown", not "delete". Travels to the webview
@@ -641,6 +645,7 @@ impl Default for AppSettings {
             brief_base_url: String::new(),
             brief_openai_model: String::new(),
             brief_api_key: String::new(),
+            brief_part_chars: 0,
             unread_secrets: Vec::new(),
         }
     }
@@ -696,6 +701,18 @@ impl AppSettings {
     /// What every yt-dlp request built for these settings must be told.
     pub(crate) fn yt_dlp_config_files(&self) -> crate::yt_dlp_args::YtDlpConfigFiles {
         crate::yt_dlp_args::YtDlpConfigFiles::from_ignore_setting(self.yt_dlp_ignore_config)
+    }
+
+    /// Characters of transcript in one Brief request. By default Gemini gets as
+    /// much as it got before parts existed; an OpenAI-compatible service gets
+    /// what a small local model can hold.
+    pub(crate) fn brief_part_limit(&self) -> usize {
+        const SMALLEST: u32 = 1_000;
+        match self.brief_part_chars {
+            0 if self.brief_provider == BriefProviderKind::OpenAiCompatible => 8_000,
+            0 => 50_000,
+            chosen => chosen.max(SMALLEST) as usize,
+        }
     }
 
     /// Returns the Gemini model to use for Brief / FDD generation.

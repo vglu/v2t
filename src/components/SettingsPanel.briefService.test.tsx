@@ -79,6 +79,12 @@ describe("SettingsPanel — Brief service", () => {
     });
   });
 
+  it("takes the size of a transcript part", () => {
+    const { onChange, settings } = show(openAi);
+    fireEvent.change(screen.getByTestId("brief-part-chars"), { target: { value: "20000" } });
+    expect(onChange).toHaveBeenLastCalledWith({ ...settings, briefPartChars: 20000 });
+  });
+
   it("asks the backend to check the service with the settings on screen", async () => {
     vi.mocked(invoke).mockImplementation(async (command) =>
       command === "check_brief_service" ? { local: true } : null,

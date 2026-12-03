@@ -15,9 +15,10 @@ use tokio_util::sync::CancellationToken;
 
 use crate::brief_http::{self, RetryPolicy};
 use crate::brief_provider::{
-    anchor_prompt, anchors_of, design_doc, doc_frame_header, doc_prompt, frame_image,
-    gate_decisions, gate_frame_header, gate_prompt, raw_excerpt, BriefAnchor, BriefDoc,
-    BriefFrame, BriefProvider, FrameGateDecision, DOC_CLOSING, GATE_CLOSING,
+    anchor_prompt, anchors_of, design_doc, doc_frame_header, doc_prompt, fold_prompt, folded,
+    frame_image, gate_decisions, gate_frame_header, gate_prompt, raw_excerpt, BriefAnchor,
+    BriefDoc, BriefFrame, BriefProvider, FoldedSummary, FrameGateDecision, DOC_CLOSING,
+    GATE_CLOSING,
 };
 use crate::pipeline::JOB_CANCELLED_MSG;
 use crate::settings::BriefDocMode;
@@ -360,6 +361,19 @@ impl BriefProvider for OpenAiProvider {
             Err(other) => return Err(other.message()),
         };
         Ok(gate_decisions(&self.parse(&text)?, frames))
+    }
+
+    async fn fold_summaries(
+        &self,
+        summaries: &str,
+        cancel: &CancellationToken,
+    ) -> Result<FoldedSummary, String> {
+        let prompt = Value::String(fold_prompt(summaries));
+        let text = self
+            .chat(prompt, false, cancel)
+            .await
+            .map_err(Failure::message)?;
+        folded(&self.parse(&text)?).ok_or_else(|| format!("{SERVICE} returned no summary"))
     }
 
     fn notices(&self) -> Vec<String> {

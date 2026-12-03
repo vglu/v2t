@@ -310,7 +310,8 @@ async fn long_part_summaries_are_folded_in_levels() {
     // Not all summaries at once, and the folds are folded again.
     assert!(folds.len() > 2, "{}", folds.len());
     assert!(folds.iter().all(|f| f.chars().count() < parts * 900));
-    assert!(folds.last().unwrap().contains("folded 1 "));
+    assert!(!folds[0].contains("folded "));
+    assert!(folds.last().unwrap().contains("folded "));
     assert!(run.markdown().contains(&format!("folded {} ", folds.len())));
 }
 

@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use tokio_util::sync::CancellationToken;
 
 use crate::brief_ado;
+use crate::brief_chunks::InParts;
 use crate::brief_frames;
 use crate::brief_gate;
 use crate::brief_key::{self, KeyChoice};
@@ -28,10 +29,6 @@ const CHECK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 
 const WITHOUT_FRAMES_NOTE: &str =
     "Without frames: the model does not accept images, so this document is made from the text only.";
-
-/// Maximum transcript length (chars) sent to the LLM in a single call.
-/// Approx 50k chars ≈ 1.5h of dense speech. Above this we truncate with a note.
-const MAX_TRANSCRIPT_CHARS: usize = 50_000;
 
 /// Minimum anchors to keep after scene selection / LLM snap (Brief path).
 const MIN_ANCHORS: usize = 5;
@@ -199,16 +196,14 @@ pub async fn run_pipeline_with_provider(
         .and_then(|p| std::fs::read_to_string(p).ok());
     let transcript_for_llm = vtt_text.as_deref().unwrap_or(&transcript_text);
 
-    // Truncate very long transcripts with a note
-    let (transcript_llm, was_truncated) = truncate_transcript(transcript_for_llm, MAX_TRANSCRIPT_CHARS);
-    if was_truncated {
-        emit_brief_progress(
-            sink, job_id, "brief-trunc",
-            &format!(
-                "Transcript truncated to at most {MAX_TRANSCRIPT_CHARS} characters for Brief. The document covers the first portion."
-            ),
-        );
-    }
+    // Nothing is cut off: a long transcript is read part by part.
+    let transcript_llm = transcript_for_llm.to_string();
+    let on_part = |message: String| emit_brief_progress(sink, job_id, "brief-part", &message);
+    let provider = InParts {
+        provider: provider.as_ref(),
+        limit: settings.brief_part_limit(),
+        progress: &on_part,
+    };
 
     // Check for ASR hallucination gaps (long repeated phrases)
     let has_gaps = detect_transcript_gaps(&transcript_llm);
@@ -272,7 +267,7 @@ pub async fn run_pipeline_with_provider(
 
         // FDD: LLM timestamps (validated to duration). Brief: scene-first.
         let anchors = select_scene_anchors(
-            provider.as_ref(),
+            &provider,
             &transcript_llm,
             &scenes,
             brief_frames::MAX_FRAMES,
@@ -555,22 +550,6 @@ fn emit_brief_progress(sink: &SinkHandle, job_id: &str, phase: &str, message: &s
         subtask_total: None,
         subtask_percent: None,
     }));
-}
-
-/// Truncate transcript to `max_chars` at a line boundary if possible.
-fn truncate_transcript(text: &str, max_chars: usize) -> (String, bool) {
-    let Some(byte_limit) = text.char_indices().nth(max_chars).map(|(index, _)| index) else {
-        return (text.to_string(), false);
-    };
-    // Find a newline boundary near the limit
-    let slice = &text[..byte_limit];
-    let cut = slice.rfind('\n').unwrap_or(byte_limit);
-    let truncated = format!(
-        "{}\n\n[Transcript truncated — document covers first {} characters only.]",
-        &text[..cut],
-        max_chars,
-    );
-    (truncated, true)
 }
 
 /// Detect hallucination loops: same line repeated 5+ times in a 100-line window.
@@ -1083,70 +1062,6 @@ mod tests {
             Box::new(crate::brief_provider::MockProvider::failing_doc("provider reached")),
         ).await;
         assert!(result.unwrap_err().contains("provider reached"));
-    }
-
-    #[test]
-    fn truncate_at_boundary() {
-        let text = "line1\nline2\nline3";
-        let (t, was) = truncate_transcript(text, 10);
-        assert!(was);
-        assert!(t.starts_with("line1\n") || t.starts_with("line1"));
-    }
-
-    #[test]
-    fn truncate_no_truncate_needed() {
-        let text = "short";
-        let (t, was) = truncate_transcript(text, 100);
-        assert!(!was);
-        assert_eq!(t, "short");
-    }
-
-    #[test]
-    fn truncate_cyrillic_and_emoji_at_character_boundary() {
-        let (text, was) = truncate_transcript("аб🙂в", 3);
-        assert!(was);
-        assert_eq!(
-            text,
-            "аб🙂\n\n[Transcript truncated — document covers first 3 characters only.]"
-        );
-    }
-
-    #[test]
-    fn truncate_inside_emoji_byte_sequence() {
-        let (text, was) = truncate_transcript("a🙂бx", 3);
-        assert!(was);
-        assert_eq!(
-            text,
-            "a🙂б\n\n[Transcript truncated — document covers first 3 characters only.]"
-        );
-    }
-
-    #[test]
-    fn truncate_multibyte_text_at_exact_limit() {
-        let (text, was) = truncate_transcript("аб🙂", 3);
-        assert!(!was);
-        assert_eq!(text, "аб🙂");
-    }
-
-    #[test]
-    fn truncate_multibyte_text_at_line_boundary() {
-        let (text, was) = truncate_transcript("аб🙂\nвгд", 5);
-        assert!(was);
-        assert_eq!(
-            text,
-            "аб🙂\n\n[Transcript truncated — document covers first 5 characters only.]"
-        );
-    }
-
-    #[test]
-    fn truncate_nonempty_text_at_zero() {
-        let (text, was) = truncate_transcript("🙂", 0);
-        assert!(was);
-        assert_eq!(
-            text,
-            "\n\n[Transcript truncated — document covers first 0 characters only.]"
-        );
-        assert_eq!(truncate_transcript("", 0), (String::new(), false));
     }
 
     #[test]

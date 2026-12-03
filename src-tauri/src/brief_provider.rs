@@ -262,6 +262,19 @@ pub trait BriefProvider: Send + Sync {
             .collect())
     }
 
+    /// One title and summary for the summaries of consecutive parts of a
+    /// recording. Without a model they are only put one after another.
+    async fn fold_summaries(
+        &self,
+        summaries: &str,
+        _cancel: &CancellationToken,
+    ) -> Result<FoldedSummary, String> {
+        Ok(FoldedSummary {
+            title: String::new(),
+            summary: summaries.to_string(),
+        })
+    }
+
     /// What the user should be told about this service before a run.
     fn notices(&self) -> Vec<String> {
         Vec::new()
@@ -271,6 +284,32 @@ pub trait BriefProvider: Send + Sync {
     async fn check(&self, _cancel: &CancellationToken) -> Result<(), String> {
         Ok(())
     }
+}
+
+/// Result of [`BriefProvider::fold_summaries`].
+#[derive(Debug, Clone)]
+pub struct FoldedSummary {
+    pub title: String,
+    pub summary: String,
+}
+
+pub(crate) fn fold_prompt(summaries: &str) -> String {
+    format!(
+        "Below are summaries of consecutive parts of one recorded meeting, in order. Write one \
+         title and one summary of the whole meeting. Keep names, numbers and decisions as they \
+         are written; never invent. Answer in the language of the summaries.\n\
+         Respond with JSON only: {{\"title\": \"string\", \"summary\": \"string\"}}\n\n\
+         Summaries:\n{summaries}\n"
+    )
+}
+
+/// The parsed answer to [`fold_prompt`]; `None` without a summary.
+pub(crate) fn folded(parsed: &serde_json::Value) -> Option<FoldedSummary> {
+    let summary = parsed["summary"].as_str().filter(|s| nonblank(s))?;
+    Some(FoldedSummary {
+        title: parsed["title"].as_str().unwrap_or("").to_string(),
+        summary: summary.to_string(),
+    })
 }
 
 /// Per-frame decision from the FDD caption-gate.
@@ -679,6 +718,30 @@ pub(crate) fn gate_decisions(
 
 #[async_trait::async_trait]
 impl BriefProvider for GeminiProvider {
+    async fn fold_summaries(
+        &self,
+        summaries: &str,
+        cancel: &CancellationToken,
+    ) -> Result<FoldedSummary, String> {
+        let body = serde_json::json!({
+            "contents": [{"parts": [{"text": fold_prompt(summaries)}]}],
+            "generationConfig": {
+                "responseMimeType": "application/json",
+                "maxOutputTokens": 4096,
+                "temperature": 0.2
+            }
+        });
+        let resp = self.post_json(":generateContent", body, cancel).await?;
+        let text = self.extract_text(&resp)?;
+        let parsed: serde_json::Value = serde_json::from_str(text.trim()).map_err(|e| {
+            format!(
+                "Failed to parse summary JSON: {e}\nRaw: {}",
+                raw_excerpt(&text, &self.api_key, 400)
+            )
+        })?;
+        folded(&parsed).ok_or_else(|| "Gemini returned no summary".to_string())
+    }
+
     async fn check(&self, cancel: &CancellationToken) -> Result<(), String> {
         let body = serde_json::json!({
             "contents": [{"parts": [{"text": "Reply with the single word: ok"}]}]

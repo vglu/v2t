@@ -9,6 +9,7 @@ mod api_token_store;
 mod artifact;
 mod audio_save;
 pub mod brief_ado;
+mod brief_chunks;
 pub mod brief_frames;
 pub mod brief_gate;
 mod brief_http;

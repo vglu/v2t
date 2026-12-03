@@ -208,6 +208,8 @@ export type AppSettings = {
   briefOpenaiModel: string;
   /** Its optional key (keyring, kept with the address it was saved with). */
   briefApiKey: string;
+  /** Longest part of a transcript per request, in characters; 0 = the service default. */
+  briefPartChars: number;
 };
 
 export type ApiServerSettings = {
@@ -287,6 +289,7 @@ export const defaultAppSettings: AppSettings = {
   briefBaseUrl: "",
   briefOpenaiModel: "",
   briefApiKey: "",
+  briefPartChars: 0,
 };
 
 export type DependencyReport = {
