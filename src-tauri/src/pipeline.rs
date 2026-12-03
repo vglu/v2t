@@ -1341,6 +1341,20 @@ fn copy_first_pass_video(
     })
 }
 
+/// Remove a file a just-killed process may still hold: Windows ends the process
+/// tree asynchronously. Gives up after about two seconds.
+async fn remove_when_released(path: &Path) -> std::io::Result<()> {
+    let mut result = fs::remove_file(path);
+    for _ in 0..20 {
+        if result.is_ok() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        result = fs::remove_file(path);
+    }
+    result
+}
+
 /// yt-dlp's unfinished files for `video`: `<stem>.mp4.part`, `<stem>.f137.mp4.ytdl`,
 /// `<stem>.mp4.part-Frag3` and the like.
 fn partial_files_of(video: &Path) -> Vec<PathBuf> {
@@ -1409,7 +1423,7 @@ async fn download_single_video(
         // that were there before it stay.
         for left in partial_files_of(&plan.path) {
             if !partial_before.contains(&left) {
-                if let Err(e) = fs::remove_file(&left) {
+                if let Err(e) = remove_when_released(&left).await {
                     log_video(maybe_log, &format!("Could not remove a partial file: {e}"));
                 }
             }
