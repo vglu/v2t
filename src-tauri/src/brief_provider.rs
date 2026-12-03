@@ -9,6 +9,7 @@ use base64::Engine;
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
+use crate::brief_http::{self, RetryPolicy};
 use crate::gemini_http::{redact_key, with_key};
 use crate::settings::BriefDocMode;
 
@@ -275,6 +276,7 @@ pub struct GeminiProvider {
     pub model: String,
     pub mode: BriefDocMode,
     base_url: String,
+    retry: RetryPolicy,
 }
 
 impl GeminiProvider {
@@ -285,13 +287,23 @@ impl GeminiProvider {
             model,
             mode,
             base_url: GEMINI_BASE.to_string(),
+            retry: RetryPolicy::default(),
         }
     }
 
-    /// Point the provider at a local address.
+    /// Point the provider at a local address; the waits between attempts are
+    /// then short.
     #[cfg(test)]
     pub(crate) fn with_base_url(mut self, base_url: &str) -> Self {
         self.base_url = base_url.to_string();
+        self.retry.delay = std::time::Duration::from_millis(1);
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_retry_delay(mut self, delay: std::time::Duration) -> Self {
+        self.retry.delay = delay;
+        self.retry.max_delay = delay;
         self
     }
 
@@ -308,7 +320,7 @@ impl GeminiProvider {
             biased;
             _ = cancel.cancelled() => return Err(crate::pipeline::JOB_CANCELLED_MSG.to_string()),
             response = async {
-                let resp = req.send().await
+                let resp = brief_http::send(req, self.retry).await
                     .map_err(|e| format!("Gemini request failed: {}", e.without_url()))?;
                 let status = resp.status();
                 if status.as_u16() == 429 {
@@ -330,12 +342,28 @@ impl GeminiProvider {
         }
     }
 
-    fn extract_text(resp: &serde_json::Value) -> Result<String, String> {
-        resp["candidates"][0]["content"]["parts"][0]["text"]
+    /// The text of the answer, or why there is none to use.
+    fn extract_text(&self, resp: &serde_json::Value) -> Result<String, String> {
+        if let Some(reason) = resp["promptFeedback"]["blockReason"].as_str() {
+            let reason = raw_excerpt(reason, &self.api_key, 80);
+            return Err(format!("Gemini refused the request: {reason}"));
+        }
+        let candidate = &resp["candidates"][0];
+        if let Some(reason) = candidate["finishReason"].as_str().filter(|r| *r != "STOP") {
+            let reason = raw_excerpt(reason, &self.api_key, 80);
+            return Err(format!("Gemini did not complete the answer: {reason}"));
+        }
+        candidate["content"]["parts"][0]["text"]
             .as_str()
             .map(str::to_owned)
             .ok_or_else(|| "Gemini returned no text in response".to_string())
     }
+}
+
+/// A piece of what the service said, fit for an error text: the key is cut out
+/// of the whole before it is shortened to `max_bytes`.
+pub(crate) fn raw_excerpt(raw: &str, api_key: &str, max_bytes: usize) -> String {
+    truncate_utf8_bytes(&redact_key(raw, api_key), max_bytes).to_string()
 }
 
 // Pass-1 system prompt (adapted from video-to-spec anchors.py)
@@ -433,9 +461,13 @@ Transcript:
         });
 
         let resp = self.post_json(":generateContent", body, cancel).await?;
-        let text = Self::extract_text(&resp)?;
-        let parsed: serde_json::Value =
-            serde_json::from_str(&text).map_err(|e| format!("Failed to parse anchor JSON: {e}\nRaw: {text}"))?;
+        let text = self.extract_text(&resp)?;
+        let parsed: serde_json::Value = serde_json::from_str(&text).map_err(|e| {
+            format!(
+                "Failed to parse anchor JSON: {e}\nRaw: {}",
+                raw_excerpt(&text, &self.api_key, 400)
+            )
+        })?;
 
         let anchors_raw = parsed["anchors"]
             .as_array()
@@ -570,12 +602,16 @@ Transcript:
         });
 
         let resp = self.post_json(":generateContent", body, cancel).await?;
-        let text = Self::extract_text(&resp)?;
+        let text = self.extract_text(&resp)?;
 
         // Strip markdown code fences if model wrapped output despite responseMimeType
         let clean = text.trim().trim_start_matches("```json").trim_start_matches("```").trim_end_matches("```").trim();
-        let parsed: serde_json::Value =
-            serde_json::from_str(clean).map_err(|e| format!("Failed to parse doc JSON: {e}\nRaw: {}", truncate_utf8_bytes(clean, 500)))?;
+        let parsed: serde_json::Value = serde_json::from_str(clean).map_err(|e| {
+            format!(
+                "Failed to parse doc JSON: {e}\nRaw: {}",
+                raw_excerpt(clean, &self.api_key, 500)
+            )
+        })?;
 
         let mut doc = brief_doc_from_json(&parsed, source_name);
         if !doc.has_content() {
@@ -657,7 +693,7 @@ There are {n} screenshots (frame_index 0..{last}). Classify every one."#,
         });
 
         let resp = self.post_json(":generateContent", body, cancel).await?;
-        let text = Self::extract_text(&resp)?;
+        let text = self.extract_text(&resp)?;
         let clean = text
             .trim()
             .trim_start_matches("```json")
@@ -665,7 +701,12 @@ There are {n} screenshots (frame_index 0..{last}). Classify every one."#,
             .trim_end_matches("```")
             .trim();
         let parsed: serde_json::Value = serde_json::from_str(clean)
-            .map_err(|e| format!("Failed to parse gate JSON: {e}\nRaw: {}", truncate_utf8_bytes(clean, 400)))?;
+            .map_err(|e| {
+                format!(
+                    "Failed to parse gate JSON: {e}\nRaw: {}",
+                    raw_excerpt(clean, &self.api_key, 400)
+                )
+            })?;
 
         let mut decisions: Vec<FrameGateDecision> = frames
             .iter()

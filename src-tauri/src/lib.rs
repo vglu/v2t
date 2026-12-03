@@ -11,6 +11,7 @@ mod audio_save;
 pub mod brief_ado;
 pub mod brief_frames;
 pub mod brief_gate;
+mod brief_http;
 pub mod brief_md;
 #[cfg(test)]
 mod brief_minor_tests;

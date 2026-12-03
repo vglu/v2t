@@ -362,8 +362,18 @@ pub async fn run_pipeline_with_provider(
     if cancel.is_cancelled() {
         return Err(pipeline::JOB_CANCELLED_MSG.to_string());
     }
-    let staged_md =
-        brief_md::stage_design_markdown(&doc, &frames_with_captions, out_dir, stem);
+    // Rendering and file work block: off the async threads.
+    let doc = std::sync::Arc::new(doc);
+    let frames_with_captions = std::sync::Arc::new(frames_with_captions);
+    let staged_md = {
+        let (doc, frames) = (doc.clone(), frames_with_captions.clone());
+        let (out_dir, stem) = (out_dir.to_path_buf(), stem.to_string());
+        tokio::task::spawn_blocking(move || {
+            brief_md::stage_design_markdown(&doc, &frames, &out_dir, &stem)
+        })
+        .await
+        .map_err(|e| format!("Markdown task failed: {e}"))?
+    };
 
     if cancel.is_cancelled() {
         return Err(pipeline::JOB_CANCELLED_MSG.to_string());
@@ -374,9 +384,17 @@ pub async fn run_pipeline_with_provider(
 
     let suffix = settings.brief_doc_mode.pdf_suffix();
     let pdf_path = out_dir.join(format!("{stem}.{suffix}.pdf"));
-    let staged_pdf = brief_pdf::render_brief_pdf_bytes(&doc, &frames_with_captions).and_then(|bytes| {
-        settings_file::stage(&pdf_path, &bytes).map_err(|e| format!("Failed to write PDF: {e}"))
-    });
+    let staged_pdf = {
+        let pdf_path = pdf_path.clone();
+        tokio::task::spawn_blocking(move || {
+            brief_pdf::render_brief_pdf_bytes(&doc, &frames_with_captions).and_then(|bytes| {
+                settings_file::stage(&pdf_path, &bytes)
+                    .map_err(|e| format!("Failed to write PDF: {e}"))
+            })
+        })
+        .await
+        .map_err(|e| format!("PDF task failed: {e}"))?
+    };
 
     // Last point where Stop wins: once publication starts, the result is reported.
     if cancel.is_cancelled() {

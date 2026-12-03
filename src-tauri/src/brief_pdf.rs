@@ -734,7 +734,7 @@ pub(crate) fn wrap_text(text: &str, max_chars: usize) -> Vec<String> {
         for word in para.split_whitespace() {
             if cur.is_empty() {
                 cur.push_str(word);
-            } else if cur.len() + 1 + word.len() <= max_chars {
+            } else if cur.chars().count() + 1 + word.chars().count() <= max_chars {
                 cur.push(' ');
                 cur.push_str(word);
             } else {

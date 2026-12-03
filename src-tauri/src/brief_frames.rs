@@ -37,6 +37,10 @@ async fn run_frame_command(
         return Err(JOB_CANCELLED_MSG.to_string());
     }
 
+    // Without it every ffmpeg call of a windowed app opens a console.
+    #[cfg(windows)]
+    command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+
     let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

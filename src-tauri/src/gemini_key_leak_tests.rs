@@ -689,7 +689,12 @@ async fn rate_limit_messages_are_unchanged() {
         Err("Gemini rate limit hit (free tier). Wait and retry, or enable billing.".to_string())
     );
 
-    let (base, _rx) = serve_once("429 Too Many Requests", &echoing_body());
+    // Card 49: Brief tries a rate-limited request three times before it gives up.
+    let server = crate::test_http::MockServer::always(crate::test_http::Reply::status(
+        429,
+        echoing_body(),
+    ));
+    let base = format!("{}/v1beta", server.url);
     assert_eq!(
         brief_error(&base, Pass::DetectMoments).await,
         "Gemini rate limit hit. Wait and retry, or enable billing."
