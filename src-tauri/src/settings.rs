@@ -114,8 +114,13 @@ pub struct ApiServerSettings {
     #[serde(default = "default_api_server_port")]
     pub port: u16,
     /// Static bearer token. Generated on first enable; visible in the API panel.
+    /// Cleared from disk, stored in keyring.
     #[serde(default)]
     pub bearer_token: String,
+    /// Hosts a webhook may be sent to besides localhost, 127.0.0.1 and ::1.
+    /// Kept as typed; empty entries are ignored.
+    #[serde(default)]
+    pub webhook_allowed_hosts: Vec<String>,
 }
 
 impl Default for ApiServerSettings {
@@ -124,6 +129,7 @@ impl Default for ApiServerSettings {
             enabled: false,
             port: default_api_server_port(),
             bearer_token: String::new(),
+            webhook_allowed_hosts: Vec::new(),
         }
     }
 }
@@ -604,17 +610,24 @@ pub enum SecretSlot {
     ApiKey,
     GeminiApiKey,
     HfToken,
+    ApiBearerToken,
 }
 
 impl SecretSlot {
-    const ALL: [SecretSlot; 3] = [Self::ApiKey, Self::GeminiApiKey, Self::HfToken];
+    const ALL: [SecretSlot; 4] = [
+        Self::ApiKey,
+        Self::GeminiApiKey,
+        Self::HfToken,
+        Self::ApiBearerToken,
+    ];
 
-    /// Field name of the secret in `settings.json`.
-    fn field(self) -> &'static str {
+    /// Where the secret sits in `settings.json` (JSON pointer).
+    fn pointer(self) -> &'static str {
         match self {
-            Self::ApiKey => "apiKey",
-            Self::GeminiApiKey => "geminiApiKey",
-            Self::HfToken => "hfToken",
+            Self::ApiKey => "/apiKey",
+            Self::GeminiApiKey => "/geminiApiKey",
+            Self::HfToken => "/hfToken",
+            Self::ApiBearerToken => "/apiServer/bearerToken",
         }
     }
 
@@ -623,6 +636,7 @@ impl SecretSlot {
             Self::ApiKey => &s.api_key,
             Self::GeminiApiKey => &s.gemini_api_key,
             Self::HfToken => &s.hf_token,
+            Self::ApiBearerToken => &s.api_server.bearer_token,
         }
     }
 
@@ -631,6 +645,7 @@ impl SecretSlot {
             Self::ApiKey => &mut s.api_key,
             Self::GeminiApiKey => &mut s.gemini_api_key,
             Self::HfToken => &mut s.hf_token,
+            Self::ApiBearerToken => &mut s.api_server.bearer_token,
         }
     }
 }
@@ -651,6 +666,7 @@ impl SecretStore for OsSecretStore {
             SecretSlot::ApiKey => api_key_store::get(),
             SecretSlot::GeminiApiKey => crate::gemini_key_store::get(),
             SecretSlot::HfToken => crate::hf_token_store::get(),
+            SecretSlot::ApiBearerToken => crate::api_token_store::get(),
         }
     }
 
@@ -659,6 +675,7 @@ impl SecretStore for OsSecretStore {
             SecretSlot::ApiKey => api_key_store::set(value),
             SecretSlot::GeminiApiKey => crate::gemini_key_store::set(value),
             SecretSlot::HfToken => crate::hf_token_store::set(value),
+            SecretSlot::ApiBearerToken => crate::api_token_store::set(value),
         }
     }
 }
@@ -685,7 +702,7 @@ fn reads_back(store: &dyn SecretStore, slot: SecretSlot, value: &str) -> bool {
 }
 
 fn secret_in<'a>(doc: Option<&'a Value>, slot: SecretSlot) -> &'a str {
-    doc.and_then(|d| d.get(slot.field()))
+    doc.and_then(|d| d.pointer(slot.pointer()))
         .and_then(Value::as_str)
         .unwrap_or("")
 }
@@ -697,8 +714,10 @@ fn blank_secrets(doc: &mut Value, slots: &[SecretSlot]) -> bool {
         if secret_in(Some(doc), *slot).is_empty() {
             continue;
         }
-        doc[slot.field()] = Value::String(String::new());
-        changed = true;
+        if let Some(secret) = doc.pointer_mut(slot.pointer()) {
+            *secret = Value::String(String::new());
+            changed = true;
+        }
     }
     changed
 }

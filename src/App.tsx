@@ -47,7 +47,9 @@ function resolveAutoLanguage(): SupportedLanguage {
 /** A secret just saved with a value is known again: from then on an empty value
  * means "delete" for it. */
 function forgetUnreadMarks(target: AppSettings, saved: AppSettings): AppSettings {
-  const kept = target.unreadSecrets?.filter((slot) => !saved[slot].trim());
+  const kept = target.unreadSecrets?.filter(
+    (slot) => !(slot === "apiBearerToken" ? saved.apiServer.bearerToken : saved[slot]).trim(),
+  );
   if (kept?.length === target.unreadSecrets?.length) return target;
   return { ...target, unreadSecrets: kept };
 }

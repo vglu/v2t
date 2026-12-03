@@ -1559,6 +1559,7 @@ impl Receiver {
 
     fn target(&self, secret: Option<&str>) -> WebhookTarget {
         WebhookTarget {
+            allowed_hosts: Vec::new(),
             url: self.url.clone(),
             secret: secret.map(str::to_string),
         }
@@ -1906,7 +1907,11 @@ async fn a_dropped_connection_is_tried_three_times() {
             drop(socket);
         }
     }));
-    let target = WebhookTarget { url, secret: None };
+    let target = WebhookTarget {
+        url,
+        secret: None,
+        allowed_hosts: Vec::new(),
+    };
     let error = webhook::deliver(&target, "e", "api-1", json!({}))
         .await
         .unwrap_err();

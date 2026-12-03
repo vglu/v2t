@@ -59,7 +59,7 @@ export type GpuKind = "nvidia" | "amd" | "intel" | "none";
 export type GpuInfo = { kind: GpuKind; names: string[] };
 
 /** Secrets kept in the OS credential store. Mirror of Rust `SecretSlot`. */
-export type SecretSlot = "apiKey" | "geminiApiKey" | "hfToken";
+export type SecretSlot = "apiKey" | "geminiApiKey" | "hfToken" | "apiBearerToken";
 
 export type AppSettings = {
   /** Set by `load_settings` for secrets the credential store failed to read; send it
@@ -182,6 +182,8 @@ export type ApiServerSettings = {
   port: number;
   /** Static bearer token; auto-generated on first enable. */
   bearerToken: string;
+  /** Hosts a webhook may go to besides localhost, as typed (one per entry). */
+  webhookAllowedHosts?: string[];
 };
 
 export const defaultAppSettings: AppSettings = {
@@ -220,7 +222,7 @@ export const defaultAppSettings: AppSettings = {
   diarizeScriptPath: null,
   diarizeFailPolicy: "keepTranscript",
   uiLanguage: "auto",
-  apiServer: { enabled: false, port: 8788, bearerToken: "" },
+  apiServer: { enabled: false, port: 8788, bearerToken: "", webhookAllowedHosts: [] },
   visionMode: "disabled",
   geminiModel: "gemini-2.5-flash",
   geminiApiKey: "",

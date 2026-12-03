@@ -1901,6 +1901,31 @@ export function SettingsPanel({
             />
           </label>
 
+          <label className="field">
+            <span>{t("rest.webhook_hosts_label")}</span>
+            <textarea
+              className="mono"
+              rows={3}
+              spellCheck={false}
+              data-testid="api-server-webhook-hosts"
+              aria-describedby="api-server-webhook-hosts-hint"
+              value={(settings.apiServer.webhookAllowedHosts ?? []).join("\n")}
+              onChange={(e) =>
+                onChange({
+                  ...settings,
+                  apiServer: {
+                    ...settings.apiServer,
+                    webhookAllowedHosts: e.target.value.split("\n"),
+                  },
+                })
+              }
+              placeholder="hooks.example.com"
+            />
+          </label>
+          <p className="hint" id="api-server-webhook-hosts-hint">
+            {t("rest.webhook_hosts_hint")}
+          </p>
+
           {settings.apiServer.bearerToken ? (
             <label className="field">
               <span>Bearer token</span>
