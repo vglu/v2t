@@ -1038,6 +1038,20 @@ mod tests {
     }
 
     #[test]
+    fn card48_participant_panel_crop_is_on_unless_turned_off() {
+        let key = "briefCropParticipantPanel";
+        let mut json = serde_json::to_value(AppSettings::default()).unwrap();
+        assert_eq!(json[key], true);
+        // Settings saved before the setting existed.
+        json.as_object_mut().unwrap().remove(key);
+        let old: AppSettings = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(serde_json::to_value(old).unwrap()[key], true);
+        json[key] = false.into();
+        let off: AppSettings = serde_json::from_value(json).unwrap();
+        assert_eq!(serde_json::to_value(off).unwrap()[key], false);
+    }
+
+    #[test]
     fn brief_model_profile_defaults_fast() {
         let s = AppSettings::default();
         assert_eq!(s.brief_model_profile, BriefModelProfile::Fast);
