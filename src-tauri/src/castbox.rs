@@ -194,8 +194,8 @@ fn parse_overview_eids(
     let entry = data
         .iter()
         .find(|e| e.get("cid").and_then(|c| c.as_u64()) == Some(cid))
-        .or_else(|| data.first())
-        .ok_or_else(|| "Castbox overview: empty data".to_string())?;
+        .or_else(|| data.first().filter(|e| e.get("cid").is_none()))
+        .ok_or_else(|| format!("Castbox overview: no data for channel {cid}"))?;
     let list = entry
         .get("episode_list")
         .and_then(|l| l.as_array())
