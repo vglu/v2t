@@ -75,10 +75,19 @@ pub fn stage_design_markdown(
         Some(dir)
     };
 
-    let body = match doc.doc_mode {
+    let mut body = match doc.doc_mode {
         BriefDocMode::Fdd => render_fdd_md(doc, &copied),
         BriefDocMode::Brief => render_brief_md(doc, &copied),
     };
+    if doc.without_frames {
+        // Under the title.
+        let at = body.find("\n\n").map_or(body.len(), |i| i + 2);
+        body.insert_str(
+            at,
+            "> Without frames: the model does not accept images, so this document is made from \
+             the text only.\n\n",
+        );
+    }
 
     let file = settings_file::stage(&md_path, body.as_bytes())
         .map_err(|e| format!("write markdown: {e}"))?;
@@ -96,12 +105,12 @@ fn render_fdd_md(doc: &BriefDoc, frames: &[(BriefFrame, String)]) -> String {
     } else {
         doc.title.as_str()
     };
-    o.push_str(&format!("# {title}\n\n"));
+    o.push_str(&format!("# {}\n\n", md_line(title)));
     if !doc.date.is_empty() {
-        o.push_str(&format!("**Date:** {}\n\n", doc.date));
+        o.push_str(&format!("**Date:** {}\n\n", md_line(&doc.date)));
     }
     if !doc.source.is_empty() {
-        o.push_str(&format!("**Source:** `{}`\n\n", doc.source));
+        o.push_str(&format!("**Source:** `{}`\n\n", doc.source.replace('`', "'")));
     }
     if doc.has_transcript_gaps {
         o.push_str(
@@ -118,7 +127,7 @@ fn render_fdd_md(doc: &BriefDoc, frames: &[(BriefFrame, String)]) -> String {
     if purpose.is_empty() {
         o.push_str("_None stated._\n\n");
     } else {
-        o.push_str(purpose);
+        o.push_str(&md_block(purpose));
         o.push_str("\n\n");
     }
     o.push_str("**In scope**\n\n");
@@ -136,10 +145,10 @@ fn render_fdd_md(doc: &BriefDoc, frames: &[(BriefFrame, String)]) -> String {
         for g in &doc.glossary {
             o.push_str(&format!(
                 "| {} | {} | {} | {} |\n",
-                esc_cell(&g.term),
-                esc_cell(&g.meaning),
-                esc_cell(&g.source),
-                esc_cell(&g.type_format)
+                md_line(&g.term),
+                md_line(&g.meaning),
+                md_line(&g.source),
+                md_line(&g.type_format)
             ));
         }
         o.push('\n');
@@ -151,7 +160,11 @@ fn render_fdd_md(doc: &BriefDoc, frames: &[(BriefFrame, String)]) -> String {
     } else {
         for br in &doc.business_rules {
             let ts = ts_line(&br.timestamp);
-            o.push_str(&format!("**{}**  \n{}{ts}\n\n", br.id, br.text));
+            o.push_str(&format!(
+                "**{}**  \n{}{ts}\n\n",
+                md_line(&br.id),
+                md_line(&br.text)
+            ));
             // Inline screenshots evidencing this rule
             for &ref_idx in &br.screenshot_refs {
                 if let Some((frame, rel)) = frames.iter().find(|(f, _)| f.index == ref_idx) {
@@ -160,7 +173,7 @@ fn render_fdd_md(doc: &BriefDoc, frames: &[(BriefFrame, String)]) -> String {
                     } else {
                         frame.caption.clone()
                     };
-                    o.push_str(&format!("![{alt}]({rel})\n\n"));
+                    o.push_str(&format!("![{}]({rel})\n\n", md_line(&alt)));
                 }
             }
         }
@@ -172,17 +185,20 @@ fn render_fdd_md(doc: &BriefDoc, frames: &[(BriefFrame, String)]) -> String {
     } else {
         for f in &doc.formulas {
             let name = if f.name.is_empty() { "Formula" } else { f.name.as_str() };
-            o.push_str(&format!("### {name}\n\n"));
+            o.push_str(&format!("### {}\n\n", md_line(name)));
             if !f.formula.is_empty() {
-                o.push_str("```\n");
-                o.push_str(&f.formula);
-                o.push_str("\n```\n\n");
+                // A fence the formula cannot close.
+                let mut fence = "```".to_string();
+                while f.formula.contains(&fence) {
+                    fence.push('`');
+                }
+                o.push_str(&format!("{fence}\n{}\n{fence}\n\n", f.formula));
             }
             if !f.inputs.is_empty() {
-                o.push_str(&format!("**Inputs:** {}\n\n", f.inputs));
+                o.push_str(&format!("**Inputs:** {}\n\n", md_line(&f.inputs)));
             }
             if !f.example.is_empty() {
-                o.push_str(&format!("**Example:** {}\n\n", f.example));
+                o.push_str(&format!("**Example:** {}\n\n", md_line(&f.example)));
             }
         }
     }
@@ -193,9 +209,10 @@ fn render_fdd_md(doc: &BriefDoc, frames: &[(BriefFrame, String)]) -> String {
     } else {
         for ex in &doc.worked_examples {
             let ts = ts_line(&ex.timestamp);
-            o.push_str(&format!("### {}{ts}\n\n", if ex.title.is_empty() { "Example" } else { &ex.title }));
+            let title = if ex.title.is_empty() { "Example" } else { &ex.title };
+            o.push_str(&format!("### {}{ts}\n\n", md_line(title)));
             for (i, step) in ex.steps.iter().enumerate() {
-                o.push_str(&format!("{}. {step}\n", i + 1));
+                o.push_str(&format!("{}. {}\n", i + 1, md_line(step)));
             }
             o.push('\n');
         }
@@ -209,8 +226,8 @@ fn render_fdd_md(doc: &BriefDoc, frames: &[(BriefFrame, String)]) -> String {
         for ec in &doc.edge_cases {
             o.push_str(&format!(
                 "| {} | {} |\n",
-                esc_cell(&ec.case),
-                esc_cell(&ec.expected)
+                md_line(&ec.case),
+                md_line(&ec.expected)
             ));
         }
         o.push('\n');
@@ -222,7 +239,7 @@ fn render_fdd_md(doc: &BriefDoc, frames: &[(BriefFrame, String)]) -> String {
     } else {
         for (i, q) in doc.open_questions.iter().enumerate() {
             let ts = ts_line(&q.timestamp);
-            o.push_str(&format!("{}. {}{ts}\n", i + 1, q.text));
+            o.push_str(&format!("{}. {}{ts}\n", i + 1, md_line(&q.text)));
         }
         o.push('\n');
     }
@@ -233,7 +250,9 @@ fn render_fdd_md(doc: &BriefDoc, frames: &[(BriefFrame, String)]) -> String {
             let ts = ts_line(&a.timestamp);
             o.push_str(&format!(
                 "- {}{ts}  \n  Who: {} | Deadline: {}\n",
-                a.what, a.who, a.deadline
+                md_line(&a.what),
+                md_line(&a.who),
+                md_line(&a.deadline)
             ));
         }
         o.push('\n');
@@ -247,7 +266,11 @@ fn render_fdd_md(doc: &BriefDoc, frames: &[(BriefFrame, String)]) -> String {
     if !doc.risks.is_empty() {
         o.push_str("## Risks\n\n");
         for r in &doc.risks {
-            o.push_str(&format!("- **[{}]** {}\n", r.severity.to_uppercase(), r.text));
+            o.push_str(&format!(
+                "- **[{}]** {}\n",
+                md_line(&r.severity.to_uppercase()),
+                md_line(&r.text)
+            ));
         }
         o.push('\n');
     }
@@ -258,15 +281,15 @@ fn render_fdd_md(doc: &BriefDoc, frames: &[(BriefFrame, String)]) -> String {
             o.push_str(&format!(
                 "### [{}] {}\n\n",
                 frame.timestamp_str(),
-                frame.label.replace('_', " ")
+                md_line(&frame.label.replace('_', " "))
             ));
             o.push_str(&format!(
                 "![{}]({})\n\n",
-                esc_cell(&frame.caption),
+                md_line(&frame.caption),
                 rel
             ));
             if !frame.caption.is_empty() {
-                o.push_str(&frame.caption);
+                o.push_str(&md_block(&frame.caption));
                 o.push_str("\n\n");
             }
         }
@@ -282,16 +305,16 @@ fn render_brief_md(doc: &BriefDoc, frames: &[(BriefFrame, String)]) -> String {
     } else {
         doc.title.as_str()
     };
-    o.push_str(&format!("# {title}\n\n"));
+    o.push_str(&format!("# {}\n\n", md_line(title)));
     if !doc.summary.is_empty() {
         o.push_str("## Summary\n\n");
-        o.push_str(&doc.summary);
+        o.push_str(&md_block(&doc.summary));
         o.push_str("\n\n");
     }
     if !doc.decisions.is_empty() {
         o.push_str("## Decisions\n\n");
         for d in &doc.decisions {
-            o.push_str(&format!("- {}{}\n", d.text, ts_line(&d.timestamp)));
+            o.push_str(&format!("- {}{}\n", md_line(&d.text), ts_line(&d.timestamp)));
         }
         o.push('\n');
     }
@@ -300,10 +323,10 @@ fn render_brief_md(doc: &BriefDoc, frames: &[(BriefFrame, String)]) -> String {
         for a in &doc.action_items {
             o.push_str(&format!(
                 "- {}{} — Who: {} | Deadline: {}\n",
-                a.what,
+                md_line(&a.what),
                 ts_line(&a.timestamp),
-                a.who,
-                a.deadline
+                md_line(&a.who),
+                md_line(&a.deadline)
             ));
         }
         o.push('\n');
@@ -311,7 +334,7 @@ fn render_brief_md(doc: &BriefDoc, frames: &[(BriefFrame, String)]) -> String {
     if !frames.is_empty() {
         o.push_str("## Screenshots\n\n");
         for (frame, rel) in frames {
-            o.push_str(&format!("![{}]({})\n\n", frame.label, rel));
+            o.push_str(&format!("![{}]({})\n\n", md_line(&frame.label), rel));
         }
     }
     o
@@ -321,11 +344,11 @@ fn maybe_embed_near(o: &mut String, frames: &[(BriefFrame, String)], index: usiz
     if let Some((frame, rel)) = frames.get(index) {
         o.push_str(&format!(
             "\n![{}]({})\n\n[Video @ {}]\n\n",
-            if frame.caption.is_empty() {
+            md_line(&if frame.caption.is_empty() {
                 frame.label.replace('_', " ")
             } else {
                 frame.caption.clone()
-            },
+            }),
             rel,
             frame.timestamp_str()
         ));
@@ -338,7 +361,7 @@ fn push_bullets(o: &mut String, items: &[String]) {
         return;
     }
     for s in items {
-        o.push_str(&format!("- {s}\n"));
+        o.push_str(&format!("- {}\n", md_line(s)));
     }
 }
 
@@ -347,12 +370,44 @@ fn ts_line(timestamp: &str) -> String {
     if n.is_empty() {
         String::new()
     } else {
-        format!("  \n[Video @ {n}]")
+        format!("  \n[Video @ {}]", md_line(&n))
     }
 }
 
-fn esc_cell(s: &str) -> String {
-    s.replace('|', "\\|").replace('\n', " ")
+/// Text of the model on one line, where it cannot become Markdown or HTML.
+fn md_line(s: &str) -> String {
+    let joined = s
+        .split(['\r', '\n'])
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut out = String::with_capacity(joined.len());
+    for c in joined.chars() {
+        match c {
+            '\\' | '`' | '*' | '_' | '[' | ']' | '|' | '~' => {
+                out.push('\\');
+                out.push(c);
+            }
+            '<' => out.push_str("&lt;"),
+            _ => out.push(c),
+        }
+    }
+    // What would start a heading, a quote or a list.
+    if out.starts_with(['#', '>', '-', '+', '=']) {
+        out.insert(0, '\\');
+    } else {
+        let digits = out.len() - out.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+        if digits > 0 && out[digits..].starts_with(['.', ')']) {
+            out.insert(digits, '\\');
+        }
+    }
+    out
+}
+
+/// [`md_line`] for every line of a longer text.
+fn md_block(s: &str) -> String {
+    s.lines().map(md_line).collect::<Vec<_>>().join("\n")
 }
 
 fn sanitize_file_stem(label: &str) -> String {

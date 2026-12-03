@@ -254,7 +254,6 @@ fn emit_progress(sink: &SinkHandle, job_id: &str, phase: &str, message: &str) {
 /// Gemini Vision or offline extraction before the audio pipeline even starts.
 #[allow(clippy::too_many_arguments)]
 pub async fn run_vision_job(
-    _app: &tauri::AppHandle,
     sink: &SinkHandle,
     job_id: &str,
     job_index: u32,
@@ -265,6 +264,12 @@ pub async fn run_vision_job(
     law: &OutputLaw,
 ) -> Result<ProcessQueueItemOutcome, String> {
     emit_progress(sink, job_id, "prepare", "Detecting file type…");
+    crate::job::report_unmet_requests(
+        sink,
+        job_id,
+        settings,
+        crate::effective_settings::SourceKind::Vision,
+    );
 
     let out_dir = require_output_dir(settings)?;
     let path = Path::new(source);

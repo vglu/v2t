@@ -9,6 +9,7 @@ use base64::Engine;
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
+use crate::brief_http::{self, RetryPolicy};
 use crate::gemini_http::{redact_key, with_key};
 use crate::settings::BriefDocMode;
 
@@ -109,6 +110,9 @@ pub struct BriefDoc {
     pub no_video_warning: Option<String>,
     /// True when transcript had detectable ASR gaps / hallucination loops.
     pub has_transcript_gaps: bool,
+    /// The model took no images: the document is made from the text only.
+    #[serde(default)]
+    pub without_frames: bool,
 }
 
 impl BriefDoc {
@@ -257,6 +261,55 @@ pub trait BriefProvider: Send + Sync {
             })
             .collect())
     }
+
+    /// One title and summary for the summaries of consecutive parts of a
+    /// recording. Without a model they are only put one after another.
+    async fn fold_summaries(
+        &self,
+        summaries: &str,
+        _cancel: &CancellationToken,
+    ) -> Result<FoldedSummary, String> {
+        Ok(FoldedSummary {
+            title: String::new(),
+            summary: summaries.to_string(),
+        })
+    }
+
+    /// What the user should be told about this service before a run.
+    fn notices(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// One small request that shows whether the service answers.
+    async fn check(&self, _cancel: &CancellationToken) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// Result of [`BriefProvider::fold_summaries`].
+#[derive(Debug, Clone)]
+pub struct FoldedSummary {
+    pub title: String,
+    pub summary: String,
+}
+
+pub(crate) fn fold_prompt(summaries: &str) -> String {
+    format!(
+        "Below are summaries of consecutive parts of one recorded meeting, in order. Write one \
+         title and one summary of the whole meeting. Keep names, numbers and decisions as they \
+         are written; never invent. Answer in the language of the summaries.\n\
+         Respond with JSON only: {{\"title\": \"string\", \"summary\": \"string\"}}\n\n\
+         Summaries:\n{summaries}\n"
+    )
+}
+
+/// The parsed answer to [`fold_prompt`]; `None` without a summary.
+pub(crate) fn folded(parsed: &serde_json::Value) -> Option<FoldedSummary> {
+    let summary = parsed["summary"].as_str().filter(|s| nonblank(s))?;
+    Some(FoldedSummary {
+        title: parsed["title"].as_str().unwrap_or("").to_string(),
+        summary: summary.to_string(),
+    })
 }
 
 /// Per-frame decision from the FDD caption-gate.
@@ -275,6 +328,7 @@ pub struct GeminiProvider {
     pub model: String,
     pub mode: BriefDocMode,
     base_url: String,
+    retry: RetryPolicy,
 }
 
 impl GeminiProvider {
@@ -285,13 +339,23 @@ impl GeminiProvider {
             model,
             mode,
             base_url: GEMINI_BASE.to_string(),
+            retry: RetryPolicy::default(),
         }
     }
 
-    /// Point the provider at a local address.
+    /// Point the provider at a local address; the waits between attempts are
+    /// then short.
     #[cfg(test)]
     pub(crate) fn with_base_url(mut self, base_url: &str) -> Self {
         self.base_url = base_url.to_string();
+        self.retry.delay = std::time::Duration::from_millis(1);
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_retry_delay(mut self, delay: std::time::Duration) -> Self {
+        self.retry.delay = delay;
+        self.retry.max_delay = delay;
         self
     }
 
@@ -308,7 +372,7 @@ impl GeminiProvider {
             biased;
             _ = cancel.cancelled() => return Err(crate::pipeline::JOB_CANCELLED_MSG.to_string()),
             response = async {
-                let resp = req.send().await
+                let resp = brief_http::send(req, self.retry).await
                     .map_err(|e| format!("Gemini request failed: {}", e.without_url()))?;
                 let status = resp.status();
                 if status.as_u16() == 429 {
@@ -330,12 +394,28 @@ impl GeminiProvider {
         }
     }
 
-    fn extract_text(resp: &serde_json::Value) -> Result<String, String> {
-        resp["candidates"][0]["content"]["parts"][0]["text"]
+    /// The text of the answer, or why there is none to use.
+    fn extract_text(&self, resp: &serde_json::Value) -> Result<String, String> {
+        if let Some(reason) = resp["promptFeedback"]["blockReason"].as_str() {
+            let reason = raw_excerpt(reason, &self.api_key, 80);
+            return Err(format!("Gemini refused the request: {reason}"));
+        }
+        let candidate = &resp["candidates"][0];
+        if let Some(reason) = candidate["finishReason"].as_str().filter(|r| *r != "STOP") {
+            let reason = raw_excerpt(reason, &self.api_key, 80);
+            return Err(format!("Gemini did not complete the answer: {reason}"));
+        }
+        candidate["content"]["parts"][0]["text"]
             .as_str()
             .map(str::to_owned)
             .ok_or_else(|| "Gemini returned no text in response".to_string())
     }
+}
+
+/// A piece of what the service said, fit for an error text: the key is cut out
+/// of the whole before it is shortened to `max_bytes`.
+pub(crate) fn raw_excerpt(raw: &str, api_key: &str, max_bytes: usize) -> String {
+    truncate_utf8_bytes(&redact_key(raw, api_key), max_bytes).to_string()
 }
 
 // Pass-1 system prompt (adapted from video-to-spec anchors.py)
@@ -369,28 +449,27 @@ const DOC_SYSTEM_FDD: &str =
      Prefer testable business rules over meeting minutes. No filler, no restating the agenda. \
      If something is unclear, place it in Open Questions. You reply with JSON only.";
 
-#[async_trait::async_trait]
-impl BriefProvider for GeminiProvider {
-    async fn detect_moments(
-        &self,
-        transcript: &str,
-        min_anchors: usize,
-        max_anchors: usize,
-        cancel: &CancellationToken,
-    ) -> Result<Vec<BriefAnchor>, String> {
-        let system = match self.mode {
-            BriefDocMode::Fdd => ANCHOR_SYSTEM_FDD,
-            BriefDocMode::Brief => ANCHOR_SYSTEM,
-        };
-        let skip_extra = match self.mode {
-            BriefDocMode::Fdd => {
-                "Also skip: attendee rosters, calendar views, generic SIS/dashboard chrome, \
-                 meeting chat sidebars, and any frame that does not show product UI or work items."
-            }
-            BriefDocMode::Brief => "",
-        };
-        let prompt = format!(
-            r#"{system}
+// ── What every provider asks and how it reads the answer ─────────────────────
+
+pub(crate) fn anchor_prompt(
+    mode: BriefDocMode,
+    transcript: &str,
+    min_anchors: usize,
+    max_anchors: usize,
+) -> String {
+    let system = match mode {
+        BriefDocMode::Fdd => ANCHOR_SYSTEM_FDD,
+        BriefDocMode::Brief => ANCHOR_SYSTEM,
+    };
+    let skip_extra = match mode {
+        BriefDocMode::Fdd => {
+            "Also skip: attendee rosters, calendar views, generic SIS/dashboard chrome, \
+             meeting chat sidebars, and any frame that does not show product UI or work items."
+        }
+        BriefDocMode::Brief => "",
+    };
+    format!(
+        r#"{system}
 
 Pick between {min_anchors} and {max_anchors} moments in the transcript below where a screenshot
 of the shared screen would be most valuable for a design document.
@@ -421,58 +500,42 @@ Respond with JSON only:
 Transcript:
 {transcript}
 "#
-        );
+    )
+}
 
-        let body = serde_json::json!({
-            "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {
-                "responseMimeType": "application/json",
-                "maxOutputTokens": 4096,
-                "temperature": 0.1
-            }
-        });
+/// The moments of a parsed answer to [`anchor_prompt`].
+pub(crate) fn anchors_of(parsed: &serde_json::Value) -> Result<Vec<BriefAnchor>, String> {
+    let anchors_raw = parsed["anchors"]
+        .as_array()
+        .ok_or("No 'anchors' array in response")?;
 
-        let resp = self.post_json(":generateContent", body, cancel).await?;
-        let text = Self::extract_text(&resp)?;
-        let parsed: serde_json::Value =
-            serde_json::from_str(&text).map_err(|e| format!("Failed to parse anchor JSON: {e}\nRaw: {text}"))?;
-
-        let anchors_raw = parsed["anchors"]
-            .as_array()
-            .ok_or("No 'anchors' array in response")?;
-
-        let anchors: Vec<BriefAnchor> = anchors_raw
-            .iter()
-            .filter_map(|a| {
-                let ts = a["timestamp"].as_str()?;
-                let seconds = parse_timestamp(ts)?;
-                Some(BriefAnchor {
-                    seconds,
-                    label: a["label"].as_str().unwrap_or("frame").to_string(),
-                    reason: a["reason"].as_str().unwrap_or("").to_string(),
-                    importance: a["importance"].as_u64().unwrap_or(3).clamp(1, 5) as u8,
-                })
+    let anchors: Vec<BriefAnchor> = anchors_raw
+        .iter()
+        .filter_map(|a| {
+            let ts = a["timestamp"].as_str()?;
+            let seconds = parse_timestamp(ts)?;
+            Some(BriefAnchor {
+                seconds,
+                label: a["label"].as_str().unwrap_or("frame").to_string(),
+                reason: a["reason"].as_str().unwrap_or("").to_string(),
+                importance: a["importance"].as_u64().unwrap_or(3).clamp(1, 5) as u8,
             })
-            .collect();
+        })
+        .collect();
 
-        if anchors.is_empty() {
-            return Err("LLM returned no valid anchors — check transcript quality".to_string());
-        }
-        Ok(anchors)
+    if anchors.is_empty() {
+        return Err("LLM returned no valid anchors — check transcript quality".to_string());
     }
+    Ok(anchors)
+}
 
-    async fn generate_doc(
-        &self,
-        transcript: &str,
-        frames: &[BriefFrame],
-        source_name: &str,
-        cancel: &CancellationToken,
-    ) -> Result<BriefDoc, String> {
-        let (system, schema, rules) = match self.mode {
-            BriefDocMode::Fdd => (
-                DOC_SYSTEM_FDD,
-                FDD_SCHEMA,
-                r#"- Write for a developer who was not in the meeting.
+/// The request for the document, before the screenshots.
+pub(crate) fn doc_prompt(mode: BriefDocMode, source_name: &str, transcript: &str) -> String {
+    let (system, schema, rules) = match mode {
+        BriefDocMode::Fdd => (
+            DOC_SYSTEM_FDD,
+            FDD_SCHEMA,
+            r#"- Write for a developer who was not in the meeting.
 - business_rules: number as BR-01, BR-02, …; each rule must be a testable statement. \
   Include screenshot_refs: array of SCREENSHOT N indices (from the headers above) that visually \
   evidence this rule — e.g. show the UI field, work item, or table the rule describes. \
@@ -492,21 +555,21 @@ Transcript:
   (e.g. 1129017). Never invent ids. title only if stated.
 - screenshot_annotations: caption each frame; note if the frame is non-product chrome.
 - "Screen is authority" when transcript and screenshot disagree on a readable value."#,
-            ),
-            BriefDocMode::Brief => (
-                DOC_SYSTEM_BRIEF,
-                BRIEF_SCHEMA,
-                r#"- For decisions, action items, open questions, risks: timestamp "HH:MM:SS" when available; else "".
+        ),
+        BriefDocMode::Brief => (
+            DOC_SYSTEM_BRIEF,
+            BRIEF_SCHEMA,
+            r#"- For decisions, action items, open questions, risks: timestamp "HH:MM:SS" when available; else "".
 - action_items.who and .deadline: "Not stated" when not explicit — do NOT invent names.
 - If a section has no items, use [].
 - screenshot_annotations: 1–2 sentence caption per frame.
 - "Screen is authority" for garbled names/numbers visible on screen.
 - Never invent numbers, names, or decisions not stated in the meeting."#,
-            ),
-        };
+        ),
+    };
 
-        let intro = format!(
-            r#"{system}
+    format!(
+        r#"{system}
 
 Source recording: {source_name}
 
@@ -521,81 +584,48 @@ Transcript:
 {transcript}
 
 "#
-        );
+    )
+}
 
-        let mut parts: Vec<serde_json::Value> = vec![serde_json::json!({"text": intro})];
+pub(crate) fn doc_frame_header(frame: &BriefFrame) -> String {
+    format!(
+        "--- SCREENSHOT {} ---\npath: {}\ntimestamp: {}\nlabel: {}\nexpected content: {}",
+        frame.index,
+        frame.path.file_name().and_then(|n| n.to_str()).unwrap_or("?"),
+        frame.timestamp_str(),
+        frame.label,
+        frame.caption,
+    )
+}
 
-        for frame in frames {
-            let header = format!(
-                "--- SCREENSHOT {} ---\npath: {}\ntimestamp: {}\nlabel: {}\nexpected content: {}",
-                frame.index,
-                frame.path.file_name().and_then(|n| n.to_str()).unwrap_or("?"),
-                frame.timestamp_str(),
-                frame.label,
-                frame.caption,
-            );
-            parts.push(serde_json::json!({"text": header}));
+pub(crate) const DOC_CLOSING: &str =
+    "Now write the JSON design document. Return JSON only, no markdown fences.";
 
-            // Encode image as base64
-            match std::fs::read(&frame.path) {
-                Ok(bytes) => {
-                    let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
-                    let mime = if frame.path.extension().and_then(|e| e.to_str()) == Some("jpg") {
-                        "image/jpeg"
-                    } else {
-                        "image/png"
-                    };
-                    parts.push(serde_json::json!({
-                        "inlineData": {"mimeType": mime, "data": b64}
-                    }));
-                }
-                Err(e) => {
-                    // Frame file missing — include a note, skip the image
-                    parts.push(serde_json::json!({
-                        "text": format!("[Screenshot not available: {e}]")
-                    }));
-                }
-            }
-        }
+/// MIME type and base64 of a screenshot.
+pub(crate) fn frame_image(frame: &BriefFrame) -> std::io::Result<(&'static str, String)> {
+    let bytes = std::fs::read(&frame.path)?;
+    let mime = if frame.path.extension().and_then(|e| e.to_str()) == Some("jpg") {
+        "image/jpeg"
+    } else {
+        "image/png"
+    };
+    Ok((mime, base64::engine::general_purpose::STANDARD.encode(&bytes)))
+}
 
-        parts.push(serde_json::json!({"text": "Now write the JSON design document. Return JSON only, no markdown fences."}));
+/// The document of a parsed answer; `None` when it says nothing.
+pub(crate) fn design_doc(
+    parsed: &serde_json::Value,
+    source_name: &str,
+    mode: BriefDocMode,
+) -> Option<BriefDoc> {
+    let mut doc = brief_doc_from_json(parsed, source_name);
+    doc.doc_mode = mode;
+    doc.has_content().then_some(doc)
+}
 
-        let body = serde_json::json!({
-            "contents": [{"parts": parts}],
-            "generationConfig": {
-                "responseMimeType": "application/json",
-                "maxOutputTokens": 16384,
-                "temperature": 0.2
-            }
-        });
-
-        let resp = self.post_json(":generateContent", body, cancel).await?;
-        let text = Self::extract_text(&resp)?;
-
-        // Strip markdown code fences if model wrapped output despite responseMimeType
-        let clean = text.trim().trim_start_matches("```json").trim_start_matches("```").trim_end_matches("```").trim();
-        let parsed: serde_json::Value =
-            serde_json::from_str(clean).map_err(|e| format!("Failed to parse doc JSON: {e}\nRaw: {}", truncate_utf8_bytes(clean, 500)))?;
-
-        let mut doc = brief_doc_from_json(&parsed, source_name);
-        if !doc.has_content() {
-            return Err("Gemini returned an empty design document".to_string());
-        }
-        doc.doc_mode = self.mode;
-        Ok(doc)
-    }
-
-    async fn gate_frames(
-        &self,
-        frames: &[BriefFrame],
-        cancel: &CancellationToken,
-    ) -> Result<Vec<FrameGateDecision>, String> {
-        if frames.is_empty() {
-            return Ok(vec![]);
-        }
-
-        let intro = format!(
-            r#"You classify screenshots from a recorded developer meeting for a Functional Design Document.
+pub(crate) fn gate_prompt(n: usize) -> String {
+    format!(
+        r#"You classify screenshots from a recorded developer meeting for a Functional Design Document.
 
 For each screenshot decide keep=true only if it shows product / engineering content:
 - application UI, system parameters, forms, grids, timesheets
@@ -611,41 +641,218 @@ Return JSON only:
 {{"frames":[{{"frame_index":0,"keep":true,"reason":"short reason","caption":"1 sentence of what is visible"}}]}}
 
 There are {n} screenshots (frame_index 0..{last}). Classify every one."#,
-            n = frames.len(),
-            last = frames.len().saturating_sub(1),
-        );
+        last = n.saturating_sub(1),
+    )
+}
 
-        let mut parts: Vec<serde_json::Value> = vec![serde_json::json!({"text": intro})];
-        for frame in frames {
-            let header = format!(
-                "--- FRAME {} ---\ntimestamp: {}\nlabel: {}",
-                frame.index,
-                frame.timestamp_str(),
-                frame.label,
-            );
-            parts.push(serde_json::json!({"text": header}));
-            match std::fs::read(&frame.path) {
-                Ok(bytes) => {
-                    let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
-                    let mime = if frame.path.extension().and_then(|e| e.to_str()) == Some("jpg") {
-                        "image/jpeg"
-                    } else {
-                        "image/png"
-                    };
-                    parts.push(serde_json::json!({
-                        "inlineData": {"mimeType": mime, "data": b64}
-                    }));
-                }
-                Err(e) => {
-                    parts.push(serde_json::json!({
-                        "text": format!("[Screenshot not available: {e}] — prefer keep=false")
-                    }));
-                }
+pub(crate) fn gate_frame_header(frame: &BriefFrame) -> String {
+    format!(
+        "--- FRAME {} ---\ntimestamp: {}\nlabel: {}",
+        frame.index,
+        frame.timestamp_str(),
+        frame.label,
+    )
+}
+
+pub(crate) const GATE_CLOSING: &str = "Return the JSON classification now. No markdown fences.";
+
+/// One decision per frame from a parsed answer to [`gate_prompt`].
+pub(crate) fn gate_decisions(
+    parsed: &serde_json::Value,
+    frames: &[BriefFrame],
+) -> Vec<FrameGateDecision> {
+    let mut decisions: Vec<FrameGateDecision> = frames
+        .iter()
+        .map(|f| FrameGateDecision {
+            keep: true,
+            caption: f.caption.clone(),
+            reason: String::new(),
+        })
+        .collect();
+
+    if let Some(arr) = parsed["frames"].as_array() {
+        for item in arr {
+            let Some(idx) = item["frame_index"].as_u64().map(|u| u as usize) else {
+                continue;
+            };
+            if idx >= decisions.len() {
+                continue;
+            }
+            if let Some(k) = item["keep"].as_bool() {
+                decisions[idx].keep = k;
+            }
+            if let Some(cap) = item["caption"].as_str() {
+                decisions[idx].caption = cap.to_string();
+            }
+            if let Some(reason) = item["reason"].as_str() {
+                decisions[idx].reason = reason.to_string();
             }
         }
-        parts.push(serde_json::json!({
-            "text": "Return the JSON classification now. No markdown fences."
-        }));
+    }
+
+    // Merge heuristic on label + LLM caption/reason.
+    for (i, frame) in frames.iter().enumerate() {
+        let hay = format!(
+            "{} {} {}",
+            frame.label, decisions[i].caption, decisions[i].reason
+        );
+        if crate::brief_gate::looks_like_meeting_chrome(&hay, "")
+            && !crate::brief_gate::looks_like_product_ui(&hay)
+        {
+            decisions[i].keep = false;
+        }
+        // Never drop frames the vision pass itself described as product UI.
+        if !decisions[i].keep
+            && crate::brief_gate::looks_like_product_ui(&format!(
+                "{} {}",
+                decisions[i].caption, decisions[i].reason
+            ))
+        {
+            decisions[i].keep = true;
+            decisions[i].reason = format!("kept: product content ({})", decisions[i].reason);
+        }
+    }
+
+    decisions
+}
+
+#[async_trait::async_trait]
+impl BriefProvider for GeminiProvider {
+    async fn fold_summaries(
+        &self,
+        summaries: &str,
+        cancel: &CancellationToken,
+    ) -> Result<FoldedSummary, String> {
+        let body = serde_json::json!({
+            "contents": [{"parts": [{"text": fold_prompt(summaries)}]}],
+            "generationConfig": {
+                "responseMimeType": "application/json",
+                "maxOutputTokens": 4096,
+                "temperature": 0.2
+            }
+        });
+        let resp = self.post_json(":generateContent", body, cancel).await?;
+        let text = self.extract_text(&resp)?;
+        let parsed: serde_json::Value = serde_json::from_str(text.trim()).map_err(|e| {
+            format!(
+                "Failed to parse summary JSON: {e}\nRaw: {}",
+                raw_excerpt(&text, &self.api_key, 400)
+            )
+        })?;
+        folded(&parsed).ok_or_else(|| "Gemini returned no summary".to_string())
+    }
+
+    async fn check(&self, cancel: &CancellationToken) -> Result<(), String> {
+        let body = serde_json::json!({
+            "contents": [{"parts": [{"text": "Reply with the single word: ok"}]}]
+        });
+        let resp = self.post_json(":generateContent", body, cancel).await?;
+        self.extract_text(&resp).map(|_| ())
+    }
+
+    async fn detect_moments(
+        &self,
+        transcript: &str,
+        min_anchors: usize,
+        max_anchors: usize,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<BriefAnchor>, String> {
+        let prompt = anchor_prompt(self.mode, transcript, min_anchors, max_anchors);
+
+        let body = serde_json::json!({
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {
+                "responseMimeType": "application/json",
+                "maxOutputTokens": 4096,
+                "temperature": 0.1
+            }
+        });
+
+        let resp = self.post_json(":generateContent", body, cancel).await?;
+        let text = self.extract_text(&resp)?;
+        let parsed: serde_json::Value = serde_json::from_str(&text).map_err(|e| {
+            format!(
+                "Failed to parse anchor JSON: {e}\nRaw: {}",
+                raw_excerpt(&text, &self.api_key, 400)
+            )
+        })?;
+
+        anchors_of(&parsed)
+    }
+
+    async fn generate_doc(
+        &self,
+        transcript: &str,
+        frames: &[BriefFrame],
+        source_name: &str,
+        cancel: &CancellationToken,
+    ) -> Result<BriefDoc, String> {
+        let intro = doc_prompt(self.mode, source_name, transcript);
+        let mut parts: Vec<serde_json::Value> = vec![serde_json::json!({"text": intro})];
+
+        for frame in frames {
+            parts.push(serde_json::json!({"text": doc_frame_header(frame)}));
+            match frame_image(frame) {
+                Ok((mime, b64)) => parts.push(serde_json::json!({
+                    "inlineData": {"mimeType": mime, "data": b64}
+                })),
+                // Frame file missing — include a note, skip the image
+                Err(e) => parts.push(serde_json::json!({
+                    "text": format!("[Screenshot not available: {e}]")
+                })),
+            }
+        }
+
+        parts.push(serde_json::json!({"text": DOC_CLOSING}));
+
+        let body = serde_json::json!({
+            "contents": [{"parts": parts}],
+            "generationConfig": {
+                "responseMimeType": "application/json",
+                "maxOutputTokens": 16384,
+                "temperature": 0.2
+            }
+        });
+
+        let resp = self.post_json(":generateContent", body, cancel).await?;
+        let text = self.extract_text(&resp)?;
+
+        // Strip markdown code fences if model wrapped output despite responseMimeType
+        let clean = text.trim().trim_start_matches("```json").trim_start_matches("```").trim_end_matches("```").trim();
+        let parsed: serde_json::Value = serde_json::from_str(clean).map_err(|e| {
+            format!(
+                "Failed to parse doc JSON: {e}\nRaw: {}",
+                raw_excerpt(clean, &self.api_key, 500)
+            )
+        })?;
+
+        design_doc(&parsed, source_name, self.mode)
+            .ok_or_else(|| "Gemini returned an empty design document".to_string())
+    }
+
+    async fn gate_frames(
+        &self,
+        frames: &[BriefFrame],
+        cancel: &CancellationToken,
+    ) -> Result<Vec<FrameGateDecision>, String> {
+        if frames.is_empty() {
+            return Ok(vec![]);
+        }
+
+        let intro = gate_prompt(frames.len());
+        let mut parts: Vec<serde_json::Value> = vec![serde_json::json!({"text": intro})];
+        for frame in frames {
+            parts.push(serde_json::json!({"text": gate_frame_header(frame)}));
+            match frame_image(frame) {
+                Ok((mime, b64)) => parts.push(serde_json::json!({
+                    "inlineData": {"mimeType": mime, "data": b64}
+                })),
+                Err(e) => parts.push(serde_json::json!({
+                    "text": format!("[Screenshot not available: {e}] — prefer keep=false")
+                })),
+            }
+        }
+        parts.push(serde_json::json!({"text": GATE_CLOSING}));
 
         let body = serde_json::json!({
             "contents": [{"parts": parts}],
@@ -657,7 +864,7 @@ There are {n} screenshots (frame_index 0..{last}). Classify every one."#,
         });
 
         let resp = self.post_json(":generateContent", body, cancel).await?;
-        let text = Self::extract_text(&resp)?;
+        let text = self.extract_text(&resp)?;
         let clean = text
             .trim()
             .trim_start_matches("```json")
@@ -665,64 +872,14 @@ There are {n} screenshots (frame_index 0..{last}). Classify every one."#,
             .trim_end_matches("```")
             .trim();
         let parsed: serde_json::Value = serde_json::from_str(clean)
-            .map_err(|e| format!("Failed to parse gate JSON: {e}\nRaw: {}", truncate_utf8_bytes(clean, 400)))?;
+            .map_err(|e| {
+                format!(
+                    "Failed to parse gate JSON: {e}\nRaw: {}",
+                    raw_excerpt(clean, &self.api_key, 400)
+                )
+            })?;
 
-        let mut decisions: Vec<FrameGateDecision> = frames
-            .iter()
-            .map(|f| FrameGateDecision {
-                keep: true,
-                caption: f.caption.clone(),
-                reason: String::new(),
-            })
-            .collect();
-
-        if let Some(arr) = parsed["frames"].as_array() {
-            for item in arr {
-                let Some(idx) = item["frame_index"].as_u64().map(|u| u as usize) else {
-                    continue;
-                };
-                if idx >= decisions.len() {
-                    continue;
-                }
-                if let Some(k) = item["keep"].as_bool() {
-                    decisions[idx].keep = k;
-                }
-                if let Some(cap) = item["caption"].as_str() {
-                    decisions[idx].caption = cap.to_string();
-                }
-                if let Some(reason) = item["reason"].as_str() {
-                    decisions[idx].reason = reason.to_string();
-                }
-            }
-        }
-
-        // Merge heuristic on label + LLM caption/reason.
-        for (i, frame) in frames.iter().enumerate() {
-            let hay = format!(
-                "{} {} {}",
-                frame.label, decisions[i].caption, decisions[i].reason
-            );
-            if crate::brief_gate::looks_like_meeting_chrome(&hay, "")
-                && !crate::brief_gate::looks_like_product_ui(&hay)
-            {
-                decisions[i].keep = false;
-            }
-            // Never drop frames the vision pass itself described as product UI.
-            if !decisions[i].keep
-                && crate::brief_gate::looks_like_product_ui(&format!(
-                    "{} {}",
-                    decisions[i].caption, decisions[i].reason
-                ))
-            {
-                decisions[i].keep = true;
-                decisions[i].reason = format!(
-                    "kept: product content ({})",
-                    decisions[i].reason
-                );
-            }
-        }
-
-        Ok(decisions)
+        Ok(gate_decisions(&parsed, frames))
     }
 }
 
@@ -866,6 +1023,7 @@ impl BriefProvider for MockProvider {
                 None
             },
             has_transcript_gaps: false,
+            without_frames: false,
         };
         Ok(doc)
     }
@@ -1156,6 +1314,7 @@ fn brief_doc_from_json(v: &serde_json::Value, source_name: &str) -> BriefDoc {
         screenshot_annotations,
         no_video_warning: None,
         has_transcript_gaps: false,
+        without_frames: false,
     }
 }
 
@@ -1219,6 +1378,27 @@ mod tests {
     #[test]
     fn parse_timestamp_ms() {
         assert_eq!(parse_timestamp("05:30"), Some(330.0));
+    }
+
+    #[test]
+    fn truncation_never_cuts_a_character_in_two() {
+        // 2-byte (Cyrillic) and 4-byte (emoji) characters after a 1-byte one.
+        let text = "aжя🙂ї🚀z";
+        for max_bytes in 0..=text.len() + 2 {
+            let cut = truncate_utf8_bytes(text, max_bytes);
+            // The longest prefix of whole characters that fits.
+            let expected: String = text
+                .char_indices()
+                .take_while(|(at, c)| at + c.len_utf8() <= max_bytes)
+                .map(|(_, c)| c)
+                .collect();
+            assert_eq!(cut, expected, "limit {max_bytes}");
+            assert!(cut.len() <= max_bytes, "limit {max_bytes}");
+            assert!(std::str::from_utf8(cut.as_bytes()).is_ok());
+        }
+        assert_eq!(truncate_utf8_bytes("ж", 1), "");
+        assert_eq!(truncate_utf8_bytes("🙂", 3), "");
+        assert_eq!(truncate_utf8_bytes("", 5), "");
     }
 
     #[test]

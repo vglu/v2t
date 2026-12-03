@@ -25,6 +25,7 @@ import {
   quickToggleWebVtt,
 } from "../lib/effectiveSettings";
 import { reconcileProfileId } from "../lib/profiles";
+import { briefServiceReady, isLocalAddress } from "../lib/briefService";
 import { createQueue } from "../lib/queueLifecycle/queue";
 import { tauriStages, tauriStore } from "../lib/queueLifecycle/tauriAdapter";
 import type { NewSource, Outcome, QueueLogEntry } from "../lib/queueLifecycle/types";
@@ -334,6 +335,7 @@ export function QueuePanel({
     let unlistenPipeline: (() => void) | undefined;
     let unlistenPlaylist: (() => void) | undefined;
     let unlistenSubtask: (() => void) | undefined;
+    let unlistenReason: (() => void) | undefined;
     const ac = new AbortController();
     void import("@tauri-apps/api/event")
       .then(async ({ listen }) => {
@@ -411,7 +413,23 @@ export function QueuePanel({
             reason,
           });
         });
-        return [u1, u2, u3, u4] as const;
+        const u5 = await listen<{
+          jobId: string;
+          field: string;
+          reasonCode: string;
+        }>("setting-not-applied", (ev) => {
+          if (ac.signal.aborted) return;
+          const { jobId, field, reasonCode } = ev.payload;
+          if (!jobId || !field) return;
+          appendLog(
+            t("msg.setting_not_applied", {
+              what: t(`not_applied.${field}`, { defaultValue: field }),
+              why: t(`not_applied.${reasonCode}`, { defaultValue: reasonCode }),
+            }),
+          );
+          queue.applyBackendEvent({ type: "settingNotApplied", jobId, field, reasonCode });
+        });
+        return [u1, u2, u3, u4, u5] as const;
       })
       .then((tuple) => {
         if (!ac.signal.aborted && tuple) {
@@ -419,6 +437,7 @@ export function QueuePanel({
           unlistenPipeline = tuple[1];
           unlistenPlaylist = tuple[2];
           unlistenSubtask = tuple[3];
+          unlistenReason = tuple[4];
         }
       })
       .catch(() => {
@@ -430,8 +449,9 @@ export function QueuePanel({
       unlistenPipeline?.();
       unlistenPlaylist?.();
       unlistenSubtask?.();
+      unlistenReason?.();
     };
-  }, [appendLog, queue]);
+  }, [appendLog, queue, t]);
 
   async function addUrlsFromDraft() {
     const lines = parseInputLines(urlDraft);
@@ -504,6 +524,7 @@ export function QueuePanel({
       multiple: true,
       filters: [
         {
+          // Recordings, and the images and documents text is read from.
           name: "Media",
           extensions: [
             "mp4",
@@ -521,6 +542,16 @@ export function QueuePanel({
             "opus",
             "aac",
             "wma",
+            "jpg",
+            "jpeg",
+            "png",
+            "gif",
+            "webp",
+            "bmp",
+            "tiff",
+            "tif",
+            "pdf",
+            "docx",
           ],
         },
       ],
@@ -792,9 +823,11 @@ export function QueuePanel({
       label: settings.briefDocMode === "fdd" ? "FDD" : "Brief",
       kind: "brief" as const,
       pressed: settings.generateBrief,
-      disabled: !onPersistSettings || !settings.geminiApiKey,
-      title: !settings.geminiApiKey
-        ? t("profile.chip_brief_needs_key")
+      disabled: !onPersistSettings || !briefServiceReady(settings),
+      title: !briefServiceReady(settings)
+        ? settings.briefProvider === "gemini"
+          ? t("profile.chip_brief_needs_key")
+          : t("profile.chip_brief_needs_service")
         : settings.briefDocMode === "fdd"
           ? t("profile.chip_fdd")
           : t("profile.chip_brief"),
@@ -1005,7 +1038,13 @@ export function QueuePanel({
         {briefPrivacyPending && (
           <div className="brief-privacy-warning" role="alert">
             <strong>{t("profile.brief_privacy_title")}</strong>
-            <p>{t("profile.brief_privacy_warning")}</p>
+            <p>
+              {settings.briefProvider !== "openaiCompatible"
+                ? t("profile.brief_privacy_warning")
+                : isLocalAddress(settings.briefBaseUrl)
+                  ? t("profile.brief_privacy_local")
+                  : t("profile.brief_privacy_service", { address: settings.briefBaseUrl })}
+            </p>
             <div className="brief-privacy-actions">
               <button
                 type="button"
@@ -1270,7 +1309,7 @@ export function QueuePanel({
                               onRetryStage={retryTranscribeStage}
                               retryDisabled={queueRunning || busyItemIds.has(it.id)}
                               onRetrySubtask={() => retryTranscribeStage(it)}
-                              showRetryBrief={settings.generateBrief && Boolean(settings.geminiApiKey)}
+                              showRetryBrief={settings.generateBrief && briefServiceReady(settings)}
                               briefRunning={briefRunning}
                               onRetryBrief={retryBriefForItem}
                               onCancelBrief={queue.cancelBrief}

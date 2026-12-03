@@ -9,9 +9,22 @@ mod api_token_store;
 mod artifact;
 mod audio_save;
 pub mod brief_ado;
+mod brief_chunks;
 pub mod brief_frames;
 pub mod brief_gate;
+mod brief_http;
+mod brief_key;
+mod brief_key_store;
+mod brief_openai;
 pub mod brief_md;
+#[cfg(test)]
+mod brief_minor_tests;
+#[cfg(test)]
+mod brief_chunks_tests;
+#[cfg(test)]
+mod brief_openai_tests;
+#[cfg(test)]
+mod test_http;
 pub mod brief_pdf;
 pub mod brief_pipeline;
 pub mod brief_provider;
@@ -666,6 +679,15 @@ fn focus_main_window(app: &tauri::AppHandle) {
     let _ = window.set_focus();
 }
 
+/// "Check the service" of Brief, with the settings given here, which need not be
+/// saved yet.
+#[tauri::command]
+async fn check_brief_service(
+    settings: AppSettings,
+) -> Result<brief_pipeline::ServiceCheck, String> {
+    brief_pipeline::check_service(&settings, &settings::OsSecretStore).await
+}
+
 /// Looks for one browser the user named, and reads its list of profiles only.
 #[tauri::command]
 fn detect_browser_profiles(
@@ -685,7 +707,7 @@ async fn check_youtube_signin(
     let mut s = settings::load(&app)?;
     s.cookies_from_browser = browser;
     s.cookies_profile = profile;
-    s.check_cookies_profile()?;
+    youtube_signin::check_profile_is_listed(&s, youtube_signin::browser_data_dir)?;
     let yt_dlp = deps::resolve_tool_path(s.yt_dlp_path.as_deref(), "yt-dlp")
         .ok_or_else(|| "yt-dlp not found (needed for URLs)".to_string())?;
     let args = youtube_signin::build_check_args(
@@ -805,7 +827,8 @@ pub fn run() {
             run_brief_for_item,
             detect_browser_profiles,
             check_youtube_signin,
-            cancel_youtube_signin_check
+            cancel_youtube_signin_check,
+            check_brief_service
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

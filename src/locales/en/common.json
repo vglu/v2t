@@ -85,7 +85,8 @@
       "apiKey": "API key",
       "geminiApiKey": "Gemini API key",
       "hfToken": "Hugging Face token",
-      "apiBearerToken": "REST API token"
+      "apiBearerToken": "REST API token",
+      "briefApiKey": "Brief service key"
     }
   }
 }

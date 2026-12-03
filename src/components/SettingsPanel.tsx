@@ -14,6 +14,7 @@ import {
   type ApiServerInfo,
 } from "../lib/invokeSafe";
 import { SPEECH_LANGUAGE_OPTIONS } from "../lib/speechLanguages";
+import { BriefServiceFields } from "./BriefServiceFields";
 import { diarizeBlock, speakersAllowedForLanguage } from "../lib/effectiveSettings";
 import {
   clampBrowserWhisperModel,
@@ -23,6 +24,7 @@ import { isProbablyLinux, isProbablyMac, isProbablyWindows } from "../lib/platfo
 import type { PrefsDepth, PrefsFocus } from "../types/preferences";
 import type {
   AppSettings,
+  BriefProviderKind,
   CookiesFromBrowser,
   GpuInfo,
   TranscriptionMode,
@@ -1741,6 +1743,23 @@ export function SettingsPanel({
       <p className="settings-section-title">{t("section.brief")}</p>
       <p className="hint">{t("brief.intro")}</p>
       <label className="field">
+        <span>{t("brief.provider_label")}</span>
+        <select
+          data-testid="brief-provider"
+          value={settings.briefProvider}
+          onChange={(e) =>
+            onChange({ ...settings, briefProvider: e.target.value as BriefProviderKind })
+          }
+        >
+          <option value="none">{t("brief.provider_none")}</option>
+          <option value="gemini">{t("brief.provider_gemini")}</option>
+          <option value="openaiCompatible">{t("brief.provider_openai")}</option>
+        </select>
+      </label>
+      {settings.briefProvider === "openaiCompatible" ? (
+        <BriefServiceFields settings={settings} onChange={onChange} />
+      ) : null}
+      <label className="field">
         <span>{t("brief.mode_label")}</span>
         <select
           value={settings.briefDocMode}
@@ -1756,6 +1775,8 @@ export function SettingsPanel({
         </select>
         <p className="hint">{t("brief.mode_hint")}</p>
       </label>
+      {settings.briefProvider === "gemini" ? (
+      <>
       <label className="field">
         <span>{t("brief.profile_label")}</span>
         <select
@@ -1796,6 +1817,8 @@ export function SettingsPanel({
           <p className="hint">{t("brief.model_accurate_hint")}</p>
         </label>
       )}
+      </>
+      ) : null}
       <label className="field checkbox">
         <input
           type="checkbox"
@@ -1822,8 +1845,12 @@ export function SettingsPanel({
           <option value="failJob">{t("brief.fail_job")}</option>
         </select>
       </label>
-      <p className="hint">{t("brief.cost_hint")}</p>
-      <p className="hint">{t("brief.privacy_note")}</p>
+      {settings.briefProvider === "gemini" ? (
+        <>
+          <p className="hint">{t("brief.cost_hint")}</p>
+          <p className="hint">{t("brief.privacy_note")}</p>
+        </>
+      ) : null}
 
       <p className="settings-section-title">{t("section.other")}</p>
       <label className="field checkbox">

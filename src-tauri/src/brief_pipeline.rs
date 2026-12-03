@@ -8,21 +8,27 @@ use std::path::{Path, PathBuf};
 use tokio_util::sync::CancellationToken;
 
 use crate::brief_ado;
+use crate::brief_chunks::InParts;
 use crate::brief_frames;
 use crate::brief_gate;
+use crate::brief_key::{self, KeyChoice};
 use crate::brief_md;
+use crate::brief_openai::OpenAiProvider;
 use crate::brief_pdf;
 use crate::brief_provider::{BriefAnchor, BriefFrame, BriefProvider, GeminiProvider};
 use crate::deps;
-use crate::gemini_key_store;
 use crate::pipeline;
 use crate::progress::{emit_result_file, QueueJobProgressEvent, ResultFileKind, SinkHandle};
-use crate::settings::{AppSettings, BriefDocMode};
+use crate::settings::{
+    AppSettings, BriefDocMode, BriefProviderKind, OsSecretStore, SecretSlot, SecretStore,
+};
 use crate::settings_file;
 
-/// Maximum transcript length (chars) sent to the LLM in a single call.
-/// Approx 50k chars ≈ 1.5h of dense speech. Above this we truncate with a note.
-const MAX_TRANSCRIPT_CHARS: usize = 50_000;
+/// How long "Check the service" waits.
+const CHECK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+
+const WITHOUT_FRAMES_NOTE: &str =
+    "Without frames: the model does not accept images, so this document is made from the text only.";
 
 /// Minimum anchors to keep after scene selection / LLM snap (Brief path).
 const MIN_ANCHORS: usize = 5;
@@ -54,17 +60,7 @@ pub async fn run_brief_pipeline(
         return Err(pipeline::JOB_CANCELLED_MSG.to_string());
     }
 
-    // Resolve Gemini API key (same keyring as Vision OCR, D10)
-    let api_key = gemini_key_store::get()
-        .map_err(|e| format!("Could not read Gemini API key: {e}"))?
-        .or_else(|| {
-            if settings.gemini_api_key.is_empty() {
-                None
-            } else {
-                Some(settings.gemini_api_key.clone())
-            }
-        })
-        .ok_or("Design document requires a Gemini API key — add it in Settings → Brief / FDD.")?;
+    let provider = build_provider(settings, &OsSecretStore)?.provider;
 
     let mode_label = settings.brief_doc_mode.label();
     emit_brief_progress(
@@ -74,12 +70,101 @@ pub async fn run_brief_pipeline(
         &format!("Starting {mode_label} generation…"),
     );
 
-    // Build provider — model selected by quality profile (accurate uses full Flash for FDD)
-    let model = settings.effective_brief_model();
-    let provider: Box<dyn BriefProvider> =
-        Box::new(GeminiProvider::new(api_key, model, settings.brief_doc_mode));
-
     run_pipeline_with_provider(sink, job_id, transcript_path, vtt_path, video_path, settings, cancel, provider).await
+}
+
+/// The service that writes the document, as the settings name it.
+pub(crate) struct BriefService {
+    pub provider: Box<dyn BriefProvider>,
+}
+
+pub(crate) fn build_provider(
+    settings: &AppSettings,
+    secrets: &dyn SecretStore,
+) -> Result<BriefService, String> {
+    let provider: Box<dyn BriefProvider> = match settings.brief_provider {
+        BriefProviderKind::NotChosen => {
+            return Err(
+                "Choose the service for Brief / FDD in Settings → Brief / FDD.".to_string(),
+            )
+        }
+        BriefProviderKind::Gemini => {
+            // Same keyring entry as Vision OCR (D10).
+            let api_key = secrets
+                .get(SecretSlot::GeminiApiKey)
+                .map_err(|e| format!("Could not read Gemini API key: {e}"))?
+                .or_else(|| {
+                    (!settings.gemini_api_key.is_empty()).then(|| settings.gemini_api_key.clone())
+                })
+                .ok_or(
+                    "Design document requires a Gemini API key — add it in Settings → Brief / FDD.",
+                )?;
+            // Model selected by quality profile (accurate uses full Flash for FDD).
+            let model = settings.effective_brief_model();
+            Box::new(GeminiProvider::new(api_key, model, settings.brief_doc_mode))
+        }
+        BriefProviderKind::OpenAiCompatible => {
+            let address = &settings.brief_base_url;
+            // Without the saved entry nothing says whose the key is.
+            let (key, notice) = match secrets.get(SecretSlot::BriefApiKey) {
+                Ok(stored) => {
+                    match brief_key::choose(stored.as_deref(), &settings.brief_api_key, address) {
+                        KeyChoice::Send(key) => (Some(key), None),
+                        KeyChoice::NoKey => (None, None),
+                        KeyChoice::Withheld => (
+                            None,
+                            Some(
+                                "The saved key belongs to another address and was not sent. \
+                                 Enter a key for this address in Settings → Brief / FDD."
+                                    .to_string(),
+                            ),
+                        ),
+                    }
+                }
+                Err(_) => (
+                    None,
+                    Some(
+                        "The credential store could not be read: no key was sent.".to_string(),
+                    ),
+                ),
+            };
+            Box::new(
+                OpenAiProvider::new(
+                    address,
+                    &settings.brief_openai_model,
+                    key,
+                    settings.brief_doc_mode,
+                )?
+                .with_notice(notice),
+            )
+        }
+    };
+    Ok(BriefService { provider })
+}
+
+/// Result of "Check the service".
+#[derive(Debug, Clone, Copy, serde::Serialize)]
+pub(crate) struct ServiceCheck {
+    /// The address is on this computer.
+    pub local: bool,
+}
+
+/// One small request to the chosen service; no text of the user goes with it.
+pub(crate) fn check_service(
+    settings: &AppSettings,
+    secrets: &dyn SecretStore,
+) -> impl std::future::Future<Output = Result<ServiceCheck, String>> + Send {
+    let service = build_provider(settings, secrets);
+    let local = settings.brief_provider == BriefProviderKind::OpenAiCompatible
+        && crate::brief_openai::is_local_address(&settings.brief_base_url);
+    async move {
+        let provider = service?.provider;
+        let cancel = CancellationToken::new();
+        tokio::time::timeout(CHECK_TIMEOUT, provider.check(&cancel))
+            .await
+            .map_err(|_| "The service did not answer in time".to_string())??;
+        Ok(ServiceCheck { local })
+    }
 }
 
 /// Same as run_brief_pipeline but accepts a provider parameter (testable).
@@ -97,6 +182,10 @@ pub async fn run_pipeline_with_provider(
         return Err(pipeline::JOB_CANCELLED_MSG.to_string());
     }
 
+    for notice in provider.notices() {
+        emit_brief_progress(sink, job_id, "brief-service", &notice);
+    }
+
     // ── Read transcript ───────────────────────────────────────────────────────
     let transcript_text = std::fs::read_to_string(transcript_path)
         .map_err(|e| format!("Could not read transcript: {e}"))?;
@@ -107,16 +196,14 @@ pub async fn run_pipeline_with_provider(
         .and_then(|p| std::fs::read_to_string(p).ok());
     let transcript_for_llm = vtt_text.as_deref().unwrap_or(&transcript_text);
 
-    // Truncate very long transcripts with a note
-    let (transcript_llm, was_truncated) = truncate_transcript(transcript_for_llm, MAX_TRANSCRIPT_CHARS);
-    if was_truncated {
-        emit_brief_progress(
-            sink, job_id, "brief-trunc",
-            &format!(
-                "Transcript truncated to at most {MAX_TRANSCRIPT_CHARS} characters for Brief. The document covers the first portion."
-            ),
-        );
-    }
+    // Nothing is cut off: a long transcript is read part by part.
+    let transcript_llm = transcript_for_llm.to_string();
+    let on_part = |message: String| emit_brief_progress(sink, job_id, "brief-part", &message);
+    let provider = InParts {
+        provider: provider.as_ref(),
+        limit: settings.brief_part_limit(),
+        progress: &on_part,
+    };
 
     // Check for ASR hallucination gaps (long repeated phrases)
     let has_gaps = detect_transcript_gaps(&transcript_llm);
@@ -180,7 +267,7 @@ pub async fn run_pipeline_with_provider(
 
         // FDD: LLM timestamps (validated to duration). Brief: scene-first.
         let anchors = select_scene_anchors(
-            provider.as_ref(),
+            &provider,
             &transcript_llm,
             &scenes,
             brief_frames::MAX_FRAMES,
@@ -321,6 +408,13 @@ pub async fn run_pipeline_with_provider(
                 .to_string(),
         );
     }
+    // What the model has not seen is not in its document.
+    let mut frames = frames;
+    if doc.without_frames {
+        frames.clear();
+        doc.no_video_warning = Some(WITHOUT_FRAMES_NOTE.to_string());
+        emit_brief_progress(sink, job_id, "brief-no-frames", WITHOUT_FRAMES_NOTE);
+    }
     // Update frame captions from screenshot_annotations
     let mut frames_with_captions: Vec<BriefFrame> = frames;
     for ann in &doc.screenshot_annotations {
@@ -362,8 +456,18 @@ pub async fn run_pipeline_with_provider(
     if cancel.is_cancelled() {
         return Err(pipeline::JOB_CANCELLED_MSG.to_string());
     }
-    let staged_md =
-        brief_md::stage_design_markdown(&doc, &frames_with_captions, out_dir, stem);
+    // Rendering and file work block: off the async threads.
+    let doc = std::sync::Arc::new(doc);
+    let frames_with_captions = std::sync::Arc::new(frames_with_captions);
+    let staged_md = {
+        let (doc, frames) = (doc.clone(), frames_with_captions.clone());
+        let (out_dir, stem) = (out_dir.to_path_buf(), stem.to_string());
+        tokio::task::spawn_blocking(move || {
+            brief_md::stage_design_markdown(&doc, &frames, &out_dir, &stem)
+        })
+        .await
+        .map_err(|e| format!("Markdown task failed: {e}"))?
+    };
 
     if cancel.is_cancelled() {
         return Err(pipeline::JOB_CANCELLED_MSG.to_string());
@@ -374,9 +478,17 @@ pub async fn run_pipeline_with_provider(
 
     let suffix = settings.brief_doc_mode.pdf_suffix();
     let pdf_path = out_dir.join(format!("{stem}.{suffix}.pdf"));
-    let staged_pdf = brief_pdf::render_brief_pdf_bytes(&doc, &frames_with_captions).and_then(|bytes| {
-        settings_file::stage(&pdf_path, &bytes).map_err(|e| format!("Failed to write PDF: {e}"))
-    });
+    let staged_pdf = {
+        let pdf_path = pdf_path.clone();
+        tokio::task::spawn_blocking(move || {
+            brief_pdf::render_brief_pdf_bytes(&doc, &frames_with_captions).and_then(|bytes| {
+                settings_file::stage(&pdf_path, &bytes)
+                    .map_err(|e| format!("Failed to write PDF: {e}"))
+            })
+        })
+        .await
+        .map_err(|e| format!("PDF task failed: {e}"))?
+    };
 
     // Last point where Stop wins: once publication starts, the result is reported.
     if cancel.is_cancelled() {
@@ -438,22 +550,6 @@ fn emit_brief_progress(sink: &SinkHandle, job_id: &str, phase: &str, message: &s
         subtask_total: None,
         subtask_percent: None,
     }));
-}
-
-/// Truncate transcript to `max_chars` at a line boundary if possible.
-fn truncate_transcript(text: &str, max_chars: usize) -> (String, bool) {
-    let Some(byte_limit) = text.char_indices().nth(max_chars).map(|(index, _)| index) else {
-        return (text.to_string(), false);
-    };
-    // Find a newline boundary near the limit
-    let slice = &text[..byte_limit];
-    let cut = slice.rfind('\n').unwrap_or(byte_limit);
-    let truncated = format!(
-        "{}\n\n[Transcript truncated — document covers first {} characters only.]",
-        &text[..cut],
-        max_chars,
-    );
-    (truncated, true)
 }
 
 /// Detect hallucination loops: same line repeated 5+ times in a 100-line window.
@@ -966,70 +1062,6 @@ mod tests {
             Box::new(crate::brief_provider::MockProvider::failing_doc("provider reached")),
         ).await;
         assert!(result.unwrap_err().contains("provider reached"));
-    }
-
-    #[test]
-    fn truncate_at_boundary() {
-        let text = "line1\nline2\nline3";
-        let (t, was) = truncate_transcript(text, 10);
-        assert!(was);
-        assert!(t.starts_with("line1\n") || t.starts_with("line1"));
-    }
-
-    #[test]
-    fn truncate_no_truncate_needed() {
-        let text = "short";
-        let (t, was) = truncate_transcript(text, 100);
-        assert!(!was);
-        assert_eq!(t, "short");
-    }
-
-    #[test]
-    fn truncate_cyrillic_and_emoji_at_character_boundary() {
-        let (text, was) = truncate_transcript("аб🙂в", 3);
-        assert!(was);
-        assert_eq!(
-            text,
-            "аб🙂\n\n[Transcript truncated — document covers first 3 characters only.]"
-        );
-    }
-
-    #[test]
-    fn truncate_inside_emoji_byte_sequence() {
-        let (text, was) = truncate_transcript("a🙂бx", 3);
-        assert!(was);
-        assert_eq!(
-            text,
-            "a🙂б\n\n[Transcript truncated — document covers first 3 characters only.]"
-        );
-    }
-
-    #[test]
-    fn truncate_multibyte_text_at_exact_limit() {
-        let (text, was) = truncate_transcript("аб🙂", 3);
-        assert!(!was);
-        assert_eq!(text, "аб🙂");
-    }
-
-    #[test]
-    fn truncate_multibyte_text_at_line_boundary() {
-        let (text, was) = truncate_transcript("аб🙂\nвгд", 5);
-        assert!(was);
-        assert_eq!(
-            text,
-            "аб🙂\n\n[Transcript truncated — document covers first 5 characters only.]"
-        );
-    }
-
-    #[test]
-    fn truncate_nonempty_text_at_zero() {
-        let (text, was) = truncate_transcript("🙂", 0);
-        assert!(was);
-        assert_eq!(
-            text,
-            "\n\n[Transcript truncated — document covers first 0 characters only.]"
-        );
-        assert_eq!(truncate_transcript("", 0), (String::new(), false));
     }
 
     #[test]

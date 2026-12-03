@@ -134,8 +134,31 @@ pub fn emit_result_file(
     sink.emit(JobEvent::ResultFile(ResultFileEvent { kind, path }));
 }
 
+/// The job will not do something the settings or the request ask for.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingNotAppliedEvent {
+    pub job_id: String,
+    /// `field`, `requested`, `effective`, `reasonCode`.
+    #[serde(flatten)]
+    pub reason: crate::effective_settings::Reason,
+}
+
+/// Session log line of a [`SettingNotAppliedEvent`].
+pub fn reason_log_line(reason: &crate::effective_settings::Reason) -> String {
+    let code = serde_json::to_value(reason.reason_code)
+        .ok()
+        .and_then(|v| v.as_str().map(String::from))
+        .unwrap_or_default();
+    format!(
+        "setting {} not applied as asked: {} instead of {} ({code})",
+        reason.field, reason.effective, reason.requested
+    )
+}
+
 #[derive(Debug, Clone)]
 pub enum JobEvent {
+    SettingNotApplied(SettingNotAppliedEvent),
     PipelineLog(PipelineLogEvent),
     /// Only REST jobs keep these; the window knows its files already.
     ResultFile(ResultFileEvent),
@@ -166,6 +189,15 @@ impl ProgressSink for TauriSink {
     fn emit(&self, event: JobEvent) {
         match event {
             JobEvent::ResultFile(_) => {}
+            JobEvent::SettingNotApplied(p) => {
+                let _ = self.app.emit("setting-not-applied", &p);
+                session_log::try_append(
+                    &self.app,
+                    Some(&p.job_id),
+                    "settings",
+                    &reason_log_line(&p.reason),
+                );
+            }
             JobEvent::PipelineLog(p) => {
                 let _ = self.app.emit("pipeline-log", &p);
                 session_log::try_append(&self.app, Some(&p.job_id), &p.label, &p.message);

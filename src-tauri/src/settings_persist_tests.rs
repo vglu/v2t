@@ -19,11 +19,12 @@ const SLOTS: [SecretSlot; 3] = [
     SecretSlot::HfToken,
 ];
 /// Entries of the fake store: `SLOTS` plus the REST token (`rest_secrets_tests`).
-const ENTRIES: [SecretSlot; 4] = [
+const ENTRIES: [SecretSlot; 5] = [
     SecretSlot::ApiKey,
     SecretSlot::GeminiApiKey,
     SecretSlot::HfToken,
     SecretSlot::ApiBearerToken,
+    SecretSlot::BriefApiKey,
 ];
 
 fn index(slot: SecretSlot) -> usize {
@@ -32,7 +33,7 @@ fn index(slot: SecretSlot) -> usize {
 
 #[derive(Default)]
 struct FakeStore {
-    entries: RefCell<[Option<String>; 4]>,
+    entries: RefCell<[Option<String>; 5]>,
     get_fails: bool,
     set_fails: bool,
     /// `set` reports success but nothing is stored.
@@ -198,7 +199,7 @@ fn unread_mark_survives_the_webview_round_trip_and_stays_off_disk() {
     let wire = serde_json::to_value(&loaded).unwrap();
     assert_eq!(
         wire["unreadSecrets"],
-        serde_json::json!(["apiKey", "geminiApiKey", "hfToken", "apiBearerToken"])
+        serde_json::json!(["apiKey", "geminiApiKey", "hfToken", "apiBearerToken", "briefApiKey"])
     );
 
     save_to(&fx.path(), &store, &through_webview(&loaded)).unwrap();

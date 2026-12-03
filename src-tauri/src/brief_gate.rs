@@ -36,8 +36,14 @@ pub fn looks_like_meeting_chrome(label: &str, caption: &str) -> bool {
 /// Heuristic: true when text clearly refers to product / engineering UI.
 pub fn looks_like_product_ui(text: &str) -> bool {
     let hay = text.to_ascii_lowercase();
+    // Short enough to sit inside other words ("shadow"): whole words only.
+    if hay
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|word| word == "ado")
+    {
+        return true;
+    }
     const NEEDLES: &[&str] = &[
-        "ado",
         "azure devops",
         "work item",
         "system parameter",

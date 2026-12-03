@@ -197,6 +197,7 @@ export function createQueue(ports: QueuePorts): Queue {
       ...it,
       transcriptPath: null,
       briefVideo: null,
+      reasons: undefined,
       acquire: { status: "pending", attempts: 0 },
       transcribe: { status: "pending", attempts: it.transcribe.attempts },
     }));
@@ -379,6 +380,15 @@ export function createQueue(ports: QueuePorts): Queue {
           ...it,
           playlistTitle: event.playlistTitle ?? undefined,
           subtasks: event.subtasks.map((s) => ({ ...s, status: "pending" })),
+        }));
+        return;
+      }
+      if (event.type === "settingNotApplied") {
+        const { field, reasonCode } = event;
+        update(event.jobId, (it) => ({
+          ...it,
+          // One entry per field: a repeated attempt replaces the earlier one.
+          reasons: [...(it.reasons ?? []).filter((r) => r.field !== field), { field, reasonCode }],
         }));
         return;
       }

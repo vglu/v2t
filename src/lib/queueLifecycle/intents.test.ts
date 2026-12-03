@@ -107,4 +107,19 @@ describe("backend events", () => {
     expect(h.item("a").playlistTitle).toBe("List");
     expect(h.item("a").subtasks?.[0]).toMatchObject({ status: "skipped", reason: "already done" });
   });
+
+  it("a setting that will not be applied lands on the row once", async () => {
+    const h = harness();
+    await h.seed(row("a"));
+
+    for (const reasonCode of ["visionInput", "visionInput"] as const) {
+      h.queue.applyBackendEvent({ type: "settingNotApplied", jobId: "a", field: "generateBrief", reasonCode });
+    }
+    h.queue.applyBackendEvent({ type: "settingNotApplied", jobId: "a", field: "keepMediaInfo", reasonCode: "visionInput" });
+
+    expect(h.item("a").reasons).toEqual([
+      { field: "generateBrief", reasonCode: "visionInput" },
+      { field: "keepMediaInfo", reasonCode: "visionInput" },
+    ]);
+  });
 });

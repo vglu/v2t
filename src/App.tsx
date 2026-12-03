@@ -365,9 +365,12 @@ export default function App() {
     await saveAndRefresh(read(settingsRef.current));
   }
 
+  /** Saves the server settings only; other edits stay in the draft. */
   async function applyApiSettings(draft: AppSettings) {
-    setPrefsDraft(withApiToken(draft, settingsRef.current.apiServer.bearerToken));
-    if (!(await saveAndRefresh(draft))) throw new Error(saveToast(false));
+    const token = settingsRef.current.apiServer.bearerToken;
+    setPrefsDraft((current) => withApiToken(current, token));
+    const own = withApiToken({ ...settingsRef.current, apiServer: draft.apiServer }, token);
+    if (!(await saveAndRefresh(own))) throw new Error(saveToast(false));
     return runApiOperation(apiServerApply);
   }
 

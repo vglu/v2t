@@ -11,7 +11,7 @@ use crate::cancel_registry::JobCancelRegistry;
 use crate::castbox;
 use crate::deps;
 use crate::diarize;
-use crate::effective_settings::{effective_settings, SourceKind};
+use crate::effective_settings::{effective_settings, unmet_requests, SourceKind};
 use crate::media_info;
 use crate::model_download;
 use crate::net_pacing::{HostGate, PacingConfig};
@@ -21,8 +21,8 @@ use crate::output_names::{
 use crate::output_template;
 use crate::pipeline;
 use crate::progress::{
-    emit_result_file, JobEvent, QueueJobProgressEvent, ResultFileKind, SinkHandle,
-    SubtaskStatusEvent, TauriSink,
+    emit_result_file, JobEvent, QueueJobProgressEvent, ResultFileKind, SettingNotAppliedEvent,
+    SinkHandle, SubtaskStatusEvent, TauriSink,
 };
 use crate::settings::{AppSettings, BriefFailPolicy, TranscriptionMode};
 use crate::subs;
@@ -223,6 +223,21 @@ fn emit_progress(sink: &SinkHandle, job_id: &str, phase: &str, message: &str) {
         subtask_total: None,
         subtask_percent: None,
     }));
+}
+
+/// Say what was asked for and this route of the job will not write.
+pub(crate) fn report_unmet_requests(
+    sink: &SinkHandle,
+    job_id: &str,
+    settings: &AppSettings,
+    source: SourceKind,
+) {
+    for reason in unmet_requests(settings, source) {
+        sink.emit(JobEvent::SettingNotApplied(SettingNotAppliedEvent {
+            job_id: job_id.to_string(),
+            reason,
+        }));
+    }
 }
 
 /// Emit one per-subtask status transition. UI listens for these to flip the
@@ -638,7 +653,10 @@ pub async fn run_acquire_stage(
     crate::yt_dlp_args::check_url_source(&source, &source_kind)?;
     // Before any request: a link must not go out without the profile asked for.
     if source_kind == "url" || pipeline::is_http_url(&source) {
-        settings.check_cookies_profile()?;
+        crate::youtube_signin::check_profile_is_listed(
+            &settings,
+            crate::youtube_signin::browser_data_dir,
+        )?;
     }
     let out_dir = require_output_dir(&settings)?;
     let law = OutputLaw::for_app(&app);
@@ -646,7 +664,6 @@ pub async fn run_acquire_stage(
     // Vision fast-path: route image/document files before the audio pipeline.
     if crate::vision::is_vision_input(&source) {
         let outcome = crate::vision::run_vision_job(
-            &app,
             &sink,
             &job_id,
             job_index,
@@ -1010,6 +1027,7 @@ async fn finish_acquire(
         settings.transcription_mode,
         TranscriptionMode::BrowserWhisper
     ) {
+        report_unmet_requests(sink, job_id, settings, SourceKind::File);
         let prepared = acquire_optional_step(work_dir, cancel, sink, job_id, async {
             let tracks = prepare_browser.await?;
             if !cancel.is_cancelled() {
@@ -2640,6 +2658,10 @@ mod work_dir_release_tests;
 #[cfg(test)]
 #[path = "stage_failure_tests.rs"]
 mod stage_failure_tests;
+
+#[cfg(test)]
+#[path = "silent_effects_tests.rs"]
+mod silent_effects_tests;
 
 #[cfg(test)]
 mod tests {
