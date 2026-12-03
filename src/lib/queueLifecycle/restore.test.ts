@@ -189,8 +189,25 @@ describe("persistence", () => {
     void h.queue.start(settings, { canDownloadUrls: true });
     await tick();
 
-    expect(h.acquire.map((call) => call.job.jobIndex)).toEqual([7, 2]);
-    expect(h.items().map((it) => it.jobIndex)).toEqual([7, 2]);
+    // A row without one gets the first free number, not its place.
+    expect(h.acquire.map((call) => call.job.jobIndex)).toEqual([7, 1]);
+    expect(h.items().map((it) => it.jobIndex)).toEqual([7, 1]);
+  });
+
+  it("an event for an unknown row changes nothing and saves nothing", async () => {
+    vi.useFakeTimers();
+    const h = harness();
+    h.stored.load = loaded([row("a")]);
+    await h.queue.load();
+    await vi.advanceTimersByTimeAsync(400);
+    const before = h.items();
+    const saves = h.stored.saved.length;
+
+    h.queue.applyBackendEvent({ type: "subtaskStatus", jobId: "gone", subtaskIndex: 1, status: "done" });
+    await vi.advanceTimersByTimeAsync(400);
+
+    expect(h.items()).toBe(before);
+    expect(h.stored.saved).toHaveLength(saves);
   });
 
   it("only the newest read applies", async () => {

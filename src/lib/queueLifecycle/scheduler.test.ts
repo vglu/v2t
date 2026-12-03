@@ -72,6 +72,39 @@ describe("start", () => {
   });
 });
 
+describe("job index", () => {
+  it("is not handed to a new row while a retried row still holds it", async () => {
+    const h = harness();
+    await h.seed(row("a"), row("b"));
+    const first = h.queue.start(settings, all);
+    await tick();
+    h.acquire[0].resolve(completed);
+    h.acquire[1].resolve({ kind: "failed", message: "boom" });
+    await first;
+
+    h.queue.clearDone();
+    h.queue.add([{ kind: "file", source: "C:\\c.mp4", displayLabel: "c" }], null);
+    await h.queue.retry("b", "acquire");
+    void h.queue.start(settings, all);
+    await tick();
+
+    expect(h.acquire.slice(2).map((c) => [c.job.id, c.job.jobIndex])).toEqual([
+      ["b", 2],
+      ["id1", 1],
+    ]);
+    expect(h.items().map((it) => it.jobIndex)).toEqual([2, 1]);
+  });
+
+  it("of a repeated Brief is the row's own, not its current place", async () => {
+    const h = harness();
+    await h.seed(row("a", "done", "done", { jobIndex: 7, transcriptPath: "C:\\Out\\a.txt" }));
+
+    void h.queue.retryBrief("a", settings);
+
+    expect(h.brief[0].job.jobIndex).toBe(7);
+  });
+});
+
 describe("pending artifacts cap", () => {
   const capped = { ...settings, maxPendingArtifacts: 1 };
 

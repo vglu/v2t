@@ -974,6 +974,78 @@ describe("jobIndex of a retried row", () => {
   });
 });
 
+describe("a refused intent is said, not passed over", () => {
+  it("Retry download that cannot delete the old files tells why", async () => {
+    let locked = true;
+    // Only a row stored by an older build holds files while it needs a download.
+    mockBackend({
+      load_ui_queue: () => [
+        {
+          ...storedItem("a"),
+          acquire: { status: "error", attempts: 1 },
+          artifact: asArtifact({ ...ready, displayLabel: "a" }),
+        },
+      ],
+      discard_artifact: () => {
+        if (locked) throw "file is in use";
+        return null;
+      },
+    });
+    await renderPanel();
+
+    await click(button("Retry this video"));
+
+    const alert = screen.getByTestId("queue-retry-error");
+    expect(alert).toHaveAttribute("role", "alert");
+    expect(alert).toHaveTextContent("stored-a");
+    expect(alert).toHaveTextContent("Could not delete the old files");
+    expect(logText()).toContain("file is in use");
+    expect(logText()).not.toContain("Retry enqueued");
+
+    locked = false;
+    await click(button("Retry this video"));
+
+    expect(screen.queryByTestId("queue-retry-error")).not.toBeInTheDocument();
+    expect(logText()).toContain("Retry enqueued: stored-a");
+  });
+
+  it("a refused Start logs the reason, not a run", async () => {
+    mockBackend({ load_ui_queue: () => [storedItem("a")] });
+    render(<QueuePanel settings={{ ...settings, outputDir: "" }} readinessComplete={true} />);
+    await settle();
+
+    await click(screen.getByTestId("start-queue"));
+
+    expect(logText()).toContain("Queue not started: Choose output folder in Settings");
+    expect(logText()).not.toContain("Starting queue");
+    expect(logText()).not.toContain("Queue idle");
+  });
+
+  it("an accepted Start still logs its beginning and end", async () => {
+    mockBackend({ load_ui_queue: () => [storedItem("a")], acquire_media_item: () => completed });
+    await renderPanel();
+
+    await click(screen.getByTestId("start-queue"));
+
+    expect(logText()).toContain("Starting queue (1 job(s))");
+    expect(logText()).toContain("Queue idle");
+  });
+
+  it("Clear all during a run logs why nothing was cleared", async () => {
+    const acquire = deferred<unknown>();
+    mockBackend({ load_ui_queue: () => [storedItem("a")], acquire_media_item: () => acquire.promise });
+    await renderPanel();
+    await click(screen.getByTestId("start-queue"));
+
+    await click(button("Clear all"));
+
+    expect(logText()).toContain("Queue not cleared: Queue is already running");
+    expect(logText()).not.toContain("Cleared queue");
+    expect(rows()).toHaveLength(1);
+    await act(async () => acquire.resolve(completed));
+  });
+});
+
 describe("other outcomes of the read", () => {
   it("reports in the log how many stored rows could not be read", async () => {
     mockBackend({
