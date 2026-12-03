@@ -637,7 +637,7 @@ export function QueuePanel({
   }
 
   async function clearAll() {
-    const outcome = await queue.clearAll();
+    const outcome = await queue.clearAll({ confirmed: true });
     if (!outcome.ok) {
       appendLog(t("msg.clear_all_refused", { reason: refusalText(outcome.reason) }));
       return;

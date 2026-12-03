@@ -30,6 +30,10 @@ export type Host = {
   update: (id: string, change: (item: QueueItem) => QueueItem) => void;
   setBusy: (id: string, busy: boolean) => void;
   ended: (run: Run) => void;
+  /** Free the files a removed row held, or those a late answer brought for it. */
+  drop: (item: QueueItem, holding: Holding | null) => Promise<void>;
+  /** The row as it was when it was removed. */
+  removed: (id: string) => QueueItem | undefined;
 };
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -118,6 +122,13 @@ export function pump(host: Host, run: Run) {
   if (run.effects.size === 0) host.ended(run);
 }
 
+/** The settings of one job: those of the run, with what the row itself asks. */
+const jobSettings = (run: Run, item: QueueItem): AppSettings => ({
+  ...run.settings,
+  language: item.language,
+  ...(item.redo && { redoExisting: true }),
+});
+
 function startAcquire(host: Host, run: Run, item: QueueItem) {
   const { id } = item;
   run.acquiring.add(id);
@@ -131,15 +142,23 @@ function startAcquire(host: Host, run: Run, item: QueueItem) {
   const effect = async () => {
     let result: AcquireResult;
     try {
-      result = await host.ports.stages.acquire(job, {
-        ...run.settings,
-        language: item.language,
-      });
+      result = await host.ports.stages.acquire(job, jobSettings(run, item));
     } catch (e) {
       result = { kind: "failed", message: message(e) };
     }
     run.acquiring.delete(id);
     host.setBusy(id, false);
+    const gone = host.removed(id);
+    if (gone) {
+      const holding: Holding | null =
+        result.kind === "ready"
+          ? { artifact: result.artifact }
+          : result.kind === "browserPrepared"
+            ? { browser: result.payload }
+            : null;
+      await host.drop(gone, holding);
+      return;
+    }
     acquired(host, run, id, result);
   };
   track(host, run, effect());
@@ -178,6 +197,7 @@ function acquired(host: Host, run: Run, id: string, result: AcquireResult) {
   }
   if (result.kind === "completed") {
     finish({
+      redo: undefined,
       transcriptPath: result.transcriptPath,
       transcribe: { ...item.transcribe, status: "done", detail: result.summary },
     });
@@ -237,14 +257,21 @@ function startTranscribe(host: Host, run: Run, item: QueueItem) {
       result = await host.ports.stages.transcribe(
         job,
         holding,
-        { ...run.settings, language: item.language },
-        () => run.stopTranscription,
+        jobSettings(run, item),
+        () => run.stopTranscription || host.removed(id) !== undefined,
       );
     } catch (e) {
       result = { kind: "failed", message: message(e), holding: "kept" };
     }
     run.transcribing.delete(id);
     host.setBusy(id, false);
+    const gone = host.removed(id);
+    if (gone) {
+      // A success has released the files itself.
+      const kept = result.kind !== "done" && result.holding === "kept";
+      await host.drop(gone, kept ? holding : null);
+      return;
+    }
     transcribed(host, run, id, result);
   };
   track(host, run, effect());
@@ -257,7 +284,7 @@ function transcribed(host: Host, run: Run, id: string, result: TranscribeResult)
 
   if (result.kind === "done") {
     // Success released the files: only the Brief video may outlive them (I5).
-    host.update(id, ({ artifact: _a, browserPrepared: _b, ...it }) => ({
+    host.update(id, ({ artifact: _a, browserPrepared: _b, redo: _r, ...it }) => ({
       ...it,
       transcriptPath: result.transcriptPath,
       briefVideo: result.briefVideo ?? null,

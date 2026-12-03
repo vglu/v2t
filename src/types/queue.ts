@@ -89,6 +89,12 @@ export type QueueItem = {
   /** Path or URL — passed to backend pipeline later */
   source: string;
   displayLabel: string;
+  /** When the record was added, epoch ms. Older saved queues have none. */
+  createdAt?: number;
+  /** The last run found a finished result on disk and wrote nothing. */
+  reused?: boolean;
+  /** Asked to make the result again: the next run does not reuse a finished one. */
+  redo?: boolean;
   /** Spoken-language override for this item. null = automatic detection. */
   language: string | null;
   acquire: StageState;

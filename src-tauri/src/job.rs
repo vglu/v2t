@@ -659,7 +659,7 @@ pub async fn run_acquire_stage(
         )?;
     }
     let out_dir = require_output_dir(&settings)?;
-    let law = OutputLaw::for_app(&app);
+    let law = OutputLaw::for_app(&app).redoing(settings.redo_existing);
 
     // Vision fast-path: route image/document files before the audio pipeline.
     if crate::vision::is_vision_input(&source) {
@@ -1193,7 +1193,7 @@ pub async fn run_transcribe_stage(
     completed_transcript: &mut Option<PathBuf>,
 ) -> Result<ProcessQueueItemResult, String> {
     let out_dir = require_output_dir(&settings)?;
-    let law = OutputLaw::for_app(&app);
+    let law = OutputLaw::for_app(&app).redoing(settings.redo_existing);
     let ffmpeg_pb = deps::resolve_tool_path(ffmpeg_path_override.as_deref(), "ffmpeg")
         .ok_or_else(|| "ffmpeg not found (settings or folder next to app)".to_string())?;
 
@@ -1235,7 +1235,7 @@ pub async fn run_transcribe_stage(
 
         // TASK-ASR-L5: skip when another output already covers the same source media bytes.
         let source_hash = sha256_file_hex(wav_path).ok();
-        if let Some(hash) = source_hash.as_deref() {
+        if let Some(hash) = source_hash.as_deref().filter(|_| !settings.redo_existing) {
             if let Some(existing) =
                 media_info::find_transcript_by_source_hash(&out_dir, hash, settings.export_webvtt)?
             {

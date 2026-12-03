@@ -62,6 +62,9 @@ pub enum TranscriptUse {
 pub struct OutputLaw {
     registry_file: Option<PathBuf>,
     reserved: Reservations,
+    /// The user asked to make a result again: nothing finished is reused, and no
+    /// file of the earlier result is written over.
+    redo: bool,
 }
 
 /// Every file a transcript job may write or delete on one name.
@@ -803,7 +806,13 @@ impl OutputLaw {
         Self {
             registry_file,
             reserved,
+            redo: false,
         }
+    }
+
+    pub fn redoing(mut self, redo: bool) -> Self {
+        self.redo = redo;
+        self
     }
 
     /// Law with the owner registry in the app data folder.
@@ -856,7 +865,7 @@ impl OutputLaw {
         owners: &Owners,
         reserved: &HashMap<String, (String, usize)>,
     ) -> Result<Option<(u32, TranscriptNames)>, String> {
-        if req.purpose == TranscriptUse::Ocr {
+        if self.redo || req.purpose == TranscriptUse::Ocr {
             return Ok(None);
         }
         let found = existing_candidates(req);
@@ -940,10 +949,12 @@ impl OutputLaw {
         for k in 1..=MAX_CANDIDATES {
             let names = transcript_candidate(req, k);
             let taken = checked_files(&names, req).iter().any(|p| {
-                matches!(
-                    holder(p, &me, &owners, &reserved),
-                    Holder::Other | Holder::Unknown
-                )
+                match holder(p, &me, &owners, &reserved) {
+                    Holder::Other | Holder::Unknown => true,
+                    // The earlier result may have been edited: keep it.
+                    Holder::Mine => self.redo && p.exists(),
+                    Holder::Free => false,
+                }
             });
             if taken {
                 continue;

@@ -130,8 +130,18 @@ export type Outcome =
   | { ok: true }
   | {
       ok: false;
-      reason: "running" | "busy" | "notAllowed" | "nothingToRun" | "notLoaded" | "releaseFailed";
+      reason:
+        | "running"
+        | "busy"
+        | "notAllowed"
+        | "nothingToRun"
+        | "notLoaded"
+        | "releaseFailed"
+        | "notConfirmed";
     };
+
+/** Ids of the rows added, and of finished rows that already have an incoming source. */
+export type AddResult = { added: string[]; existing: string[] };
 
 export type QueueSnapshot = {
   items: readonly QueueItem[];
@@ -147,14 +157,26 @@ export interface Queue {
   subscribe(listener: () => void): () => void;
   getSnapshot(): QueueSnapshot;
   load(): Promise<void>;
-  add(sources: NewSource[], language: string | null): void;
+  /** A source a finished row already has is not added again (see `redo`). */
+  add(sources: NewSource[], language: string | null): AddResult;
   setLanguage(itemId: string, language: string | null): Outcome;
-  start(settings: AppSettings, options: { canDownloadUrls: boolean }): Promise<Outcome>;
+  /** `only` limits the run to these rows. */
+  start(
+    settings: AppSettings,
+    options: { canDownloadUrls: boolean; only?: readonly string[] },
+  ): Promise<Outcome>;
+  /** Take one row out. Its work is cancelled first; result files stay. */
+  remove(itemId: string): Promise<Outcome>;
+  /** A stopped row waits for Start again; what is done is not done again. */
+  resume(itemId: string): Outcome;
+  /** A finished row is made again, into new files. */
+  redo(itemId: string): Outcome;
   stop(scope: "downloads" | "transcription" | "all"): void;
   retry(itemId: string, stage: "acquire" | "transcribe"): Promise<Outcome>;
   retryBrief(itemId: string, settings: AppSettings): Promise<Outcome>;
   cancelBrief(itemId: string): void;
   clearDone(): void;
-  clearAll(): Promise<Outcome>;
+  /** Refused without `confirmed`: the caller has to ask the user first. */
+  clearAll(confirmation?: { confirmed: boolean }): Promise<Outcome>;
   applyBackendEvent(event: BackendEvent): void;
 }

@@ -68,7 +68,7 @@ describe("start", () => {
 
     expect(h.queue.getSnapshot().busyItemIds.has("a")).toBe(true);
     expect(h.queue.setLanguage("a", "de")).toEqual({ ok: false, reason: "notAllowed" });
-    expect(await h.queue.clearAll()).toEqual({ ok: false, reason: "running" });
+    expect(await h.queue.clearAll({ confirmed: true })).toEqual({ ok: false, reason: "running" });
   });
 });
 

@@ -64,7 +64,7 @@ describe("clear", () => {
       row("c"),
     );
 
-    expect(await h.queue.clearAll()).toEqual({ ok: true });
+    expect(await h.queue.clearAll({ confirmed: true })).toEqual({ ok: true });
 
     expect(h.release.map((c) => c.itemId)).toEqual(["a", "b"]);
     expect(h.releaseSlot.map((c) => c.itemId)).toEqual(["b"]);
@@ -76,7 +76,7 @@ describe("clear", () => {
     h.auto.release = false;
     await h.seed(row("a", "done", "cancelled", { artifact: artifact("a") }));
 
-    const cleared = h.queue.clearAll();
+    const cleared = h.queue.clearAll({ confirmed: true });
     await tick();
     expect(h.queue.getSnapshot().busyItemIds.has("a")).toBe(true);
     h.queue.add([{ kind: "file", source: "C:\\late.mp4", displayLabel: "late" }], null);
