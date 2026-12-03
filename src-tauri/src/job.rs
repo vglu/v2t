@@ -1050,6 +1050,34 @@ async fn finish_acquire(
     }))
 }
 
+/// Journal line for a track whose audio already has a finished transcript. Only
+/// the file name: folders may carry people's names.
+fn reused_result_line(track: u32, n_tracks: u32, existing: &Path) -> String {
+    format!(
+        "Track {track}/{n_tracks}: used the finished result of another file with the same audio: \
+         {} (not transcribed again)",
+        existing
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("existing transcript")
+    )
+}
+
+#[cfg(test)]
+mod reused_result_tests {
+    use super::*;
+
+    #[test]
+    fn journal_says_the_result_of_another_file_was_used() {
+        let existing = Path::new("people").join("Ivan Petrov").join("Call.txt");
+        assert_eq!(
+            reused_result_line(1, 2, &existing),
+            "Track 1/2: used the finished result of another file with the same audio: \
+             Call.txt (not transcribed again)"
+        );
+    }
+}
+
 /// Stage B: wav artifact → txt/vtt/info.json. Does not call yt-dlp.
 #[allow(clippy::too_many_arguments)]
 pub async fn run_transcribe_stage(
@@ -1115,13 +1143,7 @@ pub async fn run_transcribe_stage(
                     &sink,
                     &job_id,
                     "transcribe",
-                    &format!(
-                        "Track {track}/{n_tracks}: duplicate source media — using {}",
-                        existing
-                            .file_name()
-                            .and_then(|n| n.to_str())
-                            .unwrap_or("existing transcript")
-                    ),
+                    &reused_result_line(track, n_tracks, &existing),
                 );
                 emit_subtask_status(
                     &sink,
@@ -2008,7 +2030,11 @@ fn publish_subs_result(
         return subs_already_done(sink, job_id, &plan.names, settings, Some(lang));
     }
     let dest_path = plan.names.txt.clone();
-    if let Err(e) = write_transcript_pair(&dest_path, timed, settings.export_webvtt) {
+    if let Err(e) = crate::timed_transcript::write_subtitle_transcript_pair(
+        &dest_path,
+        timed,
+        settings.export_webvtt,
+    ) {
         return Err(format!("Failed to write transcript pair: {e}"));
     }
 

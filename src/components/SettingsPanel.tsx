@@ -1545,7 +1545,13 @@ export function SettingsPanel({
               }}
             />
           </label>
-          <p className="hint">{t("media_tools.download_interval_hint")}</p>
+          <p className="hint">
+            <Trans
+              i18nKey="media_tools.download_interval_hint"
+              t={t}
+              components={{ strong: <strong /> }}
+            />
+          </p>
           <label className="field">
             <span>{t("media_tools.download_jitter_label")}</span>
             <input

@@ -765,8 +765,9 @@ fn remove_from_file(path: &Path, current: &[u8], slots: &[SecretSlot]) -> Result
 
 /// Read settings from `path` and overlay the secrets held by `store`.
 ///
-/// Defaults are returned only when the file does not exist. A secret the store
-/// fails to read is listed in `unread_secrets`. A plaintext secret leaves the
+/// Defaults are returned only when the file does not exist; the API address is
+/// then left empty if the store holds, or cannot be asked for, an API key.
+/// A secret the store fails to read is listed in `unread_secrets`. A plaintext secret leaves the
 /// file once the store is known to hold one.
 pub fn load_from(path: &Path, store: &dyn SecretStore) -> Result<AppSettings, String> {
     let _guard = lock_settings_io();
@@ -804,6 +805,13 @@ pub fn load_from(path: &Path, store: &dyn SecretStore) -> Result<AppSettings, St
         if let Err(e) = remove_from_file(path, current, &redundant_in_file) {
             eprintln!("[v2t] could not remove migrated keys from the settings file: {e}");
         }
+    }
+
+    // Without the file nothing says which service a stored (or unreadable) API
+    // key belongs to, so it must not be sent to the default address.
+    if bytes.is_none() && (!s.api_key.is_empty() || s.unread_secrets.contains(&SecretSlot::ApiKey))
+    {
+        s.api_base_url.clear();
     }
 
     // One-shot bump of the pre-2.0.17 pacing default (1.5s) that burned TikTok IPs.

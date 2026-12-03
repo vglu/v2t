@@ -178,14 +178,45 @@ mod tests {
     use super::*;
     use std::fs;
 
+    /// A root no other test has: the clock alone repeats between threads, so
+    /// `tempfile` picks the name and creates the dir exclusively.
     fn fresh_dir() -> std::path::PathBuf {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let p = std::env::temp_dir().join(format!("v2t-cleanup-test-{nanos}"));
-        fs::create_dir_all(&p).unwrap();
-        p
+        let dir = tempfile::Builder::new()
+            .prefix("v2t-cleanup-test-")
+            .tempdir()
+            .unwrap();
+        let path = dir.path().to_path_buf();
+        // The tests remove their root themselves.
+        std::mem::forget(dir);
+        path
+    }
+
+    /// Card 75: tests run in parallel, so a shared root lets one of them delete
+    /// or count the dirs of another.
+    #[test]
+    fn fresh_dir_is_never_shared_between_parallel_tests() {
+        const THREADS: usize = 8;
+        const PER_THREAD: usize = 200;
+        let start = std::sync::Barrier::new(THREADS);
+        let dirs: Vec<PathBuf> = std::thread::scope(|scope| {
+            let workers: Vec<_> = (0..THREADS)
+                .map(|_| {
+                    scope.spawn(|| {
+                        start.wait();
+                        (0..PER_THREAD).map(|_| fresh_dir()).collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            workers
+                .into_iter()
+                .flat_map(|w| w.join().unwrap())
+                .collect()
+        });
+        let unique: HashSet<&PathBuf> = dirs.iter().collect();
+        for dir in &unique {
+            let _ = fs::remove_dir_all(dir);
+        }
+        assert_eq!(unique.len(), THREADS * PER_THREAD, "shared test dirs");
     }
 
     #[test]

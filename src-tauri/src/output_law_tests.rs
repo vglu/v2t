@@ -2334,3 +2334,57 @@ async fn tiktok_entries_are_downloaded_in_the_tiktok_format() {
     let kept = keep_video(&env, &target, vimeo, &["v2t-1.mp4", "v2t-2.mp4"], false).await;
     assert_eq!(kept.formats, [pipeline::YT_DLP_VIDEO_FORMAT_720]);
 }
+
+// ── Card 71: markup of the subtitle file stays out of the `.txt` ────────────
+
+#[test]
+fn subtitle_txt_has_no_markup_and_vtt_keeps_it() {
+    let srt = "1\n00:00:01,000 --> 00:00:02,000\n<i>Hello</i> <font color=\"#fff\">there</font>\n\n\
+               2\n00:00:50,000 --> 00:00:51,000\nI <3 you\n";
+    for export_webvtt in [false, true] {
+        let env = Env::new("subs-markup");
+        let settings = AppSettings {
+            export_webvtt,
+            ..env.settings("{title}_{date}.{ext}")
+        };
+        let work = env.root.join("subs-work");
+        fs::create_dir_all(&work).unwrap();
+        let srt_path = work.join("x.en.srt");
+        fs::write(&srt_path, srt).unwrap();
+        let transcript = subs::srt_to_timed_transcript(srt, export_webvtt).unwrap();
+
+        let outcome = publish_subs_result(
+            &env.window(),
+            &quiet(),
+            "job",
+            1,
+            "https://youtu.be/abc",
+            "Talk",
+            DATE,
+            &settings,
+            &env.out,
+            &transcript,
+            &srt_path,
+            "en",
+            &subs_probe("Talk"),
+        )
+        .unwrap();
+        let ProcessQueueItemOutcome::Done {
+            transcript_path, ..
+        } = outcome
+        else {
+            panic!("unexpected {outcome:?}");
+        };
+
+        let txt = PathBuf::from(transcript_path);
+        let expected = if export_webvtt {
+            "[00:00:00] Hello there\n\n[00:00:45] I <3 you"
+        } else {
+            "Hello there I <3 you"
+        };
+        assert_eq!(read(&txt), expected, "export_webvtt={export_webvtt}");
+        if export_webvtt {
+            assert!(read(&txt.with_extension("vtt")).contains("<i>Hello</i>"));
+        }
+    }
+}

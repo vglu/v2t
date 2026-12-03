@@ -577,7 +577,7 @@ fn strip_markup(line: &str, markup_len: impl Fn(&str) -> Option<usize>) -> Strin
 /// Drop `<…>` HTML/SSA inline tags (`<i>`, `<b>`, `<font color=...>`) and `{\an8}` SSA blocks.
 /// Speaker-like prefixes such as `[SPEAKER]:` are preserved; angle-bracket tags are removed
 /// to match the historical plain-text behaviour.
-fn clean_inline_tags(line: &str) -> String {
+pub(crate) fn clean_inline_tags(line: &str) -> String {
     strip_markup(line, |text| {
         ssa_block_len(text).or_else(|| angle_tag_len(text))
     })

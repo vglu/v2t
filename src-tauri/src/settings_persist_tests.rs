@@ -320,6 +320,41 @@ fn missing_file_gives_defaults() {
     assert_eq!(loaded, AppSettings::default());
 }
 
+/// Card 74: the file that said where the key belongs is gone, so the key must
+/// not be paired with the default (OpenAI) address.
+#[test]
+fn missing_file_does_not_pair_a_stored_key_with_the_default_address() {
+    let fx = Fixture::new();
+    let store = FakeStore::holding(["sk-other-provider", "gm-key", "hf-tok"]);
+
+    let loaded = load_from(&fx.path(), &store).unwrap();
+    assert_eq!(loaded.api_base_url, "");
+    assert_eq!(loaded.api_key, "sk-other-provider");
+
+    // Saving something else keeps the key and still invents no address.
+    save_to(&fx.path(), &store, &through_webview(&loaded)).unwrap();
+    let reloaded = load_from(&fx.path(), &store).unwrap();
+    assert_eq!(reloaded.api_base_url, "");
+    assert_eq!(
+        store.entry(SecretSlot::ApiKey).as_deref(),
+        Some("sk-other-provider")
+    );
+}
+
+/// Card 74: a key that could not be read may still be there after a restart.
+#[test]
+fn missing_file_with_an_unreadable_store_gives_no_default_address() {
+    let fx = Fixture::new();
+    let store = FakeStore {
+        get_fails: true,
+        ..FakeStore::default()
+    };
+
+    let loaded = load_from(&fx.path(), &store).unwrap();
+
+    assert_eq!(loaded.api_base_url, "");
+}
+
 #[test]
 fn unreadable_path_is_an_error_and_not_defaults() {
     let fx = Fixture::new();
