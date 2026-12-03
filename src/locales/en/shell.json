@@ -1,0 +1,74 @@
+{
+  "consent": {
+    "title": "Before anything is sent",
+    "purpose": "For",
+    "to": "To",
+    "what": "What goes",
+    "kind": {
+      "recognition": "speech recognition",
+      "images": "reading text from images",
+      "summary": "the summary"
+    },
+    "part": {
+      "text": "the transcript text",
+      "frames": "frames from the video",
+      "audio": "the sound of the recording",
+      "images": "the images and scanned pages"
+    },
+    "recording_stays": "The recording itself stays on this computer.",
+    "once": "You are asked once, until the service changes.",
+    "send": "Allow and continue",
+    "cancel": "Cancel"
+  },
+  "feed": {
+    "label": "Records",
+    "close": "Close",
+    "new": "New record",
+    "empty": "Nothing yet. Your records and finished texts appear here.",
+    "hint": "Drop files and folders anywhere in the window."
+  },
+  "status": {
+    "pending": "queued",
+    "waiting": "waiting",
+    "running": "working",
+    "done": "done",
+    "error": "error",
+    "unsupported": "not supported",
+    "cancelled": "stopped"
+  },
+  "kind": {
+    "url": "link",
+    "file": "file",
+    "folder": "folder"
+  },
+  "record": {
+    "added": "added {{date}}",
+    "remove": "Remove from list",
+    "remove_hint": "Saved files stay on disk.",
+    "continue": "Continue",
+    "stopped_hint": "Stopped. What is already done is kept, and Continue goes on from there.",
+    "error_title": "This did not work",
+    "reused": "This result was already on disk, so nothing new was written.",
+    "redo": "Make it again",
+    "redo_hint": "A new file is written; the earlier one stays.",
+    "saved_as": "Saved as"
+  },
+  "exists": {
+    "body": "“{{title}}” is already done.",
+    "open": "Open",
+    "redo": "Make it again"
+  },
+  "clear": {
+    "title": "Clear all records?",
+    "body": "The list and the temporary files of unfinished records are removed. Saved texts stay on disk.",
+    "confirm": "Clear all",
+    "cancel": "Cancel"
+  },
+  "add": {
+    "tagline": "Put a recording here and the voice lands on the page.",
+    "link": "Link to a video or recording",
+    "drop_title": "Drop files or a folder here",
+    "drop_hint": "Anywhere in the window works.",
+    "waiting": "Waiting to start"
+  }
+}

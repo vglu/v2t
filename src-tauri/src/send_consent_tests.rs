@@ -137,6 +137,7 @@ fn only_network_modes_send_anything() {
     let local = AppSettings {
         transcription_mode: TranscriptionMode::LocalWhisper,
         vision_mode: VisionMode::Disabled,
+        brief_provider: BriefProviderKind::NotChosen,
         ..AppSettings::default()
     };
     assert!(outgoing_recognition(&local).is_none());

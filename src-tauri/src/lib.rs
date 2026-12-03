@@ -18,6 +18,7 @@ mod brief_key_store;
 mod brief_openai;
 pub mod brief_md;
 mod brief_input;
+mod send_consent;
 #[cfg(test)]
 mod brief_minor_tests;
 #[cfg(test)]
@@ -344,6 +345,9 @@ async fn acquire_media_item(
     display_label: String,
     settings: AppSettings,
 ) -> Result<AcquireOutcome, String> {
+    if vision::is_vision_input(&source) && send_consent::source_sends_images(&source) {
+        consent_gate(&app)?.require(send_consent::outgoing_images(&settings).as_ref())?;
+    }
     let slot = artifact::StageSlot::register(&registry, &job_id, ":acquire");
     let job_id_for_slot = job_id.clone();
     let cancel = slot.token();
@@ -395,10 +399,25 @@ async fn transcribe_artifact(
     artifact: AcquiredArtifact,
     settings: AppSettings,
 ) -> Result<ProcessQueueItemResult, job::StageFailure> {
+    let files = artifact.clone();
+    let gate = consent_gate(&app)
+        .and_then(|gate| {
+            gate.require(send_consent::outgoing_recognition(&settings).as_ref())?;
+            Ok(gate)
+        })
+        .map_err(|e| job::StageFailure::new(e, None, &files))?;
+    let mut settings = settings;
     let slot = artifact::StageSlot::register(&registry, &job_id, ":transcribe");
     let cancel = slot.token();
     let sink: SinkHandle = TauriSink::handle(app.clone());
-    let files = artifact.clone();
+    // Without consent the transcript is made and the summary is left out.
+    let video = artifact.video_for_brief.is_some();
+    if settings.generate_brief {
+        if let Err(e) = gate.require(send_consent::outgoing_summary(&settings, video).as_ref()) {
+            settings.generate_brief = false;
+            pipeline::emit_pipeline_text(&sink, &job_id, "brief-warn", &e);
+        }
+    }
     let mut completed_transcript = None;
     let result = job::run_transcribe_stage(
         app,
@@ -416,6 +435,60 @@ async fn transcribe_artifact(
     .await;
     drop(slot);
     result.map_err(|e| job::StageFailure::new(e, completed_transcript, &files))
+}
+
+fn consent_store(app: &tauri::AppHandle) -> Result<send_consent::ConsentStore, String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("app_data_dir: {e}"))?;
+    let path = dir.join("send-consent.json");
+    let carried = !path.exists()
+        && settings::load(app)
+            .is_ok_and(|saved| send_consent::ConsentStore::had_gemini_consent(&saved));
+    Ok(send_consent::ConsentStore::open(path, carried))
+}
+
+fn consent_gate(app: &tauri::AppHandle) -> Result<send_consent::Gate, String> {
+    consent_store(app).map(send_consent::Gate::new)
+}
+
+/// The sends a run over `sources` would make that still wait for consent: who
+/// receives them and what goes.
+#[tauri::command]
+fn pending_sends(
+    app: tauri::AppHandle,
+    settings: AppSettings,
+    sources: Vec<String>,
+    summary: bool,
+) -> Result<Vec<send_consent::Outgoing>, String> {
+    let gate = consent_gate(&app)?;
+    let mut sends = send_consent::planned(&settings, &sources, summary);
+    sends.retain(|send| gate.waits(send));
+    Ok(sends)
+}
+
+#[tauri::command]
+fn grant_send_consent(
+    app: tauri::AppHandle,
+    kind: send_consent::SendKind,
+    host: String,
+) -> Result<(), String> {
+    consent_store(&app)?.grant(kind, &host)
+}
+
+#[tauri::command]
+fn revoke_send_consent(
+    app: tauri::AppHandle,
+    kind: send_consent::SendKind,
+    host: String,
+) -> Result<(), String> {
+    consent_store(&app)?.revoke(kind, &host)
+}
+
+#[tauri::command]
+fn list_send_consents(app: tauri::AppHandle) -> Result<Vec<send_consent::Consent>, String> {
+    Ok(consent_store(&app)?.list())
 }
 
 /// Delete a temp artifact's work_dir. Refuses anything but a work directory.
@@ -645,6 +718,7 @@ async fn run_brief_for_item(
         &settings,
         &cancel,
         &settings::OsSecretStore,
+        &consent_gate(&app)?,
     )
     .await;
     registry.finish_job(&format!("{job_id}:brief"));
@@ -826,6 +900,10 @@ pub fn run() {
             save_ui_queue,
             resolve_castbox_channel,
             run_brief_for_item,
+            pending_sends,
+            grant_send_consent,
+            revoke_send_consent,
+            list_send_consents,
             detect_browser_profiles,
             check_youtube_signin,
             cancel_youtube_signin_check,

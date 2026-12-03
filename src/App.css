@@ -1766,6 +1766,71 @@ button.preferences-depth-tab--active:hover:not(:disabled) {
   font-weight: 600;
 }
 
+/* ───────── a question over the window ───────── */
+
+.modal-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: grid;
+  place-items: center;
+  padding: var(--space-3);
+  background: var(--scrim);
+}
+
+.modal {
+  width: min(520px, 100%);
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
+  padding: var(--space-5);
+  border: 1px solid var(--line);
+  border-radius: var(--r-l);
+  background: var(--panel);
+  box-shadow: var(--lift);
+}
+
+.modal h2 {
+  margin: 0 0 var(--space-3);
+  font: 700 22px/1.25 var(--display);
+  letter-spacing: var(--track);
+}
+
+.modal p {
+  margin: var(--space-2) 0 0;
+  overflow-wrap: anywhere;
+}
+
+.modal-note {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.modal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+}
+
+.consent-send {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--line);
+}
+
+.consent-send dt {
+  color: var(--muted);
+}
+
+.consent-send dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 /* ───────── setup wizard ───────── */
 
 .onboarding-backdrop {

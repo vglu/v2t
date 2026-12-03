@@ -8,6 +8,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::brief_pipeline::run_brief_from_file;
 use crate::progress::{JobEvent, ProgressSink, SinkHandle};
+use crate::send_consent::{ConsentStore, Gate};
 use crate::settings::{AppSettings, BriefProviderKind, SecretSlot, SecretStore};
 use crate::test_http::{MockServer, Reply};
 
@@ -53,6 +54,11 @@ async fn summarize(server: &MockServer, input: &Path) -> Result<PathBuf, String>
         &settings,
         &CancellationToken::new(),
         &NoSecrets,
+        // The stand-in is on this computer: no consent is asked.
+        &Gate::new(ConsentStore::open(
+            input.with_file_name("send-consent.json"),
+            false,
+        )),
     )
     .await
 }

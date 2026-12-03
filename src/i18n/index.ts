@@ -32,6 +32,7 @@ export const I18N_NAMESPACES = [
   "queue",
   "readiness",
   "help",
+  "shell",
 ] as const;
 
 const detector = new LanguageDetector();

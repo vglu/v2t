@@ -20,6 +20,7 @@ use crate::brief_provider::{BriefAnchor, BriefFrame, BriefProvider, GeminiProvid
 use crate::deps;
 use crate::pipeline;
 use crate::progress::{emit_result_file, QueueJobProgressEvent, ResultFileKind, SinkHandle};
+use crate::send_consent::{self, Gate};
 use crate::settings::{
     AppSettings, BriefDocMode, BriefProviderKind, OsSecretStore, SecretSlot, SecretStore,
 };
@@ -170,6 +171,7 @@ pub(crate) fn check_service(
 
 /// A summary of a finished transcript file (card 85): the file is only read, a
 /// bad one is refused before anything goes out, and nothing is written over.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn run_brief_from_file(
     sink: &SinkHandle,
     job_id: &str,
@@ -178,8 +180,12 @@ pub(crate) async fn run_brief_from_file(
     settings: &AppSettings,
     cancel: &CancellationToken,
     secrets: &(dyn SecretStore + Sync),
+    gate: &Gate,
 ) -> Result<PathBuf, String> {
     let input = brief_input::read_input(transcript_path)?;
+    // The recording of the answer: nothing leaves without it.
+    let video = video_path.is_some_and(Path::is_file);
+    gate.require(send_consent::outgoing_summary(settings, video).as_ref())?;
     let provider = build_provider(settings, secrets)?.provider;
     let stem = brief_input::free_stem(
         transcript_path.parent().unwrap_or(Path::new(".")),

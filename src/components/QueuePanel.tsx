@@ -33,6 +33,7 @@ import type { JobProgressSnapshot, QueueItem, SubtaskStatus } from "../types/que
 import { itemStatus } from "../types/queue";
 import type { AppSettings, CostEstimate } from "../types/settings";
 import { JobProgressBar } from "./JobProgressBar";
+import { useSendConsent } from "./SendConsent";
 import { QueueLoadError } from "./QueueLoadError";
 import { SubtaskList } from "./SubtaskList";
 
@@ -154,6 +155,7 @@ export function QueuePanel({
   onPersistSettings,
 }: Props) {
   const { t } = useTranslation("queue");
+  const consent = useSendConsent();
   const { recursiveFolderScan } = settings;
   const [urlDraft, setUrlDraft] = useState("");
   const [sourceMode, setSourceMode] = useState<"links" | "files">("links");
@@ -591,6 +593,8 @@ export function QueuePanel({
       appendLog(t("msg.nothing_to_run"));
       return;
     }
+    const sources = current.items.filter(canStart).map((it) => it.source);
+    if (!(await consent.ensure(settings, sources))) return;
     const run = queue.start(settings, { canDownloadUrls: ytDlpAvailable });
     // A refused start never becomes running: nothing began.
     if (queue.getSnapshot().running) {
@@ -703,7 +707,10 @@ export function QueuePanel({
   );
   const retryAcquireStage = (item: QueueItem) => void retryStage(item, "acquire");
   const retryTranscribeStage = (item: QueueItem) => void retryStage(item, "transcribe");
-  const retryBriefForItem = (item: QueueItem) => void queue.retryBrief(item.id, settings);
+  const retryBriefForItem = (item: QueueItem) =>
+    void consent.ensure(settings, [item.source], "summary").then((allowed) => {
+      if (allowed) void queue.retryBrief(item.id, settings);
+    });
 
   const visibleLogLines = useMemo(() => {
     if (showDownloadPercents) return logLines;
@@ -902,6 +909,7 @@ export function QueuePanel({
       data-testid="queue-panel"
       data-queue-running={queueRunning ? "true" : "false"}
     >
+      {consent.dialog}
       <header className="queue-intro">
         <h2>{t("workspace.title")}</h2>
         <p>{t("workspace.subtitle")}</p>
