@@ -20,6 +20,7 @@ mod castbox;
 pub mod deps;
 mod diarize;
 mod doc_extract;
+pub mod effective_settings;
 mod failed_links;
 mod gemini_http;
 pub mod gemini_key_store;
