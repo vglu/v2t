@@ -9,6 +9,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { defaultAppSettings } from "../types/settings";
 import type { QueueItem } from "../types/queue";
+import { storedState } from "../lib/queueLifecycle/testPorts";
 import stageFailure from "../test-fixtures/stage-failure.json";
 import { QueuePanel } from "./QueuePanel";
 
@@ -34,6 +35,12 @@ function mockBackend(handlers: Record<string, Handler>) {
       // Snapshot: the panel keeps mutating its item objects in place.
       saved.push(structuredClone((args as { items: QueueItem[] }).items));
       return null;
+    }
+    if (cmd === "load_ui_queue_state") {
+      // The `load_ui_queue` handlers below answer with the stored rows; the
+      // command adds what is on disk.
+      const rows = handlers.load_ui_queue?.({}) as QueueItem[] | Promise<QueueItem[]> | null;
+      return rows instanceof Promise ? rows.then(storedState) : rows && storedState(rows);
     }
     const handler = handlers[cmd];
     return handler ? handler((args ?? {}) as Record<string, unknown>) : null;

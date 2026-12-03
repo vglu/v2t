@@ -22,6 +22,7 @@ import type {
 } from "../types/settings";
 import type { QueueItem as PersistedQueueItem } from "../types/queue";
 import type { TimedTranscript } from "../types/timedTranscript";
+import type { DiskFacts } from "./queueLifecycle/types";
 
 export type LoadSettingsResult =
   | { status: "loaded"; settings: AppSettings }
@@ -523,20 +524,22 @@ export async function resolveCastboxChannel(url: string): Promise<CastboxChannel
   return await invoke<CastboxChannel>("resolve_castbox_channel", { url });
 }
 
-export type LoadUiQueueResult =
-  | { status: "loaded"; items: PersistedQueueItem[] }
+export type LoadUiQueueStateResult =
+  | { status: "loaded"; items: PersistedQueueItem[]; disk: Record<string, DiskFacts> }
   /** Not running inside Tauri (vite dev, e2e): there is no stored queue. */
   | { status: "unavailable" }
   /** A stored queue may exist but was not read: it must not be overwritten. */
   | { status: "failed"; error: string };
 
-/** Load persisted UI queue from SQLite (an empty list when there is none). */
-export async function loadUiQueue(): Promise<LoadUiQueueResult> {
+/** Load the stored UI queue and what is on disk for its rows. */
+export async function loadUiQueueState(): Promise<LoadUiQueueStateResult> {
   try {
     const { invoke } = await import("@tauri-apps/api/core");
-    const items = await invoke<PersistedQueueItem[]>("load_ui_queue");
-    if (!Array.isArray(items)) throw new Error("load_ui_queue did not return a list");
-    return { status: "loaded", items };
+    const state = await invoke<{ items: PersistedQueueItem[]; disk: Record<string, DiskFacts> }>(
+      "load_ui_queue_state",
+    );
+    if (!Array.isArray(state?.items)) throw new Error("load_ui_queue_state returned no list");
+    return { status: "loaded", ...state };
   } catch (e) {
     if (!("__TAURI_INTERNALS__" in window)) return { status: "unavailable" };
     return { status: "failed", error: e instanceof Error ? e.message : String(e) };
@@ -551,17 +554,6 @@ export async function uiQueueUnreadRows(): Promise<number> {
     return typeof count === "number" ? count : 0;
   } catch {
     return 0;
-  }
-}
-
-/** Persist the full UI queue snapshot (empty clears). Best-effort. */
-export async function saveUiQueue(items: PersistedQueueItem[]): Promise<boolean> {
-  try {
-    const { invoke } = await import("@tauri-apps/api/core");
-    await invoke("save_ui_queue", { items });
-    return true;
-  } catch {
-    return false;
   }
 }
 

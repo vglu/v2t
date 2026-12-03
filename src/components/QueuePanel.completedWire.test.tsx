@@ -69,7 +69,7 @@ beforeEach(() => {
   mockWindows("main");
   mockIPC((cmd, args) => {
     invoked.push({ cmd, args });
-    if (cmd === "load_ui_queue") return [];
+    if (cmd === "load_ui_queue_state") return { items: [], disk: {} };
     if (cmd === "acquire_media_item") return JSON.parse(completedWire) as unknown;
     if (cmd === "save_ui_queue") {
       // Snapshot: the panel keeps mutating its item objects in place.
@@ -108,7 +108,7 @@ describe("a completed Acquire answer keeps the transcript path", () => {
     let stop: (() => void) | undefined;
     mockIPC((cmd, args) => {
       invoked.push({ cmd, args });
-      if (cmd === "load_ui_queue") return [item];
+      if (cmd === "load_ui_queue_state") return { items: [item], disk: {} };
       if (cmd === "run_brief_for_item") {
         return new Promise<never>((_, reject) => {
           stop = () => reject("Job cancelled");

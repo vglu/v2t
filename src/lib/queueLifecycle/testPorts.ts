@@ -77,12 +77,19 @@ export function row(
   };
 }
 
-export function present(item: QueueItem): DiskFacts {
+export function present(item: { artifact?: unknown; browserPrepared?: unknown }): DiskFacts {
   return {
     artifact: item.artifact ? "present" : "none",
     browser: item.browserPrepared ? "present" : "none",
     briefVideoOutsideWorkDir: false,
   };
+}
+
+/** What `load_ui_queue_state` answers when every stored file is on disk. */
+export function storedState<T extends { id: string; artifact?: unknown; browserPrepared?: unknown }>(
+  items: T[],
+) {
+  return { items, disk: Object.fromEntries(items.map((it) => [it.id, present(it)])) };
 }
 
 export function loaded(
@@ -93,7 +100,7 @@ export function loaded(
   return {
     status: "loaded",
     items,
-    disk: Object.fromEntries(items.map((it) => [it.id, disk[it.id] ?? present(it)])),
+    disk: { ...storedState(items).disk, ...disk },
     unreadRows,
   };
 }
