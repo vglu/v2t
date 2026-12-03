@@ -274,6 +274,10 @@
     "cost_per_image_flash": "~$0.001 / image",
     "cost_per_image_lite": "~$0.0003 / image"
   },
+  "rest": {
+    "webhook_hosts_label": "Разрешённые хосты для webhook",
+    "webhook_hosts_hint": "По одному хосту в строке, без http:// и порта. Пустой список: webhook отправляется только на этот компьютер (localhost, 127.0.0.1, ::1). Изменение действует после сохранения или применения."
+  },
   "btn_save": "Сохранить настройки",
   "btn_saving": "Сохранение…"
 }

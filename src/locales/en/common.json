@@ -80,7 +80,8 @@
     "secret": {
       "apiKey": "API key",
       "geminiApiKey": "Gemini API key",
-      "hfToken": "Hugging Face token"
+      "hfToken": "Hugging Face token",
+      "apiBearerToken": "REST API token"
     }
   }
 }

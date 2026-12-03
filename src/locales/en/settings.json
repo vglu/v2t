@@ -274,6 +274,10 @@
     "cost_per_image_flash": "~$0.001 / image",
     "cost_per_image_lite": "~$0.0003 / image"
   },
+  "rest": {
+    "webhook_hosts_label": "Webhook allowed hosts",
+    "webhook_hosts_hint": "One host per line, without http:// and port. Empty list: webhooks go only to this computer (localhost, 127.0.0.1, ::1). Save or apply for a change to take effect."
+  },
   "btn_save": "Save settings",
   "btn_saving": "Saving…"
 }

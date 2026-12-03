@@ -16,16 +16,21 @@ const SLOTS: [SecretSlot; 3] = [
     SecretSlot::GeminiApiKey,
     SecretSlot::HfToken,
 ];
-/// Wire / file names, in `SLOTS` order.
-const FIELDS: [&str; 3] = ["apiKey", "geminiApiKey", "hfToken"];
+/// Entries of the fake store: `SLOTS` plus the REST token (`rest_secrets_tests`).
+const ENTRIES: [SecretSlot; 4] = [
+    SecretSlot::ApiKey,
+    SecretSlot::GeminiApiKey,
+    SecretSlot::HfToken,
+    SecretSlot::ApiBearerToken,
+];
 
 fn index(slot: SecretSlot) -> usize {
-    SLOTS.iter().position(|s| *s == slot).unwrap()
+    ENTRIES.iter().position(|s| *s == slot).unwrap()
 }
 
 #[derive(Default)]
 struct FakeStore {
-    entries: RefCell<[Option<String>; 3]>,
+    entries: RefCell<[Option<String>; 4]>,
     get_fails: bool,
     set_fails: bool,
     /// `set` reports success but nothing is stored.
@@ -35,7 +40,9 @@ struct FakeStore {
 impl FakeStore {
     fn holding(values: [&str; 3]) -> Self {
         let store = Self::default();
-        *store.entries.borrow_mut() = values.map(|v| Some(v.to_string()));
+        for (slot, value) in SLOTS.into_iter().zip(values) {
+            store.entries.borrow_mut()[index(slot)] = Some(value.to_string());
+        }
         store
     }
 
@@ -44,7 +51,7 @@ impl FakeStore {
     }
 
     fn snapshot(&self) -> [Option<String>; 3] {
-        self.entries.borrow().clone()
+        SLOTS.map(|slot| self.entry(slot))
     }
 }
 
@@ -187,7 +194,10 @@ fn unread_mark_survives_the_webview_round_trip_and_stays_off_disk() {
     let loaded = load_from(&fx.path(), &store).unwrap();
     store.get_fails = false;
     let wire = serde_json::to_value(&loaded).unwrap();
-    assert_eq!(wire["unreadSecrets"], serde_json::json!(FIELDS));
+    assert_eq!(
+        wire["unreadSecrets"],
+        serde_json::json!(["apiKey", "geminiApiKey", "hfToken", "apiBearerToken"])
+    );
 
     save_to(&fx.path(), &store, &through_webview(&loaded)).unwrap();
 

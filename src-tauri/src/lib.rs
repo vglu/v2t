@@ -4,6 +4,7 @@ mod api_baseline_tests;
 mod api_job_registry;
 mod api_key_store;
 mod api_server;
+mod api_token_store;
 mod audio_save;
 pub mod brief_ado;
 pub mod brief_frames;

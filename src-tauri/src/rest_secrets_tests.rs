@@ -21,7 +21,7 @@ use serde_json::{json, Value};
 use tower::ServiceExt;
 
 use crate::api_job_registry::ApiJobRegistry;
-use crate::api_server::{router, ApiHost, ApiJobRun, ApiServerState};
+use crate::api_server::{ensure_bearer_token, router, ApiHost, ApiJobRun, ApiServerState};
 use crate::cancel_registry::JobCancelRegistry;
 use crate::job::ProcessQueueItemOutcome;
 use crate::pipeline::JOB_CANCELLED_MSG;
@@ -358,6 +358,36 @@ async fn a_request_without_a_callback_is_accepted_as_before() {
     let api = Api::allowing(&[]);
     let (status, body) = api.post("/v1/jobs", json!({ "source": "held" })).await;
     assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+}
+
+#[test]
+fn a_token_the_store_did_not_return_is_not_replaced() {
+    struct Unreadable;
+    impl SecretStore for Unreadable {
+        fn get(&self, _slot: SecretSlot) -> Result<Option<String>, String> {
+            Err("credential store unavailable".into())
+        }
+        fn set(&self, _slot: SecretSlot, _value: &str) -> Result<(), String> {
+            panic!("nothing may be written");
+        }
+    }
+    let dir = SettingsDir::new();
+
+    let mut loaded = load_from(&dir.path(), &Unreadable).unwrap();
+
+    assert!(loaded.unread_secrets.contains(&SecretSlot::ApiBearerToken));
+    assert!(ensure_bearer_token(&mut loaded).is_err());
+    assert!(loaded.api_server.bearer_token.is_empty());
+}
+
+#[test]
+fn a_token_is_generated_once() {
+    let mut s = AppSettings::default();
+    assert_eq!(ensure_bearer_token(&mut s), Ok(true));
+    let first = s.api_server.bearer_token.clone();
+    assert_eq!(first.len(), 64);
+    assert_eq!(ensure_bearer_token(&mut s), Ok(false));
+    assert_eq!(s.api_server.bearer_token, first);
 }
 
 /// A local endpoint that counts hits and answers `status`, with `Location` if given.

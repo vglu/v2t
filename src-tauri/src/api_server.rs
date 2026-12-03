@@ -32,6 +32,8 @@ use futures_util::stream::Stream;
 use futures_util::StreamExt;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use subtle::ConstantTimeEq;
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 use utoipa::{Modify, OpenApi, ToSchema};
@@ -54,7 +56,7 @@ use crate::job::{self, ProcessQueueItemOutcome};
 use crate::pipeline;
 use crate::progress::SinkHandle;
 use crate::session_log;
-use crate::settings::{self, AppSettings, TranscriptionMode};
+use crate::settings::{self, AppSettings, SecretSlot, TranscriptionMode};
 use crate::webhook::{self, WebhookTarget};
 use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityScheme};
 use utoipa_swagger_ui::SwaggerUi;
@@ -168,8 +170,7 @@ pub fn router(state: Arc<ApiServerState>) -> Router {
         .with_state(state);
 
     // Swagger UI is intentionally unauthenticated — discovery only. The OpenAPI
-    // spec doesn't reveal anything the user couldn't read from settings.json.
-    // The bearer token is still required for any actual API call.
+    // spec holds no user data. The bearer token is still required for any actual API call.
     Router::new()
         .merge(SwaggerUi::new("/v1/docs").url("/v1/openapi.json", ApiDoc::openapi()))
         .merge(api_routes)
@@ -311,8 +312,7 @@ impl ApiServerSupervisor {
         if !s.api_server.enabled {
             return Ok(());
         }
-        if s.api_server.bearer_token.trim().is_empty() {
-            s.api_server.bearer_token = generate_bearer_token();
+        if ensure_bearer_token(&mut s)? {
             settings::save(app, &s)?;
             session_log::try_append(
                 app,
@@ -379,6 +379,24 @@ impl Default for ApiServerSupervisor {
     }
 }
 
+/// Give `s` a token if it has none; `true` when one was generated and must be
+/// saved. A token the credential store failed to return still exists there, so
+/// it is not replaced.
+pub(crate) fn ensure_bearer_token(s: &mut AppSettings) -> Result<bool, String> {
+    if !s.api_server.bearer_token.trim().is_empty() {
+        return Ok(false);
+    }
+    if s.unread_secrets.contains(&SecretSlot::ApiBearerToken) {
+        return Err(
+            "The REST API token could not be read from the system credential store; \
+             the server was not started."
+                .to_string(),
+        );
+    }
+    s.api_server.bearer_token = generate_bearer_token();
+    Ok(true)
+}
+
 pub(crate) fn generate_bearer_token() -> String {
     let mut buf = [0u8; 32];
     rand::thread_rng().fill_bytes(&mut buf);
@@ -439,6 +457,7 @@ struct SubmitJobOptions {
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 struct SubmitJobCallback {
+    /// http(s) URL on localhost, 127.0.0.1, ::1 or a host listed in Settings.
     url: String,
     secret: Option<String>,
 }
@@ -501,7 +520,11 @@ fn check_auth(state: &ApiServerState, headers: &HeaderMap) -> Result<(), Respons
         .and_then(|h| h.to_str().ok())
         .unwrap_or("");
     let got = auth.strip_prefix("Bearer ").unwrap_or("").trim();
-    if got != want {
+    // Constant time; hashing first keeps the token's length out of the timing too.
+    let matches: bool = Sha256::digest(got.as_bytes())
+        .ct_eq(&Sha256::digest(want.as_bytes()))
+        .into();
+    if !matches {
         return Err(error_response(
             StatusCode::UNAUTHORIZED,
             "Missing or invalid Authorization: Bearer <token>",
@@ -561,6 +584,17 @@ struct PreparedJob {
     effective: AppSettings,
     callback: Option<ApiJobCallback>,
     cancel: CancellationToken,
+}
+
+impl PreparedJob {
+    /// The callback with the allowed hosts as they were when the job was accepted.
+    fn webhook(&self) -> Option<WebhookTarget> {
+        self.callback.as_ref().map(|c| WebhookTarget {
+            url: c.url.clone(),
+            secret: c.secret.clone(),
+            allowed_hosts: self.effective.api_server.webhook_allowed_hosts.clone(),
+        })
+    }
 }
 
 /// The trimmed source and its effective kind (`url` | `file`), or the 400 answer.
@@ -683,6 +717,11 @@ fn prepare_job(
             secret: c.secret,
         })
         .or_else(|| batch.and_then(|b| b.default_callback.clone()));
+    // Before the job is registered: a refused callback leaves nothing behind.
+    if let Some(cb) = &callback {
+        webhook::validate_url(&cb.url, &effective.api_server.webhook_allowed_hosts)
+            .map_err(|e| error_response(StatusCode::BAD_REQUEST, e))?;
+    }
 
     let job_id = format!("api-{}", Uuid::new_v4());
     let job_index = batch.map(|b| b.next_index).unwrap_or(1);
@@ -753,6 +792,7 @@ fn merge_options(
 }
 
 fn spawn_api_job(state: Arc<ApiServerState>, prepared: PreparedJob) {
+    let webhook = prepared.webhook();
     let PreparedJob {
         job_id,
         job_index,
@@ -760,7 +800,7 @@ fn spawn_api_job(state: Arc<ApiServerState>, prepared: PreparedJob) {
         source_kind,
         display_label,
         effective,
-        callback,
+        callback: _,
         cancel,
     } = prepared;
     let host = state.host.clone();
@@ -834,22 +874,18 @@ fn spawn_api_job(state: Arc<ApiServerState>, prepared: PreparedJob) {
             }
         }
 
-        deliver_callback(host, callback, webhook_event, job_id, webhook_data).await;
+        deliver_callback(host, webhook, webhook_event, job_id, webhook_data).await;
     });
 }
 
 async fn deliver_callback(
     host: Arc<dyn ApiHost>,
-    callback: Option<ApiJobCallback>,
+    webhook: Option<WebhookTarget>,
     event: &str,
     job_id: String,
     data: serde_json::Value,
 ) {
-    if let Some(cb) = callback {
-        let target = WebhookTarget {
-            url: cb.url,
-            secret: cb.secret,
-        };
+    if let Some(target) = webhook {
         if let Err(err) = webhook::deliver(&target, event, &job_id, &data).await {
             host.log(Some(&job_id), "webhook", &format!("delivery failed: {err}"));
         }
@@ -1062,12 +1098,12 @@ async fn submit_batch(
                         .job_registry
                         .mark_failed(&p.job_id, pipeline::JOB_CANCELLED_MSG.to_string());
                     let host = state.host.clone();
-                    let callback = p.callback.clone();
+                    let webhook = p.webhook();
                     let job_id = p.job_id.clone();
                     tauri::async_runtime::spawn(async move {
                         deliver_callback(
                             host,
-                            callback,
+                            webhook,
                             "job.cancelled",
                             job_id,
                             serde_json::json!({
