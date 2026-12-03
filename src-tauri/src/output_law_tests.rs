@@ -1221,6 +1221,7 @@ impl VideoDownloader for StoppedDownloader {
         for left in [
             format!("{output_template}.part"),
             format!("{stem}.f137.mp4.part"),
+            format!("{stem}.fhls-950.mp4.part"),
             format!("{output_template}.ytdl"),
         ] {
             fs::write(left, b"half").map_err(|e| e.to_string())?;
@@ -1254,6 +1255,7 @@ async fn a_stopped_video_download_leaves_no_partial_files() {
     for name in [
         "Channel_2026-11-26.mp4.part",
         "Channel_2026-11-26.f137.mp4.part",
+        "Channel_2026-11-26.fhls-950.mp4.part",
         "Channel_2026-11-26.mp4.ytdl",
     ] {
         assert!(!env.out_file(name).exists(), "{name} was left behind");
