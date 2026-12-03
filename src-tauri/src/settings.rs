@@ -814,8 +814,10 @@ pub fn load_from(path: &Path, store: &dyn SecretStore) -> Result<AppSettings, St
         s.api_base_url.clear();
     }
 
-    // One-shot bump of the pre-2.0.17 pacing default (1.5s) that burned TikTok IPs.
-    if s.download_min_interval_ms <= 1_500 {
+    // Bump of the pre-2.0.17 pacing default (1.5s) that burned TikTok IPs. Only
+    // that exact value: the settings screen writes whole seconds, so any other
+    // short interval is the user's own choice.
+    if s.download_min_interval_ms == 1_500 {
         s.download_min_interval_ms = default_download_min_interval_ms();
         if s.download_jitter_ms <= 750 {
             s.download_jitter_ms = default_download_jitter_ms();

@@ -335,6 +335,21 @@ enum TranscribeAttempt {
     Ok(TimedTranscript),
     Fatal(String),
     Retry(String),
+    /// A 429 or a response with `Retry-After`: retry later than usual. Holds
+    /// the wait the server asked for, if it named one.
+    Throttled(String, Option<Duration>),
+}
+
+/// Waits after a 429 that names no `Retry-After`.
+const RATE_LIMIT_DELAYS: [Duration; 2] = [Duration::from_secs(5), Duration::from_secs(15)];
+/// A longer `Retry-After` is cut to this.
+const MAX_RETRY_AFTER: Duration = Duration::from_secs(60);
+
+/// `Retry-After` in seconds; the HTTP-date form is not read.
+fn retry_after(headers: &reqwest::header::HeaderMap) -> Option<Duration> {
+    let value = headers.get(reqwest::header::RETRY_AFTER)?.to_str().ok()?;
+    let secs = value.trim().parse().ok()?;
+    Some(Duration::from_secs(secs).min(MAX_RETRY_AFTER))
 }
 
 pub(crate) fn http_status_is_retryable(status: u16) -> bool {
@@ -458,6 +473,7 @@ async fn transcribe_wav_http_once(
     };
 
     let status = resp.status();
+    let asked_wait = retry_after(resp.headers());
     let body = match read_response_body_capped(resp).await {
         Ok(b) => b,
         Err(attempt) => return attempt,
@@ -467,6 +483,9 @@ async fn transcribe_wav_http_once(
         let tail: String = body.chars().take(800).collect();
         let msg = format!("Transcription API error {}: {}", status.as_u16(), tail);
         if http_status_is_retryable(status.as_u16()) {
+            if status.as_u16() == 429 || asked_wait.is_some() {
+                return TranscribeAttempt::Throttled(msg, asked_wait);
+            }
             return TranscribeAttempt::Retry(msg);
         }
         return TranscribeAttempt::Fatal(msg);
@@ -500,16 +519,28 @@ async fn transcribe_wav_file_inner(
     cancel: &CancellationToken,
 ) -> Result<TimedTranscript, String> {
     let mut last_err = String::new();
+    let mut next_wait = Duration::ZERO;
     for attempt in 0..3 {
         if attempt > 0 {
-            sleep_or_cancel(HTTP_RETRY_DELAYS[attempt - 1], cancel).await?;
+            sleep_or_cancel(next_wait, cancel).await?;
         }
+        let usual_wait = HTTP_RETRY_DELAYS.get(attempt).copied().unwrap_or_default();
         match transcribe_wav_http_once(wav_path, base_url, model, api_key, language, export_webvtt)
             .await
         {
             TranscribeAttempt::Ok(s) => return Ok(s),
             TranscribeAttempt::Fatal(e) => return Err(e),
-            TranscribeAttempt::Retry(msg) => last_err = msg,
+            TranscribeAttempt::Retry(msg) => {
+                last_err = msg;
+                next_wait = usual_wait;
+            }
+            TranscribeAttempt::Throttled(msg, asked) => {
+                last_err = msg;
+                let wait = asked
+                    .or_else(|| RATE_LIMIT_DELAYS.get(attempt).copied())
+                    .unwrap_or_default();
+                next_wait = wait.max(usual_wait);
+            }
         }
     }
     Err(last_err)
@@ -759,6 +790,70 @@ pub async fn transcribe_wav_maybe_split(
 mod tests {
     use super::*;
     use crate::timed_transcript::{merge_chunk_transcripts, write_timed_checkpoint};
+
+    /// Answers 429 once, then succeeds; returns how long the client took.
+    async fn time_one_rate_limit(retry_after: Option<u64>) -> Duration {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let header = retry_after
+            .map(|s| format!("Retry-After: {s}\r\n"))
+            .unwrap_or_default();
+        let server = tokio::spawn(async move {
+            for (status, extra, body) in [
+                ("429 Too Many Requests", header.as_str(), "slow down"),
+                ("200 OK", "", r#"{"text":"ok"}"#),
+            ] {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                let mut buffer = [0u8; 4096];
+                // The multipart body ends with the closing boundary "--\r\n".
+                while !request.ends_with(b"--\r\n") {
+                    let n = socket.read(&mut buffer).await.unwrap();
+                    assert!(n > 0, "request ended early");
+                    request.extend_from_slice(&buffer[..n]);
+                }
+                let response = format!(
+                    "HTTP/1.1 {status}\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                socket.write_all(response.as_bytes()).await.unwrap();
+                socket.shutdown().await.unwrap();
+            }
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let wav = dir.path().join("a.wav");
+        std::fs::write(&wav, [0u8; 128]).unwrap();
+
+        let started = std::time::Instant::now();
+        let result = transcribe_wav_file(
+            &wav,
+            &base,
+            "m",
+            "test-key",
+            None,
+            false,
+            &CancellationToken::new(),
+        )
+        .await;
+        let elapsed = started.elapsed();
+        assert_eq!(result.unwrap().text, "ok");
+        server.await.unwrap();
+        elapsed
+    }
+
+    #[tokio::test]
+    async fn a_rate_limit_waits_as_long_as_the_server_asks() {
+        let elapsed = time_one_rate_limit(Some(3)).await;
+        assert!(elapsed >= Duration::from_secs(3), "{elapsed:?}");
+    }
+
+    #[tokio::test]
+    async fn a_rate_limit_without_retry_after_waits_longer_than_a_server_error() {
+        let elapsed = time_one_rate_limit(None).await;
+        assert!(elapsed >= Duration::from_secs(5), "{elapsed:?}");
+    }
 
     #[test]
     fn parses_openai_shape() {

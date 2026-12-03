@@ -593,6 +593,24 @@ fn key_stays_in_the_file_when_the_store_cannot_read_it_back() {
 }
 
 #[test]
+fn a_chosen_download_interval_survives_a_reload() {
+    let fx = Fixture::new();
+    let store = FakeStore::default();
+    // The settings screen allows whole seconds starting from one.
+    let chosen = AppSettings {
+        download_min_interval_ms: 1_000,
+        download_jitter_ms: 500,
+        ..AppSettings::default()
+    };
+    save_to(&fx.path(), &store, &chosen).unwrap();
+
+    let loaded = load_from(&fx.path(), &store).unwrap();
+
+    assert_eq!(loaded.download_min_interval_ms, 1_000);
+    assert_eq!(loaded.download_jitter_ms, 500);
+}
+
+#[test]
 fn failed_file_rewrite_during_migration_does_not_fail_load() {
     let fx = Fixture::new();
     fx.write_plaintext(["sk-file", "", ""]);

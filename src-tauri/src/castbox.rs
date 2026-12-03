@@ -43,13 +43,15 @@ pub fn parse_channel_cid(url: &str) -> Option<u64> {
     if !(lower.contains("/channel/") || lower.contains("/ch/")) {
         return None;
     }
-    // Prefer trailing `-idNNNN` or `/idNNNN` / `/ch/NNNN`.
-    let re_tail = regex_lite_cid_tail(&lower)?;
+    // Prefer trailing `-idNNNN` or `/idNNNN` / `/ch/NNNN` of the path: a query
+    // or fragment may carry an `-id` of its own.
+    let path = lower.split(['?', '#']).next().unwrap_or_default();
+    let re_tail = regex_lite_cid_tail(path)?;
     Some(re_tail)
 }
 
 fn regex_lite_cid_tail(lower: &str) -> Option<u64> {
-    // ...-id2374602 or .../id2374602 (with optional query)
+    // ...-id2374602 or .../id2374602
     if let Some(i) = lower.rfind("-id") {
         let rest = &lower[i + 3..];
         let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
@@ -192,8 +194,8 @@ fn parse_overview_eids(
     let entry = data
         .iter()
         .find(|e| e.get("cid").and_then(|c| c.as_u64()) == Some(cid))
-        .or_else(|| data.first())
-        .ok_or_else(|| "Castbox overview: empty data".to_string())?;
+        .or_else(|| data.first().filter(|e| e.get("cid").is_none()))
+        .ok_or_else(|| format!("Castbox overview: no data for channel {cid}"))?;
     let list = entry
         .get("episode_list")
         .and_then(|l| l.as_array())
@@ -287,6 +289,17 @@ mod tests {
     }
 
     #[test]
+    fn the_query_and_fragment_do_not_choose_the_channel() {
+        for url in [
+            "https://castbox.fm/channel/Show-id2374602?utm_source=app-id999",
+            "https://castbox.fm/channel/id2374602?ref=/ch/999",
+            "https://castbox.fm/ch/2374602#from-id999",
+        ] {
+            assert_eq!(parse_channel_cid(url), Some(2374602), "{url}");
+        }
+    }
+
+    #[test]
     fn episode_url_is_not_channel() {
         assert!(parse_channel_cid("https://castbox.fm/episode/id2374602-id653290517").is_none());
     }
@@ -308,6 +321,19 @@ mod tests {
         let (eids, dates) = parse_overview_eids(&val, 2374602).unwrap();
         assert_eq!(eids, vec![653487215, 653290519]);
         assert_eq!(dates[0].as_deref(), Some("2023-12-03T08:30:00Z"));
+    }
+
+    #[test]
+    fn another_channels_episodes_are_not_taken() {
+        let val: Value = serde_json::from_str(
+            r#"{"data":[{"cid":999,"episode_list":[{"eid":1}]}]}"#,
+        )
+        .unwrap();
+        assert!(parse_overview_eids(&val, 2374602).is_err());
+        // An entry that names no channel is still the answer to our one-cid request.
+        let unnamed: Value =
+            serde_json::from_str(r#"{"data":[{"episode_list":[{"eid":1}]}]}"#).unwrap();
+        assert_eq!(parse_overview_eids(&unnamed, 2374602).unwrap().0, vec![1]);
     }
 
     #[test]
