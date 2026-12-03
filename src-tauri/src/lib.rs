@@ -19,6 +19,8 @@ pub mod brief_md;
 #[cfg(test)]
 mod brief_minor_tests;
 #[cfg(test)]
+mod brief_chunks_tests;
+#[cfg(test)]
 mod brief_openai_tests;
 #[cfg(test)]
 mod test_http;
