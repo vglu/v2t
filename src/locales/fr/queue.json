@@ -51,6 +51,8 @@
     "starting_queue": "Début de la file d'attente ({{count}} tâche(s))",
     "queue_stopped": "La file d'attente a été arrêtée (les tâches restantes ont été annulées)",
     "queue_idle": "Queue inactif",
+    "start_refused": "File d'attente non démarrée : {{reason}}",
+    "clear_all_refused": "File d'attente non vidée : {{reason}}",
     "stop_requested": "Arrêt demandé — tuer le pas en cours si possible ; les tâches restantes seront annulées",
     "scanning_folder": "Scanning folder: {{path}}",
     "no_media_found": "Aucun fichier multimédia trouvé (ou le scan a échoué)",
@@ -73,7 +75,12 @@
     "open_link": "Impossible d'ouvrir le lien : {{message}}",
     "stopped_by_user": "Arrêté par l'utilisateur",
     "process_failed": "Échec du traitement de l'élément de la file d'attente",
-    "output_dir_required": "Choisissez le dossier de sortie dans les paramètres"
+    "output_dir_required": "Choisissez le dossier de sortie dans les paramètres",
+    "release_failed": "{{title}} : impossible de supprimer les anciens fichiers (ils sont peut-être ouverts dans un autre programme). Fermez-les puis réessayez."
+  },
+  "refusal": {
+    "busy": "Un élément de la file est encore occupé. Attendez qu’il termine puis réessayez.",
+    "not_loaded": "La file enregistrée est encore en cours de lecture. Réessayez dans un instant."
   },
   "subtask": {
     "retry_label": "↩️ réessayer",

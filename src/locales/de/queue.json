@@ -51,6 +51,8 @@
     "starting_queue": "Starten Sie die Warteschlange ({{count}} Aufgabe(n))",
     "queue_stopped": "Warteschlange gestoppt (verbleibende Aufgaben abgebrochen)",
     "queue_idle": "Warteschlange leert sich",
+    "start_refused": "Warteschlange nicht gestartet: {{reason}}",
+    "clear_all_refused": "Warteschlange nicht geleert: {{reason}}",
     "stop_requested": "Anfrage gestoppt — aktuelle Schritt wird sofern möglich beendet; verbleibende Aufgaben werden abgebrochen.",
     "scanning_folder": "Ordner wird durchsucht: {{path}}",
     "no_media_found": "Keine Mediendateien gefunden (oder Scan fehlgeschlagen)",
@@ -73,7 +75,12 @@
     "open_link": "Konnte Link nicht öffnen: {{message}}",
     "stopped_by_user": "Abgebrochen durch den Benutzer",
     "process_failed": "Verarbeiten der Queue-Elemente fehlgeschlagen",
-    "output_dir_required": "Wählen Sie das Ausgabeordner im Einstellungen"
+    "output_dir_required": "Wählen Sie das Ausgabeordner im Einstellungen",
+    "release_failed": "{{title}}: Die alten Dateien konnten nicht gelöscht werden (vielleicht sind sie in einem anderen Programm geöffnet). Schließen Sie sie und versuchen Sie es erneut."
+  },
+  "refusal": {
+    "busy": "Ein Element der Warteschlange ist noch beschäftigt. Warten Sie, bis es fertig ist, und versuchen Sie es erneut.",
+    "not_loaded": "Die gespeicherte Warteschlange wird noch gelesen. Versuchen Sie es gleich noch einmal."
   },
   "subtask": {
     "retry_label": "↻ Wiederholen",

@@ -51,6 +51,8 @@
     "starting_queue": "Iniciando la cola ({{count}} trabajo(s))",
     "queue_stopped": "Cola detenida (tareas restantes canceladas)",
     "queue_idle": "Cola inactiva",
+    "start_refused": "La cola no se inició: {{reason}}",
+    "clear_all_refused": "La cola no se vació: {{reason}}",
     "stop_requested": "Petición de detención — terminando el paso actual si es posible; los trabajos restantes serán cancelados.",
     "scanning_folder": "Escaneando carpeta: {{path}}",
     "no_media_found": "No se encontraron archivos de medios (o la escaneo falló)",
@@ -73,7 +75,12 @@
     "open_link": "No se pudo abrir el enlace: {{message}}",
     "stopped_by_user": "Detenido por el usuario",
     "process_failed": "el_proceso_de_elemento_en_cola_falló",
-    "output_dir_required": "Elija la carpeta de salida en Configuración"
+    "output_dir_required": "Elija la carpeta de salida en Configuración",
+    "release_failed": "{{title}}: no se pudieron eliminar los archivos antiguos (puede que estén abiertos en otro programa). Ciérrelos y vuelva a intentarlo."
+  },
+  "refusal": {
+    "busy": "Un elemento de la cola sigue ocupado. Espere a que termine y vuelva a intentarlo.",
+    "not_loaded": "La cola guardada todavía se está leyendo. Vuelva a intentarlo en un momento."
   },
   "subtask": {
     "retry_label": "↻ reintentar",

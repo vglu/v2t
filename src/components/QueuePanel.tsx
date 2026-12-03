@@ -22,7 +22,7 @@ import { SPEECH_LANGUAGE_OPTIONS } from "../lib/speechLanguages";
 import { reconcileProfileId } from "../lib/profiles";
 import { createQueue } from "../lib/queueLifecycle/queue";
 import { tauriStages, tauriStore } from "../lib/queueLifecycle/tauriAdapter";
-import type { NewSource, QueueLogEntry } from "../lib/queueLifecycle/types";
+import type { NewSource, Outcome, QueueLogEntry } from "../lib/queueLifecycle/types";
 import type { JobProgressSnapshot, QueueItem, SubtaskStatus } from "../types/queue";
 import { itemStatus } from "../types/queue";
 import type { AppSettings, CostEstimate } from "../types/settings";
@@ -158,6 +158,8 @@ export function QueuePanel({
   const [itemProgress, setItemProgress] = useState<
     Record<string, JobProgressSnapshot>
   >({});
+  /** The row whose Retry could not delete its old files. */
+  const [retryError, setRetryError] = useState<QueueItem | null>(null);
   const [logVisible, setLogVisible] = useState(false);
   const [showDownloadPercents, setShowDownloadPercents] = useState(false);
   const [ocrEstimate, setOcrEstimate] = useState<CostEstimate | null>(null);
@@ -553,9 +555,33 @@ export function QueuePanel({
       appendLog(t("msg.nothing_to_run"));
       return;
     }
-    appendLog(t("msg.starting_queue", { count: pendingCount }));
-    await queue.start(settings, { canDownloadUrls: ytDlpAvailable });
-    appendLog(t("msg.queue_idle"));
+    const run = queue.start(settings, { canDownloadUrls: ytDlpAvailable });
+    // A refused start never becomes running: nothing began.
+    if (queue.getSnapshot().running) {
+      appendLog(t("msg.starting_queue", { count: pendingCount }));
+    }
+    const outcome = await run;
+    appendLog(
+      outcome.ok
+        ? t("msg.queue_idle")
+        : t("msg.start_refused", { reason: refusalText(outcome.reason) }),
+    );
+  }
+
+  /** Why Start or Clear all was refused. */
+  function refusalText(reason: Extract<Outcome, { ok: false }>["reason"]) {
+    switch (reason) {
+      case "running":
+        return t("msg.queue_already_running");
+      case "nothingToRun":
+        return t("msg.nothing_to_run");
+      case "notAllowed":
+        return t("error.output_dir_required");
+      case "notLoaded":
+        return t("refusal.not_loaded");
+      default:
+        return t("refusal.busy");
+    }
   }
 
   function clearDone() {
@@ -576,7 +602,10 @@ export function QueuePanel({
 
   async function clearAll() {
     const outcome = await queue.clearAll();
-    if (!outcome.ok) return;
+    if (!outcome.ok) {
+      appendLog(t("msg.clear_all_refused", { reason: refusalText(outcome.reason) }));
+      return;
+    }
     setItemProgress({});
     appendLog(t("msg.cleared_all"));
   }
@@ -628,8 +657,11 @@ export function QueuePanel({
 
   const retryStage = useCallback(
     async (item: QueueItem, stage: "acquire" | "transcribe") => {
+      setRetryError(null);
       const outcome = await queue.retry(item.id, stage);
       if (outcome.ok) appendLog(t("msg.retry_enqueued", { title: item.displayLabel }));
+      // The other refusals have no button to press: Retry is disabled then.
+      else if (outcome.reason === "releaseFailed") setRetryError(item);
     },
     [appendLog, queue, t],
   );
@@ -1127,6 +1159,16 @@ export function QueuePanel({
             ) : null}
           </div>
         </div>
+
+        {retryError && items.some((it) => it.id === retryError.id) ? (
+          <div
+            className="settings-alert settings-alert--error"
+            role="alert"
+            data-testid="queue-retry-error"
+          >
+            <p>{t("error.release_failed", { title: retryError.displayLabel })}</p>
+          </div>
+        ) : null}
 
         {items.length > 0 ? (
           <div className="queue-lanes">

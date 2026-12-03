@@ -998,7 +998,7 @@ describe("a refused intent is said, not passed over", () => {
     const alert = screen.getByTestId("queue-retry-error");
     expect(alert).toHaveAttribute("role", "alert");
     expect(alert).toHaveTextContent("stored-a");
-    expect(alert).toHaveTextContent("Could not delete the old files");
+    expect(alert).toHaveTextContent("could not delete the old files");
     expect(logText()).toContain("file is in use");
     expect(logText()).not.toContain("Retry enqueued");
 
