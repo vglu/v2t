@@ -1,6 +1,6 @@
 /** Card 86: Start asks before anything is sent, and names who gets what. */
 import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { defaultAppSettings } from "../types/settings";
 import { QueuePanel } from "./QueuePanel";
@@ -63,12 +63,12 @@ describe("consent before sending", () => {
   it("records the consent and then starts", async () => {
     await startOneUrl();
 
-    await click(screen.getByRole("button", { name: "Allow and continue" }));
-    await settle();
+    fireEvent.click(await screen.findByRole("button", { name: "Allow and continue" }));
 
+    // The grant and the runners' first import take no fixed time: wait for them.
+    await waitFor(() => expect(called("acquire_media_item")).toHaveLength(1), { timeout: 5000 });
     expect(called("grant_send_consent").map((c) => c.args)).toEqual([
       { kind: "summary", host: "one.example" },
     ]);
-    expect(called("acquire_media_item")).toHaveLength(1);
   });
 });

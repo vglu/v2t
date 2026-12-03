@@ -154,9 +154,14 @@ describe("a completed Acquire answer keeps the transcript path", () => {
     openRecord();
     await click(screen.getByRole("button", { name: "Show in folder" }));
 
-    expect(argsOf("plugin:opener|reveal_item_in_dir")).toMatchObject({
-      paths: [PATH],
-    });
+    // The opener plugin is imported on first use, which can be slow.
+    await waitFor(
+      () =>
+        expect(argsOf("plugin:opener|reveal_item_in_dir")).toMatchObject({
+          paths: [PATH],
+        }),
+      { timeout: WAIT_MS },
+    );
   });
 
   it("saves the path with the queue row", async () => {
