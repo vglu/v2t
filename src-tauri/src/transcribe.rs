@@ -760,6 +760,70 @@ mod tests {
     use super::*;
     use crate::timed_transcript::{merge_chunk_transcripts, write_timed_checkpoint};
 
+    /// Answers 429 once, then succeeds; returns how long the client took.
+    async fn time_one_rate_limit(retry_after: Option<u64>) -> Duration {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let header = retry_after
+            .map(|s| format!("Retry-After: {s}\r\n"))
+            .unwrap_or_default();
+        let server = tokio::spawn(async move {
+            for (status, extra, body) in [
+                ("429 Too Many Requests", header.as_str(), "slow down"),
+                ("200 OK", "", r#"{"text":"ok"}"#),
+            ] {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                let mut buffer = [0u8; 4096];
+                // The multipart body ends with the closing boundary "--\r\n".
+                while !request.ends_with(b"--\r\n") {
+                    let n = socket.read(&mut buffer).await.unwrap();
+                    assert!(n > 0, "request ended early");
+                    request.extend_from_slice(&buffer[..n]);
+                }
+                let response = format!(
+                    "HTTP/1.1 {status}\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                socket.write_all(response.as_bytes()).await.unwrap();
+                socket.shutdown().await.unwrap();
+            }
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let wav = dir.path().join("a.wav");
+        std::fs::write(&wav, [0u8; 128]).unwrap();
+
+        let started = std::time::Instant::now();
+        let result = transcribe_wav_file(
+            &wav,
+            &base,
+            "m",
+            "test-key",
+            None,
+            false,
+            &CancellationToken::new(),
+        )
+        .await;
+        let elapsed = started.elapsed();
+        assert_eq!(result.unwrap().text, "ok");
+        server.await.unwrap();
+        elapsed
+    }
+
+    #[tokio::test]
+    async fn a_rate_limit_waits_as_long_as_the_server_asks() {
+        let elapsed = time_one_rate_limit(Some(3)).await;
+        assert!(elapsed >= Duration::from_secs(3), "{elapsed:?}");
+    }
+
+    #[tokio::test]
+    async fn a_rate_limit_without_retry_after_waits_longer_than_a_server_error() {
+        let elapsed = time_one_rate_limit(None).await;
+        assert!(elapsed >= Duration::from_secs(5), "{elapsed:?}");
+    }
+
     #[test]
     fn parses_openai_shape() {
         let t = parse_transcription_json(r#"{"text":"hello world"}"#).unwrap();
