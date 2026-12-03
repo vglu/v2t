@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 use utoipa::ToSchema;
 
-use crate::progress::{JobEvent, ProgressSink};
+use crate::progress::{JobEvent, ProgressSink, ResultFileKind};
 
 /// Capacity of the per-job SSE broadcast channel. Slow subscribers that lag
 /// further than this many events get a `Lagged` error and resync from the
@@ -83,6 +83,13 @@ pub struct ApiJobCallback {
     pub secret: Option<String>,
 }
 
+/// One file of a job's result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct ApiResultFile {
+    pub kind: ResultFileKind,
+    pub path: String,
+}
+
 #[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ApiJob {
@@ -96,6 +103,9 @@ pub struct ApiJob {
     pub progress: Option<ApiJobProgress>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transcript_path: Option<String>,
+    /// Every file of the result known so far, the transcripts included.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<ApiResultFile>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     /// Membership in a batch submitted via `POST /v1/batches`.
@@ -154,18 +164,50 @@ pub struct ApiJobRegistry {
     db: Mutex<Option<Connection>>,
 }
 
+/// The URL only. The secret signs deliveries of this run of the app and is never
+/// written: jobs restored after a restart are not executed.
 fn callback_to_json(cb: &Option<ApiJobCallback>) -> Option<String> {
-    cb.as_ref().and_then(|c| {
-        serde_json::to_string(&serde_json::json!({ "url": c.url, "secret": c.secret })).ok()
-    })
+    cb.as_ref()
+        .map(|c| serde_json::json!({ "url": c.url }).to_string())
 }
 
 fn callback_from_json(s: Option<String>) -> Option<ApiJobCallback> {
     let raw = s?;
     let v: serde_json::Value = serde_json::from_str(&raw).ok()?;
     let url = v.get("url")?.as_str()?.to_string();
-    let secret = v.get("secret").and_then(|x| x.as_str()).map(str::to_string);
-    Some(ApiJobCallback { url, secret })
+    Some(ApiJobCallback { url, secret: None })
+}
+
+/// Erase the secrets that earlier versions stored with their jobs, also from the
+/// free pages and the write-ahead log.
+fn scrub_stored_secrets(conn: &Connection) -> Result<(), String> {
+    let fail = |e: rusqlite::Error| format!("remove stored webhook secrets: {e}");
+    let stored: Vec<(String, String)> = conn
+        .prepare("SELECT id, callback_json FROM api_jobs WHERE callback_json LIKE '%secret%'")
+        .and_then(|mut stmt| {
+            stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect()
+        })
+        .map_err(fail)?;
+    let mut changed = false;
+    for (id, raw) in stored {
+        let clean = callback_to_json(&callback_from_json(Some(raw.clone())));
+        // A URL that merely contains the word is already clean.
+        if clean.as_deref() == Some(raw.as_str()) {
+            continue;
+        }
+        conn.execute(
+            "UPDATE api_jobs SET callback_json = ?1 WHERE id = ?2",
+            params![clean, id],
+        )
+        .map_err(fail)?;
+        changed = true;
+    }
+    if changed {
+        conn.execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);")
+            .map_err(fail)?;
+    }
+    Ok(())
 }
 
 impl ApiJobRegistry {
@@ -179,6 +221,8 @@ impl ApiJobRegistry {
     pub fn init_db(&self, path: &Path) -> Result<(), String> {
         let conn = Connection::open(path).map_err(|e| format!("open api db: {e}"))?;
         let _ = conn.pragma_update(None, "journal_mode", "WAL");
+        // Overwritten rows leave no readable copy behind.
+        let _ = conn.pragma_update(None, "secure_delete", true);
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS api_jobs (
                 id TEXT PRIMARY KEY,
@@ -200,6 +244,12 @@ impl ApiJobRegistry {
             );",
         )
         .map_err(|e| format!("create api tables: {e}"))?;
+        // Databases of earlier versions lack the column.
+        if conn.prepare("SELECT files_json FROM api_jobs").is_err() {
+            conn.execute("ALTER TABLE api_jobs ADD COLUMN files_json TEXT", [])
+                .map_err(|e| format!("add files column: {e}"))?;
+        }
+        scrub_stored_secrets(&conn)?;
 
         // Any job that was queued/running when we stopped is no longer executing.
         conn.execute(
@@ -241,8 +291,8 @@ impl ApiJobRegistry {
         let _ = conn.execute(
             "INSERT OR REPLACE INTO api_jobs
              (id, status, created_at, updated_at, source, source_kind,
-              progress_json, transcript_path, error, batch_id, callback_json)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+              progress_json, transcript_path, error, batch_id, callback_json, files_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             params![
                 job.id,
                 job.status.as_str(),
@@ -255,6 +305,7 @@ impl ApiJobRegistry {
                 job.error,
                 job.batch_id,
                 callback_to_json(&job.callback),
+                serde_json::to_string(&job.files).ok(),
             ],
         );
     }
@@ -329,11 +380,32 @@ impl ApiJobRegistry {
         self.persist_job(&snapshot);
     }
 
+    /// Add a result file once. Not broadcast: the next snapshot carries it.
+    pub fn add_file(&self, id: &str, file: ApiResultFile) {
+        let snapshot = {
+            let Ok(mut g) = self.jobs.write() else { return };
+            let Some(entry) = g.get_mut(id) else { return };
+            if entry.job.files.iter().any(|f| f.path == file.path) {
+                return;
+            }
+            entry.job.files.push(file);
+            entry.job.clone()
+        };
+        self.persist_job(&snapshot);
+    }
+
     pub fn mark_done(&self, id: &str, transcript_path: String) {
         let snapshot = {
             let Ok(mut g) = self.jobs.write() else { return };
             let Some(entry) = g.get_mut(id) else { return };
             entry.job.status = ApiJobStatus::Done;
+            // The list always holds what `transcriptPath` names.
+            if !entry.job.files.iter().any(|f| f.path == transcript_path) {
+                entry.job.files.push(ApiResultFile {
+                    kind: ResultFileKind::Text,
+                    path: transcript_path.clone(),
+                });
+            }
             entry.job.transcript_path = Some(transcript_path);
             entry.job.updated_at = Utc::now();
             Self::broadcast(entry, ApiJobEvent::Snapshot(entry.job.clone()));
@@ -418,7 +490,7 @@ fn load_jobs(conn: &Connection) -> Result<Vec<ApiJob>, String> {
     let mut stmt = conn
         .prepare(
             "SELECT id, status, created_at, updated_at, source, source_kind,
-                    progress_json, transcript_path, error, batch_id, callback_json
+                    progress_json, transcript_path, error, batch_id, callback_json, files_json
              FROM api_jobs",
         )
         .map_err(|e| format!("prepare load jobs: {e}"))?;
@@ -437,6 +509,10 @@ fn load_jobs(conn: &Connection) -> Result<Vec<ApiJob>, String> {
                 source_kind: row.get(5)?,
                 progress: progress_json.and_then(|s| serde_json::from_str(&s).ok()),
                 transcript_path: row.get(7)?,
+                files: row
+                    .get::<_, Option<String>>(11)?
+                    .and_then(|s| serde_json::from_str(&s).ok())
+                    .unwrap_or_default(),
                 error: row.get(8)?,
                 batch_id: row.get(9)?,
                 callback: callback_from_json(callback_json),
@@ -497,6 +573,7 @@ mod tests {
             source_kind: "url".to_string(),
             progress: None,
             transcript_path: None,
+            files: Vec::new(),
             error: None,
             batch_id: Some("batch-1".to_string()),
             callback: None,
@@ -576,6 +653,15 @@ impl ProgressSink for ApiJobSink {
                         subtask_index: p.subtask_index,
                         subtask_total: p.subtask_total,
                         subtask_percent: p.subtask_percent,
+                    },
+                );
+            }
+            JobEvent::ResultFile(f) => {
+                self.registry.add_file(
+                    &self.job_id,
+                    ApiResultFile {
+                        kind: f.kind,
+                        path: f.path.to_string_lossy().into_owned(),
                     },
                 );
             }

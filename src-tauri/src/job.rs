@@ -18,7 +18,10 @@ use crate::output_names::{
 };
 use crate::output_template;
 use crate::pipeline;
-use crate::progress::{JobEvent, QueueJobProgressEvent, SinkHandle, SubtaskStatusEvent, TauriSink};
+use crate::progress::{
+    emit_result_file, JobEvent, QueueJobProgressEvent, ResultFileKind, SinkHandle,
+    SubtaskStatusEvent, TauriSink,
+};
 use crate::settings::{AppSettings, TranscriptionMode};
 use crate::subs;
 use crate::timed_transcript::{
@@ -226,6 +229,31 @@ fn emit_subtask_status(
         status,
         reason,
     }));
+}
+
+/// Report the files of one finished transcript. A sibling is named only when the
+/// job's settings make it part of the result.
+fn emit_transcript_files(
+    sink: &SinkHandle,
+    txt: &Path,
+    vtt: bool,
+    srt: Option<&Path>,
+    info: bool,
+) {
+    emit_result_file(sink, ResultFileKind::Text, txt);
+    if vtt {
+        emit_result_file(sink, ResultFileKind::Subtitles, &txt.with_extension("vtt"));
+    }
+    if let Some(srt) = srt {
+        emit_result_file(sink, ResultFileKind::Subtitles, srt);
+    }
+    if info {
+        emit_result_file(
+            sink,
+            ResultFileKind::Info,
+            &media_info::info_path_for_transcript(txt),
+        );
+    }
 }
 
 pub fn require_output_dir(settings: &AppSettings) -> Result<PathBuf, String> {
@@ -1102,6 +1130,13 @@ pub async fn run_transcribe_stage(
                     "skipped",
                     Some("duplicate sourceContentHash".to_string()),
                 );
+                emit_transcript_files(
+                    &sink,
+                    &existing,
+                    settings.export_webvtt,
+                    None,
+                    settings.keep_media_info,
+                );
                 last_transcript = Some(existing);
                 continue;
             }
@@ -1644,6 +1679,7 @@ async fn save_downloaded_audio(
 
         match save_result {
             Ok(dest) => {
+                emit_result_file(sink, ResultFileKind::Audio, &dest);
                 pipeline::emit_pipeline_text(
                     sink,
                     job_id,
@@ -1793,7 +1829,7 @@ async fn try_subs_fast_path(
             &filename,
             srt_filename.as_deref(),
         ))? {
-            return subs_already_done(sink, job_id, &names.txt, None).map(Some);
+            return subs_already_done(sink, job_id, &names, settings, None).map(Some);
         }
     }
 
@@ -1969,22 +2005,26 @@ fn publish_subs_result(
         pipeline::emit_pipeline_text(sink, job_id, "names", &line);
     }
     if plan.skip {
-        return subs_already_done(sink, job_id, &plan.names.txt, Some(lang));
+        return subs_already_done(sink, job_id, &plan.names, settings, Some(lang));
     }
     let dest_path = plan.names.txt.clone();
     if let Err(e) = write_transcript_pair(&dest_path, timed, settings.export_webvtt) {
         return Err(format!("Failed to write transcript pair: {e}"));
     }
 
+    // Only what this job wrote is reported.
+    let mut saved_srt = None;
+    let mut saved_info = false;
     if settings.keep_srt {
         let srt_dest = &plan.names.srt;
-        if let Err(e) = fs::copy(srt_path, srt_dest) {
-            pipeline::emit_pipeline_text(
+        match fs::copy(srt_path, srt_dest) {
+            Ok(_) => saved_srt = Some(srt_dest.clone()),
+            Err(e) => pipeline::emit_pipeline_text(
                 sink,
                 job_id,
                 "subs",
                 &format!("Could not save .srt next to transcript: {e}"),
-            );
+            ),
         }
     }
 
@@ -2014,18 +2054,26 @@ fn publish_subs_result(
             None,
             remote,
         );
-        if let Err(e) = media_info::write_media_info(&dest_path, &doc) {
-            pipeline::emit_pipeline_text(
+        match media_info::write_media_info(&dest_path, &doc) {
+            Ok(_) => saved_info = true,
+            Err(e) => pipeline::emit_pipeline_text(
                 sink,
                 job_id,
                 "info",
                 &format!("Could not save media info sidecar: {e}"),
-            );
+            ),
         }
     }
 
     // Written: only now does the name belong to this source.
     plan.claim.commit();
+    emit_transcript_files(
+        sink,
+        &dest_path,
+        settings.export_webvtt,
+        saved_srt.as_deref(),
+        saved_info,
+    );
 
     emit_subtask_status(
         sink,
@@ -2096,7 +2144,8 @@ fn subs_request<'a>(
 fn subs_already_done(
     sink: &SinkHandle,
     job_id: &str,
-    txt: &Path,
+    names: &output_names::TranscriptNames,
+    settings: &AppSettings,
     lang: Option<&str>,
 ) -> Result<ProcessQueueItemOutcome, String> {
     emit_subtask_status(
@@ -2105,6 +2154,14 @@ fn subs_already_done(
         1,
         "skipped",
         Some("already done".to_string()),
+    );
+    let txt = &names.txt;
+    emit_transcript_files(
+        sink,
+        txt,
+        settings.export_webvtt,
+        settings.keep_srt.then_some(names.srt.as_path()),
+        settings.keep_media_info,
     );
     let transcript_path = txt
         .canonicalize()
@@ -2261,6 +2318,13 @@ fn plan_transcript_track(
         );
     }
     if plan.skip {
+        emit_transcript_files(
+            sink,
+            &plan.names.txt,
+            settings.export_webvtt,
+            None,
+            writes_info,
+        );
         emit_progress(
             sink,
             job_id,
@@ -2297,17 +2361,20 @@ fn write_planned_track(
         emit_subtask_status(sink, job_id, track, "error", Some(msg.clone()));
         return Err(msg);
     }
+    let mut saved_info = false;
     if let Some(doc) = info_doc {
-        if let Err(e) = media_info::write_media_info(&dest_path, doc) {
-            pipeline::emit_pipeline_text(
+        match media_info::write_media_info(&dest_path, doc) {
+            Ok(_) => saved_info = true,
+            Err(e) => pipeline::emit_pipeline_text(
                 sink,
                 job_id,
                 "info",
                 &format!("Could not save media info sidecar: {e}"),
-            );
+            ),
         }
     }
     claim.commit();
+    emit_transcript_files(sink, &dest_path, export_webvtt, None, saved_info);
     Ok(dest_path)
 }
 

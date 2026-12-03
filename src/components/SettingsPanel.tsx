@@ -1926,6 +1926,31 @@ export function SettingsPanel({
             {t("rest.webhook_hosts_hint")}
           </p>
 
+          <label className="field">
+            <span>{t("rest.allowed_folders_label")}</span>
+            <textarea
+              className="mono"
+              rows={3}
+              spellCheck={false}
+              data-testid="api-server-allowed-folders"
+              aria-describedby="api-server-allowed-folders-hint"
+              value={(settings.apiServer.allowedFolders ?? []).join("\n")}
+              onChange={(e) =>
+                onChange({
+                  ...settings,
+                  apiServer: {
+                    ...settings.apiServer,
+                    allowedFolders: e.target.value.split("\n"),
+                  },
+                })
+              }
+              placeholder="D:\Recordings"
+            />
+          </label>
+          <p className="hint" id="api-server-allowed-folders-hint">
+            {t("rest.allowed_folders_hint")}
+          </p>
+
           {settings.apiServer.bearerToken ? (
             <label className="field">
               <span>Bearer token</span>

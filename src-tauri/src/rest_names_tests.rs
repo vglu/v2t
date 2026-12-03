@@ -493,6 +493,8 @@ impl Rest {
             transcription_mode: TranscriptionMode::LocalWhisper,
             ..AppSettings::default()
         };
+        // Card 46b: the made-up local source of the OCR test.
+        settings.api_server.allowed_folders = vec!["C:/media".to_string()];
         change(&mut settings);
         let host = Arc::new(Pipeline {
             root: dir.path().to_path_buf(),

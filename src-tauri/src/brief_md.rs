@@ -16,6 +16,21 @@ pub struct StagedMarkdown {
 }
 
 impl StagedMarkdown {
+    /// The copied screenshots; they stay at these paths after `commit`.
+    pub fn screenshots(&self) -> Vec<PathBuf> {
+        let Some(dir) = &self.shots_dir else {
+            return Vec::new();
+        };
+        let mut files: Vec<PathBuf> = std::fs::read_dir(dir.path())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.path())
+            .collect();
+        files.sort();
+        files
+    }
+
     pub fn commit(self) -> Result<PathBuf, String> {
         self.file.commit().map_err(|e| format!("write markdown: {e}"))?;
         if let Some(dir) = self.shots_dir {

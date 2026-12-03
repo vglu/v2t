@@ -11,7 +11,9 @@ use crate::deps;
 use crate::net_pacing::{extract_host, HostGate, PacingConfig, PacingOutcome};
 use crate::output_names::{self, MediaPlan};
 use crate::process_kill;
-use crate::progress::{JobEvent, PipelineLogEvent, QueueJobProgressEvent, SinkHandle};
+use crate::progress::{
+    emit_result_file, JobEvent, PipelineLogEvent, QueueJobProgressEvent, ResultFileKind, SinkHandle,
+};
 use crate::settings::DownloadedAudioFormat;
 use crate::yt_dlp_args::{YtDlpArgs, YtDlpConfigFiles};
 use crate::yt_dlp_error::{self, DownloadFailureKind};
@@ -1136,9 +1138,78 @@ pub async fn save_kept_video(
     cancel: &CancellationToken,
     downloader: &dyn VideoDownloader,
 ) -> Option<PathBuf> {
+    let saved = save_video_files(
+        maybe_log,
+        target,
+        source,
+        media,
+        media_are_audio,
+        cancel,
+        downloader,
+    )
+    .await;
+    if let (Some((sink, _)), Some(path)) = (maybe_log, &saved) {
+        emit_result_file(sink, ResultFileKind::Video, path);
+    }
+    saved
+}
+
+/// The videos a per-entry request wrote for the entries of the first pass. They
+/// are found by the `<index>_<id>_` their template starts the name with, so older
+/// files of the same folder are not taken for them.
+fn report_entry_videos(
+    maybe_log: Option<(&SinkHandle, &str)>,
+    template: &str,
+    media: &[PathBuf],
+) {
+    let Some((sink, _)) = maybe_log else {
+        return;
+    };
+    let Some((base, _)) = template.rsplit_once("/%(playlist_title)s/") else {
+        return;
+    };
+    let prefixes: Vec<String> = media
+        .iter()
+        .filter_map(|file| {
+            let (index, id) = file.file_stem()?.to_str()?.strip_prefix("v2t-")?.split_once('-')?;
+            let index = index
+                .parse::<u32>()
+                .map_or_else(|_| index.to_string(), |i| format!("{i:03}"));
+            Some(format!("{index}_{id}_"))
+        })
+        .collect();
+    let mut found: Vec<PathBuf> = fs::read_dir(base)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .flat_map(|folder| fs::read_dir(folder.path()).into_iter().flatten().flatten())
+        .map(|entry| entry.path())
+        .filter(|path| {
+            is_probably_video(path)
+                && path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| prefixes.iter().any(|p| n.starts_with(p)))
+        })
+        .collect();
+    found.sort();
+    for path in found {
+        emit_result_file(sink, ResultFileKind::Video, &path);
+    }
+}
+
+async fn save_video_files(
+    maybe_log: Option<(&SinkHandle, &str)>,
+    target: &VideoTarget,
+    source: &str,
+    media: &[PathBuf],
+    media_are_audio: bool,
+    cancel: &CancellationToken,
+    downloader: &dyn VideoDownloader,
+) -> Option<PathBuf> {
     match target {
         VideoTarget::Template { template } => {
-            download_kept_video(
+            if download_kept_video(
                 maybe_log,
                 downloader,
                 source,
@@ -1146,13 +1217,16 @@ pub async fn save_kept_video(
                 YT_DLP_VIDEO_FORMAT_720,
                 cancel,
             )
-            .await;
+            .await
+            {
+                report_entry_videos(maybe_log, template, media);
+            }
             None
         }
         VideoTarget::Decide { namer, per_entry } => {
             if media.len() > 1 {
                 // Several entries: one file each (the second request names them).
-                download_kept_video(
+                if download_kept_video(
                     maybe_log,
                     downloader,
                     source,
@@ -1160,7 +1234,10 @@ pub async fn save_kept_video(
                     window_video_format(source),
                     cancel,
                 )
-                .await;
+                .await
+                {
+                    report_entry_videos(maybe_log, per_entry, media);
+                }
                 None
             } else if let Some(src_file) = media.first().filter(|_| !media_are_audio) {
                 // One video: reuse it, no second request (TikTok: -f h264, no -x).

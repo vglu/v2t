@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use axum::{
-    extract::{Path, State},
+    extract::{Path, RawQuery, State},
     http::{header, HeaderMap, StatusCode},
     response::{
         sse::{Event, KeepAlive, Sse},
@@ -47,14 +47,15 @@ const API_MAX_BATCH_SIZE: usize = 1000;
 
 use tauri::Manager;
 
+use crate::api_folders::AllowedFolders;
 use crate::api_job_registry::{
     ApiBatchSnapshot, ApiJob, ApiJobCallback, ApiJobEvent, ApiJobProgress, ApiJobRegistry,
-    ApiJobSink, ApiJobStatus,
+    ApiJobSink, ApiJobStatus, ApiResultFile,
 };
 use crate::cancel_registry::JobCancelRegistry;
 use crate::job::{self, ProcessQueueItemOutcome};
 use crate::pipeline;
-use crate::progress::SinkHandle;
+use crate::progress::{ResultFileKind, SinkHandle};
 use crate::session_log;
 use crate::settings::{self, AppSettings, SecretSlot, TranscriptionMode};
 use crate::webhook::{self, WebhookTarget};
@@ -208,6 +209,9 @@ pub fn router(state: Arc<ApiServerState>) -> Router {
         ApiJobCallback,
         ApiJobEvent,
         ApiBatchSnapshot,
+        ApiResultFile,
+        ResultFileKind,
+        TranscriptResponse,
         TranscriptionMode,
     )),
     modifiers(&BearerAuthAddon),
@@ -469,7 +473,14 @@ struct SubmitJobResponse {
     status: ApiJobStatus,
     /// Relative URL the caller can poll.
     location: String,
+    /// What the server changed in the request.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    notes: Vec<String>,
 }
+
+/// Said when `labelSpeakers: true` turned the WebVTT export on.
+const WEBVTT_NOTE: &str =
+    "WebVTT export was turned on because speaker labels were requested (labelSpeakers=true).";
 
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -563,12 +574,14 @@ async fn submit_job(
         Err(r) => return r,
     };
     let job_id = prepared.job_id.clone();
+    let notes = prepared.note.map(str::to_string).into_iter().collect();
     spawn_api_job(state.clone(), prepared);
 
     let body = SubmitJobResponse {
         job_id: job_id.clone(),
         status: ApiJobStatus::Queued,
         location: format!("/v1/jobs/{job_id}"),
+        notes,
     };
     (StatusCode::ACCEPTED, Json(body)).into_response()
 }
@@ -584,6 +597,7 @@ struct PreparedJob {
     effective: AppSettings,
     callback: Option<ApiJobCallback>,
     cancel: CancellationToken,
+    note: Option<&'static str>,
 }
 
 impl PreparedJob {
@@ -657,12 +671,18 @@ fn prepare_job(
         Some(&req.options),
     );
 
+    // Before the request changes `output_dir`: the saved one is always allowed.
+    let folders = AllowedFolders::from_settings(&effective);
+    let mut requested_dir = None;
+    let mut note = None;
+
     if let Some(lang) = options.language {
         effective.language = Some(lang);
     }
     if let Some(dir) = options.output_dir {
         let t = dir.trim().to_string();
         if !t.is_empty() {
+            requested_dir = Some(t.clone());
             effective.output_dir = Some(t);
         }
     }
@@ -694,6 +714,7 @@ fn prepare_job(
         // Speaker labels are written into the WebVTT pair; force export on when requested.
         if label_speakers {
             effective.export_webvtt = true;
+            note = Some(WEBVTT_NOTE);
         }
     }
     if effective
@@ -708,6 +729,16 @@ fn prepare_job(
             "outputDir not set in settings; pass options.outputDir in the request body",
         ));
     }
+
+    // Before the job is registered, like the callback check below.
+    if let Some(dir) = &requested_dir {
+        folders
+            .check_output_dir(dir)
+            .map_err(|e| error_response(StatusCode::BAD_REQUEST, e))?;
+    }
+    folders
+        .check_source(&source, &source_kind)
+        .map_err(|e| error_response(StatusCode::BAD_REQUEST, e))?;
 
     let callback = req
         .callback
@@ -736,6 +767,7 @@ fn prepare_job(
         source_kind: source_kind.clone(),
         progress: None,
         transcript_path: None,
+        files: Vec::new(),
         error: None,
         batch_id: batch.map(|b| b.batch_id.clone()),
         callback: callback.clone(),
@@ -753,6 +785,7 @@ fn prepare_job(
         effective,
         callback,
         cancel,
+        note,
     })
 }
 
@@ -802,6 +835,7 @@ fn spawn_api_job(state: Arc<ApiServerState>, prepared: PreparedJob) {
         effective,
         callback: _,
         cancel,
+        note: _,
     } = prepared;
     let host = state.host.clone();
     let registry = state.job_registry.clone();
@@ -918,13 +952,25 @@ async fn get_job(
     }
 }
 
+/// `GET /v1/jobs/{id}/transcript?format=json`.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+struct TranscriptResponse {
+    transcript_path: String,
+    text: String,
+    files: Vec<ApiResultFile>,
+}
+
 #[utoipa::path(
     get,
     path = "/v1/jobs/{id}/transcript",
     tag = "jobs",
-    params(("id" = String, Path, description = "Job id")),
+    params(
+        ("id" = String, Path, description = "Job id"),
+        ("format" = Option<String>, Query, description = "`json`: text and the list of result files (TranscriptResponse)"),
+    ),
     responses(
-        (status = 200, content_type = "text/plain", body = String, description = "Transcript text"),
+        (status = 200, content_type = "text/plain", body = String, description = "Transcript text; with ?format=json a TranscriptResponse"),
         (status = 401, body = ApiErrorBody),
         (status = 404, body = ApiErrorBody),
         (status = 409, body = ApiErrorBody, description = "Job not yet done"),
@@ -935,10 +981,13 @@ async fn get_transcript(
     State(state): State<Arc<ApiServerState>>,
     headers: HeaderMap,
     Path(id): Path<String>,
+    RawQuery(query): RawQuery,
 ) -> Response {
     if let Err(r) = check_auth(&state, &headers) {
         return r;
     }
+    // Any other query is ignored, as before.
+    let as_json = query.is_some_and(|q| q.split('&').any(|pair| pair == "format=json"));
     let Some(job) = state.job_registry.get(&id) else {
         return error_response(StatusCode::NOT_FOUND, format!("Unknown job: {id}"));
     };
@@ -955,6 +1004,12 @@ async fn get_transcript(
         );
     };
     match std::fs::read_to_string(&path) {
+        Ok(text) if as_json => Json(TranscriptResponse {
+            transcript_path: path,
+            text,
+            files: job.files,
+        })
+        .into_response(),
         Ok(body) => (
             StatusCode::OK,
             [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
@@ -1030,6 +1085,9 @@ struct SubmitBatchResponse {
     job_ids: Vec<String>,
     /// Relative URL the caller can poll.
     location: String,
+    /// What the server changed, as `Item N: …` (N counts from 1).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    notes: Vec<String>,
 }
 
 #[utoipa::path(
@@ -1124,6 +1182,10 @@ async fn submit_batch(
         .job_registry
         .insert_batch(batch_id.clone(), job_ids.clone());
 
+    let notes = prepared
+        .iter()
+        .filter_map(|p| p.note.map(|note| format!("Item {}: {note}", p.job_index)))
+        .collect();
     for p in prepared {
         spawn_api_job(state.clone(), p);
     }
@@ -1132,6 +1194,7 @@ async fn submit_batch(
         batch_id: batch_id.clone(),
         job_ids,
         location: format!("/v1/batches/{batch_id}"),
+        notes,
     };
     (StatusCode::ACCEPTED, Json(body)).into_response()
 }

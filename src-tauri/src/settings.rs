@@ -121,6 +121,10 @@ pub struct ApiServerSettings {
     /// Kept as typed; empty entries are ignored.
     #[serde(default)]
     pub webhook_allowed_hosts: Vec<String>,
+    /// Folders REST requests may name besides the results folder.
+    /// Kept as typed; empty and relative entries are ignored.
+    #[serde(default)]
+    pub allowed_folders: Vec<String>,
 }
 
 impl Default for ApiServerSettings {
@@ -130,6 +134,7 @@ impl Default for ApiServerSettings {
             port: default_api_server_port(),
             bearer_token: String::new(),
             webhook_allowed_hosts: Vec::new(),
+            allowed_folders: Vec::new(),
         }
     }
 }

@@ -217,6 +217,13 @@ impl Api {
             output_dir: Some(dir.path().join("out").to_string_lossy().into_owned()),
             ..AppSettings::default()
         };
+        // Card 46b: REST accepts local paths only in allowed folders. These are
+        // where the made-up sources and output folders of this file lie.
+        s.api_server.allowed_folders = vec![
+            std::env::current_dir().unwrap().to_string_lossy().into_owned(),
+            "Z:/".to_string(),
+            "C:/media".to_string(),
+        ];
         change(&mut s);
         settings::save_to(&settings_path, &EmptySecrets, &s).unwrap();
         let host = Arc::new(FakeHost {
@@ -443,6 +450,7 @@ fn plain_job(id: &str, status: ApiJobStatus) -> ApiJob {
         source_kind: "url".to_string(),
         progress: None,
         transcript_path: None,
+        files: Vec::new(),
         error: None,
         batch_id: None,
         callback: None,
