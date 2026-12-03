@@ -39,6 +39,8 @@ mod queue_keep_rows_tests;
 mod queue_persist;
 #[cfg(test)]
 mod queue_restore_tests;
+#[cfg(test)]
+mod rest_secrets_tests;
 mod scan;
 mod session_log;
 pub mod settings;
