@@ -13,7 +13,7 @@ describe("add", () => {
     h.queue.add(
       [
         { kind: "file", source: "C:\\a.mp4", displayLabel: "a" },
-        { kind: "url", source: "https://open.spotify.com/track/x", displayLabel: "b" },
+        { kind: "url", source: "https://www.tiktok.com/@u/photo/1", displayLabel: "b" },
       ],
       "ru",
     );
