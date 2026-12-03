@@ -1792,6 +1792,17 @@ export function SettingsPanel({
           <p className="hint">{t("brief.model_accurate_hint")}</p>
         </label>
       )}
+      <label className="field checkbox">
+        <input
+          type="checkbox"
+          data-testid="brief-crop-participant-panel"
+          checked={settings.briefCropParticipantPanel}
+          onChange={(e) =>
+            onChange({ ...settings, briefCropParticipantPanel: e.target.checked })
+          }
+        />
+        <span>{t("brief.crop_panel_label")}</span>
+      </label>
       <label className="field">
         <span>{t("brief.fail_policy_label")}</span>
         <select

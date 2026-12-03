@@ -76,6 +76,7 @@ async fn main() {
         Path::new(&video),
         &anchors,
         &frames_dir_pb,
+        true,
         &cancel,
     )
     .await

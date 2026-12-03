@@ -92,6 +92,10 @@ fn default_brief_model_accurate() -> String {
     "gemini-3.1-flash".to_string()
 }
 
+fn default_brief_crop_participant_panel() -> bool {
+    true
+}
+
 fn default_brief_model_profile() -> BriefModelProfile {
     BriefModelProfile::Fast
 }
@@ -419,6 +423,11 @@ pub struct AppSettings {
     /// Gemini model used when `brief_model_profile` = Accurate (default: gemini-3.1-flash).
     #[serde(default = "default_brief_model_accurate")]
     pub brief_model_accurate: String,
+    /// Cut the right strip and the bottom bar off Brief screenshots, where a call
+    /// shows the participants. On unless the user turns it off, also for
+    /// settings saved before the field existed.
+    #[serde(default = "default_brief_crop_participant_panel")]
+    pub brief_crop_participant_panel: bool,
 
     /// Secrets the credential store failed to read at load time. An empty value
     /// for such a secret means "unknown", not "delete". Travels to the webview
@@ -551,6 +560,7 @@ impl Default for AppSettings {
             brief_fail_policy: BriefFailPolicy::KeepTranscript,
             brief_model_profile: BriefModelProfile::Fast,
             brief_model_accurate: default_brief_model_accurate(),
+            brief_crop_participant_panel: default_brief_crop_participant_panel(),
             unread_secrets: Vec::new(),
         }
     }

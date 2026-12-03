@@ -175,6 +175,8 @@ export type AppSettings = {
   briefModelProfile: BriefModelProfile;
   /** Gemini model for accurate profile (default: gemini-3.1-flash). */
   briefModelAccurate: string;
+  /** Cut the right strip and the bottom bar (call participants) off Brief screenshots. */
+  briefCropParticipantPanel: boolean;
 };
 
 export type ApiServerSettings = {
@@ -246,6 +248,7 @@ export const defaultAppSettings: AppSettings = {
   briefFailPolicy: "keepTranscript",
   briefModelProfile: "fast",
   briefModelAccurate: "gemini-3.1-flash",
+  briefCropParticipantPanel: true,
 };
 
 export type DependencyReport = {

@@ -192,21 +192,29 @@ pub async fn run_pipeline_with_provider(
         )
         .await?;
 
+        let crop_note = if settings.brief_crop_participant_panel {
+            " (screen-only crop when layout looks like Teams/Meet)"
+        } else {
+            ""
+        };
         emit_brief_progress(
             sink, job_id, "brief-frames",
-            &format!(
-                "Extracting {} screenshot(s) (screen-only crop when layout looks like Teams/Meet)…",
-                anchors.len()
-            ),
+            &format!("Extracting {} screenshot(s){crop_note}…", anchors.len()),
         );
 
         frames_dir = tempfile::Builder::new()
             .prefix("v2t-brief-frames-")
             .tempdir()
             .map_err(|e| format!("Could not create temporary Brief frames directory: {e}"))?;
-        let extracted =
-            brief_frames::extract_frames(&ffmpeg_path, video, &anchors, frames_dir.path(), cancel)
-                .await?;
+        let extracted = brief_frames::extract_frames(
+            &ffmpeg_path,
+            video,
+            &anchors,
+            frames_dir.path(),
+            settings.brief_crop_participant_panel,
+            cancel,
+        )
+        .await?;
         emit_brief_progress(
             sink, job_id, "brief-frames-done",
             &format!("Extracted {} unique screenshot(s).", extracted.len()),
