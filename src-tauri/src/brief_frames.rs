@@ -75,7 +75,8 @@ async fn run_frame_command(
 ///
 /// Returns seconds from start, sorted, deduped by [`MIN_SCENE_GAP_SECS`], capped
 /// at [`MAX_SCENE_CANDIDATES`]. Always includes a frame near the start (~1s) so
-/// a static title slide is not missed.
+/// a static title slide is not missed. Without any cut, or when ffmpeg failed,
+/// evenly spaced times are added.
 pub async fn detect_scene_changes(
     ffmpeg: &Path,
     video: &Path,
@@ -93,7 +94,7 @@ pub async fn detect_scene_changes(
 
     let stderr = String::from_utf8_lossy(&output.stderr);
     let cuts = parse_showinfo_pts(&stderr);
-    let duration = if cuts.is_empty() {
+    let duration = if cuts.is_empty() || !output.status.success() {
         probe_duration_secs(ffmpeg, video, cancel).await?
     } else {
         None
@@ -102,27 +103,26 @@ pub async fn detect_scene_changes(
 }
 
 /// Frame times from the scene cuts ffmpeg reported.
-fn scene_times(mut times: Vec<f64>, _ffmpeg_ok: bool, duration: Option<f64>) -> Vec<f64> {
+fn scene_times(mut times: Vec<f64>, ffmpeg_ok: bool, duration: Option<f64>) -> Vec<f64> {
+    // No cut at all, or ffmpeg stopped early: add evenly spaced probes.
+    if times.is_empty() || !ffmpeg_ok {
+        let duration = duration.unwrap_or(600.0);
+        let n = 8usize.min(MAX_FRAMES);
+        let step = (duration / (n as f64 + 1.0)).max(MIN_SCENE_GAP_SECS);
+        times.extend((1..=n).map(|i| (i as f64) * step).filter(|&t| t < duration));
+        times.sort_by(f64::total_cmp);
+    }
+
     // Ensure we always have an early frame (title / first screen).
     if times.first().map(|&t| t > 2.5).unwrap_or(true) {
         times.insert(0, 1.0);
     }
 
     let spaced = enforce_min_gap(times, MIN_SCENE_GAP_SECS);
-    let capped = if spaced.len() > MAX_SCENE_CANDIDATES {
+    if spaced.len() > MAX_SCENE_CANDIDATES {
         uniformly_sample(&spaced, MAX_SCENE_CANDIDATES)
     } else {
         spaced
-    };
-
-    if capped.is_empty() {
-        // Fallback: a few evenly spaced probes if scene-detect found nothing.
-        let duration = duration.unwrap_or(600.0);
-        let n = 8usize.min(MAX_FRAMES);
-        let step = (duration / (n as f64 + 1.0)).max(30.0);
-        (1..=n).map(|i| (i as f64) * step).filter(|&t| t < duration).collect()
-    } else {
-        capped
     }
 }
 

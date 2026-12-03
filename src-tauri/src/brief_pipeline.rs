@@ -142,6 +142,8 @@ pub async fn run_pipeline_with_provider(
         .parent()
         .unwrap_or(Path::new("."));
     let frames_dir;
+    // Length of the recording, to tell a real mark from a mistyped one.
+    let mut video_secs = None;
 
     // ── Frames: scene-change first; LLM only selects/captions ─────────────────
     let frames: Vec<BriefFrame> = if let Some(video) = video_path.filter(|p| p.is_file()) {
@@ -167,6 +169,7 @@ pub async fn run_pipeline_with_provider(
             .await?
             .unwrap_or(0.0);
         if duration_secs > 1.0 {
+            video_secs = Some(duration_secs);
             emit_brief_progress(
                 sink,
                 job_id,
@@ -294,6 +297,10 @@ pub async fn run_pipeline_with_provider(
         Err(e) => return Err(format!("{mode_label} document generation failed: {e}")),
     };
     doc.doc_mode = settings.brief_doc_mode;
+    if let Some(recording_secs) = video_secs.or_else(|| vtt_text.as_deref().and_then(last_cue_end))
+    {
+        repair_document_marks(&mut doc, recording_secs);
+    }
 
     // Annotate with any pipeline context
     if has_gaps {
@@ -593,6 +600,39 @@ async fn select_fdd_anchors(
     }
 }
 
+/// End of the last cue of a WebVTT transcript, in seconds.
+fn last_cue_end(vtt: &str) -> Option<f64> {
+    vtt.lines()
+        .filter_map(|line| line.split_once("-->"))
+        .filter_map(|(_, end)| {
+            crate::brief_provider::parse_timestamp(end.split_whitespace().next()?)
+        })
+        .reduce(f64::max)
+}
+
+/// Rewrite the marks that point past the recording and can be read as
+/// minutes:seconds. Everything else stays as the model wrote it.
+fn repair_document_marks(doc: &mut crate::brief_provider::BriefDoc, recording_secs: f64) {
+    use crate::brief_provider::{coerce_anchor_seconds, parse_timestamp, MARK_SLACK_SECS};
+
+    let marks = doc
+        .decisions
+        .iter_mut()
+        .chain(doc.open_questions.iter_mut())
+        .map(|item| &mut item.timestamp)
+        .chain(doc.action_items.iter_mut().map(|item| &mut item.timestamp))
+        .chain(doc.business_rules.iter_mut().map(|rule| &mut rule.timestamp))
+        .chain(doc.worked_examples.iter_mut().map(|ex| &mut ex.timestamp));
+    for mark in marks {
+        let repaired = parse_timestamp(mark)
+            .filter(|&raw| raw > recording_secs + MARK_SLACK_SECS)
+            .and_then(|raw| coerce_anchor_seconds(raw, recording_secs));
+        if let Some(seconds) = repaired {
+            *mark = format_hms_pipeline(seconds);
+        }
+    }
+}
+
 /// Keep LLM times; coerce to duration; optional soft-snap; gap; top up from scenes.
 fn finalize_fdd_anchors(
     chosen: Vec<BriefAnchor>,
@@ -618,7 +658,7 @@ fn finalize_fdd_anchors(
         }
         let Some(secs) = crate::brief_provider::coerce_anchor_seconds(anchor.seconds, duration_secs)
             .or_else(|| {
-                if duration_secs <= 1.0 {
+                if duration_secs <= 1.0 && anchor.seconds.is_finite() {
                     Some(anchor.seconds.max(0.0))
                 } else {
                     None

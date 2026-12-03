@@ -503,7 +503,8 @@ fn ts_suffix(timestamp: &str) -> String {
     }
 }
 
-/// Fix common LLM mistakes like `08:55:00` meaning `00:08:55` (MM:SS padded as HH:MM:SS).
+/// Pad a mark to `HH:MM:SS`. It never reinterprets one: that needs the length
+/// of the recording, which the pipeline knows.
 pub fn normalize_timestamp_display(timestamp: &str) -> String {
     let t = timestamp.trim();
     if t.is_empty() {
@@ -521,11 +522,6 @@ pub fn normalize_timestamp_display(timestamp: &str) -> String {
             let Ok(ss) = s.parse::<u32>() else {
                 return t.to_string();
             };
-            // Model wrote MM:SS:00 as HH:MM:SS (e.g. 08:55:00 → 00:08:55).
-            // Keep genuine hour marks (01:30:00 = 1h30m) when hour part is small.
-            if ss == 0 && (3..=59).contains(&hh) && mm <= 59 {
-                return format!("00:{hh:02}:{mm:02}");
-            }
             format!("{hh:02}:{mm:02}:{ss:02}")
         }
         [m, s] => {

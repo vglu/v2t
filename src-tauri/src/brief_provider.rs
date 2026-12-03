@@ -873,49 +873,54 @@ impl BriefProvider for MockProvider {
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
-/// Parse "HH:MM:SS" or "MM:SS" into seconds.
+/// Parse "HH:MM:SS" or "MM:SS" into seconds. Every field is digits only; the
+/// seconds may have a fraction. So `NaN`, `inf` or a sign are not a time.
 pub fn parse_timestamp(ts: &str) -> Option<f64> {
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
     let parts: Vec<&str> = ts.trim().split(':').collect();
-    match parts.as_slice() {
-        [h, m, s] => {
-            let h: f64 = h.parse().ok()?;
-            let m: f64 = m.parse().ok()?;
-            let s: f64 = s.parse().ok()?;
-            Some(h * 3600.0 + m * 60.0 + s)
-        }
-        [m, s] => {
-            let m: f64 = m.parse().ok()?;
-            let s: f64 = s.parse().ok()?;
-            Some(m * 60.0 + s)
-        }
-        _ => None,
+    let (seconds, whole) = parts.split_last()?;
+    if !(1..=2).contains(&whole.len()) || !whole.iter().all(|s| digits(s)) {
+        return None;
     }
+    let (units, fraction) = seconds.split_once('.').unwrap_or((seconds, "0"));
+    if !digits(units) || !digits(fraction) {
+        return None;
+    }
+    let mut total = 0.0;
+    for field in whole {
+        total = total * 60.0 + field.parse::<f64>().ok()?;
+    }
+    Some(total * 60.0 + seconds.parse::<f64>().ok()?).filter(|t| t.is_finite())
 }
+
+/// How far past the end of the recording a mark may be and still be literal.
+pub(crate) const MARK_SLACK_SECS: f64 = 30.0;
 
 /// Clamp / repair LLM anchor times against the real video duration.
 ///
-/// Models often emit `08:01:19` meaning **00:08:01** (minutes in the hours slot).
-/// When the literal parse exceeds `duration`, reinterpret `HH:MM:SS` as
-/// `HH*60 + MM + SS` seconds (same repair video-to-spec needs via range checks).
+/// Models often emit `08:01:19` meaning **00:08:01**: minutes in the hours slot,
+/// seconds in the minutes slot. A mark past the recording with an hours part is
+/// read that way (the third field is dropped); otherwise it is rejected.
 pub fn coerce_anchor_seconds(raw: f64, duration: f64) -> Option<f64> {
-    if raw < 0.0 || duration <= 1.0 {
+    if !raw.is_finite() || raw < 0.0 || duration <= 1.0 {
         return None;
     }
-    let horizon = duration + 30.0;
+    let horizon = duration + MARK_SLACK_SECS;
+    let inside = |t: f64| Some(t.min((duration - 0.5).max(0.0)));
     if raw <= horizon {
-        return Some(raw.min((duration - 0.5).max(0.0)));
+        return inside(raw);
     }
     let total = raw as u64;
-    let h = total / 3600;
-    let m = (total % 3600) / 60;
-    let s = total % 60;
-    if h <= 59 && m <= 59 && s <= 59 {
-        let alt = (h * 60 + m + s) as f64;
-        if alt <= horizon {
-            return Some(alt.min((duration - 0.5).max(0.0)));
-        }
+    let hours = total / 3600;
+    if !(1..=59).contains(&hours) {
+        return None;
     }
-    None
+    let shifted = (hours * 60 + (total % 3600) / 60) as f64;
+    if shifted <= horizon {
+        inside(shifted)
+    } else {
+        None
+    }
 }
 
 fn document_id(value: &serde_json::Value) -> Option<String> {
