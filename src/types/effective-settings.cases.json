@@ -1,0 +1,332 @@
+{
+  "_comment": "Shared case table for the dependency rules between settings (card 78). Read by src-tauri/src/effective_settings.rs and src/lib/effectiveSettings.test.ts. `settings` overrides `base`; `rest` are request options applied over the saved settings. The expected effective values are the requested ones (after `rest`) with every reason's `effective` laid over them in order, so a change without a reason fails.",
+  "base": {
+    "transcriptionMode": "localWhisper",
+    "language": "en",
+    "exportWebVtt": false,
+    "labelSpeakers": false,
+    "diarizeSpeakers": false,
+    "hfToken": "",
+    "diarizePythonPath": null,
+    "generateBrief": false,
+    "keepMediaInfo": false,
+    "useSubtitlesWhenAvailable": false,
+    "keepSrt": false,
+    "keepDownloadedVideo": false,
+    "keepDownloadedAudio": false,
+    "briefModelProfile": "fast",
+    "briefDocMode": "brief"
+  },
+  "cases": [
+    {
+      "name": "nothing requested, nothing changed",
+      "settings": {},
+      "source": "url",
+      "reasons": []
+    },
+    {
+      "name": "every output is kept for a link when its conditions are met",
+      "settings": {
+        "exportWebVtt": true,
+        "labelSpeakers": true,
+        "keepMediaInfo": true,
+        "useSubtitlesWhenAvailable": true,
+        "keepSrt": true,
+        "keepDownloadedVideo": true,
+        "keepDownloadedAudio": true
+      },
+      "source": "url",
+      "reasons": []
+    },
+    {
+      "name": "WebVTT off turns off both kinds of speakers",
+      "settings": {
+        "labelSpeakers": true,
+        "diarizeSpeakers": true,
+        "hfToken": "hf_x",
+        "diarizePythonPath": "python"
+      },
+      "source": "file",
+      "reasons": [
+        { "field": "labelSpeakers", "requested": true, "effective": false, "reasonCode": "webvttOff" },
+        { "field": "diarizeSpeakers", "requested": true, "effective": false, "reasonCode": "webvttOff" }
+      ]
+    },
+    {
+      "name": "WebVTT off does not stop a saved Brief at run time",
+      "settings": { "generateBrief": true },
+      "source": "file",
+      "reasons": []
+    },
+    {
+      "name": "tinydiarize needs English: another language",
+      "settings": { "exportWebVtt": true, "labelSpeakers": true, "language": "ru" },
+      "source": "file",
+      "reasons": [
+        { "field": "labelSpeakers", "requested": true, "effective": false, "reasonCode": "languageNotEnglish" }
+      ]
+    },
+    {
+      "name": "tinydiarize needs English: automatic language",
+      "settings": { "exportWebVtt": true, "labelSpeakers": true, "language": null },
+      "source": "file",
+      "reasons": [
+        { "field": "labelSpeakers", "requested": true, "effective": false, "reasonCode": "languageNotEnglish" }
+      ]
+    },
+    {
+      "name": "tinydiarize accepts EN with spaces",
+      "settings": { "exportWebVtt": true, "labelSpeakers": true, "language": " EN " },
+      "source": "file",
+      "reasons": []
+    },
+    {
+      "name": "tinydiarize runs only with local Whisper",
+      "settings": { "exportWebVtt": true, "labelSpeakers": true, "transcriptionMode": "httpApi" },
+      "source": "file",
+      "reasons": [
+        { "field": "labelSpeakers", "requested": true, "effective": false, "reasonCode": "localWhisperOnly" }
+      ]
+    },
+    {
+      "name": "pyannote diarize replaces tinydiarize",
+      "settings": {
+        "exportWebVtt": true,
+        "labelSpeakers": true,
+        "diarizeSpeakers": true,
+        "hfToken": "hf_x",
+        "diarizePythonPath": "python",
+        "language": "uk"
+      },
+      "source": "file",
+      "reasons": [
+        { "field": "labelSpeakers", "requested": true, "effective": false, "reasonCode": "diarizeReplacesSpeakerLabels" }
+      ]
+    },
+    {
+      "name": "pyannote diarize works with the online service",
+      "settings": {
+        "transcriptionMode": "httpApi",
+        "exportWebVtt": true,
+        "diarizeSpeakers": true,
+        "hfToken": "hf_x",
+        "diarizePythonPath": "python"
+      },
+      "source": "file",
+      "reasons": []
+    },
+    {
+      "name": "diarize needs a token",
+      "settings": { "exportWebVtt": true, "diarizeSpeakers": true, "hfToken": "  ", "diarizePythonPath": "python" },
+      "source": "file",
+      "reasons": [
+        { "field": "diarizeSpeakers", "requested": true, "effective": false, "reasonCode": "diarizeNeedsToken" }
+      ]
+    },
+    {
+      "name": "diarize needs Python",
+      "settings": { "exportWebVtt": true, "diarizeSpeakers": true, "hfToken": "hf_x", "diarizePythonPath": " " },
+      "source": "file",
+      "reasons": [
+        { "field": "diarizeSpeakers", "requested": true, "effective": false, "reasonCode": "diarizeNeedsPython" }
+      ]
+    },
+    {
+      "name": "in-app (browser) recognition writes only the transcript pair",
+      "settings": {
+        "transcriptionMode": "browserWhisper",
+        "exportWebVtt": true,
+        "labelSpeakers": true,
+        "diarizeSpeakers": true,
+        "hfToken": "hf_x",
+        "diarizePythonPath": "python",
+        "generateBrief": true,
+        "keepMediaInfo": true,
+        "keepDownloadedAudio": true
+      },
+      "source": "file",
+      "reasons": [
+        { "field": "labelSpeakers", "requested": true, "effective": false, "reasonCode": "browserWhisper" },
+        { "field": "diarizeSpeakers", "requested": true, "effective": false, "reasonCode": "browserWhisper" },
+        { "field": "generateBrief", "requested": true, "effective": false, "reasonCode": "browserWhisper" },
+        { "field": "keepMediaInfo", "requested": true, "effective": false, "reasonCode": "browserWhisper" }
+      ]
+    },
+    {
+      "name": "in-app recognition: a saved Brief still turns the subtitle shortcut off",
+      "settings": {
+        "transcriptionMode": "browserWhisper",
+        "generateBrief": true,
+        "useSubtitlesWhenAvailable": true
+      },
+      "source": "url",
+      "reasons": [
+        { "field": "generateBrief", "requested": true, "effective": false, "reasonCode": "browserWhisper" },
+        { "field": "useSubtitlesWhenAvailable", "requested": true, "effective": false, "reasonCode": "briefNeedsAudio" }
+      ]
+    },
+    {
+      "name": "OCR input: only the text is written",
+      "settings": {
+        "exportWebVtt": true,
+        "labelSpeakers": true,
+        "diarizeSpeakers": true,
+        "hfToken": "hf_x",
+        "diarizePythonPath": "python",
+        "generateBrief": true,
+        "keepMediaInfo": true,
+        "useSubtitlesWhenAvailable": true,
+        "keepSrt": true,
+        "keepDownloadedVideo": true,
+        "keepDownloadedAudio": true
+      },
+      "source": "vision",
+      "reasons": [
+        { "field": "exportWebVtt", "requested": true, "effective": false, "reasonCode": "visionInput" },
+        { "field": "labelSpeakers", "requested": true, "effective": false, "reasonCode": "visionInput" },
+        { "field": "diarizeSpeakers", "requested": true, "effective": false, "reasonCode": "visionInput" },
+        { "field": "generateBrief", "requested": true, "effective": false, "reasonCode": "visionInput" },
+        { "field": "keepMediaInfo", "requested": true, "effective": false, "reasonCode": "visionInput" },
+        { "field": "useSubtitlesWhenAvailable", "requested": true, "effective": false, "reasonCode": "visionInput" },
+        { "field": "keepSrt", "requested": true, "effective": false, "reasonCode": "visionInput" },
+        { "field": "keepDownloadedVideo", "requested": true, "effective": false, "reasonCode": "visionInput" },
+        { "field": "keepDownloadedAudio", "requested": true, "effective": false, "reasonCode": "visionInput" }
+      ]
+    },
+    {
+      "name": "Brief turns the subtitle shortcut off, so no .srt either",
+      "settings": { "generateBrief": true, "useSubtitlesWhenAvailable": true, "keepSrt": true },
+      "source": "url",
+      "reasons": [
+        { "field": "useSubtitlesWhenAvailable", "requested": true, "effective": false, "reasonCode": "briefNeedsAudio" },
+        { "field": "keepSrt", "requested": true, "effective": false, "reasonCode": "needsSubtitles" }
+      ]
+    },
+    {
+      "name": "no .srt when the subtitle shortcut is off",
+      "settings": { "keepSrt": true },
+      "source": "url",
+      "reasons": [
+        { "field": "keepSrt", "requested": true, "effective": false, "reasonCode": "needsSubtitles" }
+      ]
+    },
+    {
+      "name": "a local file has no subtitles or video to download",
+      "settings": {
+        "useSubtitlesWhenAvailable": true,
+        "keepSrt": true,
+        "keepDownloadedVideo": true,
+        "keepDownloadedAudio": true
+      },
+      "source": "file",
+      "reasons": [
+        { "field": "useSubtitlesWhenAvailable", "requested": true, "effective": false, "reasonCode": "linkOnly" },
+        { "field": "keepSrt", "requested": true, "effective": false, "reasonCode": "linkOnly" },
+        { "field": "keepDownloadedVideo", "requested": true, "effective": false, "reasonCode": "linkOnly" }
+      ]
+    },
+    {
+      "name": "the accurate model is used only for FDD",
+      "settings": { "briefModelProfile": "accurate" },
+      "source": "file",
+      "reasons": [
+        { "field": "briefModelProfile", "requested": "accurate", "effective": "fast", "reasonCode": "accurateOnlyForFdd" }
+      ]
+    },
+    {
+      "name": "the accurate model stays for FDD",
+      "settings": { "briefModelProfile": "accurate", "briefDocMode": "fdd" },
+      "source": "file",
+      "reasons": []
+    },
+    {
+      "name": "REST labelSpeakers turns WebVTT on",
+      "settings": {},
+      "rest": { "labelSpeakers": true },
+      "source": "file",
+      "reasons": [
+        { "field": "exportWebVtt", "requested": false, "effective": true, "reasonCode": "restSpeakerLabelsNeedWebvtt" }
+      ]
+    },
+    {
+      "name": "REST labelSpeakers wins over exportWebVtt=false in the same request",
+      "settings": { "exportWebVtt": true },
+      "rest": { "exportWebVtt": false, "labelSpeakers": true },
+      "source": "file",
+      "reasons": [
+        { "field": "exportWebVtt", "requested": false, "effective": true, "reasonCode": "restSpeakerLabelsNeedWebvtt" }
+      ]
+    },
+    {
+      "name": "REST labelSpeakers with WebVTT already on changes nothing",
+      "settings": { "exportWebVtt": true },
+      "rest": { "labelSpeakers": true },
+      "source": "file",
+      "reasons": []
+    },
+    {
+      "name": "REST labelSpeakers=false leaves WebVTT as it was",
+      "settings": { "labelSpeakers": true },
+      "rest": { "labelSpeakers": false },
+      "source": "file",
+      "reasons": []
+    },
+    {
+      "name": "saved labelSpeakers does not turn WebVTT on",
+      "settings": { "labelSpeakers": true },
+      "rest": {},
+      "source": "file",
+      "reasons": [
+        { "field": "labelSpeakers", "requested": true, "effective": false, "reasonCode": "webvttOff" }
+      ]
+    },
+    {
+      "name": "REST labelSpeakers forces WebVTT, then the language rule still applies",
+      "settings": { "language": "uk" },
+      "rest": { "labelSpeakers": true },
+      "source": "file",
+      "reasons": [
+        { "field": "exportWebVtt", "requested": false, "effective": true, "reasonCode": "restSpeakerLabelsNeedWebvtt" },
+        { "field": "labelSpeakers", "requested": true, "effective": false, "reasonCode": "languageNotEnglish" }
+      ]
+    }
+  ],
+  "windowActions": [
+    {
+      "name": "quick VTT toggle off also drops speakers and Brief",
+      "action": "quickToggleWebVtt",
+      "settings": { "exportWebVtt": true, "labelSpeakers": true, "diarizeSpeakers": true, "generateBrief": true },
+      "changes": { "exportWebVtt": false, "labelSpeakers": false, "diarizeSpeakers": false, "generateBrief": false }
+    },
+    {
+      "name": "quick VTT toggle on only turns WebVTT on",
+      "action": "quickToggleWebVtt",
+      "settings": { "labelSpeakers": true },
+      "changes": { "exportWebVtt": true }
+    },
+    {
+      "name": "quick Brief toggle on turns WebVTT on",
+      "action": "quickToggleBrief",
+      "settings": { "briefProviderPrivacyAcknowledged": true },
+      "changes": { "generateBrief": true, "exportWebVtt": true }
+    },
+    {
+      "name": "quick Brief toggle asks about privacy first",
+      "action": "quickToggleBrief",
+      "settings": { "briefProviderPrivacyAcknowledged": false },
+      "changes": null
+    },
+    {
+      "name": "quick Brief toggle off leaves WebVTT on",
+      "action": "quickToggleBrief",
+      "settings": { "exportWebVtt": true, "generateBrief": true },
+      "changes": { "generateBrief": false }
+    },
+    {
+      "name": "confirming the privacy notice enables Brief and WebVTT",
+      "action": "confirmBriefPrivacy",
+      "settings": {},
+      "changes": { "generateBrief": true, "exportWebVtt": true, "briefProviderPrivacyAcknowledged": true }
+    }
+  ]
+}

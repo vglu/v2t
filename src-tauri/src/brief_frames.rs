@@ -75,7 +75,8 @@ async fn run_frame_command(
 ///
 /// Returns seconds from start, sorted, deduped by [`MIN_SCENE_GAP_SECS`], capped
 /// at [`MAX_SCENE_CANDIDATES`]. Always includes a frame near the start (~1s) so
-/// a static title slide is not missed.
+/// a static title slide is not missed. Without any cut, or when ffmpeg failed,
+/// evenly spaced times are added.
 pub async fn detect_scene_changes(
     ffmpeg: &Path,
     video: &Path,
@@ -92,7 +93,25 @@ pub async fn detect_scene_changes(
     .await?;
 
     let stderr = String::from_utf8_lossy(&output.stderr);
-    let mut times = parse_showinfo_pts(&stderr);
+    let cuts = parse_showinfo_pts(&stderr);
+    let duration = if cuts.is_empty() || !output.status.success() {
+        probe_duration_secs(ffmpeg, video, cancel).await?
+    } else {
+        None
+    };
+    Ok(scene_times(cuts, output.status.success(), duration))
+}
+
+/// Frame times from the scene cuts ffmpeg reported.
+fn scene_times(mut times: Vec<f64>, ffmpeg_ok: bool, duration: Option<f64>) -> Vec<f64> {
+    // No cut at all, or ffmpeg stopped early: add evenly spaced probes.
+    if times.is_empty() || !ffmpeg_ok {
+        let duration = duration.unwrap_or(600.0);
+        let n = 8usize.min(MAX_FRAMES);
+        let step = (duration / (n as f64 + 1.0)).max(MIN_SCENE_GAP_SECS);
+        times.extend((1..=n).map(|i| (i as f64) * step).filter(|&t| t < duration));
+        times.sort_by(f64::total_cmp);
+    }
 
     // Ensure we always have an early frame (title / first screen).
     if times.first().map(|&t| t > 2.5).unwrap_or(true) {
@@ -100,20 +119,10 @@ pub async fn detect_scene_changes(
     }
 
     let spaced = enforce_min_gap(times, MIN_SCENE_GAP_SECS);
-    let capped = if spaced.len() > MAX_SCENE_CANDIDATES {
+    if spaced.len() > MAX_SCENE_CANDIDATES {
         uniformly_sample(&spaced, MAX_SCENE_CANDIDATES)
     } else {
         spaced
-    };
-
-    if capped.is_empty() {
-        // Fallback: a few evenly spaced probes if scene-detect found nothing.
-        let duration = probe_duration_secs(ffmpeg, video, cancel).await?.unwrap_or(600.0);
-        let n = 8usize.min(MAX_FRAMES);
-        let step = (duration / (n as f64 + 1.0)).max(30.0);
-        Ok((1..=n).map(|i| (i as f64) * step).filter(|&t| t < duration).collect())
-    } else {
-        Ok(capped)
     }
 }
 
@@ -813,6 +822,30 @@ mod tests {
     fn enforce_min_gap_drops_close_hits() {
         let times = vec![1.0, 2.0, 10.0, 11.5, 20.0];
         assert_eq!(enforce_min_gap(times, 4.0), vec![1.0, 10.0, 20.0]);
+    }
+
+    #[test]
+    fn card48_no_scene_cuts_gives_spread_frames() {
+        let times = scene_times(Vec::new(), true, Some(900.0));
+        assert_eq!(times.len(), 9, "{times:?}");
+        assert_eq!(times[0], 1.0);
+        assert!(times[8] > 700.0 && times[8] < 900.0, "{times:?}");
+        // A short clip still gets more than one.
+        assert!(scene_times(Vec::new(), true, Some(60.0)).len() > 3);
+    }
+
+    #[test]
+    fn card48_failed_scene_detect_covers_the_rest_of_the_video() {
+        // ffmpeg stopped after two early cuts.
+        let times = scene_times(vec![5.0, 20.0], false, Some(900.0));
+        assert!(times.contains(&5.0) && times.contains(&20.0), "{times:?}");
+        assert!(times.last().copied().unwrap() > 700.0, "{times:?}");
+        assert!(scene_times(Vec::new(), false, None).len() > 3);
+    }
+
+    #[test]
+    fn card48_found_scene_cuts_are_not_padded() {
+        assert_eq!(scene_times(vec![40.0, 90.0], true, None), vec![1.0, 40.0, 90.0]);
     }
 
     #[test]

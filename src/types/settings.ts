@@ -1,3 +1,5 @@
+import { effectiveSettings } from "../lib/effectiveSettings";
+
 export type TranscriptionMode =
   | "httpApi"
   | "localWhisper"
@@ -29,9 +31,7 @@ export type BriefModelProfile = "fast" | "accurate";
 
 /** Returns the effective Gemini model based on profile and doc mode. */
 export function effectiveBriefModel(settings: AppSettings): string {
-  const useAccurate =
-    settings.briefModelProfile === "accurate" && settings.briefDocMode === "fdd";
-  if (useAccurate) {
+  if (effectiveSettings(settings, "file").briefModelProfile === "accurate") {
     return settings.briefModelAccurate || "gemini-3.1-flash";
   }
   return settings.briefModel || "gemini-3.1-flash-lite";
