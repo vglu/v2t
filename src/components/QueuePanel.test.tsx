@@ -552,21 +552,24 @@ describe("QueuePanel", () => {
       .filter((v: unknown) => typeof v === "string" && v.endsWith(":transcribe"));
     expect(transcribeCancels.length).toBe(0);
 
-    // Let the second acquire finish after cancellation.
+    // Let the second acquire finish after cancellation: its audio is kept and
+    // goes on to transcription (card 60).
+    vi.mocked(transcribeBrowserTracks).mockResolvedValueOnce([makeTimedTranscript("late")]);
     resolveSecondAcquire(firstBrowserPrepared);
     // Let the first transcription finish.
     resolveWasm([makeTimedTranscript("hello")]);
 
     await waitFor(() => {
-      expect(browserQueueJobFinish).toHaveBeenCalled();
+      expect(browserQueueJobFinish).toHaveBeenCalledTimes(2);
     });
 
     await waitFor(() => {
       const statusEls = document.querySelectorAll('[data-testid^="job-status-"]');
       const texts = [...statusEls].map((el) => el.textContent);
-      expect(texts).toEqual(expect.arrayContaining(["done", "cancelled"]));
+      expect(texts).toEqual(["done", "done"]);
     });
-    expect(releaseQueueJobSlot).toHaveBeenCalledTimes(1);
+    // The finish command frees the slot itself.
+    expect(releaseQueueJobSlot).not.toHaveBeenCalled();
   });
 
   it.each(["stop-transcription", "stop-all"])("%s releases a prepared job waiting for transcription", async (button) => {
@@ -706,9 +709,9 @@ describe("QueuePanel", () => {
   });
 
   it("allows a stopped download to be retried and completed", async () => {
-    let finishAcquire!: (value: { kind: "completed"; transcriptPath: string; summary: string }) => void;
-    vi.mocked(acquireMediaItem).mockImplementationOnce(() => new Promise((resolve) => {
-      finishAcquire = resolve;
+    let stopAcquire!: (reason: Error) => void;
+    vi.mocked(acquireMediaItem).mockImplementationOnce(() => new Promise((_resolve, reject) => {
+      stopAcquire = reject;
     }));
     const user = userEvent.setup();
     render(<QueuePanel settings={settingsFixture} readinessComplete={true} />);
@@ -717,7 +720,7 @@ describe("QueuePanel", () => {
     await user.click(screen.getByTestId("start-queue"));
     await waitFor(() => expect(acquireMediaItem).toHaveBeenCalledTimes(1));
     await user.click(screen.getByTestId("stop-all"));
-    await act(async () => finishAcquire({ kind: "completed", transcriptPath: "/out/a.txt", summary: "saved" }));
+    await act(async () => stopAcquire(new Error("Job cancelled")));
     await waitFor(() => expect(screen.getByTestId("queue-panel")).toHaveAttribute("data-queue-running", "false"));
     expect(screen.getByTestId(/^job-status-/)).toHaveTextContent("cancelled");
     await user.click(screen.getByRole("button", { name: "Retry this video" }));
@@ -757,8 +760,8 @@ describe("QueuePanel", () => {
     local.source = "C:\\media\\a.mp4";
     local.acquire.status = "pending";
     local.artifact = undefined;
-    let finish!: (value: { kind: "completed"; transcriptPath: string; summary: string }) => void;
-    vi.mocked(acquireMediaItem).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    let stopAcquire!: (reason: Error) => void;
+    vi.mocked(acquireMediaItem).mockImplementationOnce(() => new Promise((_resolve, reject) => { stopAcquire = reject; }));
     vi.mocked(loadUiQueue).mockResolvedValue({ status: "loaded", items: [remote, local] });
     const user = userEvent.setup();
     render(<QueuePanel settings={settingsFixture} readinessComplete={true} ytDlpAvailable={false} />);
@@ -766,7 +769,7 @@ describe("QueuePanel", () => {
     await user.click(screen.getByTestId("start-queue"));
     await waitFor(() => expect(acquireMediaItem).toHaveBeenCalledTimes(1));
     await user.click(screen.getByTestId("stop-all"));
-    await act(async () => finish({ kind: "completed", transcriptPath: "/out/a.txt", summary: "saved" }));
+    await act(async () => stopAcquire(new Error("Job cancelled")));
     await waitFor(() => expect(screen.getByTestId("queue-panel")).toHaveAttribute("data-queue-running", "false"));
     expect(screen.getByTestId("job-status-remote")).toHaveTextContent("pending");
     expect(screen.getByTestId("job-status-local")).toHaveTextContent("cancelled");

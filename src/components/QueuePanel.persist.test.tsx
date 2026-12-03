@@ -419,7 +419,7 @@ describe("queue changes during a run", () => {
     await renderPanel();
     await click(screen.getByTestId("start-queue"));
     await click(screen.getByTestId("stop-all"));
-    first.resolve(completed);
+    first.reject("Job cancelled");
     await settle();
     expect(screen.getByTestId("job-status-resume")).toHaveTextContent("cancelled");
     await click(button("Retry this video"));
@@ -468,10 +468,7 @@ describe("queue changes during a run", () => {
       fireEvent.click(screen.getByTestId("start-queue"));
       await waitFor(() => expect(stage === "acquire" ? acquisitions : transcriptions).toBe(2));
 
-      const stopStage = (job: typeof first) => {
-        if (stage === "acquire") job.resolve(completed);
-        else job.reject("Job cancelled");
-      };
+      const stopStage = (job: typeof first) => job.reject("Job cancelled");
       await click(screen.getByTestId("stop-all"));
       await act(async () => stopStage(first));
 
@@ -571,10 +568,10 @@ describe("queue changes during a run", () => {
     await click(screen.getByTestId("start-queue"));
     expect(acquires).toBe(2);
     await click(screen.getByTestId("stop-all"));
-    first.resolve(completed);
+    first.reject("Job cancelled");
     await settle();
     expect(retry()).toBeDisabled();
-    second.resolve(completed);
+    second.reject("Job cancelled");
     await settle();
     expect(retry()).toBeEnabled();
     await click(retry());

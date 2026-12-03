@@ -83,7 +83,6 @@ function fakeInvoke(overrides: Partial<QueueRunnersInvoke>): QueueRunnersInvoke 
     browserQueueJobFinish: unexpected,
     beginBrowserQueueJob: unexpected,
     releaseQueueJobSlot: () => Promise.resolve(),
-    discardTempWorkDir: () => Promise.resolve(),
     ...overrides,
   };
 }

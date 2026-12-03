@@ -41,7 +41,6 @@ export type QueueRunnersInvoke = {
   }) => Promise<ProcessQueueItemResult>;
   beginBrowserQueueJob: typeof beginBrowserQueueJob;
   releaseQueueJobSlot: (jobId: string) => Promise<void>;
-  discardTempWorkDir: (workDir: string) => Promise<void>;
 };
 
 type Deferred = () => void;
@@ -233,25 +232,17 @@ export async function runAcquireLoop(args: {
             settings: { ...settings, language: next.language },
           });
 
-          if (shouldStop()) {
-            try {
-              if (outcome.kind === "browserPrepared") {
-                await invoke.releaseQueueJobSlot(jobId);
-                await invoke.discardTempWorkDir(outcome.workDir);
-              } else if (outcome.kind === "ready") {
-                await invoke.discardTempWorkDir(outcome.workDir);
-              }
-            } catch (e) {
-              onStageError?.(next, "acquire", e instanceof Error ? e.message : String(e));
-            }
-            markAcquireStatus(next, "cancelled", "Cancelled");
-            backpressure.releaseAcquireReservation();
-            return;
-          }
-
+          // A successful result is kept even if Stop was pressed meanwhile (I4).
           next.acquire.status = "done";
           next.acquire.detail = undefined;
           next.acquire.failureKind = undefined;
+
+          // With transcription stopped, downloaded audio is paused for a Retry.
+          const paused = isTranscriptionStopped();
+          const waitForTranscription = () => {
+            next.transcribe.status = paused ? "cancelled" : "pending";
+            next.transcribe.detail = paused ? "Cancelled" : "Waiting for transcription…";
+          };
 
           switch (outcome.kind) {
             case "ready": {
@@ -267,8 +258,7 @@ export async function runAcquireLoop(args: {
                 bytesOnDisk: outcome.bytesOnDisk,
                 videoForBrief: outcome.videoForBrief,
               };
-              next.transcribe.status = "pending";
-              next.transcribe.detail = "Waiting for transcription…";
+              waitForTranscription();
               backpressure.addPendingReady(next.id, outcome.bytesOnDisk);
               onUpdate();
               break;
@@ -292,10 +282,17 @@ export async function runAcquireLoop(args: {
                 exportWebVtt: outcome.exportWebVtt,
               };
               next.transcriptPath = null;
-              next.transcribe.status = "pending";
-              next.transcribe.detail = "Waiting for transcription…";
+              waitForTranscription();
               backpressure.addPendingBrowserPrepared(next.id);
               onUpdate();
+              if (paused) {
+                // Nothing will transcribe it now: free the slot and the names.
+                try {
+                  await invoke.releaseQueueJobSlot(jobId);
+                } catch (e) {
+                  onStageError?.(next, "transcribe", e instanceof Error ? e.message : String(e));
+                }
+              }
               break;
             }
           }
@@ -364,6 +361,7 @@ export async function runTranscribeLoop(args: {
         try {
           if (next.browserPrepared) {
             const bp = next.browserPrepared;
+            const language = next.language;
             let released = false;
             const releaseOnce = async () => {
               if (released) return;
@@ -378,7 +376,7 @@ export async function runTranscribeLoop(args: {
                 jobIndex,
                 source: next.source,
                 displayLabel: next.displayLabel,
-                settings: { ...settings, exportWebVtt: bp.exportWebVtt },
+                settings: { ...settings, language, exportWebVtt: bp.exportWebVtt },
                 tracks: bp.tracks,
               });
               if (shouldStop()) throw new Error("Job cancelled");
@@ -386,7 +384,7 @@ export async function runTranscribeLoop(args: {
               results = await transcribeBrowserTracks({
                 whisperModelId: bp.whisperModelId,
                 tracks: bp.tracks,
-                language: bp.language,
+                language,
                 exportWebVtt: bp.exportWebVtt,
                 shouldStop,
                 onProgress: () => {},

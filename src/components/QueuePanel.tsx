@@ -755,7 +755,6 @@ export function QueuePanel({
         browserQueueJobFinish,
         beginBrowserQueueJob,
         releaseQueueJobSlot,
-        discardTempWorkDir,
       };
 
       await Promise.allSettled([
