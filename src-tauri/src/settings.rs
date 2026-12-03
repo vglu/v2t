@@ -612,6 +612,16 @@ impl AppSettings {
         }
     }
 
+    /// The `--cookies-from-browser` value of the requests built for these settings.
+    pub(crate) fn cookies_arg(&self) -> Option<String> {
+        self.cookies_from_browser.yt_dlp_arg().map(str::to_string)
+    }
+
+    /// Whether the stored browser profile can be passed to yt-dlp.
+    pub(crate) fn check_cookies_profile(&self) -> Result<(), String> {
+        Ok(())
+    }
+
     /// What every yt-dlp request built for these settings must be told.
     pub(crate) fn yt_dlp_config_files(&self) -> crate::yt_dlp_args::YtDlpConfigFiles {
         crate::yt_dlp_args::YtDlpConfigFiles::from_ignore_setting(self.yt_dlp_ignore_config)

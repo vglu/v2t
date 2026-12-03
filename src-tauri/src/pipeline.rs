@@ -80,7 +80,7 @@ pub(crate) fn yt_dlp_cookie_db_failure(stderr: &[u8]) -> bool {
     yt_dlp_error::yt_dlp_cookie_db_failure(stderr)
 }
 
-fn format_yt_dlp_fail(exit: i32, stderr: &[u8]) -> String {
+pub(crate) fn format_yt_dlp_fail(exit: i32, stderr: &[u8]) -> String {
     let detail = yt_dlp_fail_detail(stderr);
     let kind = yt_dlp_error::classify(stderr);
     let label = kind.label();

@@ -79,6 +79,9 @@ mod yt_dlp_args;
 mod yt_dlp_args_tests;
 #[cfg(test)]
 mod yt_dlp_config_tests;
+mod youtube_signin;
+#[cfg(test)]
+mod youtube_signin_tests;
 mod yt_dlp_error;
 mod yt_dlp_metadata;
 mod yt_dlp_progress;

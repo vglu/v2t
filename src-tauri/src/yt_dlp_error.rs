@@ -36,6 +36,8 @@ pub enum DownloadFailureKind {
     ExtractorStale,
     /// Browser cookie DB locked or encrypted; handled separately by existing retry.
     CookieStore,
+    /// YouTube asks to confirm that the client is not a bot.
+    BotCheck,
     /// Heartbeat watchdog killed yt-dlp (no output for N seconds).
     Stalled,
     /// Any other non-zero exit code.
@@ -140,6 +142,7 @@ impl DownloadFailureKind {
             DownloadFailureKind::Unavailable => "unavailable",
             DownloadFailureKind::ExtractorStale => "extractorStale",
             DownloadFailureKind::CookieStore => "cookieStore",
+            DownloadFailureKind::BotCheck => "botCheck",
             DownloadFailureKind::Stalled => "stalled",
             DownloadFailureKind::Other => "other",
         }
