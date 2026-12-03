@@ -41,6 +41,8 @@ mod queue_persist;
 #[cfg(test)]
 mod queue_restore_tests;
 #[cfg(test)]
+mod rest_folders_tests;
+#[cfg(test)]
 mod rest_secrets_tests;
 mod scan;
 mod session_log;
