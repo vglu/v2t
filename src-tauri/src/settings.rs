@@ -11,6 +11,9 @@ use crate::settings_file;
 
 const SETTINGS_FILE: &str = "settings.json";
 
+/// Number of the settings file format. Files of 2.x carry none.
+const SCHEMA_VERSION: u32 = 1;
+
 fn default_onboarding_completed_for_serde() -> bool {
     // Missing field in existing settings.json → treat as completed (no wizard for upgrades).
     true
@@ -206,6 +209,26 @@ pub enum UiLanguage {
     Pt,
 }
 
+/// Light or dark interface; `System` follows the OS.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum UiTheme {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+/// Look of the interface; `Auto` leaves the choice to the app.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum UiSkin {
+    #[default]
+    Auto,
+    Paper,
+    Studio,
+}
+
 /// Audio format for saved downloaded audio.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
@@ -351,6 +374,13 @@ pub struct AppSettings {
     /// UI language; `Auto` lets the React layer derive from `navigator.language`.
     #[serde(default)]
     pub ui_language: UiLanguage,
+    #[serde(default)]
+    pub ui_theme: UiTheme,
+    #[serde(default)]
+    pub ui_skin: UiSkin,
+    /// "Copy" takes the text with timestamps; off by default, plain text.
+    #[serde(default)]
+    pub copy_with_timestamps: bool,
     /// Vision/OCR mode — Disabled by default.
     #[serde(default)]
     pub vision_mode: VisionMode,
@@ -538,6 +568,9 @@ impl Default for AppSettings {
             diarize_script_path: None,
             diarize_fail_policy: DiarizeFailPolicy::KeepTranscript,
             ui_language: UiLanguage::Auto,
+            ui_theme: UiTheme::System,
+            ui_skin: UiSkin::Auto,
+            copy_with_timestamps: false,
             vision_mode: VisionMode::Disabled,
             gemini_model: default_gemini_model(),
             gemini_api_key: String::new(),
@@ -567,6 +600,18 @@ impl Default for AppSettings {
 }
 
 impl AppSettings {
+    /// What a computer without a settings file starts with: local transcription,
+    /// results in `v2t` inside Documents. [`Default`] and the serde defaults stay
+    /// as 2.x read them, so that an existing file means what it meant.
+    pub fn new_install(documents: Option<&Path>) -> Self {
+        Self {
+            output_dir: documents.and_then(|d| d.join("v2t").to_str().map(String::from)),
+            transcription_mode: TranscriptionMode::LocalWhisper,
+            whisper_model: "large-v3-turbo".to_string(),
+            ..Self::default()
+        }
+    }
+
     /// What every yt-dlp request built for these settings must be told.
     pub(crate) fn yt_dlp_config_files(&self) -> crate::yt_dlp_args::YtDlpConfigFiles {
         crate::yt_dlp_args::YtDlpConfigFiles::from_ignore_setting(self.yt_dlp_ignore_config)
@@ -682,7 +727,8 @@ impl SecretStore for OsSecretStore {
 }
 
 pub fn load(app: &tauri::AppHandle) -> Result<AppSettings, String> {
-    load_from(&settings_path(app)?, &OsSecretStore)
+    let documents = app.path().document_dir().ok();
+    load_with_documents(&settings_path(app)?, &OsSecretStore, documents.as_deref())
 }
 
 pub fn save(app: &tauri::AppHandle, settings: &AppSettings) -> Result<(), String> {
@@ -731,19 +777,50 @@ fn write_settings_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
     settings_file::write_atomic(path, bytes).map_err(|e| format!("Failed to write settings: {e}"))
 }
 
-/// Remove secrets from the existing backup so that it never outlives them in plaintext.
-fn scrub_backup(path: &Path, slots: &[SecretSlot]) -> Result<(), String> {
-    let backup = settings_file::backup_path(path);
-    let Ok(Some(bytes)) = settings_file::read_optional(&backup) else {
+/// Remove secrets from an existing copy so that it never outlives them in plaintext.
+fn scrub_copy(copy: &Path, slots: &[SecretSlot]) -> Result<(), String> {
+    let Ok(Some(bytes)) = settings_file::read_optional(copy) else {
         return Ok(());
     };
     let Ok(mut doc) = serde_json::from_slice::<Value>(&bytes) else {
         return Ok(());
     };
     if blank_secrets(&mut doc, slots) {
-        write_settings_file(&backup, &to_file_bytes(&doc)?)?;
+        write_settings_file(copy, &to_file_bytes(&doc)?)?;
     }
     Ok(())
+}
+
+/// [`scrub_copy`] of every copy kept next to the settings file.
+fn scrub_copies(path: &Path, slots: &[SecretSlot]) -> Result<(), String> {
+    scrub_copy(&settings_file::backup_path(path), slots)?;
+    scrub_copy(&settings_file::pre_schema_path(path), slots)
+}
+
+/// Keep the file of 2.x as it was before the numbered format first replaces it.
+/// The first copy stays. It holds no secret that the new file does not.
+fn keep_pre_schema_copy(
+    path: &Path,
+    bytes: &[u8],
+    doc: &Value,
+    not_on_disk: &[SecretSlot],
+) -> Result<(), String> {
+    let copy = settings_file::pre_schema_path(path);
+    let exists = copy
+        .try_exists()
+        .map_err(|e| format!("Failed to look for the copy of the old settings: {e}"))?;
+    if exists {
+        return scrub_copy(&copy, not_on_disk);
+    }
+    if doc.get("schemaVersion").is_some() {
+        return Ok(());
+    }
+    let mut kept = doc.clone();
+    if blank_secrets(&mut kept, not_on_disk) {
+        write_settings_file(&copy, &to_file_bytes(&kept)?)
+    } else {
+        write_settings_file(&copy, bytes)
+    }
 }
 
 /// Drop secrets that now live in the store from the file, leaving everything else
@@ -753,33 +830,35 @@ fn remove_from_file(path: &Path, current: &[u8], slots: &[SecretSlot]) -> Result
         serde_json::from_slice(current).map_err(|e| format!("Invalid settings JSON: {e}"))?;
     blank_secrets(&mut doc, slots);
     let bytes = to_file_bytes(&doc)?;
-    // Backup first: if it cannot be written, the file keeps the keys and the
+    // Copies first: if they cannot be written, the file keeps the keys and the
     // next load tries again.
     write_settings_file(&settings_file::backup_path(path), &bytes)?;
+    scrub_copy(&settings_file::pre_schema_path(path), slots)?;
     write_settings_file(path, &bytes)
 }
 
-/// [`load_from`] that is told where the user's Documents folder is.
-pub fn load_with_documents(
-    path: &Path,
-    store: &dyn SecretStore,
-    _documents: Option<&Path>,
-) -> Result<AppSettings, String> {
-    load_from(path, store)
+/// [`load_with_documents`] for a caller that has no Documents folder to offer.
+pub fn load_from(path: &Path, store: &dyn SecretStore) -> Result<AppSettings, String> {
+    load_with_documents(path, store, None)
 }
 
 /// Read settings from `path` and overlay the secrets held by `store`.
 ///
-/// Defaults are returned only when the file does not exist; the API address is
-/// then left empty if the store holds, or cannot be asked for, an API key.
-/// A secret the store fails to read is listed in `unread_secrets`. A plaintext secret leaves the
-/// file once the store is known to hold one.
-pub fn load_from(path: &Path, store: &dyn SecretStore) -> Result<AppSettings, String> {
+/// [`AppSettings::new_install`] is returned only when the file does not exist;
+/// the API address is then left empty if the store holds, or cannot be asked
+/// for, an API key. A secret the store fails to read is listed in
+/// `unread_secrets`. A plaintext secret leaves the file once the store is known
+/// to hold one.
+pub fn load_with_documents(
+    path: &Path,
+    store: &dyn SecretStore,
+    documents: Option<&Path>,
+) -> Result<AppSettings, String> {
     let _guard = lock_settings_io();
     let bytes =
         settings_file::read_optional(path).map_err(|e| format!("Failed to read settings: {e}"))?;
     let mut s: AppSettings = match &bytes {
-        None => AppSettings::default(),
+        None => AppSettings::new_install(documents),
         Some(raw) => {
             serde_json::from_slice(raw).map_err(|e| format!("Invalid settings JSON: {e}"))?
         }
@@ -880,20 +959,34 @@ pub fn save_to(
         }
         *slot.value_mut(&mut for_disk) = keep;
     }
-    let raw = to_file_bytes(&for_disk)?;
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct OnDisk<'a> {
+        schema_version: u32,
+        #[serde(flatten)]
+        settings: &'a AppSettings,
+    }
+    let raw = to_file_bytes(&OnDisk {
+        schema_version: SCHEMA_VERSION,
+        settings: &for_disk,
+    })?;
+
+    if let (Some(bytes), Some(doc), false) = (&previous, &previous_doc, previous_is_broken) {
+        keep_pre_schema_copy(path, bytes, doc, &not_on_disk)?;
+    }
 
     match (previous, previous_doc) {
         (Some(bytes), _) if previous_is_broken => {
             settings_file::keep_broken_copy(path, &bytes)
                 .map_err(|e| format!("Failed to keep a copy of the broken settings file: {e}"))?;
             // The backup stays the last good version.
-            scrub_backup(path, &not_on_disk)?;
+            scrub_copies(path, &not_on_disk)?;
         }
         (Some(_), Some(mut doc)) => {
             blank_secrets(&mut doc, &not_on_disk);
             write_settings_file(&settings_file::backup_path(path), &to_file_bytes(&doc)?)?;
         }
-        _ => scrub_backup(path, &not_on_disk)?,
+        _ => scrub_copies(path, &not_on_disk)?,
     }
     write_settings_file(path, &raw)
 }

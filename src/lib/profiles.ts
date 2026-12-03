@@ -114,6 +114,9 @@ export function matchesPreset(
 ): boolean {
   const a = sliceFrom(settings);
   const b = PRESETS[id];
+  // A new installation starts as Simple with a larger model (`new_install` in
+  // `settings.rs`); that alone does not make it Custom.
+  if (id === "simple" && a.whisperModel === "large-v3-turbo") a.whisperModel = b.whisperModel;
   return (Object.keys(b) as (keyof PresetSlice)[]).every((k) => a[k] === b[k]);
 }
 

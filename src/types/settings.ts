@@ -51,6 +51,10 @@ export type UiLanguage =
   | "pl"
   | "pt";
 
+/** Mirrors of the Rust `UiTheme` and `UiSkin` enums. */
+export type UiTheme = "system" | "light" | "dark";
+export type UiSkin = "auto" | "paper" | "studio";
+
 /** Intent preset: Simple / Quality / Power, or Custom after manual edits. */
 export type ProfileId = "simple" | "quality" | "power" | "custom";
 
@@ -125,6 +129,12 @@ export type AppSettings = {
   diarizeFailPolicy: DiarizeFailPolicy;
   /** UI language. "auto" derives from navigator.language. */
   uiLanguage: UiLanguage;
+  /** Light or dark interface; "system" follows the OS. */
+  uiTheme: UiTheme;
+  /** Look of the interface; "auto" leaves the choice to the app. */
+  uiSkin: UiSkin;
+  /** "Copy" takes the text with timestamps; off by default. */
+  copyWithTimestamps: boolean;
   /** Local REST API server config (bind 127.0.0.1 only). */
   apiServer: ApiServerSettings;
   /** Vision / OCR mode. "disabled" = no OCR processing. */
@@ -226,6 +236,9 @@ export const defaultAppSettings: AppSettings = {
   diarizeScriptPath: null,
   diarizeFailPolicy: "keepTranscript",
   uiLanguage: "auto",
+  uiTheme: "system",
+  uiSkin: "auto",
+  copyWithTimestamps: false,
   apiServer: { enabled: false, port: 8788, bearerToken: "", webhookAllowedHosts: [], allowedFolders: [] },
   visionMode: "disabled",
   geminiModel: "gemini-2.5-flash",

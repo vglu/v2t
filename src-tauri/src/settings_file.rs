@@ -31,6 +31,11 @@ pub fn backup_path(path: &Path) -> PathBuf {
     sibling(path, ".bak")
 }
 
+/// The file of 2.x, from before the numbered format first replaced it.
+pub fn pre_schema_path(path: &Path) -> PathBuf {
+    sibling(path, ".pre-3.0")
+}
+
 fn write_and_sync(file: &mut fs::File, bytes: &[u8]) -> io::Result<()> {
     file.write_all(bytes)?;
     file.sync_all()

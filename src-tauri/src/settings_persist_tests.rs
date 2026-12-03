@@ -319,7 +319,7 @@ fn cleared_field_without_unread_mark_still_deletes_the_entry() {
 fn missing_file_gives_defaults() {
     let fx = Fixture::new();
     let loaded = load_from(&fx.path(), &FakeStore::default()).unwrap();
-    assert_eq!(loaded, AppSettings::default());
+    assert_eq!(loaded, AppSettings::new_install(None));
 }
 
 /// Card 74: the file that said where the key belongs is gone, so the key must
