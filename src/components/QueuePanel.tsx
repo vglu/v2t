@@ -26,16 +26,18 @@ import {
 } from "../lib/effectiveSettings";
 import { reconcileProfileId } from "../lib/profiles";
 import { briefServiceReady, isLocalAddress } from "../lib/briefService";
-import { createQueue } from "../lib/queueLifecycle/queue";
+import { createQueue, recordTitle } from "../lib/queueLifecycle/queue";
 import { tauriStages, tauriStore } from "../lib/queueLifecycle/tauriAdapter";
 import type { NewSource, Outcome, QueueLogEntry } from "../lib/queueLifecycle/types";
 import type { JobProgressSnapshot, QueueItem, SubtaskStatus } from "../types/queue";
 import { itemStatus } from "../types/queue";
 import type { AppSettings, CostEstimate } from "../types/settings";
-import { JobProgressBar } from "./JobProgressBar";
-import { useSendConsent } from "./SendConsent";
+import { Modal } from "./Modal";
 import { QueueLoadError } from "./QueueLoadError";
-import { SubtaskList } from "./SubtaskList";
+import { useSendConsent } from "./SendConsent";
+import { RecordFeed } from "./shell/RecordFeed";
+import { type RecordPrimary, RecordView } from "./shell/RecordView";
+import { Wave } from "./shell/StatusMark";
 
 type Props = {
   settings: AppSettings;
@@ -97,55 +99,30 @@ function joinPaths(a: string, b: string): string {
   return `${left}\\${right}`;
 }
 
+/** Leftover snapshots of the download phase, not of the transcription. */
+const DOWNLOAD_PHASES = new Set(["yt-dlp", "yt-dlp-video", "ffmpeg", "audio-save", "prepare"]);
+
+/** The progress to show for a row: what belongs to the stage it is in now. */
+function progressOf(
+  item: QueueItem,
+  snapshot: JobProgressSnapshot | undefined,
+  briefRunning: boolean,
+): JobProgressSnapshot | undefined {
+  if (!snapshot) return undefined;
+  if (item.acquire.status !== "done") {
+    return item.acquire.status === "running" ? snapshot : undefined;
+  }
+  if (briefRunning) return snapshot.phase.startsWith("brief-") ? snapshot : undefined;
+  return item.transcribe.status === "running" && !DOWNLOAD_PHASES.has(snapshot.phase)
+    ? snapshot
+    : undefined;
+}
+
 /** Match a log line emitted from the queue-job-progress listener that carries
  * a yt-dlp `[download] N% …` bucket. Used by the "Show download percentages"
  * checkbox to filter out the noisy progress chatter while keeping everything
  * else (item count, extract-audio, errors, etc.) visible. */
 const YT_DLP_PERCENT_LINE_RE = /^\[\d{2}:\d{2}:\d{2}\] \[yt-dlp(?:-video)?\] \d+%/;
-
-function IconRevealInFolder({ className }: { className?: string }) {
-  return (
-    <svg
-      className={className}
-      viewBox="0 0 24 24"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-      aria-hidden="true"
-    >
-      <path
-        d="M3 7v10a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-6l-2-2H5a2 2 0 0 0-2 2Z"
-        stroke="currentColor"
-        strokeWidth="1.75"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
-}
-
-function IconOpenFile({ className }: { className?: string }) {
-  return (
-    <svg
-      className={className}
-      viewBox="0 0 24 24"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-      aria-hidden="true"
-    >
-      <path
-        d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6Z"
-        stroke="currentColor"
-        strokeWidth="1.75"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M14 2v6h6M8 13h8M8 17h5M8 9h2"
-        stroke="currentColor"
-        strokeWidth="1.75"
-        strokeLinecap="round"
-      />
-    </svg>
-  );
-}
 
 export function QueuePanel({
   settings,
@@ -155,10 +132,10 @@ export function QueuePanel({
   onPersistSettings,
 }: Props) {
   const { t } = useTranslation("queue");
+  const { t: tShell } = useTranslation("shell");
   const consent = useSendConsent();
   const { recursiveFolderScan } = settings;
   const [urlDraft, setUrlDraft] = useState("");
-  const [sourceMode, setSourceMode] = useState<"links" | "files">("links");
   const [batchLanguage, setBatchLanguage] = useState<string | null>(
     settings.language,
   );
@@ -172,6 +149,12 @@ export function QueuePanel({
   const [showDownloadPercents, setShowDownloadPercents] = useState(false);
   const [ocrEstimate, setOcrEstimate] = useState<CostEstimate | null>(null);
   const [brokenLinksPath, setBrokenLinksPath] = useState("");
+  /** The chosen record, "new" for the add screen; null until the user chooses. */
+  const [choice, setChoice] = useState<string | null>(null);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [confirmingClear, setConfirmingClear] = useState(false);
+  /** Finished records whose source was just added again. */
+  const [existingIds, setExistingIds] = useState<string[]>([]);
   const mountedRef = useRef(true);
   const queueLogRef = useRef<(entry: QueueLogEntry) => void>(() => {});
   // The only owner of the queue state; the panel reads snapshots of it.
@@ -244,14 +227,14 @@ export function QueuePanel({
   }, [settings.language]);
 
   const addItems = useCallback(
-    (incoming: NewSource[]) => queue.add(incoming, batchLanguage),
+    (incoming: NewSource[]) => {
+      // What was just added is shown on the add screen, ready to start.
+      setChoice("new");
+      const { existing } = queue.add(incoming, batchLanguage);
+      setExistingIds(existing);
+    },
     [batchLanguage, queue],
   );
-
-  const changeBatchLanguage = useCallback((next: string | null) => {
-    // Only affects newly added items. Already queued rows keep their own language.
-    setBatchLanguage(next);
-  }, []);
 
   const changeItemLanguage = useCallback(
     (itemId: string, next: string | null) => {
@@ -582,23 +565,26 @@ export function QueuePanel({
     hasPendingWork(item) &&
     (ytDlpAvailable || item.kind !== "url" || item.acquire.status === "done");
 
-  async function startQueue() {
+  /** Ask for consent where needed, then run every row that can start, or `only`. */
+  async function startQueue(only?: string) {
     const current = queue.getSnapshot();
     if (current.running) {
       appendLog(t("msg.queue_already_running"));
       return;
     }
-    const pendingCount = current.items.filter(canStart).length;
-    if (pendingCount === 0) {
+    const pending = current.items.filter((it) => (!only || it.id === only) && canStart(it));
+    if (pending.length === 0) {
       appendLog(t("msg.nothing_to_run"));
       return;
     }
-    const sources = current.items.filter(canStart).map((it) => it.source);
-    if (!(await consent.ensure(settings, sources))) return;
-    const run = queue.start(settings, { canDownloadUrls: ytDlpAvailable });
+    if (!(await consent.ensure(settings, pending.map((it) => it.source)))) return;
+    const run = queue.start(settings, {
+      canDownloadUrls: ytDlpAvailable,
+      only: only ? [only] : undefined,
+    });
     // A refused start never becomes running: nothing began.
     if (queue.getSnapshot().running) {
-      appendLog(t("msg.starting_queue", { count: pendingCount }));
+      appendLog(t("msg.starting_queue", { count: pending.length }));
     }
     const outcome = await run;
     appendLog(
@@ -606,6 +592,10 @@ export function QueuePanel({
         ? t("msg.queue_idle")
         : t("msg.start_refused", { reason: refusalText(outcome.reason) }),
     );
+  }
+
+  function continueRecord(itemId: string) {
+    if (queue.resume(itemId).ok) void startQueue(itemId);
   }
 
   /** Why Start or Clear all was refused. */
@@ -624,30 +614,49 @@ export function QueuePanel({
     }
   }
 
+  function forgetProgress(ids: string[]) {
+    setItemProgress((prev) => {
+      const next = { ...prev };
+      for (const id of ids) delete next[id];
+      return next;
+    });
+  }
+
   function clearDone() {
     const droppedIds = queue
       .getSnapshot()
       .items.filter((j) => j.transcribe.status === "done")
       .map((j) => j.id);
     queue.clearDone();
-    if (droppedIds.length) {
-      setItemProgress((prev) => {
-        const next = { ...prev };
-        for (const id of droppedIds) delete next[id];
-        return next;
-      });
-    }
+    forgetProgress(droppedIds);
+    setChoice(null);
     appendLog(t("msg.cleared_done"));
   }
 
   async function clearAll() {
+    setConfirmingClear(false);
     const outcome = await queue.clearAll({ confirmed: true });
     if (!outcome.ok) {
       appendLog(t("msg.clear_all_refused", { reason: refusalText(outcome.reason) }));
       return;
     }
     setItemProgress({});
+    setChoice(null);
+    setExistingIds([]);
     appendLog(t("msg.cleared_all"));
+  }
+
+  async function removeRecord(item: QueueItem) {
+    setRetryError(null);
+    const index = items.findIndex((it) => it.id === item.id);
+    const neighbour = items[index + 1] ?? items[index - 1];
+    const outcome = await queue.remove(item.id);
+    if (!outcome.ok) {
+      if (outcome.reason === "releaseFailed") setRetryError(item);
+      return;
+    }
+    forgetProgress([item.id]);
+    setChoice((current) => (current === item.id ? (neighbour?.id ?? null) : current));
   }
 
   function copyLog() {
@@ -695,22 +704,26 @@ export function QueuePanel({
     [appendLog, t],
   );
 
-  const retryStage = useCallback(
-    async (item: QueueItem, stage: "acquire" | "transcribe") => {
-      setRetryError(null);
-      const outcome = await queue.retry(item.id, stage);
-      if (outcome.ok) appendLog(t("msg.retry_enqueued", { title: item.displayLabel }));
-      // The other refusals have no button to press: Retry is disabled then.
-      else if (outcome.reason === "releaseFailed") setRetryError(item);
-    },
-    [appendLog, queue, t],
-  );
-  const retryAcquireStage = (item: QueueItem) => void retryStage(item, "acquire");
-  const retryTranscribeStage = (item: QueueItem) => void retryStage(item, "transcribe");
-  const retryBriefForItem = (item: QueueItem) =>
+  async function retryStage(item: QueueItem) {
+    setRetryError(null);
+    const stage = item.acquire.status === "done" ? "transcribe" : "acquire";
+    const outcome = await queue.retry(item.id, stage);
+    if (outcome.ok) appendLog(t("msg.retry_enqueued", { title: item.displayLabel }));
+    // The other refusals have no button to press: Retry is disabled then.
+    else if (outcome.reason === "releaseFailed") setRetryError(item);
+  }
+
+  function retryBriefForItem(item: QueueItem) {
     void consent.ensure(settings, [item.source], "summary").then((allowed) => {
       if (allowed) void queue.retryBrief(item.id, settings);
     });
+  }
+
+  function redoRecord(itemId: string) {
+    if (!queue.redo(itemId).ok) return;
+    setExistingIds((ids) => ids.filter((id) => id !== itemId));
+    setChoice(itemId);
+  }
 
   const visibleLogLines = useMemo(() => {
     if (showDownloadPercents) return logLines;
@@ -771,7 +784,6 @@ export function QueuePanel({
     appendLog,
     brokenLinksPath,
     failedUrlItems,
-    saveFailedLinks,
     settings.outputDir,
     t,
     unsupportedUrlItems,
@@ -891,7 +903,8 @@ export function QueuePanel({
         data-testid="batch-language-select"
         aria-label={t("language.label")}
         value={batchLanguage ?? ""}
-        onChange={(event) => changeBatchLanguage(event.target.value || null)}
+        // Only affects newly added items. Already queued rows keep their own.
+        onChange={(event) => setBatchLanguage(event.target.value || null)}
       >
         {SPEECH_LANGUAGE_OPTIONS.map(({ value, key, defaultLabel }) => (
           <option key={value || "auto"} value={value}>
@@ -902,294 +915,121 @@ export function QueuePanel({
     </label>
   );
 
+  // ── What the screen shows ──────────────────────────────────────────────────
+  // The add screen until a record of the feed is chosen.
+  const selected = items.find((it) => it.id === choice);
+  const startable = items.some(canStart);
+  const startDisabled =
+    !readinessComplete ||
+    queueRunning ||
+    queueLoad.status === "loading" ||
+    busyItemIds.size > 0 ||
+    !startable;
+
+  // One main action on the screen.
+  const selectedStopped = selected !== undefined && itemStatus(selected) === "cancelled";
+  const startIsPrimary = selected
+    ? !selectedStopped && (startable || queueRunning)
+    : pendingUrlCount === 0 && startable;
+  const recordPrimary: RecordPrimary = !selected
+    ? null
+    : selectedStopped
+      ? "continue"
+      : startIsPrimary
+        ? null
+        : itemStatus(selected) === "error"
+          ? "retry"
+          : "open";
+
+  const percents: Record<string, number | undefined> = {};
+  for (const it of items) {
+    if (it.acquire.status === "running" || it.transcribe.status === "running") {
+      percents[it.id] = progressOf(it, itemProgress[it.id], false)?.subtaskPercent;
+    }
+  }
+
+  const existing = items.filter((it) => existingIds.includes(it.id));
+
+  const choose = (id: string) => {
+    setChoice(id);
+    setSheetOpen(false);
+  };
+
+  const feedFooter =
+    items.length > 0 ? (
+      <>
+        {items.some((it) => ["done", "error", "cancelled"].includes(itemStatus(it))) ? (
+          <button type="button" onClick={clearDone} disabled={briefRetries.size > 0}>
+            {t("btn.clear_done")}
+          </button>
+        ) : null}
+        <button
+          type="button"
+          onClick={() => setConfirmingClear(true)}
+          disabled={briefRetries.size > 0}
+        >
+          {t("btn.clear_all")}
+        </button>
+      </>
+    ) : null;
+
   return (
     <section
-      className="queue-panel"
+      className="queue-panel shell"
       aria-label={t("panel_aria")}
       data-testid="queue-panel"
       data-queue-running={queueRunning ? "true" : "false"}
     >
       {consent.dialog}
-      <header className="queue-intro">
-        <h2>{t("workspace.title")}</h2>
-        <p>{t("workspace.subtitle")}</p>
-      </header>
-
-      {queueLoadError !== null ? (
-        <QueueLoadError
-          details={queueLoadError}
-          retrying={queueLoad.status === "loading"}
-          retryDisabled={queueRunning}
-          onRetry={() => void queue.load()}
-        />
+      {confirmingClear ? (
+        <Modal
+          title={tShell("clear.title")}
+          confirm={tShell("clear.confirm")}
+          cancel={tShell("clear.cancel")}
+          onConfirm={() => void clearAll()}
+          onCancel={() => setConfirmingClear(false)}
+        >
+          <p>{tShell("clear.body")}</p>
+        </Modal>
       ) : null}
 
-      <section className="source-composer">
-        <div className="source-mode-switch" role="tablist">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={sourceMode === "links"}
-            className={sourceMode === "links" ? "source-mode--active" : ""}
-            onClick={() => setSourceMode("links")}
-          >
-            {t("steps.source.links")}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={sourceMode === "files"}
-            className={sourceMode === "files" ? "source-mode--active" : ""}
-            onClick={() => setSourceMode("files")}
-          >
-            {t("steps.source.files")}
-          </button>
-        </div>
-
-        <div hidden={sourceMode !== "links"} className="source-panel">
-          <label className="field url-field">
-            <span className="sr-only">{t("url_field.label")}</span>
-            <textarea
-              data-testid="url-input"
-              value={urlDraft}
-              onChange={(e) => setUrlDraft(e.target.value)}
-              rows={3}
-              placeholder={t("url_field.placeholder")}
-            />
-          </label>
-        </div>
-
-        <div
-          hidden={sourceMode !== "files"}
-          className="drop-zone source-panel"
-          data-testid="drop-zone"
-          onDragOver={(e) => {
-            e.preventDefault();
-            e.stopPropagation();
-          }}
+      <div className="shell-topbar">
+        <button
+          type="button"
+          data-testid="open-records"
+          aria-expanded={sheetOpen}
+          aria-controls="record-feed"
+          onClick={() => setSheetOpen(true)}
         >
-          <p>{t("drop_zone")}</p>
-        </div>
-
-        <div className="source-composer-actions">
-          {languageSelect}
-          {sourceMode === "links" ? (
-            <button
-              type="button"
-              className="primary motion-button motion-button--add"
-              data-testid="add-urls"
-              onClick={addUrlsFromDraft}
-            >
-              {addUrlsLabel}
-            </button>
-          ) : (
-            <div className="queue-toolbar">
-              <button
-                type="button"
-                className="motion-button"
-                onClick={() => void addFilesViaDialog()}
-              >
-                {t("btn.add_files")}
-              </button>
-              <button
-                type="button"
-                className="motion-button"
-                onClick={() => void addFolder()}
-              >
-                {t("btn.add_folder")}
-              </button>
-            </div>
-          )}
-        </div>
-      </section>
-
-      <div className="batch-profile-bar" data-testid="batch-profile-bar">
-        <strong className="batch-profile-label">{t("profile.title")}</strong>
-        <div className="batch-profile-facts">
-          <div className="batch-profile-fact">
-            <span>{t("profile.save_to")}</span>
-            <strong title={settings.outputDir ?? undefined}>
-              {outputFolderLabel}
-            </strong>
-          </div>
-          <div className="batch-profile-fact batch-profile-fact--formats">
-            <span>{t("profile.output")}</span>
-            <div
-              className="format-plaques"
-              role="group"
-              aria-label={t("profile.output")}
-            >
-              {outputFormatChips.map((chip) => (
-                <button
-                  key={chip.id}
-                  type="button"
-                  className={[
-                    "format-plaque",
-                    `format-plaque--${chip.kind}`,
-                    chip.pressed ? "format-plaque--on" : "format-plaque--off",
-                  ].join(" ")}
-                  aria-pressed={chip.pressed}
-                  disabled={chip.disabled}
-                  title={chip.title}
-                  data-testid={`output-chip-${chip.id}`}
-                  onClick={() => {
-                    if (chip.id === "txt") return;
-                    toggleOutputChip(chip.id as "vtt" | "video" | "audio" | "info" | "brief");
-                  }}
-                >
-                  {chip.label}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-        {briefPrivacyPending && (
-          <div className="brief-privacy-warning" role="alert">
-            <strong>{t("profile.brief_privacy_title")}</strong>
-            <p>
-              {settings.briefProvider !== "openaiCompatible"
-                ? t("profile.brief_privacy_warning")
-                : isLocalAddress(settings.briefBaseUrl)
-                  ? t("profile.brief_privacy_local")
-                  : t("profile.brief_privacy_service", { address: settings.briefBaseUrl })}
-            </p>
-            <div className="brief-privacy-actions">
-              <button
-                type="button"
-                className="primary"
-                onClick={handleBriefPrivacyConfirm}
-              >
-                {t("profile.brief_privacy_confirm")}
-              </button>
-              <button
-                type="button"
-                onClick={handleBriefPrivacyCancel}
-              >
-                {t("profile.brief_privacy_cancel")}
-              </button>
-            </div>
-          </div>
-        )}
-        {onOpenOutputSettings ? (
-          <button
-            type="button"
-            className="profile-change-button"
-            onClick={onOpenOutputSettings}
-          >
-            {t("profile.change")}
-          </button>
-        ) : null}
+          {tShell("feed.label")}
+          {items.length > 0 ? ` · ${items.length}` : ""}
+        </button>
+        <button type="button" onClick={() => choose("new")}>
+          <span aria-hidden="true">+ </span>
+          {tShell("feed.new")}
+        </button>
       </div>
 
-      {ocrEstimate !== null && ocrEstimate.imageCount > 0 && (
-        <div className="ocr-cost-badge">
-          🖼 {ocrEstimate.imageCount} image{ocrEstimate.imageCount !== 1 ? "s" : ""}/doc
-          {settings.geminiModel === "gemini-2.5-flash-lite"
-            ? ` — est. $${ocrEstimate.flashLiteCostUsd.toFixed(4)}`
-            : ` — est. $${ocrEstimate.flashCostUsd.toFixed(4)}`}
-          {settings.geminiFreeTier &&
-            ` | ~${Math.ceil(ocrEstimate.freeTierSeconds / 60)} min on free tier`}
-        </div>
-      )}
+      <RecordFeed
+        items={items}
+        selectedId={selected?.id ?? null}
+        percents={percents}
+        onSelect={choose}
+        onNew={() => choose("new")}
+        open={sheetOpen}
+        onClose={() => setSheetOpen(false)}
+        footer={feedFooter}
+      />
 
-      <section className="batch-workspace">
-        <div className="batch-workspace-head">
-          <div>
-            <h3>
-              {t("steps.queue.title")}
-              {items.length > 0 ? (
-                <span className="batch-count"> · {items.length}</span>
-              ) : null}
-            </h3>
-            <p>
-              {items.length === 0
-                ? t("steps.start.empty")
-                : t("steps.start.count", { count: items.length })}
-            </p>
-          </div>
-          <div className="queue-run-row">
-            <button
-              type="button"
-              className="primary motion-button motion-button--start"
-              data-testid="start-queue"
-              disabled={
-                !readinessComplete ||
-                queueRunning ||
-                queueLoad.status === "loading" ||
-                busyItemIds.size > 0 ||
-                !items.some(canStart)
-              }
-              onClick={() => void startQueue()}
-            >
-              {t("btn.start")}
-            </button>
-
-            {queueRunning ? (
-              <>
-                <button
-                  type="button"
-                  data-testid="stop-downloads"
-                  onClick={() => stop("downloads")}
-                >
-                  {t("btn.stop_downloads")}
-                </button>
-                <button
-                  type="button"
-                  data-testid="stop-transcription"
-                  onClick={() => stop("transcription")}
-                >
-                  {t("btn.stop_transcription")}
-                </button>
-                <button type="button" data-testid="stop-all" onClick={() => stop("all")}>
-                  {t("btn.stop_all")}
-                </button>
-              </>
-            ) : null}
-
-            {failedUrlCount > 0 ? (
-              <div className="broken-links-save">
-                <input
-                  className="broken-links-input"
-                  type="text"
-                  value={brokenLinksPath}
-                  placeholder={t("broken_links.path_placeholder")}
-                  onChange={(e) => setBrokenLinksPath(e.target.value)}
-                  aria-label={t("broken_links.path_label")}
-                />
-                <button
-                  type="button"
-                  className="quiet-action"
-                  data-testid="save-broken-links"
-                  onClick={() => void saveBrokenLinks()}
-                >
-                  {t("btn.save_broken_links")}
-                </button>
-              </div>
-            ) : null}
-
-            {items.some((it) => ["done", "error", "cancelled"].includes(itemStatus(it))) ? (
-              <button
-                type="button"
-                className="quiet-action"
-                onClick={clearDone}
-                disabled={briefRetries.size > 0}
-              >
-                {t("btn.clear_done")}
-              </button>
-            ) : null}
-
-            {items.length > 0 ? (
-              <button
-                type="button"
-                className="quiet-action"
-                onClick={() => void clearAll()}
-                disabled={briefRetries.size > 0}
-              >
-                {t("btn.clear_all")}
-              </button>
-            ) : null}
-          </div>
-        </div>
+      <div className="shell-main">
+        {queueLoadError !== null ? (
+          <QueueLoadError
+            details={queueLoadError}
+            retrying={queueLoad.status === "loading"}
+            retryDisabled={queueRunning}
+            onRetry={() => void queue.load()}
+          />
+        ) : null}
 
         {retryError && items.some((it) => it.id === retryError.id) ? (
           <div
@@ -1201,398 +1041,273 @@ export function QueuePanel({
           </div>
         ) : null}
 
-        {items.length > 0 ? (
-          <div className="queue-lanes">
-            <div className="queue-lane queue-lane--downloads">
-              <h4>{t("queue_lanes.download_title")}</h4>
-              {items.some((it) => it.acquire.status !== "done") ? (
-                <div className="queue-table-wrap">
-                  <table className="queue-table">
-                    <thead>
-                      <tr>
-                        <th>{t("table.label_header")}</th>
-                        <th>{t("table.kind_header")}</th>
-                        <th>
-                          {t("table.language_header", { defaultValue: "Language" })}
-                        </th>
-                        <th>{t("table.status_header")}</th>
-                        <th
-                          className="queue-table-actions-head"
-                          aria-label={t("table.actions_header")}
-                        />
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {items
-                        .filter((it) => it.acquire.status !== "done")
-                        .map((it) => (
-                          <QueueItemRow
-                            key={it.id}
-                            item={it}
-                            lane="download"
-                            progress={
-                              it.acquire.status === "running"
-                                ? itemProgress[it.id]
-                                : undefined
-                            }
-                            canOpenResult={false}
-                            outPath={it.transcriptPath}
-                            onReveal={revealTranscriptInFolder}
-                            onOpen={openTranscriptFile}
-                            onLanguageChange={changeItemLanguage}
-                            onOpenSubtaskLink={openSubtaskLink}
-                            onRetryStage={retryAcquireStage}
-                            retryDisabled={queueRunning || busyItemIds.has(it.id)}
-                            onRetrySubtask={() => retryTranscribeStage(it)}
-                          />
-                        ))}
-                    </tbody>
-                  </table>
-                </div>
-              ) : (
-                <div className="batch-empty-state">
-                  <span>{t("steps.queue.empty")}</span>
-                </div>
-              )}
+        {/* The add screen stays mounted: what was typed is not lost. */}
+        <div className="add-screen" hidden={selected !== undefined}>
+          <header className="queue-intro">
+            {items.length === 0 ? <Wave /> : null}
+            <h2>{t("workspace.title")}</h2>
+            <p>{tShell("add.tagline")}</p>
+          </header>
+
+          {existing.map((it) => (
+            <div className="exists-notice" role="status" key={it.id}>
+              <p>{tShell("exists.body", { title: recordTitle(it) })}</p>
+              <button type="button" onClick={() => choose(it.id)}>
+                {tShell("exists.open")}
+              </button>
+              <button type="button" disabled={queueRunning} onClick={() => redoRecord(it.id)}>
+                {tShell("exists.redo")}
+              </button>
+            </div>
+          ))}
+
+          <section className="source-composer">
+            <label className="field url-field">
+              <span>{tShell("add.link")}</span>
+              <textarea
+                data-testid="url-input"
+                value={urlDraft}
+                onChange={(e) => setUrlDraft(e.target.value)}
+                rows={2}
+                placeholder={t("url_field.placeholder")}
+              />
+            </label>
+
+            <div
+              className="drop-zone"
+              data-testid="drop-zone"
+              onDragOver={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+              }}
+            >
+              <p>
+                <strong>{tShell("add.drop_title")}</strong>
+                {tShell("add.drop_hint")}
+              </p>
+              <div className="queue-toolbar">
+                <button type="button" onClick={() => void addFilesViaDialog()}>
+                  {t("btn.add_files")}
+                </button>
+                <button type="button" onClick={() => void addFolder()}>
+                  {t("btn.add_folder")}
+                </button>
+              </div>
             </div>
 
-            <div className="queue-lane queue-lane--transcribe">
-              <h4>{t("queue_lanes.transcription_title")}</h4>
-              {items.some((it) => it.acquire.status === "done") ? (
-                <div className="queue-table-wrap">
-                  <table className="queue-table">
-                    <thead>
-                      <tr>
-                        <th>{t("table.label_header")}</th>
-                        <th>{t("table.kind_header")}</th>
-                        <th>
-                          {t("table.language_header", { defaultValue: "Language" })}
-                        </th>
-                        <th>{t("table.status_header")}</th>
-                        <th
-                          className="queue-table-actions-head"
-                          aria-label={t("table.actions_header")}
-                        />
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {items
-                        .filter((it) => it.acquire.status === "done")
-                        .map((it) => {
-                          const outPath = it.transcriptPath;
-                          // A failed or stopped row has a path only when its
-                          // text was written.
-                          const canOpenResult =
-                            it.transcribe.status !== "pending" &&
-                            it.transcribe.status !== "running" &&
-                            Boolean(outPath?.trim());
-                          const briefRunning = briefRetries.has(it.id);
-                          const snapshot = itemProgress[it.id];
-                          const rawProgress = briefRunning
-                            ? (snapshot?.phase.startsWith("brief-") ? snapshot : undefined)
-                            : it.transcribe.status === "running" ? snapshot : undefined;
-                          // Ignore leftover download-phase snapshots so the bar
-                          // does not stick at yt-dlp 100% while whisper starts.
-                          const progress =
-                            rawProgress &&
-                            rawProgress.phase !== "yt-dlp" &&
-                            rawProgress.phase !== "yt-dlp-video" &&
-                            rawProgress.phase !== "ffmpeg" &&
-                            rawProgress.phase !== "audio-save" &&
-                            rawProgress.phase !== "prepare"
-                              ? rawProgress
-                              : undefined;
-                          return (
-                            <QueueItemRow
-                              key={it.id}
-                              item={it}
-                              lane="transcribe"
-                              progress={progress}
-                              canOpenResult={canOpenResult}
-                              outPath={outPath}
-                              onReveal={revealTranscriptInFolder}
-                              onOpen={openTranscriptFile}
-                              onLanguageChange={changeItemLanguage}
-                              onOpenSubtaskLink={openSubtaskLink}
-                              onRetryStage={retryTranscribeStage}
-                              retryDisabled={queueRunning || busyItemIds.has(it.id)}
-                              onRetrySubtask={() => retryTranscribeStage(it)}
-                              showRetryBrief={settings.generateBrief && briefServiceReady(settings)}
-                              briefRunning={briefRunning}
-                              onRetryBrief={retryBriefForItem}
-                              onCancelBrief={queue.cancelBrief}
-                            />
-                          );
-                        })}
-                    </tbody>
-                  </table>
-                </div>
-              ) : (
-                <div className="batch-empty-state">
-                  <span>{t("steps.queue.empty")}</span>
-                </div>
-              )}
+            <div className="source-composer-actions">
+              {languageSelect}
+              <button
+                type="button"
+                className={startIsPrimary ? "motion-button--add" : "primary motion-button--add"}
+                data-testid="add-urls"
+                onClick={addUrlsFromDraft}
+              >
+                {addUrlsLabel}
+              </button>
             </div>
-          </div>
-        ) : (
-          <div className="batch-empty-state">
-            <span>{t("steps.queue.empty")}</span>
-          </div>
-        )}
-      </section>
+          </section>
 
-      <div className="log-panel">
-        <div className="log-header">
+          <div className="batch-profile-bar" data-testid="batch-profile-bar">
+            <strong className="batch-profile-label">{t("profile.title")}</strong>
+            <div className="batch-profile-facts">
+              <div className="batch-profile-fact">
+                <span>{t("profile.save_to")}</span>
+                <strong title={settings.outputDir ?? undefined}>
+                  {outputFolderLabel}
+                </strong>
+              </div>
+              <div className="batch-profile-fact batch-profile-fact--formats">
+                <span>{t("profile.output")}</span>
+                <div
+                  className="format-plaques"
+                  role="group"
+                  aria-label={t("profile.output")}
+                >
+                  {outputFormatChips.map((chip) => (
+                    <button
+                      key={chip.id}
+                      type="button"
+                      className={[
+                        "format-plaque",
+                        `format-plaque--${chip.kind}`,
+                        chip.pressed ? "format-plaque--on" : "format-plaque--off",
+                      ].join(" ")}
+                      aria-pressed={chip.pressed}
+                      disabled={chip.disabled}
+                      title={chip.title}
+                      data-testid={`output-chip-${chip.id}`}
+                      onClick={() => {
+                        if (chip.id === "txt") return;
+                        toggleOutputChip(chip.id as "vtt" | "video" | "audio" | "info" | "brief");
+                      }}
+                    >
+                      {chip.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+            {briefPrivacyPending && (
+              <div className="brief-privacy-warning" role="alert">
+                <strong>{t("profile.brief_privacy_title")}</strong>
+                <p>
+                  {settings.briefProvider !== "openaiCompatible"
+                    ? t("profile.brief_privacy_warning")
+                    : isLocalAddress(settings.briefBaseUrl)
+                      ? t("profile.brief_privacy_local")
+                      : t("profile.brief_privacy_service", { address: settings.briefBaseUrl })}
+                </p>
+                <div className="brief-privacy-actions">
+                  <button type="button" onClick={handleBriefPrivacyConfirm}>
+                    {t("profile.brief_privacy_confirm")}
+                  </button>
+                  <button type="button" onClick={handleBriefPrivacyCancel}>
+                    {t("profile.brief_privacy_cancel")}
+                  </button>
+                </div>
+              </div>
+            )}
+            {onOpenOutputSettings ? (
+              <button
+                type="button"
+                className="profile-change-button"
+                onClick={onOpenOutputSettings}
+              >
+                {t("profile.change")}
+              </button>
+            ) : null}
+          </div>
+
+          {ocrEstimate !== null && ocrEstimate.imageCount > 0 && (
+            <div className="ocr-cost-badge">
+              🖼 {ocrEstimate.imageCount} image{ocrEstimate.imageCount !== 1 ? "s" : ""}/doc
+              {settings.geminiModel === "gemini-2.5-flash-lite"
+                ? ` — est. $${ocrEstimate.flashLiteCostUsd.toFixed(4)}`
+                : ` — est. $${ocrEstimate.flashCostUsd.toFixed(4)}`}
+              {settings.geminiFreeTier &&
+                ` | ~${Math.ceil(ocrEstimate.freeTierSeconds / 60)} min on free tier`}
+            </div>
+          )}
+        </div>
+
+        {selected ? (
+          <RecordView
+            key={selected.id}
+            item={selected}
+            progress={progressOf(selected, itemProgress[selected.id], briefRetries.has(selected.id))}
+            primary={recordPrimary}
+            retryDisabled={queueRunning || busyItemIds.has(selected.id)}
+            continueDisabled={
+              !readinessComplete || queueRunning || busyItemIds.has(selected.id)
+            }
+            briefRunning={briefRetries.has(selected.id)}
+            showBrief={settings.generateBrief && briefServiceReady(settings)}
+            onContinue={() => continueRecord(selected.id)}
+            onRetry={() => void retryStage(selected)}
+            onRedo={() => redoRecord(selected.id)}
+            onRemove={() => void removeRecord(selected)}
+            onOpenFile={(path) => void openTranscriptFile(path)}
+            onReveal={(path) => void revealTranscriptInFolder(path)}
+            onBrief={() => retryBriefForItem(selected)}
+            onCancelBrief={() => queue.cancelBrief(selected.id)}
+            onLanguageChange={changeItemLanguage}
+            onOpenSubtaskLink={openSubtaskLink}
+          />
+        ) : null}
+
+        {failedUrlCount > 0 ? (
+          <div className="broken-links-save" hidden={selected !== undefined}>
+            <input
+              className="broken-links-input"
+              type="text"
+              value={brokenLinksPath}
+              // The catalogs escape the backslash twice.
+              placeholder={t("broken_links.path_placeholder").replace(/\\\\/g, "\\")}
+              onChange={(e) => setBrokenLinksPath(e.target.value)}
+              aria-label={t("broken_links.path_label")}
+            />
+            <button
+              type="button"
+              data-testid="save-broken-links"
+              onClick={() => void saveBrokenLinks()}
+            >
+              {t("btn.save_broken_links")}
+            </button>
+          </div>
+        ) : null}
+
+        {/* Always in sight: the run of the whole queue. */}
+        <div className="queue-run-row batch-bar" hidden={items.length === 0}>
           <button
             type="button"
-            className="log-toggle"
-            aria-expanded={logVisible}
-            aria-controls="queue-log-body"
-            onClick={() => setLogVisible((v) => !v)}
+            className={startIsPrimary ? "primary motion-button--start" : "motion-button--start"}
+            data-testid="start-queue"
+            disabled={startDisabled}
+            onClick={() => void startQueue()}
           >
-            {logVisible ? t("log.hide") : t("log.show")}
+            {t("btn.start")}
           </button>
-          {logVisible || logLines.length > 0 ? (
-          <div className="log-header-actions">
-            <label className="log-filter">
-              <input
-                type="checkbox"
-                checked={showDownloadPercents}
-                onChange={(e) => setShowDownloadPercents(e.target.checked)}
-              />
-              <span>{t("log.show_percents")}</span>
-            </label>
-            <button type="button" onClick={() => void openLogFile()}>
-              {t("log.open_file")}
-            </button>
-            <button type="button" onClick={copyLog}>
-              {t("log.copy")}
-            </button>
-          </div>
+
+          {queueRunning ? (
+            <>
+              <button type="button" data-testid="stop-downloads" onClick={() => stop("downloads")}>
+                {t("btn.stop_downloads")}
+              </button>
+              <button
+                type="button"
+                data-testid="stop-transcription"
+                onClick={() => stop("transcription")}
+              >
+                {t("btn.stop_transcription")}
+              </button>
+              <button type="button" data-testid="stop-all" onClick={() => stop("all")}>
+                {t("btn.stop_all")}
+              </button>
+            </>
           ) : null}
         </div>
-        <pre
-          className={logVisible ? "log-body" : "log-body sr-only"}
-          id="queue-log-body"
-          data-testid="queue-log"
-        >
-          {visibleLogLines.length === 0 ? t("log.empty") : visibleLogLines.join("\n")}
-        </pre>
+
+        <div className="log-panel">
+          <div className="log-header">
+            <button
+              type="button"
+              className="log-toggle"
+              aria-expanded={logVisible}
+              aria-controls="queue-log-body"
+              onClick={() => setLogVisible((v) => !v)}
+            >
+              {logVisible ? t("log.hide") : t("log.show")}
+            </button>
+            {logVisible || logLines.length > 0 ? (
+              <div className="log-header-actions">
+                <label className="log-filter">
+                  <input
+                    type="checkbox"
+                    checked={showDownloadPercents}
+                    onChange={(e) => setShowDownloadPercents(e.target.checked)}
+                  />
+                  <span>{t("log.show_percents")}</span>
+                </label>
+                <button type="button" onClick={() => void openLogFile()}>
+                  {t("log.open_file")}
+                </button>
+                <button type="button" onClick={copyLog}>
+                  {t("log.copy")}
+                </button>
+              </div>
+            ) : null}
+          </div>
+          <pre
+            className={logVisible ? "log-body" : "log-body sr-only"}
+            id="queue-log-body"
+            data-testid="queue-log"
+          >
+            {visibleLogLines.length === 0 ? t("log.empty") : visibleLogLines.join("\n")}
+          </pre>
+        </div>
       </div>
     </section>
-  );
-}
-
-type QueueItemRowProps = {
-  item: QueueItem;
-  lane: "download" | "transcribe";
-  progress: JobProgressSnapshot | undefined;
-  canOpenResult: boolean;
-  outPath: string | null | undefined;
-  onReveal: (p: string) => void;
-  onOpen: (p: string) => void;
-  onLanguageChange: (itemId: string, language: string | null) => void;
-  onOpenSubtaskLink: (url: string) => void;
-  onRetryStage: (item: QueueItem) => void;
-  retryDisabled: boolean;
-  onRetrySubtask: () => void;
-  onRetryBrief?: (item: QueueItem) => void;
-  onCancelBrief?: (itemId: string) => void;
-  showRetryBrief?: boolean;
-  briefRunning?: boolean;
-};
-
-function QueueItemRow({
-  item,
-  lane,
-  progress,
-  canOpenResult,
-  outPath,
-  onReveal,
-  onOpen,
-  onLanguageChange,
-  onOpenSubtaskLink,
-  onRetryStage,
-  retryDisabled,
-  onRetrySubtask,
-  onRetryBrief,
-  onCancelBrief,
-  showRetryBrief,
-  briefRunning = false,
-}: QueueItemRowProps) {
-  const { t: tQueue } = useTranslation("queue");
-
-  const status = itemStatus(item);
-  const showDoneCheck = status === "done";
-
-  const showWaitingForTranscription =
-    lane === "transcribe" &&
-    item.acquire.status === "done" &&
-    item.transcribe.status === "pending";
-
-  const showProgress =
-    showWaitingForTranscription ||
-    (lane === "download"
-      ? item.acquire.status === "running" && progress != null
-      : (item.transcribe.status === "running" || briefRunning) && progress != null);
-
-  const displayProgress: JobProgressSnapshot | undefined = showWaitingForTranscription
-    ? {
-        phase: "queue",
-        message: tQueue("progress.waiting_transcription", {
-          defaultValue: "Waiting for transcription…",
-        }),
-      }
-    : progress;
-
-  const subtasks = item.subtasks;
-  const showSubtasks =
-    lane === "transcribe" &&
-    Array.isArray(subtasks) &&
-    subtasks.length > 0 &&
-    (item.transcribe.status === "running" || item.transcribe.status === "error");
-
-  const headerLabel =
-    subtasks && subtasks.length > 0
-      ? tQueue("table.playlist_header", {
-          title: item.playlistTitle?.trim() || item.displayLabel,
-          count: subtasks.length,
-        })
-      : item.displayLabel;
-
-  const retryThisStage =
-    lane === "download"
-      ? item.acquire.status === "error" || item.acquire.status === "cancelled"
-      : item.transcribe.status === "error" || item.transcribe.status === "cancelled";
-
-  const disableLanguageSelect =
-    item.acquire.status === "running" ||
-    item.transcribe.status === "running" ||
-    item.transcribe.status === "done" ||
-    item.acquire.status === "unsupported";
-
-  return (
-    <>
-      <tr data-testid="queue-row">
-        <td className="queue-table-label-cell" title={item.source}>
-          <span className="queue-table-label-text">{headerLabel}</span>
-        </td>
-        <td className="queue-table-kind-cell">{item.kind}</td>
-        <td className="queue-table-lang-cell">
-          <select
-            className="queue-language-select"
-            aria-label={tQueue("language.item_aria", {
-              title: headerLabel,
-              defaultValue: `Video language for ${headerLabel}`,
-            })}
-            value={item.language ?? ""}
-            disabled={disableLanguageSelect}
-            onChange={(event) =>
-              onLanguageChange(item.id, event.target.value || null)
-            }
-          >
-            {SPEECH_LANGUAGE_OPTIONS.map(({ value, key, defaultLabel }) => (
-              <option key={value || "auto"} value={value}>
-                {tQueue(`language.options.${key}`, {
-                  defaultValue: defaultLabel,
-                })}
-              </option>
-            ))}
-          </select>
-        </td>
-        <td className="queue-table-status-cell">
-          <div className="queue-status-cell">
-            {showDoneCheck ? (
-              <span className="queue-status-check" aria-hidden>
-                ✓
-              </span>
-            ) : null}
-            <span data-testid={`job-status-${item.id}`}>{status}</span>
-          </div>
-        </td>
-        <td className="queue-table-actions-cell">
-          <div className="queue-table-actions-inner">
-            {canOpenResult && outPath ? (
-              <>
-                <button
-                  type="button"
-                  className="queue-table-action-btn queue-table-action-btn--icon"
-                  title={tQueue("actions.show_in_folder")}
-                  aria-label={tQueue("actions.show_in_folder")}
-                  onClick={() => onReveal(outPath)}
-                >
-                  <IconRevealInFolder className="queue-action-icon" />
-                </button>
-                <button
-                  type="button"
-                  className="queue-table-action-btn queue-table-action-btn--icon"
-                  title={tQueue("actions.open_file")}
-                  aria-label={tQueue("actions.open_file")}
-                  onClick={() => onOpen(outPath)}
-                >
-                  <IconOpenFile className="queue-action-icon" />
-                </button>
-              </>
-            ) : null}
-
-            {retryThisStage ? (
-              <button
-                type="button"
-                className="queue-table-action-btn queue-table-action-btn--icon"
-                title={tQueue("subtask.retry_title")}
-                aria-label={tQueue("subtask.retry_aria")}
-                disabled={retryDisabled}
-                onClick={() => onRetryStage(item)}
-              >
-                ↻
-              </button>
-            ) : null}
-
-            {briefRunning ? (
-              <button
-                type="button"
-                className="queue-table-action-btn queue-table-action-btn--brief"
-                onClick={() => onCancelBrief?.(item.id)}
-              >
-                {tQueue("btn.stop_brief")}
-              </button>
-            ) : showRetryBrief && onRetryBrief && canOpenResult && item.transcribe.status === "done" ? (
-              <button
-                type="button"
-                className="queue-table-action-btn queue-table-action-btn--brief"
-                title={tQueue("brief_retry_title", {
-                  defaultValue: "Generate Brief (design doc PDF)",
-                })}
-                onClick={() => void onRetryBrief(item)}
-              >
-                Brief
-              </button>
-            ) : null}
-          </div>
-        </td>
-      </tr>
-
-      {showProgress && displayProgress ? (
-        <tr className="queue-progress-row" data-testid="queue-progress-row">
-          <td colSpan={5}>
-            <JobProgressBar progress={displayProgress} />
-          </td>
-        </tr>
-      ) : null}
-
-      {showSubtasks && subtasks ? (
-        <tr className="queue-progress-row" data-testid="queue-subtasks-row">
-          <td colSpan={5}>
-            <SubtaskList
-              subtasks={subtasks}
-              activeIndex={progress?.subtaskIndex}
-              onOpen={onOpenSubtaskLink}
-              onRetry={() => onRetrySubtask()}
-            />
-          </td>
-        </tr>
-      ) : null}
-    </>
   );
 }
 

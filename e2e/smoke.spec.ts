@@ -8,7 +8,6 @@ test("home shows app heading and queue workspace", async ({ page }) => {
   await expect(
     page.getByRole("heading", { name: "Transcribe media" }),
   ).toBeVisible();
-  await page.getByRole("tab", { name: "Files & folders" }).click();
   await expect(page.getByTestId("drop-zone")).toBeVisible();
   await expect(page.getByTestId("stop-queue")).toHaveCount(0);
 });
@@ -21,6 +20,7 @@ test("queue: add URL and start (browser shows error without Tauri)", async ({
   await page.getByTestId("batch-language-select").selectOption("uk");
   await page.getByTestId("add-urls").click();
   await expect(page.getByTestId("queue-row")).toHaveCount(1);
+  await page.getByTestId("queue-row").getByRole("button").click();
   await expect(page.locator(".queue-language-select")).toHaveValue("uk");
   await expect(page.getByTestId("start-queue")).toBeDisabled();
 });

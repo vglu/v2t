@@ -81,13 +81,110 @@ const queue: QueueItem[] = [
   },
 ];
 
+/** Six records, one in every state a stored row can be in (card 95). */
+const stored = (
+  id: string,
+  displayLabel: string,
+  acquire: QueueItem["acquire"],
+  transcribe: QueueItem["transcribe"],
+  extra: Partial<QueueItem> = {},
+): QueueItem => ({
+  id,
+  kind: "url",
+  source: `https://youtube.com/watch?v=${id}`,
+  displayLabel,
+  language: null,
+  createdAt: Date.UTC(2026, 11, 2),
+  acquire,
+  transcribe,
+  ...extra,
+});
+const stage = (status: QueueItem["acquire"]["status"], detail?: string) => ({
+  status,
+  attempts: 1,
+  detail,
+});
+
+const six: QueueItem[] = [
+  ...queue.map((it) => ({ ...it, createdAt: Date.UTC(2026, 11, 2) })),
+  stored(
+    "stopped",
+    "Release call: what ships on the sixteenth, who checks the installer and what waits",
+    stage("cancelled", "Cancelled"),
+    stage("pending"),
+  ),
+  stored("reused", "Team sync", stage("done"), stage("done"), {
+    reused: true,
+    transcriptPath: "C:\\Users\\demo\\Documents\\v2t\\team-sync.txt",
+  }),
+  stored("unsupported", "tiktok.com/@demo/photo/1", stage("unsupported"), stage("cancelled")),
+];
+
+const withRecords = (s: AppSettings) =>
+  backend(s, { load_ui_queue_state: { items: six, disk: {} } });
+
+/** In a narrow window the feed is a sheet behind the "Records" button. */
+async function showFeed(page: Page) {
+  const opener = page.getByTestId("open-records");
+  if (await opener.isVisible()) await opener.click();
+}
+
+const record = (id: string): Screen => ({
+  state: withRecords,
+  open: async (page) => {
+    await page.getByTestId("queue-row").first().waitFor({ state: "attached" });
+    await showFeed(page);
+    await page.locator(`[data-record="${id}"]`).click();
+  },
+});
+
 export const screens: Record<string, Screen> = {
   home: { state: (s) => backend(s) },
   queue: {
-    state: (s) => backend(s, { load_ui_queue_state: { items: queue, disk: {} } }),
+    state: withRecords,
     open: async (page) => {
-      await page.getByTestId("queue-row").first().waitFor();
+      await page.getByTestId("queue-row").first().waitFor({ state: "attached" });
       await page.locator(".log-toggle").click();
+    },
+  },
+  records: {
+    state: withRecords,
+    open: async (page) => {
+      await page.getByTestId("queue-row").first().waitFor({ state: "attached" });
+    },
+  },
+  "record-done": record("done"),
+  "record-error": record("failed"),
+  "record-stopped": record("stopped"),
+  "record-reused": record("reused"),
+  sheet: {
+    state: withRecords,
+    open: async (page) => {
+      await page.getByTestId("queue-row").first().waitFor({ state: "attached" });
+      await showFeed(page);
+      await page.waitForTimeout(400);
+    },
+  },
+  clear: {
+    state: withRecords,
+    open: async (page) => {
+      await page.getByTestId("queue-row").first().waitFor({ state: "attached" });
+      await showFeed(page);
+      await page.locator(".feed-footer button").last().click();
+    },
+  },
+  consent: {
+    state: (s) =>
+      backend(s, {
+        load_ui_queue_state: { items: six, disk: {} },
+        pending_sends: [
+          { kind: "summary", host: "generativelanguage.googleapis.com", local: false, parts: ["text", "frames"] },
+        ],
+      }),
+    open: async (page) => {
+      await page.getByTestId("queue-row").first().waitFor({ state: "attached" });
+      await page.getByTestId("start-queue").click();
+      await page.getByRole("dialog").waitFor();
     },
   },
   setup: {

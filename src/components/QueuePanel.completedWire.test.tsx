@@ -16,7 +16,6 @@ import {
   render,
   screen,
   waitFor,
-  within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -24,6 +23,7 @@ import completedWire from "../test-fixtures/acquire-outcome-completed.json?raw";
 import { defaultAppSettings } from "../types/settings";
 import type { QueueItem } from "../types/queue";
 import { QueuePanel } from "./QueuePanel";
+import { openRecord } from "../test/records";
 
 const PATH = "C:\\Out\\a.txt";
 
@@ -89,9 +89,13 @@ describe("a completed Acquire answer keeps the transcript path", () => {
   it("offers to open the file", async () => {
     await runOneUrl();
 
+    openRecord();
     await click(screen.getByRole("button", { name: "Open file" }));
 
-    expect(argsOf("plugin:opener|open_path")).toMatchObject({ path: PATH });
+    // The opener plugin is imported on first use, which can be slow.
+    await waitFor(() => expect(argsOf("plugin:opener|open_path")).toMatchObject({ path: PATH }), {
+      timeout: WAIT_MS,
+    });
   });
 
   it("can stop a Brief retry without changing the saved transcript status", async () => {
@@ -127,9 +131,10 @@ describe("a completed Acquire answer keeps the transcript path", () => {
         readinessComplete={true}
       />,
     );
-    const row = within(await screen.findByRole("row", { name: /brief-retry/ }));
-    await user.click(row.getByRole("button", { name: "Brief" }));
-    await user.click(await row.findByRole("button", { name: "Stop Brief" }));
+    await screen.findByText("brief-retry");
+    openRecord("brief-retry");
+    await user.click(screen.getByRole("button", { name: "Brief" }));
+    await user.click(await screen.findByRole("button", { name: "Stop Brief" }));
     await waitFor(() => {
       expect(argsOf("run_brief_for_item")).toMatchObject({
         jobId: item.id,
@@ -139,13 +144,14 @@ describe("a completed Acquire answer keeps the transcript path", () => {
     });
     await user.click(screen.getByRole("button", { name: /show log/i }));
     expect(await screen.findByText(/Brief: cancelled for brief-retry/)).toBeInTheDocument();
-    expect(row.getByTestId(`job-status-${item.id}`)).toHaveTextContent("done");
-    expect(row.getByRole("button", { name: "Brief" })).toBeEnabled();
+    expect(screen.getByTestId(`job-status-${item.id}`)).toHaveTextContent("done");
+    expect(screen.getByRole("button", { name: "Brief" })).toBeEnabled();
   });
 
   it("offers to show the file in its folder", async () => {
     await runOneUrl();
 
+    openRecord();
     await click(screen.getByRole("button", { name: "Show in folder" }));
 
     expect(argsOf("plugin:opener|reveal_item_in_dir")).toMatchObject({

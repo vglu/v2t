@@ -2,6 +2,7 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QueuePanel } from "./QueuePanel";
+import { openRecord } from "../test/records";
 
 vi.mock("@tauri-apps/api/webview", () => ({
   getCurrentWebview: () => ({
@@ -161,7 +162,6 @@ describe("QueuePanel", () => {
   it("offers images, PDF and DOCX in the file dialog", async () => {
     const user = userEvent.setup();
     render(<QueuePanel settings={settingsFixture} readinessComplete={true} />);
-    await user.click(screen.getByText("Files & folders"));
     await user.click(screen.getByRole("button", { name: "Choose files" }));
 
     const { filters } = vi.mocked(open).mock.calls[0][0] as { filters: { extensions: string[] }[] };
@@ -220,7 +220,7 @@ describe("QueuePanel", () => {
 
       await screen.findByText("retry");
       expect(screen.getByTestId("start-queue")).toBeDisabled();
-      await user.click(screen.getByRole("button", { name: "Retry this video" }));
+      openRecord(); await user.click(screen.getByRole("button", { name: "Retry this video" }));
       expect(screen.getByTestId("start-queue")).toBeEnabled();
       await user.click(screen.getByTestId("start-queue"));
       await waitFor(() => expect(transcribeArtifact).toHaveBeenCalledWith(
@@ -409,7 +409,7 @@ describe("QueuePanel", () => {
     render(<QueuePanel settings={settingsFixture} readinessComplete={true} />);
     expect(screen.getByRole("heading", { name: "Transcribe media" })).toBeVisible();
     expect(screen.getByTestId("batch-profile-bar")).toHaveTextContent("Defaults");
-    expect(screen.getByRole("heading", { name: /Current batch/ })).toBeVisible();
+    expect(screen.getByRole("complementary", { name: "Records" })).toBeVisible();
   });
 
   it("toggles VTT / Video / Audio chips and persists settings", async () => {
@@ -470,6 +470,7 @@ describe("QueuePanel", () => {
     await user.type(screen.getByTestId("url-input"), "https://example.com/video");
     await user.click(screen.getByTestId("add-urls"));
 
+    openRecord();
     const itemLanguage = document.querySelector(".queue-language-select") as HTMLSelectElement;
     expect(itemLanguage).toHaveValue("de");
 
@@ -734,7 +735,7 @@ describe("QueuePanel", () => {
     await act(async () => stopAcquire(new Error("Job cancelled")));
     await waitFor(() => expect(screen.getByTestId("queue-panel")).toHaveAttribute("data-queue-running", "false"));
     expect(screen.getByTestId(/^job-status-/)).toHaveTextContent("cancelled");
-    await user.click(screen.getByRole("button", { name: "Retry this video" }));
+    openRecord(); await user.click(screen.getByRole("button", { name: "Retry this video" }));
     await user.click(screen.getByTestId("start-queue"));
     await waitFor(() => expect(screen.getByTestId(/^job-status-/)).toHaveTextContent("done"));
     expect(acquireMediaItem).toHaveBeenCalledTimes(2);
@@ -756,7 +757,7 @@ describe("QueuePanel", () => {
     await act(async () => cancel(new Error("cancelled")));
     await waitFor(() => expect(screen.getByTestId("queue-panel")).toHaveAttribute("data-queue-running", "false"));
     expect(discardArtifact).not.toHaveBeenCalled();
-    await user.click(screen.getByRole("button", { name: "Retry this video" }));
+    openRecord(); await user.click(screen.getByRole("button", { name: "Retry this video" }));
     await user.click(screen.getByTestId("start-queue"));
     await waitFor(() => expect(screen.getByTestId("job-status-stopped-transcription")).toHaveTextContent("done"));
     expect(acquireMediaItem).not.toHaveBeenCalled();
@@ -846,7 +847,7 @@ describe("QueuePanel", () => {
     // Card 60: Retry recognises the same audio again, without a new download.
     vi.mocked(transcribeBrowserTracks).mockResolvedValueOnce([makeTimedTranscript("again")]);
     await waitFor(() => expect(screen.getByTestId("queue-panel")).toHaveAttribute("data-queue-running", "false"));
-    await user.click(screen.getByRole("button", { name: "Retry this video" }));
+    openRecord(); await user.click(screen.getByRole("button", { name: "Retry this video" }));
     await waitFor(() => expect(screen.getByTestId("start-queue")).toBeEnabled());
     await user.click(screen.getByTestId("start-queue"));
     await waitFor(() => expect(screen.getByTestId(/^job-status-/)).toHaveTextContent("done"));

@@ -28,13 +28,13 @@
     "hint": "Drop files and folders anywhere in the window."
   },
   "status": {
-    "pending": "queued",
+    "pending": "pending",
     "waiting": "waiting",
-    "running": "working",
+    "running": "running",
     "done": "done",
     "error": "error",
-    "unsupported": "not supported",
-    "cancelled": "stopped"
+    "unsupported": "unsupported",
+    "cancelled": "cancelled"
   },
   "kind": {
     "url": "link",
@@ -51,7 +51,8 @@
     "reused": "This result was already on disk, so nothing new was written.",
     "redo": "Make it again",
     "redo_hint": "A new file is written; the earlier one stays.",
-    "saved_as": "Saved as"
+    "saved_as": "Saved as",
+    "language": "Speech language"
   },
   "exists": {
     "body": "“{{title}}” is already done.",

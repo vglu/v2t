@@ -59,8 +59,11 @@ describe("the feed", () => {
     await open();
 
     expect(within(feed()).getAllByTestId("queue-row")).toHaveLength(3);
-    expect(feedItem(/second/)).toHaveTextContent("stopped");
+    expect(feedItem(/second/)).toHaveTextContent("cancelled");
     expect(feedItem(/third/)).toHaveTextContent("error");
+    // The add screen until a record is chosen.
+    expect(screen.queryByTestId("record-title")).toBeNull();
+    fireEvent.click(feedItem(/first/));
     expect(title()).toHaveTextContent("first");
 
     fireEvent.click(feedItem(/third/));
