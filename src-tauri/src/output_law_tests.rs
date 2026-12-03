@@ -1264,6 +1264,61 @@ async fn a_stopped_video_download_leaves_no_partial_files() {
     assert_eq!(read(&older), "was here before");
 }
 
+/// A killed yt-dlp may hold its `.part` open for a moment longer.
+#[cfg(windows)]
+struct SlowToExitDownloader;
+
+#[cfg(windows)]
+#[async_trait::async_trait]
+impl VideoDownloader for SlowToExitDownloader {
+    async fn download(
+        &self,
+        _: Option<(&SinkHandle, &str)>,
+        _: &str,
+        output_template: &str,
+        _: &str,
+        cancel: &CancellationToken,
+    ) -> Result<(), String> {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let part = format!("{output_template}.part");
+        let held = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .share_mode(0)
+            .open(part)
+            .map_err(|e| e.to_string())?;
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            drop(held);
+        });
+        cancel.cancel();
+        Err(pipeline::JOB_CANCELLED_MSG.to_string())
+    }
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn a_partial_file_still_held_open_is_removed_once_released() {
+    let env = Env::new("video-stopped-held");
+    let source = "https://www.youtube.com/watch?v=abc";
+    let target = kept_video_target(&env, &env.window(), source);
+
+    pipeline::save_kept_video(
+        None,
+        &target,
+        source,
+        &[env.root.join("v2t-abc.m4a")],
+        true,
+        &CancellationToken::new(),
+        &SlowToExitDownloader,
+    )
+    .await;
+
+    assert!(!env.out_file("Channel_2026-11-26.mp4.part").exists());
+}
+
 /// D2: the copy keeps the extension of the first pass; a foreign file with that
 /// extension is not overwritten.
 #[tokio::test]
