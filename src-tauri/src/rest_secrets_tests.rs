@@ -246,6 +246,8 @@ impl Api {
         };
         let mut doc = serde_json::to_value(&s).unwrap();
         doc["apiServer"]["webhookAllowedHosts"] = json!(hosts);
+        // Card 46b: `done` and `held` are relative paths in the working folder.
+        doc["apiServer"]["allowedFolders"] = json!([std::env::current_dir().unwrap()]);
         fs::write(dir.path(), doc.to_string()).unwrap();
         let host = Arc::new(FakeHost {
             settings_path: dir.path(),

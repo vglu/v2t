@@ -356,6 +356,7 @@ pub(crate) fn publish_ocr_text(
         .map_err(|e| format!("Failed to write transcript: {e}"))?;
     // Written: only now does the name belong to this source.
     plan.claim.commit();
+    crate::progress::emit_result_file(sink, crate::progress::ResultFileKind::Text, &dest_path);
 
     let transcript_path = dest_path
         .canonicalize()

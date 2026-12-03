@@ -1,6 +1,7 @@
 mod asr_acceptance;
 #[cfg(test)]
 mod api_baseline_tests;
+mod api_folders;
 mod api_job_registry;
 mod api_key_store;
 mod api_server;
@@ -40,6 +41,8 @@ mod queue_keep_rows_tests;
 mod queue_persist;
 #[cfg(test)]
 mod queue_restore_tests;
+#[cfg(test)]
+mod rest_folders_tests;
 #[cfg(test)]
 mod rest_secrets_tests;
 mod scan;

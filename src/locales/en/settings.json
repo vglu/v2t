@@ -276,7 +276,9 @@
   },
   "rest": {
     "webhook_hosts_label": "Webhook allowed hosts",
-    "webhook_hosts_hint": "One host per line, without http:// and port. Empty list: webhooks go only to this computer (localhost, 127.0.0.1, ::1). Save or apply for a change to take effect."
+    "webhook_hosts_hint": "One host per line, without http:// and port. Empty list: webhooks go only to this computer (localhost, 127.0.0.1, ::1). Save or apply for a change to take effect.",
+    "allowed_folders_label": "Allowed folders",
+    "allowed_folders_hint": "One full folder path per line. REST requests may read files from and write results to these folders and their subfolders. The results folder from Settings is always allowed; with an empty list it is the only one. Save for a change to take effect."
   },
   "btn_save": "Save settings",
   "btn_saving": "Saving…"

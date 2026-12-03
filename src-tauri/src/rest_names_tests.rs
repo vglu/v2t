@@ -74,6 +74,36 @@ enum Work {
     Subtitles(&'static str),
     /// Save the audio and / or video of the job, then transcribe it.
     Media,
+    /// "Save video" of a link with two entries: one file each.
+    PlaylistVideo,
+    /// Transcribe, then write the Brief documents.
+    Brief,
+}
+
+/// The second yt-dlp request of a two-entry link: writes what its per-entry
+/// template would.
+struct TwoEntryDownloader;
+
+#[async_trait]
+impl VideoDownloader for TwoEntryDownloader {
+    async fn download(
+        &self,
+        _: Option<(&SinkHandle, &str)>,
+        _: &str,
+        output_template: &str,
+        _: &str,
+        _: &CancellationToken,
+    ) -> Result<(), String> {
+        let (base, _) = output_template
+            .split_once("/%(playlist_title)s/")
+            .ok_or("per-entry template expected")?;
+        let list = Path::new(base).join("My list");
+        fs::create_dir_all(&list).unwrap();
+        for name in ["001_aaa_First.mp4", "002_bbb_Second.mp4", "002_bbb_Second.mp4.part"] {
+            fs::write(list.join(name), name).unwrap();
+        }
+        Ok(())
+    }
 }
 
 fn asr(text: &'static str) -> Work {
@@ -377,6 +407,60 @@ impl ApiHost for Pipeline {
                 self.transcribe(&run, &out_dir, &["media text"], AfterPlan::Write)
                     .await
             }
+            Work::PlaylistVideo => {
+                let target = video_target_for_job(
+                    &self.law(),
+                    &run.settings,
+                    &out_dir,
+                    &run.display_label,
+                    DATE,
+                    run.job_index,
+                    &run.source,
+                    &run.source_kind,
+                )?
+                .ok_or("video is off")?;
+                let work = self.root.join(format!("list-{}", run.job_id));
+                fs::create_dir_all(&work).unwrap();
+                let media = ["v2t-0000000001-aaa.mp4", "v2t-0000000002-bbb.mp4"].map(|n| {
+                    fs::write(work.join(n), n).unwrap();
+                    work.join(n)
+                });
+                pipeline::save_kept_video(
+                    Some((&run.sink, &run.job_id)),
+                    &target,
+                    &run.source,
+                    &media,
+                    false,
+                    &run.cancel,
+                    &TwoEntryDownloader,
+                )
+                .await;
+                self.transcribe(&run, &out_dir, &["list text"], AfterPlan::Write)
+                    .await
+            }
+            Work::Brief => {
+                let outcome = self
+                    .transcribe(&run, &out_dir, &["brief text"], AfterPlan::Write)
+                    .await?;
+                let ProcessQueueItemOutcome::Done {
+                    transcript_path, ..
+                } = &outcome
+                else {
+                    return Err("no transcript".to_string());
+                };
+                crate::brief_pipeline::run_pipeline_with_provider(
+                    &run.sink,
+                    &run.job_id,
+                    Path::new(transcript_path),
+                    None,
+                    None,
+                    &run.settings,
+                    &run.cancel,
+                    Box::new(crate::brief_provider::MockProvider::ok(2)),
+                )
+                .await?;
+                Ok(outcome)
+            }
         }
     }
 }
@@ -409,6 +493,8 @@ impl Rest {
             transcription_mode: TranscriptionMode::LocalWhisper,
             ..AppSettings::default()
         };
+        // Card 46b: the made-up local source of the OCR test.
+        settings.api_server.allowed_folders = vec!["C:/media".to_string()];
         change(&mut settings);
         let host = Arc::new(Pipeline {
             root: dir.path().to_path_buf(),
@@ -774,6 +860,140 @@ async fn playlist_renames_only_the_taken_track_and_answers_with_the_last_file() 
     let again = rest.run(url, "show", work()).await;
     assert_eq!(again, first);
     assert_eq!(rest.names(), names);
+}
+
+// ── The list of result files (card 46, part B) ──────────────────────────────
+
+/// `kind name` of every entry of `files`, sorted; every path must be a file.
+fn listed(job: &Value) -> Vec<String> {
+    let mut out: Vec<String> = job["files"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no files: {job}"))
+        .iter()
+        .map(|f| {
+            let path = Path::new(f["path"].as_str().unwrap());
+            assert!(path.is_file(), "not a file: {f}");
+            format!(
+                "{} {}",
+                f["kind"].as_str().unwrap(),
+                path.file_name().unwrap().to_string_lossy()
+            )
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+impl Rest {
+    async fn files_of(&self, source: &str, label: &str, work: Work) -> Vec<String> {
+        let id = self.submit(source, label, work).await;
+        let job = self.finished(&id).await;
+        assert_eq!(job["status"], "done", "{job}");
+        listed(&job)
+    }
+}
+
+#[tokio::test]
+async fn files_of_every_track_with_subtitles_and_info() {
+    let rest = Rest::new(|s| s.keep_media_info = true);
+    let url = "https://example.com/two";
+    let work = || Work::Asr {
+        tracks: vec!["one", "two"],
+        after_plan: AfterPlan::Write,
+    };
+    let expected = vec![
+        "info show_2026-11-26_t1.info.json",
+        "info show_2026-11-26_t2.info.json",
+        "subtitles show_2026-11-26_t1.vtt",
+        "subtitles show_2026-11-26_t2.vtt",
+        "text show_2026-11-26_t1.txt",
+        "text show_2026-11-26_t2.txt",
+    ];
+    assert_eq!(rest.files_of(url, "show", work()).await, expected);
+    // A repeat writes nothing and still names the files.
+    assert_eq!(rest.files_of(url, "show", work()).await, expected);
+}
+
+#[tokio::test]
+async fn files_of_the_subtitle_path_also_when_already_done() {
+    let rest = Rest::new(|s| {
+        s.use_subtitles_when_available = true;
+        s.keep_srt = true;
+        s.keep_media_info = true;
+    });
+    let url = "https://www.youtube.com/watch?v=files";
+    let expected = vec![
+        "info clip_2026-11-26.info.json",
+        "subtitles clip_2026-11-26.srt",
+        "subtitles clip_2026-11-26.vtt",
+        "text clip_2026-11-26.txt",
+    ];
+    assert_eq!(
+        rest.files_of(url, "clip", Work::Subtitles("subs")).await,
+        expected
+    );
+    assert_eq!(
+        rest.files_of(url, "clip", Work::Subtitles("again")).await,
+        expected
+    );
+}
+
+#[tokio::test]
+async fn files_include_the_saved_audio_and_video() {
+    let rest = Rest::new(|s| {
+        s.keep_downloaded_audio = true;
+        s.keep_downloaded_video = true;
+    });
+    assert_eq!(
+        rest.files_of("https://vimeo.com/1", "pod", Work::Media).await,
+        vec![
+            "audio pod_2026-11-26.m4a",
+            "subtitles pod_2026-11-26.vtt",
+            "text pod_2026-11-26.txt",
+            "video pod_2026-11-26.mp4",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn files_include_every_video_of_a_list_and_nothing_older() {
+    let rest = Rest::new(|s| s.keep_downloaded_video = true);
+    fs::create_dir_all(rest.file("My list")).unwrap();
+    fs::write(rest.file("My list").join("001_zzz_Old.mp4"), "old").unwrap();
+    assert_eq!(
+        rest.files_of("https://vimeo.com/channels/x", "list", Work::PlaylistVideo)
+            .await,
+        vec![
+            "subtitles list_2026-11-26.vtt",
+            "text list_2026-11-26.txt",
+            "video 001_aaa_First.mp4",
+            "video 002_bbb_Second.mp4",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn files_of_recognised_text_are_the_text_alone() {
+    let rest = Rest::new(|_| {});
+    assert_eq!(
+        rest.files_of("https://example.com/scan", "scan", Work::Ocr("recognised"))
+            .await,
+        vec!["text scan_2026-11-26.txt"]
+    );
+}
+
+#[tokio::test]
+async fn files_include_the_brief_documents() {
+    let rest = Rest::new(|_| {});
+    assert_eq!(
+        rest.files_of("https://example.com/call", "call", Work::Brief).await,
+        vec![
+            "brief call_2026-11-26.brief.md",
+            "brief call_2026-11-26.brief.pdf",
+            "subtitles call_2026-11-26.vtt",
+            "text call_2026-11-26.txt",
+        ]
+    );
 }
 
 // ── "Already done" for the same source ──────────────────────────────────────

@@ -16,7 +16,7 @@ use crate::brief_provider::{BriefAnchor, BriefFrame, BriefProvider, GeminiProvid
 use crate::deps;
 use crate::gemini_key_store;
 use crate::pipeline;
-use crate::progress::{QueueJobProgressEvent, SinkHandle};
+use crate::progress::{emit_result_file, QueueJobProgressEvent, ResultFileKind, SinkHandle};
 use crate::settings::{AppSettings, BriefDocMode};
 use crate::settings_file;
 
@@ -368,8 +368,15 @@ pub async fn run_pipeline_with_provider(
         return Err(pipeline::JOB_CANCELLED_MSG.to_string());
     }
 
+    let screenshots = staged_md
+        .as_ref()
+        .map(brief_md::StagedMarkdown::screenshots)
+        .unwrap_or_default();
     let md_path = match staged_md.and_then(brief_md::StagedMarkdown::commit) {
         Ok(p) => {
+            for file in std::iter::once(&p).chain(&screenshots) {
+                emit_result_file(sink, ResultFileKind::Brief, file);
+            }
             emit_brief_progress(
                 sink,
                 job_id,
@@ -391,6 +398,7 @@ pub async fn run_pipeline_with_provider(
     staged_pdf
         .and_then(|staged| staged.commit().map_err(|e| format!("Failed to write PDF: {e}")))
         .map_err(|e| format!("PDF rendering failed: {e}"))?;
+    emit_result_file(sink, ResultFileKind::Brief, &pdf_path);
 
     let saved = md_path
         .as_ref()

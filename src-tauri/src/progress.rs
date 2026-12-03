@@ -97,9 +97,48 @@ impl ToolDownloadEvent {
     }
 }
 
+/// What a file of a job result is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ResultFileKind {
+    /// Transcript or recognised text (`.txt`).
+    Text,
+    /// `.vtt` / `.srt`.
+    Subtitles,
+    /// `.info.json`.
+    Info,
+    Audio,
+    Video,
+    /// Brief / FDD documents and their screenshots.
+    Brief,
+}
+
+/// A file of the job's result is on disk: written now, or found finished.
+#[derive(Debug, Clone)]
+pub struct ResultFileEvent {
+    pub kind: ResultFileKind,
+    pub path: std::path::PathBuf,
+}
+
+/// Report `path` as part of the result, if it is a file.
+pub fn emit_result_file(
+    sink: &SinkHandle,
+    kind: ResultFileKind,
+    path: &std::path::Path,
+) {
+    if !path.is_file() {
+        return;
+    }
+    // The same spelling as `transcriptPath`.
+    let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    sink.emit(JobEvent::ResultFile(ResultFileEvent { kind, path }));
+}
+
 #[derive(Debug, Clone)]
 pub enum JobEvent {
     PipelineLog(PipelineLogEvent),
+    /// Only REST jobs keep these; the window knows its files already.
+    ResultFile(ResultFileEvent),
     QueueJobProgress(QueueJobProgressEvent),
     SubtaskStatus(SubtaskStatusEvent),
     PlaylistResolved(PlaylistResolvedPayload),
@@ -126,6 +165,7 @@ impl TauriSink {
 impl ProgressSink for TauriSink {
     fn emit(&self, event: JobEvent) {
         match event {
+            JobEvent::ResultFile(_) => {}
             JobEvent::PipelineLog(p) => {
                 let _ = self.app.emit("pipeline-log", &p);
                 session_log::try_append(&self.app, Some(&p.job_id), &p.label, &p.message);

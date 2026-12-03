@@ -184,6 +184,8 @@ export type ApiServerSettings = {
   bearerToken: string;
   /** Hosts a webhook may go to besides localhost, as typed (one per entry). */
   webhookAllowedHosts?: string[];
+  /** Folders REST may use besides the results folder, as typed. */
+  allowedFolders?: string[];
 };
 
 export const defaultAppSettings: AppSettings = {
@@ -222,7 +224,7 @@ export const defaultAppSettings: AppSettings = {
   diarizeScriptPath: null,
   diarizeFailPolicy: "keepTranscript",
   uiLanguage: "auto",
-  apiServer: { enabled: false, port: 8788, bearerToken: "", webhookAllowedHosts: [] },
+  apiServer: { enabled: false, port: 8788, bearerToken: "", webhookAllowedHosts: [], allowedFolders: [] },
   visionMode: "disabled",
   geminiModel: "gemini-2.5-flash",
   geminiApiKey: "",
