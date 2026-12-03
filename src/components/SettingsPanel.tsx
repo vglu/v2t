@@ -1505,7 +1505,7 @@ export function SettingsPanel({
                   />
                 </p>
               ) : null}
-              {denoDlError ? <p className="hint" style={{ color: "var(--err)" }}>{denoDlError}</p> : null}
+              {denoDlError ? <p className="hint" style={{ color: "var(--bad)" }}>{denoDlError}</p> : null}
             </div>
           ) : null}
           <label className="field">
