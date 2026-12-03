@@ -84,6 +84,16 @@ async fn transcribe_errors_keep_their_exact_text() {
     }
 }
 
+/// REST has no retry, so nothing may stay behind whatever the outcome.
+#[tokio::test]
+async fn a_failed_or_cancelled_transcription_releases_the_work_directory() {
+    for message in ["whisper-cli exited with 1", pipeline::JOB_CANCELLED_MSG] {
+        let dir = work();
+        let (_, released) = compose(Ok(ready(dir.path())), Some(Err(message.to_string()))).await;
+        assert!(released, "{message}");
+    }
+}
+
 #[tokio::test]
 async fn acquire_error_keeps_its_exact_text() {
     let (out, released) = compose(Err("yt-dlp failed".into()), None).await;

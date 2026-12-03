@@ -3004,7 +3004,11 @@ mod tests {
             fs::write(&video, b"video").unwrap();
             let (exists_during_brief, returned) =
                 with_brief_work_dir(&work, async { (video.is_file(), result) }).await;
-            assert!(!work.exists(), "work directory must be removed after Brief");
+            assert_eq!(
+                work.exists(),
+                result.is_err(),
+                "a failed or cancelled Brief keeps the files for a retry"
+            );
             assert!(exists_during_brief, "video must exist during Brief");
             assert_eq!(returned, result);
         }
