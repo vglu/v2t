@@ -36,7 +36,8 @@ export function useSendConsent() {
 
 function SendConsentDialog({ sends, answer }: Question) {
   const { t } = useTranslation("shell");
-  const sound = sends.some((s) => s.parts.includes("audio"));
+  // Said only when nothing of the recording itself goes: no sound, no frames.
+  const stays = !sends.some((s) => s.parts.includes("audio") || s.parts.includes("frames"));
   return (
     <Modal
       title={t("consent.title")}
@@ -56,7 +57,7 @@ function SendConsentDialog({ sends, answer }: Question) {
         </dl>
       ))}
       <p className="modal-note">
-        {sound ? null : <>{t("consent.recording_stays")} </>}
+        {stays ? <>{t("consent.recording_stays")} </> : null}
         {t("consent.once")}
       </p>
     </Modal>

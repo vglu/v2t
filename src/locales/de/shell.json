@@ -13,7 +13,8 @@
       "text": "the transcript text",
       "frames": "frames from the video",
       "audio": "the sound of the recording",
-      "images": "the images and scanned pages"
+      "images": "the images and scanned pages",
+      "title": "the file name, as the title of the document"
     },
     "recording_stays": "The recording itself stays on this computer.",
     "once": "You are asked once, until the service changes.",

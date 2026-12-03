@@ -6,7 +6,7 @@ export type PendingSend = {
   kind: "recognition" | "images" | "summary";
   host: string;
   local: boolean;
-  parts: Array<"text" | "frames" | "audio" | "images">;
+  parts: Array<"text" | "frames" | "audio" | "images" | "title">;
 };
 
 /** Empty when nothing is asked, and outside the app: Rust refuses by itself. */

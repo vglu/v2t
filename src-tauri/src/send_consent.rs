@@ -30,6 +30,8 @@ pub enum Part {
     Frames,
     Audio,
     Images,
+    /// The name of the file, as the title of the document.
+    Title,
 }
 
 /// One send the settings would make: who receives it and what goes.
@@ -74,12 +76,14 @@ fn to_gemini(kind: SendKind, parts: Vec<Part>) -> Outgoing {
     }
 }
 
-/// The summary: the transcript text, and frames when there is a video.
+/// The summary: the transcript text, frames when there is a video, and the name
+/// of the file.
 pub fn outgoing_summary(settings: &AppSettings, has_video: bool) -> Option<Outgoing> {
     let mut parts = vec![Part::Text];
     if has_video {
         parts.push(Part::Frames);
     }
+    parts.push(Part::Title);
     match settings.brief_provider {
         BriefProviderKind::NotChosen => None,
         BriefProviderKind::Gemini => Some(to_gemini(SendKind::Summary, parts)),
