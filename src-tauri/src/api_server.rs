@@ -53,6 +53,7 @@ use crate::api_job_registry::{
     ApiJobSink, ApiJobStatus, ApiResultFile,
 };
 use crate::cancel_registry::JobCancelRegistry;
+use crate::effective_settings::apply_rest_output_options;
 use crate::job::{self, ProcessQueueItemOutcome};
 use crate::pipeline;
 use crate::progress::{ResultFileKind, SinkHandle};
@@ -706,16 +707,10 @@ fn prepare_job(
     if let Some(model) = options.whisper_model {
         effective.whisper_model = model;
     }
-    if let Some(export_webvtt) = options.export_webvtt {
-        effective.export_webvtt = export_webvtt;
-    }
-    if let Some(label_speakers) = options.label_speakers {
-        effective.label_speakers = label_speakers;
-        // Speaker labels are written into the WebVTT pair; force export on when requested.
-        if label_speakers {
-            effective.export_webvtt = true;
-            note = Some(WEBVTT_NOTE);
-        }
+    // The note is sent whenever speaker labels are asked for, forced or not.
+    apply_rest_output_options(&mut effective, options.export_webvtt, options.label_speakers);
+    if options.label_speakers == Some(true) {
+        note = Some(WEBVTT_NOTE);
     }
     if effective
         .output_dir

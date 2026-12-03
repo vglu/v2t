@@ -19,6 +19,11 @@ import {
   shortLabel,
 } from "../lib/queueUtils";
 import { SPEECH_LANGUAGE_OPTIONS } from "../lib/speechLanguages";
+import {
+  confirmBriefPrivacy,
+  quickToggleBrief,
+  quickToggleWebVtt,
+} from "../lib/effectiveSettings";
 import { reconcileProfileId } from "../lib/profiles";
 import { createQueue } from "../lib/queueLifecycle/queue";
 import { tauriStages, tauriStore } from "../lib/queueLifecycle/tauriAdapter";
@@ -801,36 +806,21 @@ export function QueuePanel({
   const toggleOutputChip = useCallback(
     (id: "vtt" | "video" | "audio" | "info" | "brief") => {
       if (!onPersistSettings) return;
-      const next: AppSettings = { ...settings };
+      let next: AppSettings = { ...settings };
       if (id === "vtt") {
-        next.exportWebVtt = !settings.exportWebVtt;
-        // Diarize needs WebVTT timings — drop the flag when VTT is off.
-        if (!next.exportWebVtt) {
-          next.diarizeSpeakers = false;
-          next.labelSpeakers = false;
-          // Brief requires VTT — disable Brief when VTT is turned off.
-          next.generateBrief = false;
-        }
+        next = quickToggleWebVtt(settings);
       } else if (id === "video") {
         next.keepDownloadedVideo = !settings.keepDownloadedVideo;
       } else if (id === "audio") {
         next.keepDownloadedAudio = !settings.keepDownloadedAudio;
       } else if (id === "brief") {
-        if (!settings.generateBrief) {
-          // Turning Brief on
-          if (!settings.briefProviderPrivacyAcknowledged) {
-            // Show privacy warning first — don't enable yet
-            setBriefPrivacyPending(true);
-            return;
-          }
-          next.generateBrief = true;
-          // Brief requires VTT — auto-enable
-          if (!next.exportWebVtt) {
-            next.exportWebVtt = true;
-          }
-        } else {
-          next.generateBrief = false;
+        const toggled = quickToggleBrief(settings);
+        if (!toggled) {
+          // Show privacy warning first — don't enable yet
+          setBriefPrivacyPending(true);
+          return;
         }
+        next = toggled;
       } else {
         next.keepMediaInfo = !settings.keepMediaInfo;
       }
@@ -842,13 +832,7 @@ export function QueuePanel({
   const handleBriefPrivacyConfirm = useCallback(() => {
     if (!onPersistSettings) return;
     setBriefPrivacyPending(false);
-    const next: AppSettings = {
-      ...settings,
-      generateBrief: true,
-      briefProviderPrivacyAcknowledged: true,
-      exportWebVtt: true,
-    };
-    void onPersistSettings(reconcileProfileId(next));
+    void onPersistSettings(reconcileProfileId(confirmBriefPrivacy(settings)));
   }, [onPersistSettings, settings]);
 
   const handleBriefPrivacyCancel = useCallback(() => {

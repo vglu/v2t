@@ -14,7 +14,7 @@ import {
   type ApiServerInfo,
 } from "../lib/invokeSafe";
 import { SPEECH_LANGUAGE_OPTIONS } from "../lib/speechLanguages";
-import { speakersAllowedForLanguage } from "../lib/speakersPolicy";
+import { diarizeBlock, speakersAllowedForLanguage } from "../lib/effectiveSettings";
 import {
   clampBrowserWhisperModel,
   isBrowserWhisperModelSafe,
@@ -1614,22 +1614,12 @@ export function SettingsPanel({
       <p className="hint">{t("output.diarize_intro")}</p>
       <label
         className="field checkbox"
-        style={
-          settings.exportWebVtt &&
-          Boolean(settings.hfToken.trim()) &&
-          Boolean(settings.diarizePythonPath?.trim())
-            ? undefined
-            : { opacity: 0.55 }
-        }
+        style={diarizeBlock(settings) ? { opacity: 0.55 } : undefined}
       >
         <input
           type="checkbox"
           checked={settings.diarizeSpeakers}
-          disabled={
-            !settings.exportWebVtt ||
-            !settings.hfToken.trim() ||
-            !settings.diarizePythonPath?.trim()
-          }
+          disabled={diarizeBlock(settings) !== null}
           aria-describedby="diarize-speakers-hint"
           onChange={(e) =>
             onChange({ ...settings, diarizeSpeakers: e.target.checked })

@@ -11,6 +11,7 @@ use crate::cancel_registry::JobCancelRegistry;
 use crate::castbox;
 use crate::deps;
 use crate::diarize;
+use crate::effective_settings::{effective_settings, SourceKind};
 use crate::media_info;
 use crate::model_download;
 use crate::net_pacing::{HostGate, PacingConfig};
@@ -338,8 +339,7 @@ fn stable_checkpoint_key(
 ) -> Result<String, String> {
     use crate::timed_transcript::{normalize_http_provider_scope, LOCAL_WHISPER_PROVIDER_SCOPE};
 
-    let use_tdrz = settings.transcription_mode == TranscriptionMode::LocalWhisper
-        && local_label_speakers(settings);
+    let use_tdrz = local_label_speakers(settings);
     let (mode, provider_scope, model) = match settings.transcription_mode {
         TranscriptionMode::HttpApi => (
             "httpApi",
@@ -381,13 +381,9 @@ fn stable_checkpoint_key(
     )
 }
 
+/// Whether tinydiarize runs. False unless the mode is local Whisper.
 fn local_label_speakers(settings: &AppSettings) -> bool {
-    !diarize::diarize_speakers_effective(settings)
-        && crate::settings::label_speakers_effective(
-            settings.export_webvtt,
-            settings.label_speakers,
-            settings.language.as_deref(),
-        )
+    effective_settings(settings, SourceKind::File).label_speakers
 }
 
 fn local_whisper_model(
@@ -1863,8 +1859,7 @@ async fn try_resolved_subs_fast_path(
     pacing: Option<&PacingConfig>,
 ) -> Result<Option<ProcessQueueItemOutcome>, String> {
     if (source_kind == "url" || pipeline::is_http_url(source))
-        && settings.use_subtitles_when_available
-        && !settings.generate_brief
+        && effective_settings(settings, SourceKind::Url).use_subtitles_when_available
         && !subs::is_pure_playlist_url(source)
         && match resolved_info {
             Some(info) => info
@@ -2596,9 +2591,7 @@ fn build_asr_provenance(
     Ok(AsrProvenance {
         mode,
         model,
-        language: if settings.transcription_mode == TranscriptionMode::LocalWhisper
-            && local_label_speakers(settings)
-        {
+        language: if local_label_speakers(settings) {
             Some("en".to_string())
         } else {
             language

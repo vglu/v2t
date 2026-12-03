@@ -488,24 +488,8 @@ impl BriefDocMode {
     }
 }
 
-/// Whether tinydiarize speaker labels may run for this job.
-///
-/// `small.en-tdrz` forces English decoding. Applying it when the operator set
-/// Russian (or left language on auto) produces garbage like
-/// `(speaking in foreign language)`. Only an explicit `en` unlocks speakers.
-pub fn label_speakers_effective(
-    export_webvtt: bool,
-    label_speakers: bool,
-    language: Option<&str>,
-) -> bool {
-    if !(export_webvtt && label_speakers) {
-        return false;
-    }
-    matches!(
-        language.map(str::trim).filter(|s| !s.is_empty()),
-        Some(l) if l.eq_ignore_ascii_case("en")
-    )
-}
+/// The rule lives with the other settings dependencies.
+pub use crate::effective_settings::label_speakers_effective;
 
 impl Default for AppSettings {
     fn default() -> Self {
@@ -583,9 +567,11 @@ impl AppSettings {
     /// - `Accurate` profile + FDD mode → `brief_model_accurate` (stronger Flash)
     /// - `Fast` profile or Brief mode → `brief_model` (lite model)
     pub fn effective_brief_model(&self) -> String {
-        let use_accurate = self.brief_model_profile == BriefModelProfile::Accurate
-            && matches!(self.brief_doc_mode, BriefDocMode::Fdd);
-        if use_accurate {
+        let effective = crate::effective_settings::effective_settings(
+            self,
+            crate::effective_settings::SourceKind::File,
+        );
+        if effective.brief_model_profile == BriefModelProfile::Accurate {
             if self.brief_model_accurate.trim().is_empty() {
                 default_brief_model_accurate()
             } else {

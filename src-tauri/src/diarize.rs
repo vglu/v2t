@@ -1,5 +1,6 @@
 //! Post-ASR pyannote diarization sidecar: spawn Python CLI → merge Person labels.
 
+use crate::effective_settings::{effective_settings, SourceKind};
 use crate::pipeline::JOB_CANCELLED_MSG;
 use crate::process_kill;
 use crate::settings::{AppSettings, DiarizeFailPolicy};
@@ -27,14 +28,8 @@ struct DiarizeJson {
 
 /// True when post-ASR diarize may run (settings intent + secrets present).
 pub fn diarize_speakers_effective(settings: &AppSettings) -> bool {
-    settings.export_webvtt
-        && settings.diarize_speakers
-        && !settings.hf_token.trim().is_empty()
-        && settings
-            .diarize_python_path
-            .as_ref()
-            .map(|p| !p.trim().is_empty())
-            .unwrap_or(false)
+    // Diarize does not depend on where the source comes from.
+    effective_settings(settings, SourceKind::File).diarize_speakers
 }
 
 /// Overlap in milliseconds between [a0,a1) and [b0,b1).
