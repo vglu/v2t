@@ -1038,7 +1038,7 @@ mod tests {
     fn fdd_anchors_coerce_out_of_range_hour_bug() {
         let scenes: Vec<f64> = vec![];
         let chosen = vec![BriefAnchor {
-            // Literal 08:01:19 → 28879s; coerce to ~500s on a 30min tape.
+            // Literal 08:01:19 → 28879s; means 00:08:01 = 481s on a 30min tape.
             seconds: crate::brief_provider::parse_timestamp("08:01:19").unwrap(),
             label: "hotfix_scope".into(),
             reason: "test".into(),
@@ -1046,7 +1046,99 @@ mod tests {
         }];
         let out = finalize_fdd_anchors(chosen, &scenes, 20, 30.0 * 60.0);
         assert_eq!(out.len(), 1);
-        assert!((out[0].seconds - 502.0).abs() < 1.0, "got {}", out[0].seconds);
+        assert!((out[0].seconds - 483.0).abs() < 1.0, "got {}", out[0].seconds);
+    }
+
+    #[test]
+    fn card48_nan_anchor_is_not_a_frame_at_the_start() {
+        let chosen = vec![BriefAnchor {
+            seconds: f64::NAN,
+            label: "nan".into(),
+            reason: String::new(),
+            importance: 5,
+        }];
+        let out = finalize_fdd_anchors(chosen, &[], 20, 0.0);
+        assert!(out.is_empty(), "got {} at {}", out.len(), out[0].seconds);
+    }
+
+    /// The mock document with the two given marks.
+    struct Marks(&'static str, &'static str);
+
+    #[async_trait::async_trait]
+    impl BriefProvider for Marks {
+        async fn detect_moments(
+            &self,
+            _: &str,
+            _: usize,
+            _: usize,
+            _: &CancellationToken,
+        ) -> Result<Vec<BriefAnchor>, String> {
+            Ok(Vec::new())
+        }
+
+        async fn generate_doc(
+            &self,
+            transcript: &str,
+            frames: &[BriefFrame],
+            source_name: &str,
+            cancel: &CancellationToken,
+        ) -> Result<crate::brief_provider::BriefDoc, String> {
+            let mut doc = crate::brief_provider::MockProvider::ok(0)
+                .generate_doc(transcript, frames, source_name, cancel)
+                .await?;
+            doc.decisions[0].timestamp = self.0.into();
+            doc.action_items[0].timestamp = self.1.into();
+            Ok(doc)
+        }
+    }
+
+    async fn markdown_with_marks(vtt_end: &str, marks: Marks) -> String {
+        struct NullSink;
+        impl crate::progress::ProgressSink for NullSink {
+            fn emit(&self, _: crate::progress::JobEvent) {}
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let transcript = dir.path().join("card48.txt");
+        let vtt = dir.path().join("card48.vtt");
+        std::fs::write(&transcript, "A discussion.").unwrap();
+        std::fs::write(
+            &vtt,
+            format!("WEBVTT\n\n00:00:01.000 --> {vtt_end} align:start\nA discussion.\n"),
+        )
+        .unwrap();
+        let sink: SinkHandle = std::sync::Arc::new(NullSink);
+        run_pipeline_with_provider(
+            &sink,
+            "card48",
+            &transcript,
+            Some(&vtt),
+            None,
+            &AppSettings::default(),
+            &CancellationToken::new(),
+            Box::new(marks),
+        )
+        .await
+        .unwrap();
+        let md = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .find(|p| p.extension().is_some_and(|e| e == "md"))
+            .expect("markdown");
+        std::fs::read_to_string(md).unwrap()
+    }
+
+    #[tokio::test]
+    async fn card48_document_keeps_marks_past_three_hours() {
+        let md = markdown_with_marks("04:00:00.000", Marks("03:15:00", "03:59:00")).await;
+        assert!(md.contains("03:15:00"), "{md}");
+        assert!(md.contains("03:59:00"), "{md}");
+    }
+
+    #[tokio::test]
+    async fn card48_document_repairs_marks_past_the_recording() {
+        let md = markdown_with_marks("00:30:00.000", Marks("08:01:19", "08:55:00")).await;
+        assert!(md.contains("00:08:01"), "{md}");
+        assert!(md.contains("00:08:55"), "{md}");
     }
 
     // Integration test omitted from unit tests (requires tauri mock app + AppHandle).

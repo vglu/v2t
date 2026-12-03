@@ -454,8 +454,11 @@ mod tests {
     }
 
     #[test]
-    fn normalizes_mm_ss_as_hh_mm_ss_bug() {
-        assert_eq!(normalize_timestamp_display("08:55:00"), "00:08:55");
+    fn display_pads_and_never_guesses() {
+        // The repair needs the recording length and happens in the pipeline (card 48).
+        assert_eq!(normalize_timestamp_display("08:55:00"), "08:55:00");
+        assert_eq!(normalize_timestamp_display("03:15:00"), "03:15:00");
+        assert_eq!(normalize_timestamp_display("NaN:00"), "NaN:00");
         assert_eq!(normalize_timestamp_display("00:08:55"), "00:08:55");
         assert_eq!(normalize_timestamp_display("01:30:00"), "01:30:00");
         assert_eq!(normalize_timestamp_display("9:36"), "00:09:36");

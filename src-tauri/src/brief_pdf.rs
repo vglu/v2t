@@ -797,8 +797,8 @@ mod tests {
     }
 
     #[test]
-    fn normalize_timestamp_fixes_mm_ss_bug() {
-        assert_eq!(normalize_timestamp_display("08:55:00"), "00:08:55");
+    fn normalize_timestamp_keeps_hour_marks() {
+        assert_eq!(normalize_timestamp_display("03:15:00"), "03:15:00");
         assert_eq!(normalize_timestamp_display("01:30:00"), "01:30:00");
     }
 

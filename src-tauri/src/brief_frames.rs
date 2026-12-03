@@ -92,8 +92,17 @@ pub async fn detect_scene_changes(
     .await?;
 
     let stderr = String::from_utf8_lossy(&output.stderr);
-    let mut times = parse_showinfo_pts(&stderr);
+    let cuts = parse_showinfo_pts(&stderr);
+    let duration = if cuts.is_empty() {
+        probe_duration_secs(ffmpeg, video, cancel).await?
+    } else {
+        None
+    };
+    Ok(scene_times(cuts, output.status.success(), duration))
+}
 
+/// Frame times from the scene cuts ffmpeg reported.
+fn scene_times(mut times: Vec<f64>, _ffmpeg_ok: bool, duration: Option<f64>) -> Vec<f64> {
     // Ensure we always have an early frame (title / first screen).
     if times.first().map(|&t| t > 2.5).unwrap_or(true) {
         times.insert(0, 1.0);
@@ -108,12 +117,12 @@ pub async fn detect_scene_changes(
 
     if capped.is_empty() {
         // Fallback: a few evenly spaced probes if scene-detect found nothing.
-        let duration = probe_duration_secs(ffmpeg, video, cancel).await?.unwrap_or(600.0);
+        let duration = duration.unwrap_or(600.0);
         let n = 8usize.min(MAX_FRAMES);
         let step = (duration / (n as f64 + 1.0)).max(30.0);
-        Ok((1..=n).map(|i| (i as f64) * step).filter(|&t| t < duration).collect())
+        (1..=n).map(|i| (i as f64) * step).filter(|&t| t < duration).collect()
     } else {
-        Ok(capped)
+        capped
     }
 }
 
@@ -813,6 +822,30 @@ mod tests {
     fn enforce_min_gap_drops_close_hits() {
         let times = vec![1.0, 2.0, 10.0, 11.5, 20.0];
         assert_eq!(enforce_min_gap(times, 4.0), vec![1.0, 10.0, 20.0]);
+    }
+
+    #[test]
+    fn card48_no_scene_cuts_gives_spread_frames() {
+        let times = scene_times(Vec::new(), true, Some(900.0));
+        assert_eq!(times.len(), 9, "{times:?}");
+        assert_eq!(times[0], 1.0);
+        assert!(times[8] > 700.0 && times[8] < 900.0, "{times:?}");
+        // A short clip still gets more than one.
+        assert!(scene_times(Vec::new(), true, Some(60.0)).len() > 3);
+    }
+
+    #[test]
+    fn card48_failed_scene_detect_covers_the_rest_of_the_video() {
+        // ffmpeg stopped after two early cuts.
+        let times = scene_times(vec![5.0, 20.0], false, Some(900.0));
+        assert!(times.contains(&5.0) && times.contains(&20.0), "{times:?}");
+        assert!(times.last().copied().unwrap() > 700.0, "{times:?}");
+        assert!(scene_times(Vec::new(), false, None).len() > 3);
+    }
+
+    #[test]
+    fn card48_found_scene_cuts_are_not_padded() {
+        assert_eq!(scene_times(vec![40.0, 90.0], true, None), vec![1.0, 40.0, 90.0]);
     }
 
     #[test]

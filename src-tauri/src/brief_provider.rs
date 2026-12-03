@@ -1223,13 +1223,31 @@ mod tests {
     }
 
     #[test]
+    fn card48_timestamp_fields_are_digits_only() {
+        for bad in ["NaN:00", "00:NaN", "00:00:NaN", "inf:00", "-1:00", "+1:00", "1e3:00", ":30", "00::10", ".5:00"] {
+            assert_eq!(parse_timestamp(bad), None, "{bad}");
+        }
+        assert_eq!(parse_timestamp(" 00:01:02.500 "), Some(62.5));
+        assert_eq!(parse_timestamp("75:00"), Some(4500.0));
+    }
+
+    #[test]
+    fn card48_non_finite_anchor_is_dropped() {
+        assert_eq!(coerce_anchor_seconds(f64::NAN, 600.0), None);
+        assert_eq!(coerce_anchor_seconds(f64::INFINITY, 600.0), None);
+    }
+
+    #[test]
     fn coerce_anchor_repairs_hour_as_minute() {
-        // 08:01:19 literal = 28879s; for a ~30min video reinterpret → 500s.
+        // 08:01:19 literal = 28879s; on a ~30min video it means 00:08:01 → 481s.
         let duration = 30.0 * 60.0;
         let raw = parse_timestamp("08:01:19").unwrap();
         assert!(raw > duration);
         let fixed = coerce_anchor_seconds(raw, duration).unwrap();
-        assert!((fixed - 500.0).abs() < 0.1);
+        assert!((fixed - 481.0).abs() < 0.1, "got {fixed}");
+        // A late mark that fits a long recording is not repaired.
+        let late = parse_timestamp("03:15:00").unwrap();
+        assert_eq!(coerce_anchor_seconds(late, 4.0 * 3600.0), Some(late));
         // In-range hour mark on a long recording stays.
         let long = coerce_anchor_seconds(parse_timestamp("01:10:00").unwrap(), 2.0 * 3600.0).unwrap();
         assert!((long - 4200.0).abs() < 0.1);
