@@ -1509,7 +1509,7 @@ pub async fn run_process_queue_item(
     gate: Option<&HostGate>,
     pacing: Option<&PacingConfig>,
 ) -> Result<ProcessQueueItemOutcome, String> {
-    let acquire_outcome = run_acquire_stage(
+    let acquire = run_acquire_stage(
         app.clone(),
         sink.clone(),
         job_id.clone(),
@@ -1523,24 +1523,43 @@ pub async fn run_process_queue_item(
         cancel.clone(),
         gate,
         pacing,
-    )
-    .await?;
+    );
+    let transcribe = move |artifact| {
+        run_transcribe_stage(
+            app,
+            sink,
+            job_id,
+            job_index,
+            source,
+            source_kind,
+            artifact,
+            settings,
+            ffmpeg_path_override,
+            cancel,
+        )
+    };
+    compose_process_queue_item(acquire, transcribe, |work_dir: &Path| {
+        let _ = fs::remove_dir_all(work_dir);
+    })
+    .await
+}
 
-    match acquire_outcome {
+/// The composition behind [`run_process_queue_item`], with the stages as
+/// arguments so it can be tested without an application. `release` deletes the
+/// work directory of a finished artifact.
+async fn compose_process_queue_item<T>(
+    acquire: impl std::future::Future<Output = Result<AcquireOutcome, String>>,
+    transcribe: impl FnOnce(AcquiredArtifact) -> T,
+    release: impl FnOnce(&Path),
+) -> Result<ProcessQueueItemOutcome, String>
+where
+    T: std::future::Future<Output = Result<ProcessQueueItemResult, String>>,
+{
+    match acquire.await? {
         AcquireOutcome::Ready(artifact) => {
-            let result = run_transcribe_stage(
-                app,
-                sink,
-                job_id,
-                job_index,
-                source,
-                source_kind,
-                artifact,
-                settings,
-                ffmpeg_path_override,
-                cancel,
-            )
-            .await?;
+            let work_dir = PathBuf::from(&artifact.work_dir);
+            let result = transcribe(artifact).await?;
+            release(&work_dir);
             Ok(ProcessQueueItemOutcome::Done {
                 transcript_path: result.transcript_path,
                 summary: result.summary,
@@ -2544,6 +2563,10 @@ mod output_law_tests;
 #[cfg(test)]
 #[path = "rest_names_tests.rs"]
 mod rest_names_tests;
+
+#[cfg(test)]
+#[path = "compose_tests.rs"]
+mod compose_tests;
 
 #[cfg(test)]
 mod tests {

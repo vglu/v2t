@@ -686,6 +686,31 @@ describe("queue changes during a run", () => {
   });
 });
 
+describe("jobIndex of a retried row", () => {
+  // Card 12 / design C6: records today's behaviour. `{index}` in the filename
+  // template follows this number (see compose_tests.rs for the name).
+  it("is the row's place at Start, so it shifts after Clear done", async () => {
+    const indexes: unknown[] = [];
+    let attempts = 0;
+    mockBackend({
+      load_ui_queue: () => [storedItem("a"), storedItem("b")],
+      acquire_media_item: (args) => {
+        indexes.push(args.jobIndex);
+        attempts += 1;
+        if (attempts === 2) throw "boom";
+        return completed;
+      },
+    });
+    await renderPanel();
+    await click(screen.getByTestId("start-queue"));
+    await click(button("Clear done"));
+    await click(button("Retry this video"));
+    await click(screen.getByTestId("start-queue"));
+
+    expect(indexes).toEqual([1, 2, 1]);
+  });
+});
+
 describe("other outcomes of the read", () => {
   it("reports in the log how many stored rows could not be read", async () => {
     mockBackend({
