@@ -1381,6 +1381,27 @@ mod tests {
     }
 
     #[test]
+    fn truncation_never_cuts_a_character_in_two() {
+        // 2-byte (Cyrillic) and 4-byte (emoji) characters after a 1-byte one.
+        let text = "aжя🙂ї🚀z";
+        for max_bytes in 0..=text.len() + 2 {
+            let cut = truncate_utf8_bytes(text, max_bytes);
+            // The longest prefix of whole characters that fits.
+            let expected: String = text
+                .char_indices()
+                .take_while(|(at, c)| at + c.len_utf8() <= max_bytes)
+                .map(|(_, c)| c)
+                .collect();
+            assert_eq!(cut, expected, "limit {max_bytes}");
+            assert!(cut.len() <= max_bytes, "limit {max_bytes}");
+            assert!(std::str::from_utf8(cut.as_bytes()).is_ok());
+        }
+        assert_eq!(truncate_utf8_bytes("ж", 1), "");
+        assert_eq!(truncate_utf8_bytes("🙂", 3), "");
+        assert_eq!(truncate_utf8_bytes("", 5), "");
+    }
+
+    #[test]
     fn parse_timestamp_invalid() {
         assert_eq!(parse_timestamp("not_a_time"), None);
         assert_eq!(parse_timestamp(""), None);

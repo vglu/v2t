@@ -360,6 +360,76 @@ async fn the_key_stays_out_of_the_settings_file_and_with_its_address() {
     assert_eq!(store.get(SecretSlot::BriefApiKey).unwrap(), None);
 }
 
+/// Answers one request with a 307 to `location`; the receiver gets the head of
+/// that request. The body echoes the key, as a service might.
+fn redirecting_server(location: String) -> (String, std::sync::mpsc::Receiver<String>) {
+    use std::io::{Read, Write};
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let (sent, received) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut data = Vec::new();
+        let mut chunk = [0u8; 4096];
+        // The whole request, so that closing the socket does not reset it.
+        loop {
+            let n = stream.read(&mut chunk).unwrap();
+            data.extend_from_slice(&chunk[..n]);
+            let text = String::from_utf8_lossy(&data).to_ascii_lowercase();
+            let complete = text.split_once("\r\n\r\n").is_some_and(|(head, body)| {
+                let length = head
+                    .lines()
+                    .find_map(|l| l.strip_prefix("content-length:"))
+                    .and_then(|v| v.trim().parse::<usize>().ok())
+                    .unwrap_or(0);
+                body.len() >= length
+            });
+            if n == 0 || complete {
+                break;
+            }
+        }
+        sent.send(String::from_utf8_lossy(&data).into_owned()).unwrap();
+        let body = format!("moved, key {KEY}");
+        let response = format!(
+            "HTTP/1.1 307 Temporary Redirect\r\nLocation: {location}\r\n\
+             Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(response.as_bytes()).unwrap();
+    });
+    (url, received)
+}
+
+#[tokio::test]
+async fn the_key_does_not_follow_a_redirect_to_another_origin() {
+    // Another port is another origin; `localhost` is another host name on top.
+    for host in ["localhost", "127.0.0.1"] {
+        let target = MockServer::always(chat(DOC));
+        let location = target.url.replace("127.0.0.1", host) + "/v1/elsewhere";
+        let (url, origin) = redirecting_server(location);
+        let provider = OpenAiProvider::new(
+            &format!("{url}/v1"),
+            "small-model",
+            Some(KEY.to_string()),
+            BriefDocMode::Brief,
+        )
+        .unwrap();
+
+        let error = provider
+            .check(&CancellationToken::new())
+            .await
+            .unwrap_err();
+
+        let first = origin.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(first.contains(KEY), "the key was not sent to its own address");
+        // Neither the key nor the text goes on.
+        assert!(target.requests().is_empty(), "{host}: the redirect was followed");
+        assert!(error.contains("307"), "{error}");
+        assert!(!error.contains("ZQXFA"), "{error}");
+    }
+}
+
 #[test]
 fn only_these_addresses_stay_on_the_computer() {
     for local in [
