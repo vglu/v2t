@@ -203,7 +203,8 @@ async fn process_queue_item(
     ffmpeg_path_override: Option<String>,
     yt_dlp_path_override: Option<String>,
 ) -> Result<ProcessQueueItemOutcome, String> {
-    let cancel = registry.register_job(&job_id);
+    let slot = artifact::StageSlot::register(&registry, &job_id, "");
+    let cancel = slot.token();
     let sink: SinkHandle = TauriSink::handle(app.clone());
     let pacing_cfg = net_pacing::PacingConfig::from_settings(&settings);
     let out = job::run_process_queue_item(
@@ -222,12 +223,8 @@ async fn process_queue_item(
         Some(&pacing_cfg),
     )
     .await;
-    match &out {
-        Ok(ProcessQueueItemOutcome::Done { .. }) | Err(_) => {
-            registry.finish_job(&job_id);
-            output_names::release_job_claims(&job_id);
-        }
-        Ok(ProcessQueueItemOutcome::BrowserPrepared { .. }) => {}
+    if matches!(out, Ok(ProcessQueueItemOutcome::BrowserPrepared { .. })) {
+        slot.keep_claims();
     }
     out
 }
@@ -325,9 +322,9 @@ async fn acquire_media_item(
     display_label: String,
     settings: AppSettings,
 ) -> Result<AcquireOutcome, String> {
-    let stage_key = format!("{job_id}:acquire");
-    let job_id_for_claims = job_id.clone();
-    let cancel = registry.register_job(&stage_key);
+    let slot = artifact::StageSlot::register(&registry, &job_id, ":acquire");
+    let job_id_for_slot = job_id.clone();
+    let cancel = slot.token();
     let sink: SinkHandle = TauriSink::handle(app.clone());
     let pacing_cfg = net_pacing::PacingConfig::from_settings(&settings);
     let result = job::run_acquire_stage(
@@ -346,21 +343,21 @@ async fn acquire_media_item(
         Some(&pacing_cfg),
     )
     .await;
-    finish_acquire_job(&registry, &job_id_for_claims, &result);
+    finish_acquire_job(slot, &registry, &job_id_for_slot, &result);
     result
 }
 
+/// Only a browser job keeps its slot and names past Acquire (until its results
+/// are written).
 fn finish_acquire_job(
+    slot: artifact::StageSlot<'_>,
     registry: &JobCancelRegistry,
     job_id: &str,
     result: &Result<AcquireOutcome, String>,
 ) {
     if matches!(result, Ok(job::AcquireOutcome::BrowserPrepared { .. })) {
+        slot.keep_claims();
         registry.promote_acquire(job_id);
-    } else {
-        registry.finish_job(&format!("{job_id}:acquire"));
-        // Only a browser job keeps names past Acquire (until its results are written).
-        output_names::release_job_claims(job_id);
     }
 }
 
@@ -376,8 +373,8 @@ async fn transcribe_artifact(
     artifact: AcquiredArtifact,
     settings: AppSettings,
 ) -> Result<ProcessQueueItemResult, job::StageFailure> {
-    let stage_key = format!("{job_id}:transcribe");
-    let cancel = registry.register_job(&stage_key);
+    let slot = artifact::StageSlot::register(&registry, &job_id, ":transcribe");
+    let cancel = slot.token();
     let sink: SinkHandle = TauriSink::handle(app.clone());
     let files = artifact.clone();
     let mut completed_transcript = None;
@@ -395,7 +392,7 @@ async fn transcribe_artifact(
         &mut completed_transcript,
     )
     .await;
-    registry.finish_job(&stage_key);
+    drop(slot);
     result.map_err(|e| job::StageFailure::new(e, completed_transcript, &files))
 }
 

@@ -3,9 +3,54 @@
 use std::path::Path;
 
 use serde::Serialize;
+use tokio_util::sync::CancellationToken;
 
+use crate::cancel_registry::JobCancelRegistry;
 use crate::job::AcquiredArtifact;
+use crate::output_names;
 use crate::queue_persist::WORK_DIR_PREFIX;
+
+/// The cancel token of one stage (I11) and the names the job reserved (I13).
+/// Dropping it frees both, however the stage ended.
+pub(crate) struct StageSlot<'r> {
+    registry: &'r JobCancelRegistry,
+    job_id: String,
+    key: String,
+    token: CancellationToken,
+    keep: bool,
+}
+
+impl<'r> StageSlot<'r> {
+    /// `stage` is the suffix of the token key: "", ":acquire" or ":transcribe".
+    pub(crate) fn register(registry: &'r JobCancelRegistry, job_id: &str, stage: &str) -> Self {
+        let key = format!("{job_id}{stage}");
+        StageSlot {
+            registry,
+            job_id: job_id.to_string(),
+            token: registry.register_job(&key),
+            key,
+            keep: false,
+        }
+    }
+
+    pub(crate) fn token(&self) -> CancellationToken {
+        self.token.clone()
+    }
+
+    /// Prepared browser audio waits for the webview: the token and the names stay.
+    pub(crate) fn keep_claims(mut self) {
+        self.keep = true;
+    }
+}
+
+impl Drop for StageSlot<'_> {
+    fn drop(&mut self) {
+        if !self.keep {
+            self.registry.finish_job(&self.key);
+            output_names::release_job_claims(&self.job_id);
+        }
+    }
+}
 
 /// Whether an artifact's files can still be transcribed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

@@ -2898,6 +2898,7 @@ mod tests {
         registry.register_job(&stage_key);
         let tracks = browser_fixture_tracks(job_id, &output, &work.join("audio.wav"));
         crate::finish_acquire_job(
+            crate::artifact::StageSlot::register(&registry, job_id, ":acquire"),
             &registry,
             job_id,
             &Ok(AcquireOutcome::BrowserPrepared {
@@ -2939,6 +2940,7 @@ mod tests {
         registry.register_job(&format!("{job_id}:acquire"));
         let tracks = browser_fixture_tracks(job_id, &dir, &dir.join("audio.wav"));
         crate::finish_acquire_job(
+            crate::artifact::StageSlot::register(&registry, job_id, ":acquire"),
             &registry,
             job_id,
             &Ok(AcquireOutcome::BrowserPrepared {
