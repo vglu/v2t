@@ -12,8 +12,8 @@ use crate::brief_pipeline::run_brief_from_file;
 use crate::brief_provider::{BriefFrame, BriefProvider};
 use crate::progress::{JobEvent, ProgressSink, SinkHandle};
 use crate::send_consent::{
-    outgoing_images, outgoing_recognition, outgoing_summary, ConsentStore, Gate, Part, SendKind,
-    CONSENT_REQUIRED,
+    admit_acquire, admit_transcribe, outgoing_images, outgoing_recognition, outgoing_summary,
+    pending, planned, ConsentStore, Gate, Part, SendKind, CONSENT_REQUIRED,
 };
 use crate::settings::{
     AppSettings, BriefDocMode, BriefProviderKind, SecretSlot, SecretStore, TranscriptionMode,
@@ -184,6 +184,152 @@ async fn the_list_of_what_goes_matches_the_request() {
         assert_eq!(listed.contains(&Part::Frames), body.contains("image_url"), "{body}");
         assert!(!listed.contains(&Part::Audio) && !body.contains("input_audio"));
     }
+}
+
+fn cloud_settings() -> AppSettings {
+    AppSettings {
+        transcription_mode: TranscriptionMode::HttpApi,
+        api_base_url: "https://speech.example/v1".to_string(),
+        vision_mode: VisionMode::Gemini,
+        ..settings_for("https://summary.example/v1")
+    }
+}
+
+#[test]
+fn sound_is_not_admitted_to_cloud_recognition_without_consent() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut settings = cloud_settings();
+    settings.generate_brief = false;
+
+    let refused = admit_transcribe(Ok(Gate::new(store(dir.path()))), &mut settings, false)
+        .unwrap_err();
+    assert!(refused.starts_with(CONSENT_REQUIRED), "{refused}");
+    assert!(refused.contains("speech.example"), "{refused}");
+    // A consent store that cannot be opened admits nothing.
+    assert!(admit_transcribe(Err("no app data".to_string()), &mut settings, false).is_err());
+
+    store(dir.path()).grant(SendKind::Recognition, "speech.example").unwrap();
+    admit_transcribe(Ok(Gate::new(store(dir.path()))), &mut settings, false).unwrap();
+}
+
+#[test]
+fn without_consent_for_the_summary_the_transcript_is_made_without_it() {
+    let dir = tempfile::tempdir().unwrap();
+    store(dir.path()).grant(SendKind::Recognition, "speech.example").unwrap();
+    let mut settings = cloud_settings();
+    settings.generate_brief = true;
+
+    let warning = admit_transcribe(Ok(Gate::new(store(dir.path()))), &mut settings, true)
+        .unwrap()
+        .expect("the summary is refused aloud");
+    assert!(warning.contains("summary.example"), "{warning}");
+    assert!(!settings.generate_brief);
+
+    store(dir.path()).grant(SendKind::Summary, "summary.example").unwrap();
+    settings.generate_brief = true;
+    let warning = admit_transcribe(Ok(Gate::new(store(dir.path()))), &mut settings, true).unwrap();
+    assert_eq!(warning, None);
+    assert!(settings.generate_brief);
+}
+
+#[test]
+fn pictures_are_not_admitted_to_text_recognition_without_consent() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings = cloud_settings();
+    let gate = || Ok(Gate::new(store(dir.path())));
+
+    for source in ["C:/in/photo.png", "C:/in/PHOTO.JPG", "C:/in/no-such-scan.pdf"] {
+        let refused = admit_acquire(gate, source, &settings).unwrap_err();
+        assert!(refused.starts_with(CONSENT_REQUIRED), "{source}: {refused}");
+    }
+    assert!(admit_acquire(|| Err("no app data".to_string()), "C:/in/photo.png", &settings).is_err());
+    // Nothing of these leaves at this stage: the consent file is not even read.
+    for source in ["C:/in/talk.mp3", "C:/in/notes.docx", "https://example.com/v"] {
+        admit_acquire(|| panic!("no consent is needed"), source, &settings).unwrap();
+    }
+
+    store(dir.path())
+        .grant(SendKind::Images, "generativelanguage.googleapis.com")
+        .unwrap();
+    admit_acquire(gate, "C:/in/photo.png", &settings).unwrap();
+}
+
+#[test]
+fn the_planned_sends_follow_the_sources_and_the_consents() {
+    let settings = cloud_settings();
+    let kinds = |sources: &[&str], summary: bool| {
+        let sources: Vec<String> = sources.iter().map(|s| s.to_string()).collect();
+        planned(&settings, &sources, summary)
+            .into_iter()
+            .map(|send| (send.kind, send.parts))
+            .collect::<Vec<_>>()
+    };
+    let sound = (SendKind::Recognition, vec![Part::Audio]);
+    let pictures = (SendKind::Images, vec![Part::Images]);
+
+    assert_eq!(kinds(&["a.mp3"], false), [sound.clone()]);
+    assert_eq!(kinds(&["a.png"], false), [pictures.clone()]);
+    assert_eq!(kinds(&["a.docx"], false), []);
+    assert_eq!(kinds(&["a.mp4", "b.png"], false), [sound.clone(), pictures]);
+    assert_eq!(
+        kinds(&["a.mp3"], true),
+        [sound.clone(), (SendKind::Summary, vec![Part::Text])]
+    );
+    assert_eq!(
+        kinds(&["https://example.com/v"], true),
+        [sound, (SendKind::Summary, vec![Part::Text, Part::Frames])]
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    store(dir.path()).grant(SendKind::Recognition, "speech.example").unwrap();
+    let sources = vec!["a.mp3".to_string(), "b.png".to_string()];
+    let waiting = pending(&Gate::new(store(dir.path())), &settings, &sources, false);
+    assert_eq!(
+        waiting.iter().map(|send| send.kind).collect::<Vec<_>>(),
+        [SendKind::Images]
+    );
+}
+
+/// The body of a function of `lib.rs`, without whitespace.
+fn command_body(name: &str) -> String {
+    let source = include_str!("lib.rs").replace("\r\n", "\n");
+    let start = source.find(&format!("fn {name}(")).expect(name);
+    let end = start + source[start..].find("\n}\n").expect("end of function");
+    source[start..end].split_whitespace().collect()
+}
+
+/// The commands need a running application, so their wiring is checked in the
+/// text: the admission comes before the stage, and a refusal ends the command.
+#[test]
+fn the_commands_of_the_window_ask_for_consent_before_they_send() {
+    let acquire = command_body("acquire_media_item");
+    let admitted = acquire
+        .find("send_consent::admit_acquire(||consent_gate(&app),&source,&settings)?;")
+        .expect("acquire asks");
+    assert!(admitted < acquire.find("job::run_acquire_stage(").unwrap());
+
+    let transcribe = command_body("transcribe_artifact");
+    let admitted = transcribe
+        .find("send_consent::admit_transcribe(consent_gate(&app),&mutsettings,")
+        .expect("transcribe asks");
+    let refusal = transcribe
+        .find(".map_err(|e|job::StageFailure::new(e,None,&files))?;")
+        .expect("a refusal ends the command");
+    let stage = transcribe.find("job::run_transcribe_stage(").unwrap();
+    assert!(admitted < refusal && refusal < stage);
+
+    assert!(command_body("pending_sends")
+        .contains("send_consent::pending(&consent_gate(&app)?,&settings,&sources,summary)"));
+    assert!(command_body("run_brief_for_item").contains("&consent_gate(&app)?,"));
+}
+
+/// The command ran a whole job without asking; the window never needed it.
+#[test]
+fn the_window_cannot_run_a_job_past_the_consent() {
+    let source = include_str!("lib.rs");
+    let handler = &source[source.find("generate_handler![").unwrap()..];
+    let handler = &handler[..handler.find(']').unwrap()];
+    assert!(!handler.contains("process_queue_item"));
 }
 
 #[test]
