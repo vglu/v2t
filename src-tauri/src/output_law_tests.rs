@@ -1204,6 +1204,64 @@ async fn save_video_does_not_overwrite_a_foreign_file() {
     );
 }
 
+/// Writes what an interrupted yt-dlp leaves behind, then gets stopped.
+struct StoppedDownloader;
+
+#[async_trait::async_trait]
+impl VideoDownloader for StoppedDownloader {
+    async fn download(
+        &self,
+        _: Option<(&SinkHandle, &str)>,
+        _: &str,
+        output_template: &str,
+        _: &str,
+        cancel: &CancellationToken,
+    ) -> Result<(), String> {
+        let stem = output_template.trim_end_matches(".mp4");
+        for left in [
+            format!("{output_template}.part"),
+            format!("{stem}.f137.mp4.part"),
+            format!("{output_template}.ytdl"),
+        ] {
+            fs::write(left, b"half").map_err(|e| e.to_string())?;
+        }
+        cancel.cancel();
+        Err(pipeline::JOB_CANCELLED_MSG.to_string())
+    }
+}
+
+#[tokio::test]
+async fn a_stopped_video_download_leaves_no_partial_files() {
+    let env = Env::new("video-stopped");
+    let foreign = env.out_file("Other.mp4.part");
+    let older = env.out_file("Channel_2026-11-26.f22.mp4.part");
+    fs::write(&foreign, b"their part").unwrap();
+    fs::write(&older, b"was here before").unwrap();
+    let source = "https://www.youtube.com/watch?v=abc";
+    let target = kept_video_target(&env, &env.window(), source);
+
+    pipeline::save_kept_video(
+        None,
+        &target,
+        source,
+        &[env.root.join("v2t-abc.m4a")],
+        true,
+        &CancellationToken::new(),
+        &StoppedDownloader,
+    )
+    .await;
+
+    for name in [
+        "Channel_2026-11-26.mp4.part",
+        "Channel_2026-11-26.f137.mp4.part",
+        "Channel_2026-11-26.mp4.ytdl",
+    ] {
+        assert!(!env.out_file(name).exists(), "{name} was left behind");
+    }
+    assert_eq!(read(&foreign), "their part");
+    assert_eq!(read(&older), "was here before");
+}
+
 /// D2: the copy keeps the extension of the first pass; a foreign file with that
 /// extension is not overwritten.
 #[tokio::test]
