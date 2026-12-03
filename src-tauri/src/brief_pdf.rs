@@ -725,7 +725,7 @@ fn chars_per_line(size_pt: f32, width_mm: f32) -> usize {
 }
 
 /// Simple greedy word-wrap.
-fn wrap_text(text: &str, max_chars: usize) -> Vec<String> {
+pub(crate) fn wrap_text(text: &str, max_chars: usize) -> Vec<String> {
     if max_chars == 0 { return vec![text.to_string()]; }
     let mut lines = Vec::new();
     for para in text.split('\n') {
