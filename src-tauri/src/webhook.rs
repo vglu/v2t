@@ -10,7 +10,7 @@
 //! connection is pinned to them; redirects are not followed and no proxy is
 //! used, so nothing else can pick the destination.
 
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::time::Duration;
 
 use hmac::{Hmac, Mac};
@@ -61,28 +61,46 @@ fn normalize_host(host: &str) -> Option<String> {
         .strip_prefix('[')
         .and_then(|h| h.strip_suffix(']'))
         .unwrap_or(host);
-    if let Ok(ip) = bare.parse::<IpAddr>() {
-        return Some(ip.to_string());
-    }
-    if bare.contains(['/', '\\', ':', '@', '?', '#', '[', ']']) {
+    // IPv6 is written differently by `std` and by the URL parser (IPv4-mapped).
+    let authority = if bare.parse::<Ipv6Addr>().is_ok() {
+        format!("[{bare}]")
+    } else if bare.contains(['/', '\\', ':', '@', '?', '#', '[', ']']) {
         return None;
-    }
-    let url = Url::parse(&format!("http://{bare}/")).ok()?;
-    let name = url.host_str()?.trim_end_matches('.');
+    } else {
+        bare.to_string()
+    };
+    let url = Url::parse(&format!("http://{authority}/")).ok()?;
+    let name = url
+        .host_str()?
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .trim_end_matches('.');
     (!name.is_empty()).then(|| name.to_string())
 }
 
 fn check_url(url: &str, allowed_hosts: &[String]) -> Result<Destination, String> {
-    let url = Url::parse(url).map_err(|e| format!("callback.url is not a valid URL: {e}"))?;
+    let mut url =
+        Url::parse(url).map_err(|e| format!("callback.url is not a valid URL: {e}"))?;
     if !matches!(url.scheme(), "http" | "https") {
         return Err(format!(
             "callback.url must start with http:// or https:// (got '{}:')",
             url.scheme()
         ));
     }
-    let raw = url.host_str().ok_or("callback.url has no host")?;
-    let host = raw.trim_start_matches('[').trim_end_matches(']');
-    let name = host.trim_end_matches('.');
+    let raw = url.host_str().ok_or("callback.url has no host")?.to_string();
+    // `host.` and `host` are one name. The request carries the form that is
+    // checked and pinned, so the client has no other name to resolve.
+    if raw.ends_with('.') {
+        url.set_host(Some(raw.trim_end_matches('.')))
+            .map_err(|e| format!("callback.url has no usable host: {e}"))?;
+    }
+    let host = url
+        .host_str()
+        .ok_or("callback.url has no host")?
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_string();
+    let name = host.as_str();
     let local = matches!(name, "localhost" | "127.0.0.1" | "::1");
     let listed = allowed_hosts
         .iter()
@@ -94,7 +112,6 @@ fn check_url(url: &str, allowed_hosts: &[String]) -> Result<Destination, String>
              Webhook allowed hosts (without that list only localhost, 127.0.0.1 and ::1 are allowed)"
         ));
     }
-    let host = host.to_string();
     Ok(Destination { url, host, local })
 }
 
