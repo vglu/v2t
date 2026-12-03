@@ -53,6 +53,12 @@ const NONE_STATED: &str = "None stated in the meeting.";
 
 /// Render `doc` with optional `frames` (screenshots) to `out_path` as PDF.
 pub fn render_brief_pdf(doc: &BriefDoc, frames: &[BriefFrame], out_path: &Path) -> Result<(), String> {
+    let bytes = render_brief_pdf_bytes(doc, frames)?;
+    std::fs::write(out_path, bytes).map_err(|e| format!("Failed to write PDF: {e}"))
+}
+
+/// Same rendering without touching the disk, for callers that publish later.
+pub fn render_brief_pdf_bytes(doc: &BriefDoc, frames: &[BriefFrame]) -> Result<Vec<u8>, String> {
     let default_title = match doc.doc_mode {
         BriefDocMode::Fdd => "Functional Design Document",
         BriefDocMode::Brief => "Design Document",
@@ -110,9 +116,7 @@ pub fn render_brief_pdf(doc: &BriefDoc, frames: &[BriefFrame], out_path: &Path) 
     // Important: ctx must be dropped before pdf.save() so the Rc refcount drops to 1.
     drop(ctx);
 
-    let bytes = pdf.save_to_bytes().map_err(|e| format!("PDF save failed: {e}"))?;
-    std::fs::write(out_path, bytes).map_err(|e| format!("Failed to write PDF: {e}"))?;
-    Ok(())
+    pdf.save_to_bytes().map_err(|e| format!("PDF save failed: {e}"))
 }
 
 fn write_header(ctx: &mut Ctx<'_>, doc: &BriefDoc, title: &str) {

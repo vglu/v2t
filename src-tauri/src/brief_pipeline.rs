@@ -18,6 +18,7 @@ use crate::gemini_key_store;
 use crate::pipeline;
 use crate::progress::{QueueJobProgressEvent, SinkHandle};
 use crate::settings::{AppSettings, BriefDocMode};
+use crate::settings_file;
 
 /// Maximum transcript length (chars) sent to the LLM in a single call.
 /// Approx 50k chars ≈ 1.5h of dense speech. Above this we truncate with a note.
@@ -92,6 +93,10 @@ pub async fn run_pipeline_with_provider(
     cancel: &CancellationToken,
     provider: Box<dyn BriefProvider>,
 ) -> Result<PathBuf, String> {
+    if cancel.is_cancelled() {
+        return Err(pipeline::JOB_CANCELLED_MSG.to_string());
+    }
+
     // ── Read transcript ───────────────────────────────────────────────────────
     let transcript_text = std::fs::read_to_string(transcript_path)
         .map_err(|e| format!("Could not read transcript: {e}"))?;
@@ -129,7 +134,6 @@ pub async fn run_pipeline_with_provider(
         .and_then(|n| n.to_str())
         .unwrap_or("recording");
 
-    // ── Create temp frames directory (sibling to transcript) ──────────────────
     let stem = transcript_path
         .file_stem()
         .and_then(|s| s.to_str())
@@ -137,7 +141,7 @@ pub async fn run_pipeline_with_provider(
     let out_dir = transcript_path
         .parent()
         .unwrap_or(Path::new("."));
-    let frames_dir = std::env::temp_dir().join(format!("v2t-brief-frames-{stem}"));
+    let frames_dir;
 
     // ── Frames: scene-change first; LLM only selects/captions ─────────────────
     let frames: Vec<BriefFrame> = if let Some(video) = video_path.filter(|p| p.is_file()) {
@@ -159,8 +163,8 @@ pub async fn run_pipeline_with_provider(
             return Err(pipeline::JOB_CANCELLED_MSG.to_string());
         }
 
-        let duration_secs = brief_frames::probe_duration_secs(&ffmpeg_path, video)
-            .await
+        let duration_secs = brief_frames::probe_duration_secs(&ffmpeg_path, video, cancel)
+            .await?
             .unwrap_or(0.0);
         if duration_secs > 1.0 {
             emit_brief_progress(
@@ -193,8 +197,13 @@ pub async fn run_pipeline_with_provider(
             ),
         );
 
+        frames_dir = tempfile::Builder::new()
+            .prefix("v2t-brief-frames-")
+            .tempdir()
+            .map_err(|e| format!("Could not create temporary Brief frames directory: {e}"))?;
         let extracted =
-            brief_frames::extract_frames(&ffmpeg_path, video, &anchors, &frames_dir, cancel).await?;
+            brief_frames::extract_frames(&ffmpeg_path, video, &anchors, frames_dir.path(), cancel)
+                .await?;
         emit_brief_progress(
             sink, job_id, "brief-frames-done",
             &format!("Extracted {} unique screenshot(s).", extracted.len()),
@@ -210,7 +219,6 @@ pub async fn run_pipeline_with_provider(
     };
 
     if cancel.is_cancelled() {
-        cleanup_frames_dir(&frames_dir);
         return Err(pipeline::JOB_CANCELLED_MSG.to_string());
     }
 
@@ -225,10 +233,7 @@ pub async fn run_pipeline_with_provider(
         );
         let decisions = match provider.gate_frames(&frames, cancel).await {
             Ok(d) => d,
-            Err(e) if e == pipeline::JOB_CANCELLED_MSG => {
-                cleanup_frames_dir(&frames_dir);
-                return Err(e);
-            }
+            Err(e) if e == pipeline::JOB_CANCELLED_MSG => return Err(e),
             Err(e) => {
                 emit_brief_progress(
                     sink,
@@ -283,11 +288,10 @@ pub async fn run_pipeline_with_provider(
     );
 
     let mut doc = match provider.generate_doc(&transcript_llm, &frames, source_name, cancel).await {
+        _ if cancel.is_cancelled() => return Err(pipeline::JOB_CANCELLED_MSG.to_string()),
         Ok(d) => d,
-        Err(e) => {
-            cleanup_frames_dir(&frames_dir);
-            return Err(format!("{mode_label} document generation failed: {e}"));
-        }
+        Err(e) if e == pipeline::JOB_CANCELLED_MSG => return Err(e),
+        Err(e) => return Err(format!("{mode_label} document generation failed: {e}")),
     };
     doc.doc_mode = settings.brief_doc_mode;
 
@@ -331,14 +335,40 @@ pub async fn run_pipeline_with_provider(
         }
     }
 
+    if cancel.is_cancelled() {
+        return Err(pipeline::JOB_CANCELLED_MSG.to_string());
+    }
+
+    // Both documents are prepared in temp files and published together, so Stop
+    // before publication leaves the previous export untouched.
+
     // ── Markdown (primary shareable doc, video-to-spec style) ─────────────────
     emit_brief_progress(sink, job_id, "brief-md", "Writing Markdown + screenshots…");
-    let md_path = match brief_md::write_design_markdown(
-        &doc,
-        &frames_with_captions,
-        out_dir,
-        stem,
-    ) {
+    if cancel.is_cancelled() {
+        return Err(pipeline::JOB_CANCELLED_MSG.to_string());
+    }
+    let staged_md =
+        brief_md::stage_design_markdown(&doc, &frames_with_captions, out_dir, stem);
+
+    if cancel.is_cancelled() {
+        return Err(pipeline::JOB_CANCELLED_MSG.to_string());
+    }
+
+    // ── Render PDF ────────────────────────────────────────────────────────────
+    emit_brief_progress(sink, job_id, "brief-pdf", "Rendering PDF…");
+
+    let suffix = settings.brief_doc_mode.pdf_suffix();
+    let pdf_path = out_dir.join(format!("{stem}.{suffix}.pdf"));
+    let staged_pdf = brief_pdf::render_brief_pdf_bytes(&doc, &frames_with_captions).and_then(|bytes| {
+        settings_file::stage(&pdf_path, &bytes).map_err(|e| format!("Failed to write PDF: {e}"))
+    });
+
+    // Last point where Stop wins: once publication starts, the result is reported.
+    if cancel.is_cancelled() {
+        return Err(pipeline::JOB_CANCELLED_MSG.to_string());
+    }
+
+    let md_path = match staged_md.and_then(brief_md::StagedMarkdown::commit) {
         Ok(p) => {
             emit_brief_progress(
                 sink,
@@ -358,19 +388,9 @@ pub async fn run_pipeline_with_provider(
             None
         }
     };
-
-    // ── Render PDF ────────────────────────────────────────────────────────────
-    emit_brief_progress(sink, job_id, "brief-pdf", "Rendering PDF…");
-
-    let suffix = settings.brief_doc_mode.pdf_suffix();
-    let pdf_path = out_dir.join(format!("{stem}.{suffix}.pdf"));
-    if let Err(e) = brief_pdf::render_brief_pdf(&doc, &frames_with_captions, &pdf_path) {
-        cleanup_frames_dir(&frames_dir);
-        return Err(format!("PDF rendering failed: {e}"));
-    }
-
-    // ── Cleanup temp frames ───────────────────────────────────────────────────
-    cleanup_frames_dir(&frames_dir);
+    staged_pdf
+        .and_then(|staged| staged.commit().map_err(|e| format!("Failed to write PDF: {e}")))
+        .map_err(|e| format!("PDF rendering failed: {e}"))?;
 
     let saved = md_path
         .as_ref()
@@ -395,12 +415,6 @@ fn emit_brief_progress(sink: &SinkHandle, job_id: &str, phase: &str, message: &s
         subtask_total: None,
         subtask_percent: None,
     }));
-}
-
-fn cleanup_frames_dir(frames_dir: &Path) {
-    if frames_dir.is_dir() {
-        let _ = std::fs::remove_dir_all(frames_dir);
-    }
 }
 
 /// Truncate transcript to `max_chars` at a line boundary if possible.
@@ -808,6 +822,71 @@ fn parse_vtt_start_time(line: &str) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn card47_stop_during_document_generation_is_cancelled() {
+        struct NullSink;
+        impl crate::progress::ProgressSink for NullSink {
+            fn emit(&self, _: crate::progress::JobEvent) {}
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let transcript = dir.path().join("card47-cancel.txt");
+        std::fs::write(&transcript, "A discussion about the release.").unwrap();
+        let sink: SinkHandle = std::sync::Arc::new(NullSink);
+        let cancel = CancellationToken::new();
+        let result = run_pipeline_with_provider(
+            &sink,
+            "card47",
+            &transcript,
+            None,
+            None,
+            &AppSettings::default(),
+            &cancel,
+            Box::new(crate::brief_provider::MockProvider::failing_doc(
+                pipeline::JOB_CANCELLED_MSG,
+            )),
+        )
+        .await;
+
+        assert_eq!(result.unwrap_err(), pipeline::JOB_CANCELLED_MSG);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[tokio::test]
+    async fn card47_brief_does_not_remove_another_runs_frames() {
+        struct NullSink;
+        impl crate::progress::ProgressSink for NullSink {
+            fn emit(&self, _: crate::progress::JobEvent) {}
+        }
+
+        let other_run = tempfile::Builder::new()
+            .prefix("v2t-brief-frames-")
+            .tempdir()
+            .unwrap();
+        let other_frame = other_run.path().join("frame.png");
+        std::fs::write(&other_frame, b"another run's frame").unwrap();
+        let name = other_run.path().file_name().unwrap().to_str().unwrap();
+        let stem = name.strip_prefix("v2t-brief-frames-").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let transcript = dir.path().join(format!("{stem}.txt"));
+        std::fs::write(&transcript, "A discussion about the release.").unwrap();
+        let sink: SinkHandle = std::sync::Arc::new(NullSink);
+        let error = run_pipeline_with_provider(
+            &sink,
+            "card47",
+            &transcript,
+            None,
+            None,
+            &AppSettings::default(),
+            &CancellationToken::new(),
+            Box::new(crate::brief_provider::MockProvider::failing_doc("test failure")),
+        )
+        .await
+        .unwrap_err();
+        assert!(error.contains("test failure"));
+        assert_eq!(std::fs::read(other_frame).unwrap(), b"another run's frame");
+    }
 
     #[tokio::test]
     async fn card33_empty_transcript_reaches_provider() {

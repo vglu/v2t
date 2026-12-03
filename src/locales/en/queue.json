@@ -101,6 +101,7 @@
   "drop_zone_title": "Drop files or a folder here",
   "drop_zone": "Drop files or a folder here — folders are scanned for media.",
   "btn": {
+    "stop_brief": "Stop Brief",
     "add_files": "Choose files",
     "add_folder": "Choose folder",
     "add_urls": "Add items",

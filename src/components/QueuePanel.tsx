@@ -172,6 +172,8 @@ export function QueuePanel({
   const stopRequestsRef = useRef<Promise<void>[]>([]);
   const [queueRunning, setQueueRunning] = useState(false);
   const [retryingBrowser, setRetryingBrowser] = useState(false);
+  const briefRetriesRef = useRef(new Set<string>());
+  const [briefRetries, setBriefRetries] = useState<ReadonlySet<string>>(new Set());
   const [ocrEstimate, setOcrEstimate] = useState<CostEstimate | null>(null);
   const [brokenLinksPath, setBrokenLinksPath] = useState("");
   const [queueLoad, setQueueLoad] = useState<QueueLoad>({
@@ -699,6 +701,9 @@ export function QueuePanel({
     for (const id of runningIds) {
       stopRequestsRef.current.push(cancelQueueJob(id));
     }
+    for (const id of briefRetriesRef.current) {
+      stopRequestsRef.current.push(cancelQueueJob(`${id}:brief`));
+    }
     cancelAcquirePendingSnapshot(runnerItemsRef.current);
     cancelTranscribePendingSnapshot(runnerItemsRef.current.filter((it) => it.acquire.status === "done"));
     appendLog(t("msg.stop_requested"));
@@ -974,19 +979,25 @@ export function QueuePanel({
 
   const retryBriefForItem = useCallback(
     async (item: QueueItem) => {
-      if (!item.transcriptPath) return;
+      const active = briefRetriesRef.current;
+      if (!item.transcriptPath || active.has(item.id)) return;
+      active.add(item.id);
+      setBriefRetries(new Set(active));
       const videoPath = item.artifact?.videoForBrief ?? null;
       appendLog(`Brief: generating design doc for ${item.displayLabel}…`);
-      const pdfPath = await runBriefForItem(
-        item.id,
-        item.transcriptPath,
-        videoPath,
-        settings,
-      );
-      if (pdfPath) {
+      try {
+        const pdfPath = await runBriefForItem(item.id, item.transcriptPath, videoPath, settings);
         appendLog(`Brief: PDF saved → ${pdfPath}`);
-      } else {
-        appendLog(`Brief: failed for ${item.displayLabel}`);
+      } catch (e) {
+        const message = e instanceof Error ? e.message : String(e);
+        appendLog(
+          message === "Job cancelled"
+            ? `Brief: cancelled for ${item.displayLabel}`
+            : `Brief: failed for ${item.displayLabel}: ${message}`,
+        );
+      } finally {
+        active.delete(item.id);
+        setBriefRetries(new Set(active));
       }
     },
     [appendLog, settings],
@@ -1463,7 +1474,12 @@ export function QueuePanel({
             ) : null}
 
             {items.some((it) => ["done", "error", "cancelled"].includes(itemStatus(it))) ? (
-              <button type="button" className="quiet-action" onClick={clearDone}>
+              <button
+                type="button"
+                className="quiet-action"
+                onClick={clearDone}
+                disabled={briefRetries.size > 0}
+              >
                 {t("btn.clear_done")}
               </button>
             ) : null}
@@ -1473,6 +1489,7 @@ export function QueuePanel({
                 type="button"
                 className="quiet-action"
                 onClick={() => void clearAll()}
+                disabled={briefRetries.size > 0}
               >
                 {t("btn.clear_all")}
               </button>
@@ -1562,10 +1579,11 @@ export function QueuePanel({
                           const canOpenResult =
                             it.transcribe.status === "done" &&
                             Boolean(outPath?.trim());
-                          const rawProgress =
-                            it.transcribe.status === "running"
-                              ? itemProgress[it.id]
-                              : undefined;
+                          const briefRunning = briefRetries.has(it.id);
+                          const snapshot = itemProgress[it.id];
+                          const rawProgress = briefRunning
+                            ? (snapshot?.phase.startsWith("brief-") ? snapshot : undefined)
+                            : it.transcribe.status === "running" ? snapshot : undefined;
                           // Ignore leftover download-phase snapshots so the bar
                           // does not stick at yt-dlp 100% while whisper starts.
                           const progress =
@@ -1593,6 +1611,7 @@ export function QueuePanel({
                               retryDisabled={queueRunning || retryingBrowser}
                               onRetrySubtask={() => retryTranscribeStage(it)}
                               showRetryBrief={settings.generateBrief && Boolean(settings.geminiApiKey)}
+                              briefRunning={briefRunning}
                               onRetryBrief={retryBriefForItem}
                             />
                           );
@@ -1671,6 +1690,7 @@ type QueueItemRowProps = {
   onRetrySubtask: () => void;
   onRetryBrief?: (item: QueueItem) => void;
   showRetryBrief?: boolean;
+  briefRunning?: boolean;
 };
 
 function QueueItemRow({
@@ -1688,6 +1708,7 @@ function QueueItemRow({
   onRetrySubtask,
   onRetryBrief,
   showRetryBrief,
+  briefRunning = false,
 }: QueueItemRowProps) {
   const { t: tQueue } = useTranslation("queue");
 
@@ -1703,7 +1724,7 @@ function QueueItemRow({
     showWaitingForTranscription ||
     (lane === "download"
       ? item.acquire.status === "running" && progress != null
-      : item.transcribe.status === "running" && progress != null);
+      : (item.transcribe.status === "running" || briefRunning) && progress != null);
 
   const displayProgress: JobProgressSnapshot | undefined = showWaitingForTranscription
     ? {
@@ -1817,7 +1838,15 @@ function QueueItemRow({
               </button>
             ) : null}
 
-            {showRetryBrief && onRetryBrief && canOpenResult ? (
+            {briefRunning ? (
+              <button
+                type="button"
+                className="queue-table-action-btn queue-table-action-btn--brief"
+                onClick={() => void cancelQueueJob(`${item.id}:brief`)}
+              >
+                {tQueue("btn.stop_brief")}
+              </button>
+            ) : showRetryBrief && onRetryBrief && canOpenResult ? (
               <button
                 type="button"
                 className="queue-table-action-btn queue-table-action-btn--brief"

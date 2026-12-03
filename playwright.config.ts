@@ -13,7 +13,10 @@ export default defineConfig({
     ...devices["Desktop Chrome"],
   },
   webServer: {
-    command: "npm run dev",
+    // Run against the production build: the Vite dev server serves hundreds of unbundled
+    // modules (every locale JSON separately) and the first page load took ~30 s, which sat
+    // exactly on the 30 s test timeout and made the first test flaky.
+    command: "npm run build && npx vite preview --host localhost --port 1420 --strictPort",
     url: "http://localhost:1420",
     reuseExistingServer: !process.env.CI,
     timeout: 180_000,

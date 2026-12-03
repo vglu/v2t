@@ -279,6 +279,198 @@ enum Pass {
 
 const PASSES: [Pass; 3] = [Pass::DetectMoments, Pass::GenerateDoc, Pass::GateFrames];
 
+#[tokio::test]
+async fn card47_brief_stop_interrupts_stalled_response_bodies() {
+    use tokio::io::AsyncWriteExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let transcript = dir.path().join("recording.txt");
+    std::fs::write(&transcript, "A discussion about the release.").unwrap();
+    let settings = AppSettings::default();
+    let sink: SinkHandle = Arc::new(NullSink);
+    for status in ["200 OK", "403 Forbidden"] {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/v1beta", listener.local_addr().unwrap());
+        let cancel = CancellationToken::new();
+        let stop = cancel.clone();
+        let server = tokio::spawn(async move {
+            let (mut connection, _) = listener.accept().await.unwrap();
+            let response = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{{"
+            );
+            connection.write_all(response.as_bytes()).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            stop.cancel();
+            std::future::pending::<()>().await;
+        });
+        let provider = GeminiProvider::new(KEY.into(), MODEL.into(), settings.brief_doc_mode)
+            .with_base_url(&base);
+        let result = tokio::time::timeout(
+            Duration::from_secs(2),
+            crate::brief_pipeline::run_pipeline_with_provider(
+                &sink, "card47", &transcript, None, None, &settings, &cancel, Box::new(provider),
+            ),
+        )
+        .await;
+        server.abort();
+        assert!(cancel.is_cancelled(), "the server never requested Stop");
+        assert_eq!(
+            result
+                .expect("Brief did not stop reading the response body")
+                .unwrap_err(),
+            crate::pipeline::JOB_CANCELLED_MSG
+        );
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+}
+
+struct StopBriefOnProgress {
+    registry: crate::cancel_registry::JobCancelRegistry,
+    stop_phase: &'static str,
+    phases: std::sync::Mutex<Vec<String>>,
+}
+
+impl ProgressSink for StopBriefOnProgress {
+    fn emit(&self, event: JobEvent) {
+        if let JobEvent::QueueJobProgress(progress) = event {
+            if progress.phase == self.stop_phase {
+                self.registry.cancel_job_and_stages(&progress.job_id);
+            }
+            self.phases.lock().unwrap().push(progress.phase);
+        }
+    }
+}
+
+const PREVIOUS_MD: &[u8] = b"previous markdown";
+const PREVIOUS_PDF: &[u8] = b"previous pdf";
+
+fn dir_names(dir: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+/// Re-export over an existing document pair and press Stop at `stop_phase`.
+/// `written` says whether the export is already on disk at that moment.
+async fn assert_brief_stop_during_export(stop_phase: &'static str, written: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let transcript = dir.path().join("recording.txt");
+    std::fs::write(&transcript, "A discussion about the release.").unwrap();
+    let md = transcript.with_extension("fdd.md");
+    let pdf = transcript.with_extension("fdd.pdf");
+    std::fs::write(&md, PREVIOUS_MD).unwrap();
+    std::fs::write(&pdf, PREVIOUS_PDF).unwrap();
+    let names_before = dir_names(dir.path());
+    let settings = AppSettings {
+        brief_doc_mode: BriefDocMode::Fdd,
+        ..AppSettings::default()
+    };
+    let progress = Arc::new(StopBriefOnProgress {
+        registry: crate::cancel_registry::JobCancelRegistry::default(),
+        stop_phase,
+        phases: Default::default(),
+    });
+    let sink: SinkHandle = progress.clone();
+    let cancel = progress.registry.register_brief_retry("card47").unwrap();
+    let response = serde_json::json!({
+        "candidates": [{"content": {"parts": [{"text": r#"{"purpose":"Document the release"}"#}]}}]
+    });
+    let (base, _rx) = serve_once("200 OK", &response.to_string());
+    let provider =
+        GeminiProvider::new(KEY.into(), MODEL.into(), settings.brief_doc_mode).with_base_url(&base);
+
+    let result = crate::brief_pipeline::run_pipeline_with_provider(
+        &sink, "card47", &transcript, None, None, &settings, &cancel, Box::new(provider),
+    )
+    .await;
+
+    assert!(cancel.is_cancelled(), "Stop was not reached: {result:?}");
+    let phases = progress.phases.lock().unwrap();
+    assert_eq!(dir_names(dir.path()), names_before, "Stop at {stop_phase} left files behind");
+    if written {
+        assert_eq!(
+            result,
+            Ok(pdf.clone()),
+            "Stop at {stop_phase} came after the export was written"
+        );
+        assert!(phases.iter().any(|phase| phase == "brief-done"));
+        assert!(std::fs::read_to_string(&md).unwrap().contains("Document the release"));
+        assert!(std::fs::read(&pdf).unwrap().starts_with(b"%PDF-"));
+    } else {
+        assert_eq!(
+            result,
+            Err(crate::pipeline::JOB_CANCELLED_MSG.to_string()),
+            "Stop at {stop_phase} must not report a successful export"
+        );
+        assert!(
+            std::fs::read(&md).unwrap() == PREVIOUS_MD,
+            "Stop at {stop_phase} changed the previous Markdown"
+        );
+        assert!(
+            std::fs::read(&pdf).unwrap() == PREVIOUS_PDF,
+            "Stop at {stop_phase} changed the previous PDF"
+        );
+        assert!(!phases.iter().any(|phase| phase == "brief-done"));
+        assert!(!phases.iter().any(|phase| phase == "brief-md-done"));
+    }
+}
+
+#[tokio::test]
+async fn card47_brief_stop_during_export_markdown() {
+    assert_brief_stop_during_export("brief-md", false).await;
+}
+
+#[tokio::test]
+async fn card47_brief_stop_during_export_pdf() {
+    assert_brief_stop_during_export("brief-pdf", false).await;
+}
+
+#[tokio::test]
+async fn card47_brief_stop_after_export_is_written_reports_success() {
+    assert_brief_stop_during_export("brief-md-done", true).await;
+}
+
+async fn generate_fdd(json: serde_json::Value) -> Result<crate::brief_provider::BriefDoc, String> {
+    let response = serde_json::json!({
+        "candidates": [{"content": {"parts": [{"text": json.to_string()}]}}]
+    });
+    let (base, _rx) = serve_once("200 OK", &response.to_string());
+    GeminiProvider::new(KEY.into(), MODEL.into(), BriefDocMode::Fdd)
+        .with_base_url(&base)
+        .generate_doc("transcript", &[], "rec.mp4", &CancellationToken::new())
+        .await
+}
+
+#[tokio::test]
+async fn card47_brief_rejects_empty_generated_documents() {
+    for json in [
+        serde_json::json!({}),
+        serde_json::json!({"title": "Design", "purpose": "  ", "business_rules": []}),
+    ] {
+        assert_eq!(
+            generate_fdd(json).await.unwrap_err(),
+            "Gemini returned an empty design document"
+        );
+    }
+}
+
+#[tokio::test]
+async fn card47_brief_preserves_numeric_ids() {
+    let doc = generate_fdd(serde_json::json!({
+        "business_rules": [{"id": 13, "text": "Allow manual approval"}],
+        "work_items": [{"id": 1129017, "title": "Approval workflow", "source": "screenshot"}]
+    }))
+    .await
+    .unwrap();
+    assert_eq!(doc.business_rules[0].id, "13");
+    assert_eq!(doc.work_items.len(), 1);
+    assert_eq!(doc.work_items[0].id, "1129017");
+    assert_eq!(doc.work_items[0].title, "Approval workflow");
+}
+
 /// One `BriefProvider` call that must fail; returns the error text.
 async fn brief_error(base: &str, pass: Pass) -> String {
     let provider: Box<dyn BriefProvider> = Box::new(
