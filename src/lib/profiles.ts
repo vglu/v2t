@@ -10,7 +10,8 @@ export const NAMED_PROFILES: Exclude<ProfileId, "custom">[] = [
 
 /** Fields owned by presets. Keys, paths, output folder, tokens and the online
  * service (address and model) are never touched: the saved key belongs to that
- * service and must not be sent to another one. */
+ * service and must not be sent to another one. Nor is the browser whose cookies
+ * are read: only the user chooses that. */
 export type PresetSlice = Pick<
   AppSettings,
   | "exportWebVtt"
@@ -24,7 +25,6 @@ export type PresetSlice = Pick<
   | "downloadedAudioFormat"
   | "whisperModel"
   | "recursiveFolderScan"
-  | "cookiesFromBrowser"
   | "whisperAcceleration"
   | "visionMode"
   | "geminiFreeTier"
@@ -43,7 +43,6 @@ function sliceFrom(s: AppSettings): PresetSlice {
     downloadedAudioFormat: s.downloadedAudioFormat,
     whisperModel: s.whisperModel,
     recursiveFolderScan: s.recursiveFolderScan,
-    cookiesFromBrowser: s.cookiesFromBrowser,
     whisperAcceleration: s.whisperAcceleration,
     visionMode: s.visionMode,
     geminiFreeTier: s.geminiFreeTier,
@@ -63,7 +62,6 @@ const PRESETS: Record<Exclude<ProfileId, "custom">, PresetSlice> = {
     downloadedAudioFormat: "original",
     whisperModel: "base",
     recursiveFolderScan: false,
-    cookiesFromBrowser: "auto",
     whisperAcceleration: "auto",
     visionMode: "disabled",
     geminiFreeTier: true,
@@ -80,7 +78,6 @@ const PRESETS: Record<Exclude<ProfileId, "custom">, PresetSlice> = {
     downloadedAudioFormat: "m4a",
     whisperModel: "large-v3",
     recursiveFolderScan: false,
-    cookiesFromBrowser: "auto",
     whisperAcceleration: "auto",
     visionMode: "disabled",
     geminiFreeTier: true,
@@ -97,7 +94,6 @@ const PRESETS: Record<Exclude<ProfileId, "custom">, PresetSlice> = {
     downloadedAudioFormat: "m4a",
     whisperModel: "large-v3",
     recursiveFolderScan: true,
-    cookiesFromBrowser: "auto",
     whisperAcceleration: "auto",
     visionMode: "disabled",
     geminiFreeTier: true,

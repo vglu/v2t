@@ -7,7 +7,8 @@ export type TranscriptionMode =
 
 export type VisionMode = "disabled" | "gemini";
 
-/** Browser to pull yt-dlp cookies from. "auto" = OS default; "none" = disabled. */
+/** Browser to pull yt-dlp cookies from; "none" = disabled (default). "auto" is
+ * what 2.x stored: it reads nothing, and loading turns it into "none". */
 export type CookiesFromBrowser = "auto" | "chrome" | "brave" | "edge" | "firefox" | "none";
 
 /** Audio format when saving downloaded audio. "original" = no re-encode. */
@@ -79,6 +80,10 @@ export type AppSettings = {
   ytDlpIgnoreConfig: boolean;
   /** Browser for yt-dlp --cookies-from-browser (helps with age-gated YouTube / TikTok). */
   cookiesFromBrowser: CookiesFromBrowser;
+  /** Profile of that browser; empty → the one yt-dlp picks. */
+  cookiesProfile?: string | null;
+  /** The user has not yet been told that "auto" no longer reads a browser. */
+  cookiesAutoNotice?: boolean;
   deleteAudioAfter: boolean;
   /** URL jobs: also save merged best-quality video (.mp4) to the output folder (second yt-dlp pass). */
   keepDownloadedVideo: boolean;
@@ -207,7 +212,7 @@ export const defaultAppSettings: AppSettings = {
   ytDlpPath: null,
   ytDlpJsRuntimes: null,
   ytDlpIgnoreConfig: true,
-  cookiesFromBrowser: "auto",
+  cookiesFromBrowser: "none",
   deleteAudioAfter: true,
   keepDownloadedVideo: false,
   keepDownloadedAudio: false,

@@ -44,6 +44,52 @@ pub enum DownloadFailureKind {
     Other,
 }
 
+/// The next step for [`DownloadFailureKind::BotCheck`].
+pub const BOT_CHECK_HINT: &str = "YouTube asks to confirm that you are not a bot. Choose a browser \
+where you are signed in to YouTube (cookies from browser, in Settings), or try again later or from \
+another network.";
+
+/// `stderr` without the paths in its lines about cookies: they name the user and
+/// the browser profile, and the text goes to the log and to job errors.
+pub fn redact_cookie_paths(stderr: &[u8]) -> Vec<u8> {
+    let text = String::from_utf8_lossy(stderr);
+    if !text.to_ascii_lowercase().contains("cookie") {
+        return stderr.to_vec();
+    }
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        let body = line.trim_end_matches(['\r', '\n']);
+        match path_start(body).filter(|_| body.to_ascii_lowercase().contains("cookie")) {
+            Some(at) => {
+                out.push_str(&body[..at]);
+                out.push_str("<path>");
+                out.push_str(&line[body.len()..]);
+            }
+            None => out.push_str(line),
+        }
+    }
+    out.into_bytes()
+}
+
+/// Where the first local path of a line begins. The rest of the line is dropped
+/// with it: a path may contain spaces. Links are not paths.
+fn path_start(line: &str) -> Option<usize> {
+    let b = line.as_bytes();
+    (0..b.len()).find(|&i| {
+        let before = i.checked_sub(1).map(|p| b[p]);
+        let next = b.get(i + 1).copied();
+        let after_break = matches!(before, None | Some(b' ' | b'"' | b'\'' | b'=' | b'('));
+        let drive = b[i].is_ascii_alphabetic()
+            && next == Some(b':')
+            && matches!(b.get(i + 2), Some(b'\\' | b'/'))
+            && !before.is_some_and(|c| c.is_ascii_alphanumeric());
+        let network = b[i] == b'\\' && next == Some(b'\\');
+        let rooted = after_break
+            && ((b[i] == b'/' && next != Some(b'/')) || (b[i] == b'~' && next == Some(b'/')));
+        drive || network || rooted
+    })
+}
+
 /// Classify a yt-dlp failure from its stderr bytes.
 pub fn classify(stderr: &[u8]) -> DownloadFailureKind {
     if yt_dlp_cookie_db_failure(stderr) {
@@ -58,6 +104,10 @@ pub fn classify(stderr: &[u8]) -> DownloadFailureKind {
         || text.contains("blocked from accessing this post")
     {
         return DownloadFailureKind::IpBlocked;
+    }
+    // "…confirm you’re not a bot", with a typographic or a plain apostrophe.
+    if text.contains("sign in to confirm you") && text.contains("not a bot") {
+        return DownloadFailureKind::BotCheck;
     }
     if text.contains("http error 429") {
         return DownloadFailureKind::RateLimited;
@@ -116,6 +166,7 @@ impl DownloadFailureKind {
         matches!(
             self,
             DownloadFailureKind::IpBlocked
+                | DownloadFailureKind::BotCheck
                 | DownloadFailureKind::Unsupported
                 | DownloadFailureKind::Unavailable
         )

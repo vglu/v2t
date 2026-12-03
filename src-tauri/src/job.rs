@@ -636,6 +636,10 @@ pub async fn run_acquire_stage(
     pacing: Option<&PacingConfig>,
 ) -> Result<AcquireOutcome, String> {
     crate::yt_dlp_args::check_url_source(&source, &source_kind)?;
+    // Before any request: a link must not go out without the profile asked for.
+    if source_kind == "url" || pipeline::is_http_url(&source) {
+        settings.check_cookies_profile()?;
+    }
     let out_dir = require_output_dir(&settings)?;
     let law = OutputLaw::for_app(&app);
 
@@ -687,7 +691,7 @@ pub async fn run_acquire_stage(
             match yt_dlp_metadata::resolve_playlist_metadata(
                 &yt_dlp,
                 &source,
-                settings.cookies_from_browser.yt_dlp_arg(),
+                settings.cookies_arg().as_deref(),
                 settings.yt_dlp_js_runtimes.as_deref(),
                 settings.yt_dlp_config_files(),
                 &cancel,
@@ -801,10 +805,7 @@ they cannot be downloaded as a single yt-dlp playlist"
         ffmpeg_path_override.clone(),
         yt_dlp_path_override.clone(),
         settings.yt_dlp_js_runtimes.clone(),
-        settings
-            .cookies_from_browser
-            .yt_dlp_arg()
-            .map(str::to_string),
+        settings.cookies_arg(),
         settings.yt_dlp_config_files(),
         &cancel,
         settings.keep_downloaded_video,
@@ -865,7 +866,7 @@ they cannot be downloaded as a single yt-dlp playlist"
         match media_info::fetch_remote_facts(
             &yt_dlp,
             &source,
-            settings.cookies_from_browser.yt_dlp_arg(),
+            settings.cookies_arg().as_deref(),
             settings.yt_dlp_js_runtimes.as_deref(),
             settings.yt_dlp_config_files(),
             &cancel,
@@ -1912,7 +1913,8 @@ async fn try_subs_fast_path(
     gate: Option<&HostGate>,
     pacing: Option<&PacingConfig>,
 ) -> Result<Option<ProcessQueueItemOutcome>, String> {
-    let cookies = settings.cookies_from_browser.yt_dlp_arg();
+    let cookies = settings.cookies_arg();
+    let cookies = cookies.as_deref();
     let js = settings.yt_dlp_js_runtimes.as_deref();
 
     // A finished result of this source (under any name): no probe, no download.
@@ -1959,6 +1961,10 @@ async fn try_subs_fast_path(
             let kind = yt_dlp_error::classify(e.as_bytes());
             if kind.is_fatal_for_url() {
                 let mut msg = format!("[{}] {e}", kind.label());
+                if kind == yt_dlp_error::DownloadFailureKind::BotCheck {
+                    msg.push_str("\n\n");
+                    msg.push_str(yt_dlp_error::BOT_CHECK_HINT);
+                }
                 if kind == yt_dlp_error::DownloadFailureKind::IpBlocked {
                     msg.push_str(
                         "\n\nThis IP is blocked for this post. Further retries will not help — \

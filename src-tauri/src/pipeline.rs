@@ -109,6 +109,10 @@ interval (e.g. 15–30s), update yt-dlp, or try later via VPN / another network.
 happening, raise Download min interval or pause the queue.",
             );
         }
+        DownloadFailureKind::BotCheck => {
+            msg.push_str("\n\n");
+            msg.push_str(yt_dlp_error::BOT_CHECK_HINT);
+        }
         _ => {}
     }
     msg
@@ -877,7 +881,7 @@ pub(crate) async fn run_yt_dlp_streaming(
     Ok(std::process::Output {
         status,
         stdout: stdout_bytes,
-        stderr: stderr_bytes,
+        stderr: yt_dlp_error::redact_cookie_paths(&stderr_bytes),
     })
 }
 
@@ -905,7 +909,9 @@ pub(crate) async fn run_yt_dlp_paced(
     let outcome = match &result {
         Ok(out) if out.status.success() => Some(PacingOutcome::Ok),
         Ok(out) => match yt_dlp_error::classify(&out.stderr) {
-            DownloadFailureKind::RateLimited | DownloadFailureKind::IpBlocked => {
+            DownloadFailureKind::RateLimited
+            | DownloadFailureKind::IpBlocked
+            | DownloadFailureKind::BotCheck => {
                 Some(PacingOutcome::RateLimited)
             }
             DownloadFailureKind::ServiceUnavailable | DownloadFailureKind::Forbidden => {

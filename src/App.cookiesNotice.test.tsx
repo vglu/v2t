@@ -4,7 +4,7 @@
  */
 import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 import { SettingsPanel } from "./components/SettingsPanel";
 import { applyPreset, reconcileProfileId } from "./lib/profiles";
@@ -100,9 +100,9 @@ describe("browser cookies are the user's own choice", () => {
         onChange={() => {}}
         onSave={() => {}}
         apiInfo={null}
-        onApplyApiSettings={async () => null}
-        onRegenerateApiToken={async () => null}
-        onPersistChange={async () => {}}
+        onApplyApiSettings={vi.fn()}
+        onRegenerateApiToken={vi.fn()}
+        onPersistChange={vi.fn().mockResolvedValue(undefined)}
         onChangeAfterWait={() => {}}
         onLanguageChange={() => {}}
         saving={false}

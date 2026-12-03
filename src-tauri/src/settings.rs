@@ -168,14 +168,15 @@ pub enum TranscriptionMode {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub enum CookiesFromBrowser {
-    /// OS default: Edge on Windows, Chrome on macOS, Firefox on Linux.
-    #[default]
+    /// What 2.x stored by default: a browser picked by the OS. It is not a
+    /// choice of the user, so it reads nothing; loading turns it into `none`.
     Auto,
     Chrome,
     Brave,
     Edge,
     Firefox,
     /// Disabled — do not pass --cookies-from-browser.
+    #[default]
     #[serde(rename = "none")]
     Disabled,
 }
@@ -255,24 +256,29 @@ impl CookiesFromBrowser {
     /// Returns the yt-dlp `--cookies-from-browser` value, or `None` if disabled.
     pub fn yt_dlp_arg(&self) -> Option<&'static str> {
         match self {
-            CookiesFromBrowser::Auto => {
-                // Firefox: plain SQLite cookies. Chrome/Edge on Windows often fail
-                // (locked DB + app-bound encryption since Chrome 127).
-                if cfg!(target_os = "windows") {
-                    Some("firefox")
-                } else if cfg!(target_os = "macos") {
-                    Some("chrome")
-                } else {
-                    Some("firefox")
-                }
-            }
             CookiesFromBrowser::Chrome => Some("chrome"),
             CookiesFromBrowser::Brave => Some("brave"),
             CookiesFromBrowser::Edge => Some("edge"),
             CookiesFromBrowser::Firefox => Some("firefox"),
-            CookiesFromBrowser::Disabled => None,
+            CookiesFromBrowser::Auto | CookiesFromBrowser::Disabled => None,
         }
     }
+}
+
+/// A file without the field was written by a build that read it as `auto`.
+fn cookies_as_2x_read_them() -> CookiesFromBrowser {
+    CookiesFromBrowser::Auto
+}
+
+/// Whether a profile name can follow `browser:` on a yt-dlp command line: it
+/// must not read as an option, climb out of the profile folder, or turn into a
+/// container name (`::`).
+pub(crate) fn is_usable_profile(profile: &str) -> bool {
+    !profile.starts_with('-')
+        && !profile.starts_with(':')
+        && !profile.contains("::")
+        && !profile.chars().any(char::is_control)
+        && !profile.split(['/', '\\']).any(|part| part == "..")
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -329,8 +335,14 @@ pub struct AppSettings {
     #[serde(default = "default_whisper_model_id")]
     pub whisper_model: String,
     /// Browser for yt-dlp `--cookies-from-browser` (helps with age-gated YouTube / TikTok).
-    #[serde(default)]
+    #[serde(default = "cookies_as_2x_read_them")]
     pub cookies_from_browser: CookiesFromBrowser,
+    /// Profile of that browser; empty → the one yt-dlp picks.
+    #[serde(default)]
+    pub cookies_profile: Option<String>,
+    /// The user has not yet been told that `auto` no longer reads a browser.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cookies_auto_notice: bool,
     /// `local Whisper` backend (CPU vs CUDA vs Vulkan). `Auto` resolves based on detected GPU.
     #[serde(default)]
     pub whisper_acceleration: WhisperAcceleration,
@@ -555,7 +567,9 @@ impl Default for AppSettings {
             whisper_cli_path: None,
             whisper_models_dir: None,
             whisper_model: default_whisper_model_id(),
-            cookies_from_browser: CookiesFromBrowser::Auto,
+            cookies_from_browser: CookiesFromBrowser::Disabled,
+            cookies_profile: None,
+            cookies_auto_notice: false,
             whisper_acceleration: WhisperAcceleration::Auto,
             use_subtitles_when_available: true,
             subtitle_priority_langs: default_subtitle_priority_langs(),
@@ -613,13 +627,34 @@ impl AppSettings {
     }
 
     /// The `--cookies-from-browser` value of the requests built for these settings.
+    /// `None` without a chosen browser, and with a profile that cannot be passed
+    /// on: another profile must not be read instead.
     pub(crate) fn cookies_arg(&self) -> Option<String> {
-        self.cookies_from_browser.yt_dlp_arg().map(str::to_string)
+        let browser = self.cookies_from_browser.yt_dlp_arg()?;
+        match self.chosen_profile() {
+            None => Some(browser.to_string()),
+            Some(p) if is_usable_profile(p) => Some(format!("{browser}:{p}")),
+            Some(_) => None,
+        }
+    }
+
+    fn chosen_profile(&self) -> Option<&str> {
+        self.cookies_profile
+            .as_deref()
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
     }
 
     /// Whether the stored browser profile can be passed to yt-dlp.
     pub(crate) fn check_cookies_profile(&self) -> Result<(), String> {
-        Ok(())
+        match self.chosen_profile() {
+            Some(p) if self.cookies_from_browser.yt_dlp_arg().is_some() && !is_usable_profile(p) => {
+                Err("The browser profile is not usable: it must not start with '-' or ':' or \
+                     contain '..' or '::'. Choose the profile again in Settings."
+                    .to_string())
+            }
+            _ => Ok(()),
+        }
     }
 
     /// What every yt-dlp request built for these settings must be told.
@@ -874,6 +909,12 @@ pub fn load_with_documents(
         }
     };
     s.unread_secrets.clear();
+    // Cookies are read only by explicit choice. The notice stays in the settings
+    // until the interface saves them without it.
+    if s.cookies_from_browser == CookiesFromBrowser::Auto {
+        s.cookies_from_browser = CookiesFromBrowser::Disabled;
+        s.cookies_auto_notice = true;
+    }
 
     let mut redundant_in_file = Vec::new();
     for slot in SecretSlot::ALL {
