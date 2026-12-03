@@ -2569,6 +2569,10 @@ mod rest_names_tests;
 mod compose_tests;
 
 #[cfg(test)]
+#[path = "work_dir_release_tests.rs"]
+mod work_dir_release_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::timed_transcript::{format_webvtt, outputs_complete_for_resume, TimedSegment};
