@@ -1,7 +1,8 @@
 import type { QueueItem, StageState, StageStatus } from "../../types/queue";
 import { isUnsupportedMediaUrl } from "../queueUtils";
+import { restore } from "./restore";
 import { type Host, holdingOf, jobRef, pump, releaseSlot, type Run, track } from "./scheduler";
-import type { Outcome, Queue, QueuePorts, QueueSnapshot } from "./types";
+import type { Outcome, Queue, QueuePorts, QueueSnapshot, StoreLoad } from "./types";
 
 const done: Outcome = { ok: true };
 const refused = (reason: Extract<Outcome, { ok: false }>["reason"]): Outcome => ({
@@ -43,9 +44,25 @@ export function createQueue(ports: QueuePorts): Queue {
     };
   }
 
+  let saveTimer: ReturnType<typeof setTimeout> | undefined;
+  let savedItems: readonly QueueItem[] | null = null;
+  /** Only the newest read may apply its result. */
+  let loadSeq = 0;
+
   function emit() {
     snapshot = takeSnapshot();
+    scheduleSave();
     for (const listener of listeners) listener();
+  }
+
+  /** Debounced write of the whole queue; never before the load is ready (I12). */
+  function scheduleSave() {
+    if (load.status !== "ready" || items === savedItems) return;
+    savedItems = items;
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      store.save(items).catch((e) => log({ kind: "saveFailed", error: message(e) }));
+    }, 400);
   }
 
   const find = (id: string) => items.find((it) => it.id === id);
@@ -188,10 +205,30 @@ export function createQueue(ports: QueuePorts): Queue {
     getSnapshot: () => snapshot,
 
     async load() {
-      const result = await store.load();
-      if (result.status === "loaded") items = result.items;
+      const seq = ++loadSeq;
+      load = { status: "loading", error: load.status === "failed" ? load.error : null };
+      emit();
+      const result = await store.load().catch(
+        (e): StoreLoad => ({ status: "failed", error: message(e) }),
+      );
+      if (seq !== loadSeq) return;
+      if (result.status === "failed") {
+        load = { status: "failed", error: result.error };
+        log({ kind: "loadFailed", error: result.error });
+        emit();
+        return;
+      }
+      if (result.status === "loaded" && result.items.length > 0) {
+        const restored = result.items.map((it) => restore(it, result.disk[it.id]));
+        const ids = new Set(restored.map((it) => it.id));
+        items = [...restored, ...items.filter((it) => !ids.has(it.id))];
+        log({ kind: "restored", count: restored.length });
+      }
       load = { status: "ready", error: null };
       emit();
+      if (result.status === "loaded" && result.unreadRows > 0) {
+        log({ kind: "unreadRows", count: result.unreadRows });
+      }
     },
 
     add(sources, language) {

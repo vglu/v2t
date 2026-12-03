@@ -17,9 +17,6 @@ async function restartWithoutFiles(...rows: QueueItem[]) {
   return h;
 }
 
-const withArtifact = (id: string, acquire: QueueItem["acquire"]["status"], transcribe: QueueItem["transcribe"]["status"]) =>
-  row(id, acquire, transcribe, { artifact: artifact(id) });
-
 describe("restore", () => {
   it.each([
     ["artifact", { artifact: artifact("a") }],
