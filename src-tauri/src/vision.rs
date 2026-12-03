@@ -45,8 +45,14 @@ pub struct CostEstimate {
     pub free_tier_seconds: u64,
 }
 
-/// Returns `true` if the source path has an extension that indicates a vision/OCR input.
+/// Returns `true` if the source is a local file for the vision/OCR pipeline.
+/// OCR reads from disk, so a link goes to the downloader whatever it ends with.
 pub fn is_vision_input(source: &str) -> bool {
+    !crate::pipeline::is_http_url(source) && has_vision_extension(source)
+}
+
+/// Returns `true` if the extension is one of the vision/OCR ones.
+pub fn has_vision_extension(source: &str) -> bool {
     let ext = Path::new(source)
         .extension()
         .and_then(|e| e.to_str())

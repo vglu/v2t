@@ -68,7 +68,7 @@ impl AllowedFolders {
     /// open as a file is checked.
     pub(crate) fn check_source(&self, source: &str, source_kind: &str) -> Result<(), String> {
         // Documents and images are read from disk whatever the kind says.
-        let read_as_file = source_kind == "file" || crate::vision::is_vision_input(source);
+        let read_as_file = source_kind == "file" || crate::vision::has_vision_extension(source);
         if source
             .get(..5)
             .is_some_and(|p| p.eq_ignore_ascii_case("file:"))
