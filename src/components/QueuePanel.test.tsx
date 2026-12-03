@@ -729,7 +729,7 @@ describe("QueuePanel", () => {
     expect(acquireMediaItem).toHaveBeenCalledTimes(2);
   });
 
-  it("reacquires a cancelled transcription after its artifact is discarded", async () => {
+  it("retries a cancelled transcription with the files it kept", async () => {
     const item = restoredArtifactItem("stopped-transcription");
     let cancel!: (reason: Error) => void;
     vi.mocked(transcribeArtifact).mockImplementationOnce(() => new Promise((_resolve, reject) => {
@@ -744,11 +744,12 @@ describe("QueuePanel", () => {
     await user.click(screen.getByTestId("stop-transcription"));
     await act(async () => cancel(new Error("cancelled")));
     await waitFor(() => expect(screen.getByTestId("queue-panel")).toHaveAttribute("data-queue-running", "false"));
-    expect(discardArtifact).toHaveBeenCalledTimes(1);
+    expect(discardArtifact).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "Retry this video" }));
     await user.click(screen.getByTestId("start-queue"));
     await waitFor(() => expect(screen.getByTestId("job-status-stopped-transcription")).toHaveTextContent("done"));
-    expect(acquireMediaItem).toHaveBeenCalledTimes(1);
+    expect(acquireMediaItem).not.toHaveBeenCalled();
+    expect(transcribeArtifact).toHaveBeenCalledTimes(2);
   });
 
   it("does not cancel unavailable URL work when stopping a local batch", async () => {
@@ -831,16 +832,16 @@ describe("QueuePanel", () => {
     expect(browserQueueJobFinish).not.toHaveBeenCalled();
     expect(releaseQueueJobSlot).toHaveBeenCalledTimes(1);
 
-    vi.mocked(acquireMediaItem).mockResolvedValueOnce({
-      kind: "completed", transcriptPath: "/out/retried.txt", summary: "saved",
-    });
+    // Card 60: Retry recognises the same audio again, without a new download.
+    vi.mocked(transcribeBrowserTracks).mockResolvedValueOnce([makeTimedTranscript("again")]);
     await waitFor(() => expect(screen.getByTestId("queue-panel")).toHaveAttribute("data-queue-running", "false"));
     await user.click(screen.getByRole("button", { name: "Retry this video" }));
     await waitFor(() => expect(screen.getByTestId("start-queue")).toBeEnabled());
     await user.click(screen.getByTestId("start-queue"));
     await waitFor(() => expect(screen.getByTestId(/^job-status-/)).toHaveTextContent("done"));
-    expect(acquireMediaItem).toHaveBeenCalledTimes(2);
-    expect(discardTempWorkDir).toHaveBeenCalledWith("C:\\work");
+    expect(acquireMediaItem).toHaveBeenCalledTimes(1);
+    expect(transcribeBrowserTracks).toHaveBeenCalledTimes(2);
+    expect(discardTempWorkDir).not.toHaveBeenCalled();
   });
 
   it("applies backpressure: second acquire waits for pending transcription", async () => {
