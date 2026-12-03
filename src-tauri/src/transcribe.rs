@@ -399,6 +399,9 @@ async fn transcribe_wav_http_once(
     }
 
     let base = base_url.trim_end_matches('/');
+    if base.trim().is_empty() {
+        return TranscribeAttempt::Fatal("API base URL is empty (Settings)".to_string());
+    }
     let url = format!("{base}/audio/transcriptions");
 
     let file_bytes = match fs::read(wav_path) {
