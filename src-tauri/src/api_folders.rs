@@ -3,7 +3,7 @@
 //! Allowed: the results folder from Settings plus `apiServer.allowedFolders`.
 //! A path is judged by where it really leads: links and junctions are resolved,
 //! and folders are compared segment by segment, never as string prefixes. What
-//! cannot be judged is refused: `..`, device names, alternate data streams,
+//! cannot be judged is refused: `..`, device paths, alternate data streams,
 //! links without a target. A network path that is not listed is refused before
 //! it is touched, so a request cannot make this computer sign in to a server.
 
@@ -83,8 +83,15 @@ impl AllowedFolders {
                 Ok(())
             };
         }
-        if !read_as_file {
+        // A path given as `url` would reach yt-dlp: judge it all the same.
+        if !read_as_file && !looks_like_path(source) {
             return Ok(());
+        }
+        if !Path::new(source).is_absolute() && !matches!(self.contains(source), Ok(true)) {
+            return Err(format!(
+                "source \"{source}\" is not accepted: pass the full path of a file inside the \
+                 results folder or a folder listed in {WHERE}"
+            ));
         }
         let folder = Path::new(source)
             .parent()
@@ -118,6 +125,26 @@ fn is_link(source: &str) -> bool {
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
     })
+}
+
+/// A drive, a root or a backslash: nothing a link without a scheme has.
+fn looks_like_path(source: &str) -> bool {
+    source.starts_with('/') || source.contains('\\') || starts_with_drive(source)
+}
+
+/// Case folding of one name as Windows compares them: upper case, character by
+/// character. A mapping from outside ASCII into it (the Kelvin sign, dotless i)
+/// would merge folders NTFS keeps apart.
+fn fold_case(name: &str) -> String {
+    name.chars()
+        .map(|c| {
+            let mut upper = c.to_uppercase();
+            match (upper.next(), upper.next()) {
+                (Some(u), None) if c.is_ascii() || !u.is_ascii() => u,
+                _ => c,
+            }
+        })
+        .collect()
 }
 
 fn is_separator(c: char) -> bool {
@@ -227,7 +254,7 @@ fn segments(path: &Path) -> Vec<String> {
         .chain(
             rest.split(['\\', '/'])
                 .filter(|s| !s.is_empty() && *s != ".")
-                .map(str::to_lowercase),
+                .map(fold_case),
         )
         .collect()
 }

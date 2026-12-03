@@ -480,7 +480,7 @@ struct SubmitJobResponse {
 
 /// Said when `labelSpeakers: true` turned the WebVTT export on.
 const WEBVTT_NOTE: &str =
-    "WebVTT export was turned on because speaker labels were requested (labelSpeakers=true).";
+    "WebVTT export is on because speaker labels are on (labelSpeakers=true).";
 
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
