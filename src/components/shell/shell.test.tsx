@@ -1,0 +1,149 @@
+/** Card 95: the shell and the feed of records. */
+import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { QueueItem, StageStatus } from "../../types/queue";
+import { defaultAppSettings } from "../../types/settings";
+import { QueuePanel } from "../QueuePanel";
+
+const settings = { ...defaultAppSettings, outputDir: "C:\\Out" };
+let invoked: Array<{ cmd: string; args: unknown }> = [];
+let stored: QueueItem[] = [];
+
+const record = (id: string, acquire: StageStatus, transcribe: StageStatus): QueueItem => ({
+  id,
+  kind: "url",
+  source: `https://example.com/${id}`,
+  displayLabel: id,
+  language: null,
+  acquire: { status: acquire, attempts: 1 },
+  transcribe: { status: transcribe, attempts: 1 },
+  ...(transcribe === "done" && { transcriptPath: `C:\\Out\\${id}.txt` }),
+});
+
+const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 30)));
+const feed = () => screen.getByRole("complementary", { name: "Records" });
+const feedItem = (name: RegExp) => within(feed()).getByRole("button", { name });
+const title = () => screen.getByTestId("record-title");
+
+beforeEach(() => {
+  invoked = [];
+  stored = [
+    record("first", "done", "done"),
+    record("second", "cancelled", "pending"),
+    record("third", "error", "pending"),
+  ];
+  mockWindows("main");
+  mockIPC((cmd, args) => {
+    invoked.push({ cmd, args });
+    if (cmd === "load_ui_queue_state") return { items: stored, disk: {} };
+    if (cmd === "acquire_media_item") return new Promise(() => {});
+    return null;
+  });
+});
+
+afterEach(async () => {
+  cleanup();
+  await new Promise((r) => setTimeout(r, 0));
+  clearMocks();
+});
+
+async function open() {
+  render(<QueuePanel settings={settings} readinessComplete={true} />);
+  await settle();
+}
+
+describe("the feed", () => {
+  it("lists every stored record with its state and opens the chosen one", async () => {
+    await open();
+
+    expect(within(feed()).getAllByTestId("queue-row")).toHaveLength(3);
+    expect(feedItem(/second/)).toHaveTextContent("stopped");
+    expect(feedItem(/third/)).toHaveTextContent("error");
+    expect(title()).toHaveTextContent("first");
+
+    fireEvent.click(feedItem(/third/));
+    expect(title()).toHaveTextContent("third");
+    expect(feedItem(/third/)).toHaveAttribute("aria-current", "true");
+  });
+
+  it("moves between records with the arrows", async () => {
+    await open();
+    feedItem(/first/).focus();
+
+    await userEvent.keyboard("{ArrowDown}");
+    expect(feedItem(/second/)).toHaveFocus();
+    expect(title()).toHaveTextContent("second");
+    await userEvent.keyboard("{ArrowUp}");
+    expect(title()).toHaveTextContent("first");
+  });
+
+  it("continues a stopped record and only that one", async () => {
+    stored.push(record("fourth", "pending", "pending"));
+    await open();
+    fireEvent.click(feedItem(/second/));
+
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    await settle();
+
+    expect(
+      invoked.filter((c) => c.cmd === "acquire_media_item").map((c) => (c.args as { jobId: string }).jobId),
+    ).toEqual(["second"]);
+  });
+
+  it("removes one record", async () => {
+    await open();
+    fireEvent.click(feedItem(/third/));
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove from list" }));
+    await settle();
+
+    expect(within(feed()).getAllByTestId("queue-row")).toHaveLength(2);
+  });
+
+  it("asks before clearing everything", async () => {
+    await open();
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
+    const dialog = screen.getByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await settle();
+    expect(within(feed()).getAllByTestId("queue-row")).toHaveLength(3);
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Clear all" }));
+    await settle();
+    expect(within(feed()).queryAllByTestId("queue-row")).toHaveLength(0);
+    expect(feed()).toHaveTextContent("Nothing yet");
+  });
+
+  it("keeps one main action on the screen", async () => {
+    stored.push(record("fourth", "pending", "pending"));
+    await open();
+    const primaries = () =>
+      screen.getAllByRole("button").filter((b) => b.classList.contains("primary"));
+
+    for (const name of [/first/, /second/, /third/, /fourth/]) {
+      fireEvent.click(feedItem(name));
+      expect(primaries(), String(name)).toHaveLength(1);
+    }
+    fireEvent.click(within(feed()).getByRole("button", { name: /New record/ }));
+    expect(primaries()).toHaveLength(1);
+  });
+});
+
+describe("the sheet of a narrow window", () => {
+  it("takes the focus, closes with Escape and gives the focus back", async () => {
+    await open();
+    const opener = screen.getByTestId("open-records");
+
+    await userEvent.click(opener);
+    expect(opener).toHaveAttribute("aria-expanded", "true");
+    expect(feed().contains(document.activeElement)).toBe(true);
+
+    await userEvent.keyboard("{Escape}");
+    expect(opener).toHaveAttribute("aria-expanded", "false");
+    expect(opener).toHaveFocus();
+  });
+});
