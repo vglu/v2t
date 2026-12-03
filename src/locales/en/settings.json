@@ -28,6 +28,7 @@
     "model_hint": "Uses the same Gemini API key as Vision. Default: gemini-3.1-flash-lite.",
     "model_accurate_label": "Accurate model (profile = Accurate, FDD only)",
     "model_accurate_hint": "Stronger multimodal Flash used when Quality profile = Accurate. Default: gemini-3.1-flash (note: gemini-2.5-flash returned 404 on this key).",
+    "crop_panel_label": "Cut off the participants panel in screenshots",
     "fail_policy_label": "If design-doc generation fails",
     "fail_keep": "Keep transcript without PDF (recommended)",
     "fail_job": "Fail the job",

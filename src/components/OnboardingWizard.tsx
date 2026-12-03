@@ -739,9 +739,8 @@ export function OnboardingWizard({
                     <select
                       aria-label={t("tools.cookies_aria")}
                       value={settings.cookiesFromBrowser}
-                      onChange={(e) => patchSettings({ cookiesFromBrowser: e.target.value as CookiesFromBrowser })}
+                      onChange={(e) => patchSettings({ cookiesFromBrowser: e.target.value as CookiesFromBrowser, cookiesProfile: null })}
                     >
-                      <option value="auto">{t("tools.cookies_options.auto")}</option>
                       <option value="chrome">{t("tools.cookies_options.chrome")}</option>
                       <option value="brave">{t("tools.cookies_options.brave")}</option>
                       <option value="edge">{t("tools.cookies_options.edge")}</option>

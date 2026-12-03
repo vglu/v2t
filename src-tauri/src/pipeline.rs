@@ -80,7 +80,7 @@ pub(crate) fn yt_dlp_cookie_db_failure(stderr: &[u8]) -> bool {
     yt_dlp_error::yt_dlp_cookie_db_failure(stderr)
 }
 
-fn format_yt_dlp_fail(exit: i32, stderr: &[u8]) -> String {
+pub(crate) fn format_yt_dlp_fail(exit: i32, stderr: &[u8]) -> String {
     let detail = yt_dlp_fail_detail(stderr);
     let kind = yt_dlp_error::classify(stderr);
     let label = kind.label();
@@ -108,6 +108,10 @@ interval (e.g. 15–30s), update yt-dlp, or try later via VPN / another network.
                 "\n\nRate limited by the site. Waiting between retries; if this keeps \
 happening, raise Download min interval or pause the queue.",
             );
+        }
+        DownloadFailureKind::BotCheck => {
+            msg.push_str("\n\n");
+            msg.push_str(yt_dlp_error::BOT_CHECK_HINT);
         }
         _ => {}
     }
@@ -877,7 +881,7 @@ pub(crate) async fn run_yt_dlp_streaming(
     Ok(std::process::Output {
         status,
         stdout: stdout_bytes,
-        stderr: stderr_bytes,
+        stderr: yt_dlp_error::redact_cookie_paths(&stderr_bytes),
     })
 }
 
@@ -905,7 +909,9 @@ pub(crate) async fn run_yt_dlp_paced(
     let outcome = match &result {
         Ok(out) if out.status.success() => Some(PacingOutcome::Ok),
         Ok(out) => match yt_dlp_error::classify(&out.stderr) {
-            DownloadFailureKind::RateLimited | DownloadFailureKind::IpBlocked => {
+            DownloadFailureKind::RateLimited
+            | DownloadFailureKind::IpBlocked
+            | DownloadFailureKind::BotCheck => {
                 Some(PacingOutcome::RateLimited)
             }
             DownloadFailureKind::ServiceUnavailable | DownloadFailureKind::Forbidden => {

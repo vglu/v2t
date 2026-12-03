@@ -11,6 +11,9 @@ use crate::settings_file;
 
 const SETTINGS_FILE: &str = "settings.json";
 
+/// Number of the settings file format. Files of 2.x carry none.
+const SCHEMA_VERSION: u32 = 1;
+
 fn default_onboarding_completed_for_serde() -> bool {
     // Missing field in existing settings.json → treat as completed (no wizard for upgrades).
     true
@@ -92,6 +95,10 @@ fn default_brief_model_accurate() -> String {
     "gemini-3.1-flash".to_string()
 }
 
+fn default_brief_crop_participant_panel() -> bool {
+    true
+}
+
 fn default_brief_model_profile() -> BriefModelProfile {
     BriefModelProfile::Fast
 }
@@ -161,14 +168,15 @@ pub enum TranscriptionMode {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub enum CookiesFromBrowser {
-    /// OS default: Edge on Windows, Chrome on macOS, Firefox on Linux.
-    #[default]
+    /// What 2.x stored by default: a browser picked by the OS. It is not a
+    /// choice of the user, so it reads nothing; loading turns it into `none`.
     Auto,
     Chrome,
     Brave,
     Edge,
     Firefox,
     /// Disabled — do not pass --cookies-from-browser.
+    #[default]
     #[serde(rename = "none")]
     Disabled,
 }
@@ -202,6 +210,26 @@ pub enum UiLanguage {
     Pt,
 }
 
+/// Light or dark interface; `System` follows the OS.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum UiTheme {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+/// Look of the interface; `Auto` leaves the choice to the app.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum UiSkin {
+    #[default]
+    Auto,
+    Paper,
+    Studio,
+}
+
 /// Audio format for saved downloaded audio.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
@@ -228,24 +256,29 @@ impl CookiesFromBrowser {
     /// Returns the yt-dlp `--cookies-from-browser` value, or `None` if disabled.
     pub fn yt_dlp_arg(&self) -> Option<&'static str> {
         match self {
-            CookiesFromBrowser::Auto => {
-                // Firefox: plain SQLite cookies. Chrome/Edge on Windows often fail
-                // (locked DB + app-bound encryption since Chrome 127).
-                if cfg!(target_os = "windows") {
-                    Some("firefox")
-                } else if cfg!(target_os = "macos") {
-                    Some("chrome")
-                } else {
-                    Some("firefox")
-                }
-            }
             CookiesFromBrowser::Chrome => Some("chrome"),
             CookiesFromBrowser::Brave => Some("brave"),
             CookiesFromBrowser::Edge => Some("edge"),
             CookiesFromBrowser::Firefox => Some("firefox"),
-            CookiesFromBrowser::Disabled => None,
+            CookiesFromBrowser::Auto | CookiesFromBrowser::Disabled => None,
         }
     }
+}
+
+/// A file without the field was written by a build that read it as `auto`.
+fn cookies_as_2x_read_them() -> CookiesFromBrowser {
+    CookiesFromBrowser::Auto
+}
+
+/// Whether a profile name can follow `browser:` on a yt-dlp command line: it
+/// must not read as an option, climb out of the profile folder, or turn into a
+/// container name (`::`).
+pub(crate) fn is_usable_profile(profile: &str) -> bool {
+    !profile.starts_with('-')
+        && !profile.starts_with(':')
+        && !profile.contains("::")
+        && !profile.chars().any(char::is_control)
+        && !profile.split(['/', '\\']).any(|part| part == "..")
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -302,8 +335,14 @@ pub struct AppSettings {
     #[serde(default = "default_whisper_model_id")]
     pub whisper_model: String,
     /// Browser for yt-dlp `--cookies-from-browser` (helps with age-gated YouTube / TikTok).
-    #[serde(default)]
+    #[serde(default = "cookies_as_2x_read_them")]
     pub cookies_from_browser: CookiesFromBrowser,
+    /// Profile of that browser; empty → the one yt-dlp picks.
+    #[serde(default)]
+    pub cookies_profile: Option<String>,
+    /// The user has not yet been told that `auto` no longer reads a browser.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cookies_auto_notice: bool,
     /// `local Whisper` backend (CPU vs CUDA vs Vulkan). `Auto` resolves based on detected GPU.
     #[serde(default)]
     pub whisper_acceleration: WhisperAcceleration,
@@ -347,6 +386,13 @@ pub struct AppSettings {
     /// UI language; `Auto` lets the React layer derive from `navigator.language`.
     #[serde(default)]
     pub ui_language: UiLanguage,
+    #[serde(default)]
+    pub ui_theme: UiTheme,
+    #[serde(default)]
+    pub ui_skin: UiSkin,
+    /// "Copy" takes the text with timestamps; off by default, plain text.
+    #[serde(default)]
+    pub copy_with_timestamps: bool,
     /// Vision/OCR mode — Disabled by default.
     #[serde(default)]
     pub vision_mode: VisionMode,
@@ -419,6 +465,11 @@ pub struct AppSettings {
     /// Gemini model used when `brief_model_profile` = Accurate (default: gemini-3.1-flash).
     #[serde(default = "default_brief_model_accurate")]
     pub brief_model_accurate: String,
+    /// Cut the right strip and the bottom bar off Brief screenshots, where a call
+    /// shows the participants. On unless the user turns it off, also for
+    /// settings saved before the field existed.
+    #[serde(default = "default_brief_crop_participant_panel")]
+    pub brief_crop_participant_panel: bool,
 
     /// Secrets the credential store failed to read at load time. An empty value
     /// for such a secret means "unknown", not "delete". Travels to the webview
@@ -516,7 +567,9 @@ impl Default for AppSettings {
             whisper_cli_path: None,
             whisper_models_dir: None,
             whisper_model: default_whisper_model_id(),
-            cookies_from_browser: CookiesFromBrowser::Auto,
+            cookies_from_browser: CookiesFromBrowser::Disabled,
+            cookies_profile: None,
+            cookies_auto_notice: false,
             whisper_acceleration: WhisperAcceleration::Auto,
             use_subtitles_when_available: true,
             subtitle_priority_langs: default_subtitle_priority_langs(),
@@ -529,6 +582,9 @@ impl Default for AppSettings {
             diarize_script_path: None,
             diarize_fail_policy: DiarizeFailPolicy::KeepTranscript,
             ui_language: UiLanguage::Auto,
+            ui_theme: UiTheme::System,
+            ui_skin: UiSkin::Auto,
+            copy_with_timestamps: false,
             vision_mode: VisionMode::Disabled,
             gemini_model: default_gemini_model(),
             gemini_api_key: String::new(),
@@ -551,12 +607,56 @@ impl Default for AppSettings {
             brief_fail_policy: BriefFailPolicy::KeepTranscript,
             brief_model_profile: BriefModelProfile::Fast,
             brief_model_accurate: default_brief_model_accurate(),
+            brief_crop_participant_panel: default_brief_crop_participant_panel(),
             unread_secrets: Vec::new(),
         }
     }
 }
 
 impl AppSettings {
+    /// What a computer without a settings file starts with: local transcription,
+    /// results in `v2t` inside Documents. [`Default`] and the serde defaults stay
+    /// as 2.x read them, so that an existing file means what it meant.
+    pub fn new_install(documents: Option<&Path>) -> Self {
+        Self {
+            output_dir: documents.and_then(|d| d.join("v2t").to_str().map(String::from)),
+            transcription_mode: TranscriptionMode::LocalWhisper,
+            whisper_model: "large-v3-turbo".to_string(),
+            ..Self::default()
+        }
+    }
+
+    /// The `--cookies-from-browser` value of the requests built for these settings.
+    /// `None` without a chosen browser, and with a profile that cannot be passed
+    /// on: another profile must not be read instead.
+    pub(crate) fn cookies_arg(&self) -> Option<String> {
+        let browser = self.cookies_from_browser.yt_dlp_arg()?;
+        match self.chosen_profile() {
+            None => Some(browser.to_string()),
+            Some(p) if is_usable_profile(p) => Some(format!("{browser}:{p}")),
+            Some(_) => None,
+        }
+    }
+
+    fn chosen_profile(&self) -> Option<&str> {
+        self.cookies_profile
+            .as_deref()
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+    }
+
+    /// Whether the stored browser profile can be passed to yt-dlp.
+    pub(crate) fn check_cookies_profile(&self) -> Result<(), String> {
+        match self.chosen_profile() {
+            Some(p) if self.cookies_from_browser.yt_dlp_arg().is_some() && !is_usable_profile(p) => {
+                Err("The browser profile is not usable: it must not start with '-' or ':' or \
+                     contain '..' or '::'. Choose the profile again in Settings."
+                    .to_string())
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// What every yt-dlp request built for these settings must be told.
     pub(crate) fn yt_dlp_config_files(&self) -> crate::yt_dlp_args::YtDlpConfigFiles {
         crate::yt_dlp_args::YtDlpConfigFiles::from_ignore_setting(self.yt_dlp_ignore_config)
@@ -672,7 +772,8 @@ impl SecretStore for OsSecretStore {
 }
 
 pub fn load(app: &tauri::AppHandle) -> Result<AppSettings, String> {
-    load_from(&settings_path(app)?, &OsSecretStore)
+    let documents = app.path().document_dir().ok();
+    load_with_documents(&settings_path(app)?, &OsSecretStore, documents.as_deref())
 }
 
 pub fn save(app: &tauri::AppHandle, settings: &AppSettings) -> Result<(), String> {
@@ -721,19 +822,50 @@ fn write_settings_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
     settings_file::write_atomic(path, bytes).map_err(|e| format!("Failed to write settings: {e}"))
 }
 
-/// Remove secrets from the existing backup so that it never outlives them in plaintext.
-fn scrub_backup(path: &Path, slots: &[SecretSlot]) -> Result<(), String> {
-    let backup = settings_file::backup_path(path);
-    let Ok(Some(bytes)) = settings_file::read_optional(&backup) else {
+/// Remove secrets from an existing copy so that it never outlives them in plaintext.
+fn scrub_copy(copy: &Path, slots: &[SecretSlot]) -> Result<(), String> {
+    let Ok(Some(bytes)) = settings_file::read_optional(copy) else {
         return Ok(());
     };
     let Ok(mut doc) = serde_json::from_slice::<Value>(&bytes) else {
         return Ok(());
     };
     if blank_secrets(&mut doc, slots) {
-        write_settings_file(&backup, &to_file_bytes(&doc)?)?;
+        write_settings_file(copy, &to_file_bytes(&doc)?)?;
     }
     Ok(())
+}
+
+/// [`scrub_copy`] of every copy kept next to the settings file.
+fn scrub_copies(path: &Path, slots: &[SecretSlot]) -> Result<(), String> {
+    scrub_copy(&settings_file::backup_path(path), slots)?;
+    scrub_copy(&settings_file::pre_schema_path(path), slots)
+}
+
+/// Keep the file of 2.x as it was before the numbered format first replaces it.
+/// The first copy stays. It holds no secret that the new file does not.
+fn keep_pre_schema_copy(
+    path: &Path,
+    bytes: &[u8],
+    doc: &Value,
+    not_on_disk: &[SecretSlot],
+) -> Result<(), String> {
+    let copy = settings_file::pre_schema_path(path);
+    let exists = copy
+        .try_exists()
+        .map_err(|e| format!("Failed to look for the copy of the old settings: {e}"))?;
+    if exists {
+        return scrub_copy(&copy, not_on_disk);
+    }
+    if doc.get("schemaVersion").is_some() {
+        return Ok(());
+    }
+    let mut kept = doc.clone();
+    if blank_secrets(&mut kept, not_on_disk) {
+        write_settings_file(&copy, &to_file_bytes(&kept)?)
+    } else {
+        write_settings_file(&copy, bytes)
+    }
 }
 
 /// Drop secrets that now live in the store from the file, leaving everything else
@@ -743,29 +875,46 @@ fn remove_from_file(path: &Path, current: &[u8], slots: &[SecretSlot]) -> Result
         serde_json::from_slice(current).map_err(|e| format!("Invalid settings JSON: {e}"))?;
     blank_secrets(&mut doc, slots);
     let bytes = to_file_bytes(&doc)?;
-    // Backup first: if it cannot be written, the file keeps the keys and the
+    // Copies first: if they cannot be written, the file keeps the keys and the
     // next load tries again.
     write_settings_file(&settings_file::backup_path(path), &bytes)?;
+    scrub_copy(&settings_file::pre_schema_path(path), slots)?;
     write_settings_file(path, &bytes)
+}
+
+/// [`load_with_documents`] for a caller that has no Documents folder to offer.
+pub fn load_from(path: &Path, store: &dyn SecretStore) -> Result<AppSettings, String> {
+    load_with_documents(path, store, None)
 }
 
 /// Read settings from `path` and overlay the secrets held by `store`.
 ///
-/// Defaults are returned only when the file does not exist; the API address is
-/// then left empty if the store holds, or cannot be asked for, an API key.
-/// A secret the store fails to read is listed in `unread_secrets`. A plaintext secret leaves the
-/// file once the store is known to hold one.
-pub fn load_from(path: &Path, store: &dyn SecretStore) -> Result<AppSettings, String> {
+/// [`AppSettings::new_install`] is returned only when the file does not exist;
+/// the API address is then left empty if the store holds, or cannot be asked
+/// for, an API key. A secret the store fails to read is listed in
+/// `unread_secrets`. A plaintext secret leaves the file once the store is known
+/// to hold one.
+pub fn load_with_documents(
+    path: &Path,
+    store: &dyn SecretStore,
+    documents: Option<&Path>,
+) -> Result<AppSettings, String> {
     let _guard = lock_settings_io();
     let bytes =
         settings_file::read_optional(path).map_err(|e| format!("Failed to read settings: {e}"))?;
     let mut s: AppSettings = match &bytes {
-        None => AppSettings::default(),
+        None => AppSettings::new_install(documents),
         Some(raw) => {
             serde_json::from_slice(raw).map_err(|e| format!("Invalid settings JSON: {e}"))?
         }
     };
     s.unread_secrets.clear();
+    // Cookies are read only by explicit choice. The notice stays in the settings
+    // until the interface saves them without it.
+    if s.cookies_from_browser == CookiesFromBrowser::Auto {
+        s.cookies_from_browser = CookiesFromBrowser::Disabled;
+        s.cookies_auto_notice = true;
+    }
 
     let mut redundant_in_file = Vec::new();
     for slot in SecretSlot::ALL {
@@ -861,20 +1010,34 @@ pub fn save_to(
         }
         *slot.value_mut(&mut for_disk) = keep;
     }
-    let raw = to_file_bytes(&for_disk)?;
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct OnDisk<'a> {
+        schema_version: u32,
+        #[serde(flatten)]
+        settings: &'a AppSettings,
+    }
+    let raw = to_file_bytes(&OnDisk {
+        schema_version: SCHEMA_VERSION,
+        settings: &for_disk,
+    })?;
+
+    if let (Some(bytes), Some(doc), false) = (&previous, &previous_doc, previous_is_broken) {
+        keep_pre_schema_copy(path, bytes, doc, &not_on_disk)?;
+    }
 
     match (previous, previous_doc) {
         (Some(bytes), _) if previous_is_broken => {
             settings_file::keep_broken_copy(path, &bytes)
                 .map_err(|e| format!("Failed to keep a copy of the broken settings file: {e}"))?;
             // The backup stays the last good version.
-            scrub_backup(path, &not_on_disk)?;
+            scrub_copies(path, &not_on_disk)?;
         }
         (Some(_), Some(mut doc)) => {
             blank_secrets(&mut doc, &not_on_disk);
             write_settings_file(&settings_file::backup_path(path), &to_file_bytes(&doc)?)?;
         }
-        _ => scrub_backup(path, &not_on_disk)?,
+        _ => scrub_copies(path, &not_on_disk)?,
     }
     write_settings_file(path, &raw)
 }
@@ -1035,6 +1198,20 @@ mod tests {
     fn default_profile_id_is_simple() {
         assert_eq!(AppSettings::default().profile_id, "simple");
         assert!(AppSettings::default().use_subtitles_when_available);
+    }
+
+    #[test]
+    fn card48_participant_panel_crop_is_on_unless_turned_off() {
+        let key = "briefCropParticipantPanel";
+        let mut json = serde_json::to_value(AppSettings::default()).unwrap();
+        assert_eq!(json[key], true);
+        // Settings saved before the setting existed.
+        json.as_object_mut().unwrap().remove(key);
+        let old: AppSettings = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(serde_json::to_value(old).unwrap()[key], true);
+        json[key] = false.into();
+        let off: AppSettings = serde_json::from_value(json).unwrap();
+        assert_eq!(serde_json::to_value(off).unwrap()[key], false);
     }
 
     #[test]

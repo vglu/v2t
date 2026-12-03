@@ -192,21 +192,29 @@ pub async fn run_pipeline_with_provider(
         )
         .await?;
 
+        let crop_note = if settings.brief_crop_participant_panel {
+            " (screen-only crop when layout looks like Teams/Meet)"
+        } else {
+            ""
+        };
         emit_brief_progress(
             sink, job_id, "brief-frames",
-            &format!(
-                "Extracting {} screenshot(s) (screen-only crop when layout looks like Teams/Meet)…",
-                anchors.len()
-            ),
+            &format!("Extracting {} screenshot(s){crop_note}…", anchors.len()),
         );
 
         frames_dir = tempfile::Builder::new()
             .prefix("v2t-brief-frames-")
             .tempdir()
             .map_err(|e| format!("Could not create temporary Brief frames directory: {e}"))?;
-        let extracted =
-            brief_frames::extract_frames(&ffmpeg_path, video, &anchors, frames_dir.path(), cancel)
-                .await?;
+        let extracted = brief_frames::extract_frames(
+            &ffmpeg_path,
+            video,
+            &anchors,
+            frames_dir.path(),
+            settings.brief_crop_participant_panel,
+            cancel,
+        )
+        .await?;
         emit_brief_progress(
             sink, job_id, "brief-frames-done",
             &format!("Extracted {} unique screenshot(s).", extracted.len()),
@@ -1179,6 +1187,79 @@ mod tests {
         let md = markdown_with_marks("00:30:00.000", Marks("08:01:19", "08:55:00")).await;
         assert!(md.contains("00:08:01"), "{md}");
         assert!(md.contains("00:08:55"), "{md}");
+    }
+
+    /// Run the Brief on a made-up 1920×1080 video and return the ffmpeg command
+    /// lines that took a frame. The stand-in ffmpeg only records what it is asked.
+    #[cfg(windows)]
+    async fn frame_commands(crop_setting: Option<bool>) -> Vec<String> {
+        struct NullSink;
+        impl crate::progress::ProgressSink for NullSink {
+            fn emit(&self, _: crate::progress::JobEvent) {}
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let ffmpeg = dir.path().join("fake-ffmpeg.cmd");
+        std::fs::write(
+            &ffmpeg,
+            "@echo off\r\necho %*>>\"%~dp0calls.log\"\r\necho Stream #0:0: Video: h264, yuv420p, 1920x1080, 30 fps 1>&2\r\nexit /b 0\r\n",
+        )
+        .unwrap();
+        let transcript = dir.path().join("card48-crop.txt");
+        std::fs::write(&transcript, "A discussion.").unwrap();
+        let video = dir.path().join("card48-crop.mp4");
+        std::fs::write(&video, "made up").unwrap();
+
+        // Through JSON, as the settings arrive from the file.
+        let mut json = serde_json::to_value(AppSettings::default()).unwrap();
+        let fields = json.as_object_mut().unwrap();
+        fields.insert("ffmpegPath".into(), ffmpeg.to_str().unwrap().into());
+        match crop_setting {
+            Some(on) => fields.insert("briefCropParticipantPanel".into(), on.into()),
+            None => fields.remove("briefCropParticipantPanel"),
+        };
+        let settings: AppSettings = serde_json::from_value(json).unwrap();
+
+        let sink: SinkHandle = std::sync::Arc::new(NullSink);
+        run_pipeline_with_provider(
+            &sink,
+            "card48",
+            &transcript,
+            None,
+            Some(&video),
+            &settings,
+            &CancellationToken::new(),
+            Box::new(crate::brief_provider::MockProvider::ok(0)),
+        )
+        .await
+        .unwrap();
+        let log = std::fs::read_to_string(dir.path().join("calls.log")).unwrap();
+        let frames: Vec<String> = log
+            .lines()
+            .filter(|line| line.contains("-frames:v"))
+            .map(String::from)
+            .collect();
+        assert!(!frames.is_empty(), "no frame was asked for: {log}");
+        frames
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn card48_participant_panel_is_cut_off_by_default_and_when_on() {
+        // No key: settings saved before the setting existed.
+        for setting in [None, Some(true)] {
+            for line in frame_commands(setting).await {
+                assert!(line.contains("crop=1613:994:0:0"), "{setting:?}: {line}");
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn card48_frames_are_whole_when_the_crop_is_off() {
+        for line in frame_commands(Some(false)).await {
+            assert!(!line.contains("crop="), "{line}");
+            assert!(line.contains("scale="), "{line}");
+        }
     }
 
     // Integration test omitted from unit tests (requires tauri mock app + AppHandle).

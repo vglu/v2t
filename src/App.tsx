@@ -6,7 +6,7 @@ import { HelpSheet } from "./components/HelpSheet";
 import { PreferencesSheet } from "./components/PreferencesSheet";
 import { QueuePanel } from "./components/QueuePanel";
 import { ReadinessPanel } from "./components/ReadinessPanel";
-import { SettingsLoadError, UnreadSecretsNotice } from "./components/SettingsNotices";
+import { CookiesAutoNotice, SettingsLoadError, UnreadSecretsNotice } from "./components/SettingsNotices";
 import { SUPPORTED_LANGUAGES, type SupportedLanguage } from "./i18n";
 import {
   apiServerApply,
@@ -358,6 +358,13 @@ export default function App() {
     if (await saveAndRefresh(next)) await reconcileApiServer();
   }
 
+  /** The notice about browser cookies is saved as read, so it does not return. */
+  async function acknowledgeCookiesNotice() {
+    const read = (fresh: AppSettings) => ({ ...fresh, cookiesAutoNotice: false });
+    setPrefsDraft(read);
+    await saveAndRefresh(read(settingsRef.current));
+  }
+
   async function applyApiSettings(draft: AppSettings) {
     setPrefsDraft(withApiToken(draft, settingsRef.current.apiServer.bearerToken));
     if (!(await saveAndRefresh(draft))) throw new Error(saveToast(false));
@@ -499,6 +506,9 @@ export default function App() {
         />
       ) : null}
       <UnreadSecretsNotice secrets={settings.unreadSecrets} />
+      {settings.cookiesAutoNotice ? (
+        <CookiesAutoNotice onDismiss={() => void acknowledgeCookiesNotice()} />
+      ) : null}
 
       <ReadinessPanel
         report={deps}

@@ -25,6 +25,19 @@ export function SettingsLoadError({
   );
 }
 
+/** Shown once to whoever had cookies on "auto": it no longer reads a browser. */
+export function CookiesAutoNotice({ onDismiss }: { onDismiss: () => void }) {
+  const { t } = useTranslation("common");
+  return (
+    <div className="settings-alert" role="status" data-testid="cookies-auto-notice">
+      <p>{t("cookies_notice.text")}</p>
+      <button type="button" className="ghost" onClick={onDismiss}>
+        {t("cookies_notice.dismiss")}
+      </button>
+    </div>
+  );
+}
+
 export function UnreadSecretsNotice({ secrets }: { secrets: SecretSlot[] | undefined }) {
   const { t } = useTranslation("common");
   if (!secrets?.length) return null;

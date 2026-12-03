@@ -162,14 +162,15 @@ pub fn uniformly_sample(times: &[f64], n: usize) -> Vec<f64> {
 
 /// Extract frames at the given anchor timestamps from `video`.
 ///
-/// Applies screen-only crop when the heuristic says the recording looks like a
-/// Teams/Meet share (right participant strip + bottom name bar). Deduplicates
-/// near-identical frames and caps at [`MAX_FRAMES`].
+/// With `crop_participant_panel`, applies the screen-only crop when the heuristic
+/// says the recording looks like a Teams/Meet share (right participant strip +
+/// bottom name bar). Deduplicates near-identical frames and caps at [`MAX_FRAMES`].
 pub async fn extract_frames(
     ffmpeg: &Path,
     video: &Path,
     anchors: &[BriefAnchor],
     out_dir: &Path,
+    crop_participant_panel: bool,
     cancel: &CancellationToken,
 ) -> Result<Vec<BriefFrame>, String> {
     std::fs::create_dir_all(out_dir)
@@ -188,15 +189,19 @@ pub async fn extract_frames(
         sorted.sort_by(|a, b| a.seconds.partial_cmp(&b.seconds).unwrap_or(std::cmp::Ordering::Equal));
     }
 
-    let (width, height) = match probe_video_size(ffmpeg, video, cancel).await {
-        Ok(size) => size,
-        Err(e) if e == JOB_CANCELLED_MSG => return Err(e),
-        Err(e) => {
-            eprintln!("[brief_frames] Could not probe video size: {e}");
-            (0, 0)
-        }
+    let crop_vf = if crop_participant_panel {
+        let (width, height) = match probe_video_size(ffmpeg, video, cancel).await {
+            Ok(size) => size,
+            Err(e) if e == JOB_CANCELLED_MSG => return Err(e),
+            Err(e) => {
+                eprintln!("[brief_frames] Could not probe video size: {e}");
+                (0, 0)
+            }
+        };
+        screen_share_crop_vf(width, height)
+    } else {
+        None
     };
-    let crop_vf = screen_share_crop_vf(width, height);
 
     let mut frames: Vec<BriefFrame> = Vec::new();
     let mut seen_hashes: Vec<u64> = Vec::new();

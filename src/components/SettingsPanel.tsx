@@ -1483,10 +1483,14 @@ export function SettingsPanel({
               aria-label={t("media_tools.cookies_aria")}
               value={settings.cookiesFromBrowser}
               onChange={(e) =>
-                onChange({ ...settings, cookiesFromBrowser: e.target.value as CookiesFromBrowser })
+                // A profile belongs to the browser it was chosen for.
+                onChange({
+                  ...settings,
+                  cookiesFromBrowser: e.target.value as CookiesFromBrowser,
+                  cookiesProfile: null,
+                })
               }
             >
-              <option value="auto">{t("media_tools.cookies_options.auto")}</option>
               <option value="chrome">{t("media_tools.cookies_options.chrome")}</option>
               <option value="brave">{t("media_tools.cookies_options.brave")}</option>
               <option value="edge">{t("media_tools.cookies_options.edge")}</option>
@@ -1792,6 +1796,17 @@ export function SettingsPanel({
           <p className="hint">{t("brief.model_accurate_hint")}</p>
         </label>
       )}
+      <label className="field checkbox">
+        <input
+          type="checkbox"
+          data-testid="brief-crop-participant-panel"
+          checked={settings.briefCropParticipantPanel}
+          onChange={(e) =>
+            onChange({ ...settings, briefCropParticipantPanel: e.target.checked })
+          }
+        />
+        <span>{t("brief.crop_panel_label")}</span>
+      </label>
       <label className="field">
         <span>{t("brief.fail_policy_label")}</span>
         <select

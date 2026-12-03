@@ -7,7 +7,8 @@ export type TranscriptionMode =
 
 export type VisionMode = "disabled" | "gemini";
 
-/** Browser to pull yt-dlp cookies from. "auto" = OS default; "none" = disabled. */
+/** Browser to pull yt-dlp cookies from; "none" = disabled (default). "auto" is
+ * what 2.x stored: it reads nothing, and loading turns it into "none". */
 export type CookiesFromBrowser = "auto" | "chrome" | "brave" | "edge" | "firefox" | "none";
 
 /** Audio format when saving downloaded audio. "original" = no re-encode. */
@@ -51,6 +52,10 @@ export type UiLanguage =
   | "pl"
   | "pt";
 
+/** Mirrors of the Rust `UiTheme` and `UiSkin` enums. */
+export type UiTheme = "system" | "light" | "dark";
+export type UiSkin = "auto" | "paper" | "studio";
+
 /** Intent preset: Simple / Quality / Power, or Custom after manual edits. */
 export type ProfileId = "simple" | "quality" | "power" | "custom";
 
@@ -75,6 +80,10 @@ export type AppSettings = {
   ytDlpIgnoreConfig: boolean;
   /** Browser for yt-dlp --cookies-from-browser (helps with age-gated YouTube / TikTok). */
   cookiesFromBrowser: CookiesFromBrowser;
+  /** Profile of that browser; empty → the one yt-dlp picks. */
+  cookiesProfile?: string | null;
+  /** The user has not yet been told that "auto" no longer reads a browser. */
+  cookiesAutoNotice?: boolean;
   deleteAudioAfter: boolean;
   /** URL jobs: also save merged best-quality video (.mp4) to the output folder (second yt-dlp pass). */
   keepDownloadedVideo: boolean;
@@ -125,6 +134,12 @@ export type AppSettings = {
   diarizeFailPolicy: DiarizeFailPolicy;
   /** UI language. "auto" derives from navigator.language. */
   uiLanguage: UiLanguage;
+  /** Light or dark interface; "system" follows the OS. */
+  uiTheme: UiTheme;
+  /** Look of the interface; "auto" leaves the choice to the app. */
+  uiSkin: UiSkin;
+  /** "Copy" takes the text with timestamps; off by default. */
+  copyWithTimestamps: boolean;
   /** Local REST API server config (bind 127.0.0.1 only). */
   apiServer: ApiServerSettings;
   /** Vision / OCR mode. "disabled" = no OCR processing. */
@@ -175,6 +190,8 @@ export type AppSettings = {
   briefModelProfile: BriefModelProfile;
   /** Gemini model for accurate profile (default: gemini-3.1-flash). */
   briefModelAccurate: string;
+  /** Cut the right strip and the bottom bar (call participants) off Brief screenshots. */
+  briefCropParticipantPanel: boolean;
 };
 
 export type ApiServerSettings = {
@@ -195,7 +212,7 @@ export const defaultAppSettings: AppSettings = {
   ytDlpPath: null,
   ytDlpJsRuntimes: null,
   ytDlpIgnoreConfig: true,
-  cookiesFromBrowser: "auto",
+  cookiesFromBrowser: "none",
   deleteAudioAfter: true,
   keepDownloadedVideo: false,
   keepDownloadedAudio: false,
@@ -224,6 +241,9 @@ export const defaultAppSettings: AppSettings = {
   diarizeScriptPath: null,
   diarizeFailPolicy: "keepTranscript",
   uiLanguage: "auto",
+  uiTheme: "system",
+  uiSkin: "auto",
+  copyWithTimestamps: false,
   apiServer: { enabled: false, port: 8788, bearerToken: "", webhookAllowedHosts: [], allowedFolders: [] },
   visionMode: "disabled",
   geminiModel: "gemini-2.5-flash",
@@ -246,6 +266,7 @@ export const defaultAppSettings: AppSettings = {
   briefFailPolicy: "keepTranscript",
   briefModelProfile: "fast",
   briefModelAccurate: "gemini-3.1-flash",
+  briefCropParticipantPanel: true,
 };
 
 export type DependencyReport = {

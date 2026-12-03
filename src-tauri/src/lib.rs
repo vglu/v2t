@@ -79,6 +79,9 @@ mod yt_dlp_args;
 mod yt_dlp_args_tests;
 #[cfg(test)]
 mod yt_dlp_config_tests;
+mod youtube_signin;
+#[cfg(test)]
+mod youtube_signin_tests;
 mod yt_dlp_error;
 mod yt_dlp_metadata;
 mod yt_dlp_progress;
@@ -663,6 +666,42 @@ fn focus_main_window(app: &tauri::AppHandle) {
     let _ = window.set_focus();
 }
 
+/// Looks for one browser the user named, and reads its list of profiles only.
+#[tauri::command]
+fn detect_browser_profiles(
+    browser: settings::CookiesFromBrowser,
+) -> Result<youtube_signin::BrowserDiscovery, String> {
+    youtube_signin::discover_profiles(browser, youtube_signin::browser_data_dir)
+}
+
+/// Ask yt-dlp about one public video with the browser and profile given here,
+/// which need not be saved yet.
+#[tauri::command]
+async fn check_youtube_signin(
+    app: tauri::AppHandle,
+    browser: settings::CookiesFromBrowser,
+    profile: Option<String>,
+) -> Result<youtube_signin::SignInResult, String> {
+    let mut s = settings::load(&app)?;
+    s.cookies_from_browser = browser;
+    s.cookies_profile = profile;
+    s.check_cookies_profile()?;
+    let yt_dlp = deps::resolve_tool_path(s.yt_dlp_path.as_deref(), "yt-dlp")
+        .ok_or_else(|| "yt-dlp not found (needed for URLs)".to_string())?;
+    let args = youtube_signin::build_check_args(
+        s.cookies_arg().as_deref(),
+        s.yt_dlp_js_runtimes.as_deref(),
+        s.yt_dlp_config_files(),
+    );
+    let cancel = app.state::<youtube_signin::RunningCheck>().start();
+    youtube_signin::run_check(&yt_dlp, &args, youtube_signin::CHECK_TIMEOUT, &cancel).await
+}
+
+#[tauri::command]
+fn cancel_youtube_signin_check(check: tauri::State<'_, youtube_signin::RunningCheck>) {
+    check.cancel();
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default();
@@ -678,6 +717,7 @@ pub fn run() {
         .manage(CancellationToken::new())
         .manage(ApiServerSupervisor::new())
         .manage(HostGate::new())
+        .manage(youtube_signin::RunningCheck::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
@@ -762,7 +802,10 @@ pub fn run() {
             ui_queue_unread_rows,
             save_ui_queue,
             resolve_castbox_channel,
-            run_brief_for_item
+            run_brief_for_item,
+            detect_browser_profiles,
+            check_youtube_signin,
+            cancel_youtube_signin_check
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

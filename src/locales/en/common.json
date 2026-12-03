@@ -69,6 +69,10 @@
     "saved": "Settings saved.",
     "save_failed": "Could not save settings."
   },
+  "cookies_notice": {
+    "text": "v2t no longer reads browser cookies unless you choose the browser. If a link needs your sign-in, choose the browser in Settings.",
+    "dismiss": "Got it"
+  },
   "settings_load": {
     "error_title": "Your settings could not be read",
     "error_body": "Nothing will be saved until they are read, so your settings file and keys stay as they are. The settings file and the copy of its previous version are named below. Fix or restore the file, then press Retry. Retry discards any changes made meanwhile.",
