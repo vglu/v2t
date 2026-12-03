@@ -1,6 +1,6 @@
 //! Ownership of the files of a queue artifact.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use tokio_util::sync::CancellationToken;
@@ -9,6 +9,36 @@ use crate::cancel_registry::JobCancelRegistry;
 use crate::job::AcquiredArtifact;
 use crate::output_names;
 use crate::queue_persist::WORK_DIR_PREFIX;
+
+/// A work directory that Acquire is still filling: dropping the guard removes
+/// it. The guard owns a directory this process created, so I9 is not checked.
+pub(crate) struct WorkDirGuard(Option<PathBuf>);
+
+impl WorkDirGuard {
+    pub(crate) fn new(work_dir: PathBuf) -> Self {
+        WorkDirGuard(Some(work_dir))
+    }
+
+    /// The artifact holds the directory from here on.
+    pub(crate) fn into_kept(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for WorkDirGuard {
+    fn drop(&mut self) {
+        if let Some(path) = &self.0 {
+            if let Err(error) = std::fs::remove_dir_all(path) {
+                if error.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!(
+                        "Failed to remove work directory {}: {error}",
+                        path.display()
+                    );
+                }
+            }
+        }
+    }
+}
 
 /// The cancel token of one stage (I11) and the names the job reserved (I13).
 /// Dropping it frees both, however the stage ended.

@@ -1451,22 +1451,6 @@ struct SystemRemoteMediaTools<'a> {
     maybe_log: Option<(&'a SinkHandle, &'a str)>,
 }
 
-struct WorkDirGuard(Option<PathBuf>);
-
-impl Drop for WorkDirGuard {
-    fn drop(&mut self) {
-        if let Some(path) = &self.0 {
-            if let Err(error) = fs::remove_dir_all(path) {
-                if error.kind() != std::io::ErrorKind::NotFound {
-                    eprintln!(
-                        "Failed to remove work directory {}: {error}",
-                        path.display()
-                    );
-                }
-            }
-        }
-    }
-}
 
 #[async_trait::async_trait]
 impl RemoteMediaTools for SystemRemoteMediaTools<'_> {
@@ -1563,7 +1547,7 @@ async fn prepare_media_audio_impl(
         .as_nanos();
     let work_dir = temp_root.join(format!("v2t-work-{nanos}"));
     fs::create_dir_all(&work_dir).map_err(|e| format!("create work dir: {e}"))?;
-    let mut work_guard = WorkDirGuard(Some(work_dir.clone()));
+    let work_guard = crate::artifact::WorkDirGuard::new(work_dir.clone());
 
     let is_remote = source_kind == "url" || (source_kind != "file" && is_http_url(&source));
     let prepared = if is_remote {
@@ -1627,7 +1611,7 @@ async fn prepare_media_audio_impl(
     )
     .await;
     if result.is_ok() {
-        work_guard.0 = None;
+        work_guard.into_kept();
     }
     result
 }

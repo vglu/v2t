@@ -1001,6 +1001,8 @@ async fn finish_acquire(
     prepare_browser: impl std::future::Future<Output = Result<Vec<BrowserTrackInfo>, String>>,
     prepare_brief_video: impl std::future::Future<Output = Option<String>>,
 ) -> Result<AcquireOutcome, String> {
+    // Until an outcome names the directory, nothing else would ever remove it.
+    let guard = artifact::WorkDirGuard::new(work_dir.to_path_buf());
     if settings.keep_downloaded_audio {
         acquire_optional_step(work_dir, cancel, sink, job_id, save_audio).await?;
     }
@@ -1011,7 +1013,7 @@ async fn finish_acquire(
         settings.transcription_mode,
         TranscriptionMode::BrowserWhisper
     ) {
-        return acquire_optional_step(work_dir, cancel, sink, job_id, async {
+        let prepared = acquire_optional_step(work_dir, cancel, sink, job_id, async {
             let tracks = prepare_browser.await?;
             if !cancel.is_cancelled() {
                 emit_progress(
@@ -1021,7 +1023,7 @@ async fn finish_acquire(
                     "Prepared for in-app (WASM) transcription…",
                 );
             }
-            Ok(AcquireOutcome::BrowserPrepared {
+            Ok::<_, String>(AcquireOutcome::BrowserPrepared {
                 tracks,
                 work_dir: work_dir.to_string_lossy().into_owned(),
                 delete_audio_after: settings.delete_audio_after,
@@ -1030,7 +1032,9 @@ async fn finish_acquire(
                 export_webvtt: settings.export_webvtt,
             })
         })
-        .await?;
+        .await??;
+        guard.into_kept();
+        return Ok(prepared);
     }
 
     let bytes_on_disk: u64 = prep
@@ -1042,6 +1046,7 @@ async fn finish_acquire(
     let video_for_brief =
         acquire_optional_step(work_dir, cancel, sink, job_id, prepare_brief_video).await?;
 
+    guard.into_kept();
     Ok(AcquireOutcome::Ready(AcquiredArtifact {
         work_dir: work_dir.to_string_lossy().into_owned(),
         wav_paths: prep.wav_paths.clone(),
