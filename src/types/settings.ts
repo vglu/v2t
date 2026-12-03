@@ -64,7 +64,15 @@ export type GpuKind = "nvidia" | "amd" | "intel" | "none";
 export type GpuInfo = { kind: GpuKind; names: string[] };
 
 /** Secrets kept in the OS credential store. Mirror of Rust `SecretSlot`. */
-export type SecretSlot = "apiKey" | "geminiApiKey" | "hfToken" | "apiBearerToken";
+export type SecretSlot =
+  | "apiKey"
+  | "geminiApiKey"
+  | "hfToken"
+  | "apiBearerToken"
+  | "briefApiKey";
+
+/** The service that writes Brief / FDD; "none" until a new user chooses one. */
+export type BriefProviderKind = "none" | "gemini" | "openaiCompatible";
 
 export type AppSettings = {
   /** Set by `load_settings` for secrets the credential store failed to read; send it
@@ -192,6 +200,14 @@ export type AppSettings = {
   briefModelAccurate: string;
   /** Cut the right strip and the bottom bar (call participants) off Brief screenshots. */
   briefCropParticipantPanel: boolean;
+  /** Which service writes Brief / FDD. */
+  briefProvider: BriefProviderKind;
+  /** Address of the OpenAI-compatible service. */
+  briefBaseUrl: string;
+  /** Its model. */
+  briefOpenaiModel: string;
+  /** Its optional key (keyring, kept with the address it was saved with). */
+  briefApiKey: string;
 };
 
 export type ApiServerSettings = {
@@ -267,6 +283,10 @@ export const defaultAppSettings: AppSettings = {
   briefModelProfile: "fast",
   briefModelAccurate: "gemini-3.1-flash",
   briefCropParticipantPanel: true,
+  briefProvider: "gemini",
+  briefBaseUrl: "",
+  briefOpenaiModel: "",
+  briefApiKey: "",
 };
 
 export type DependencyReport = {

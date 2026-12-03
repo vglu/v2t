@@ -12,6 +12,9 @@ pub mod brief_ado;
 pub mod brief_frames;
 pub mod brief_gate;
 mod brief_http;
+mod brief_key;
+mod brief_key_store;
+mod brief_openai;
 pub mod brief_md;
 #[cfg(test)]
 mod brief_minor_tests;
@@ -673,6 +676,15 @@ fn focus_main_window(app: &tauri::AppHandle) {
     let _ = window.set_focus();
 }
 
+/// "Check the service" of Brief, with the settings given here, which need not be
+/// saved yet.
+#[tauri::command]
+async fn check_brief_service(
+    settings: AppSettings,
+) -> Result<brief_pipeline::ServiceCheck, String> {
+    brief_pipeline::check_service(&settings, &settings::OsSecretStore).await
+}
+
 /// Looks for one browser the user named, and reads its list of profiles only.
 #[tauri::command]
 fn detect_browser_profiles(
@@ -812,7 +824,8 @@ pub fn run() {
             run_brief_for_item,
             detect_browser_profiles,
             check_youtube_signin,
-            cancel_youtube_signin_check
+            cancel_youtube_signin_check,
+            check_brief_service
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

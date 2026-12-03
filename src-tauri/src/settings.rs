@@ -471,6 +471,19 @@ pub struct AppSettings {
     /// settings saved before the field existed.
     #[serde(default = "default_brief_crop_participant_panel")]
     pub brief_crop_participant_panel: bool,
+    /// Which service writes Brief / FDD.
+    #[serde(default)]
+    pub brief_provider: BriefProviderKind,
+    /// Address of the OpenAI-compatible service, e.g. `http://127.0.0.1:11434/v1`.
+    #[serde(default)]
+    pub brief_base_url: String,
+    /// Model of the OpenAI-compatible service.
+    #[serde(default)]
+    pub brief_openai_model: String,
+    /// Optional key of that service; cleared from disk, stored in keyring
+    /// together with the address it was saved with.
+    #[serde(default)]
+    pub brief_api_key: String,
 
     /// Secrets the credential store failed to read at load time. An empty value
     /// for such a secret means "unknown", not "delete". Travels to the webview
@@ -499,6 +512,21 @@ pub enum BriefFailPolicy {
     KeepTranscript,
     /// Mark the whole job as failed so the operator can retry.
     FailJob,
+}
+
+/// The service that writes Brief / FDD.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum BriefProviderKind {
+    /// A new installation: nothing is sent anywhere until the user chooses.
+    #[serde(rename = "none")]
+    NotChosen,
+    /// What settings saved before the choice existed meant.
+    #[default]
+    Gemini,
+    /// Any `/v1/chat/completions` service, a local one included.
+    #[serde(rename = "openaiCompatible")]
+    OpenAiCompatible,
 }
 
 /// Quality profile for Brief / FDD generation.
@@ -609,6 +637,10 @@ impl Default for AppSettings {
             brief_model_profile: BriefModelProfile::Fast,
             brief_model_accurate: default_brief_model_accurate(),
             brief_crop_participant_panel: default_brief_crop_participant_panel(),
+            brief_provider: BriefProviderKind::Gemini,
+            brief_base_url: String::new(),
+            brief_openai_model: String::new(),
+            brief_api_key: String::new(),
             unread_secrets: Vec::new(),
         }
     }
@@ -623,6 +655,8 @@ impl AppSettings {
             output_dir: documents.and_then(|d| d.join("v2t").to_str().map(String::from)),
             transcription_mode: TranscriptionMode::LocalWhisper,
             whisper_model: "large-v3-turbo".to_string(),
+            // No service for Brief until the user chooses one.
+            brief_provider: BriefProviderKind::NotChosen,
             ..Self::default()
         }
     }
@@ -704,15 +738,36 @@ pub enum SecretSlot {
     GeminiApiKey,
     HfToken,
     ApiBearerToken,
+    BriefApiKey,
 }
 
 impl SecretSlot {
-    const ALL: [SecretSlot; 4] = [
+    const ALL: [SecretSlot; 5] = [
         Self::ApiKey,
         Self::GeminiApiKey,
         Self::HfToken,
         Self::ApiBearerToken,
+        Self::BriefApiKey,
     ];
+
+    /// The secret as it is read from an entry of the credential store.
+    fn from_entry(self, entry: String) -> String {
+        match self {
+            Self::BriefApiKey => crate::brief_key::split(&entry).1.to_string(),
+            _ => entry,
+        }
+    }
+
+    /// What the credential store keeps for `value`. The Brief key is kept with
+    /// its address; `previous` is the entry there is.
+    fn to_entry(self, value: &str, previous: Option<&str>, settings: &AppSettings) -> String {
+        match self {
+            Self::BriefApiKey => {
+                crate::brief_key::entry_to_save(previous, value, &settings.brief_base_url)
+            }
+            _ => value.to_string(),
+        }
+    }
 
     /// Where the secret sits in `settings.json` (JSON pointer).
     fn pointer(self) -> &'static str {
@@ -721,6 +776,7 @@ impl SecretSlot {
             Self::GeminiApiKey => "/geminiApiKey",
             Self::HfToken => "/hfToken",
             Self::ApiBearerToken => "/apiServer/bearerToken",
+            Self::BriefApiKey => "/briefApiKey",
         }
     }
 
@@ -730,6 +786,7 @@ impl SecretSlot {
             Self::GeminiApiKey => &s.gemini_api_key,
             Self::HfToken => &s.hf_token,
             Self::ApiBearerToken => &s.api_server.bearer_token,
+            Self::BriefApiKey => &s.brief_api_key,
         }
     }
 
@@ -739,6 +796,7 @@ impl SecretSlot {
             Self::GeminiApiKey => &mut s.gemini_api_key,
             Self::HfToken => &mut s.hf_token,
             Self::ApiBearerToken => &mut s.api_server.bearer_token,
+            Self::BriefApiKey => &mut s.brief_api_key,
         }
     }
 }
@@ -760,6 +818,7 @@ impl SecretStore for OsSecretStore {
             SecretSlot::GeminiApiKey => crate::gemini_key_store::get(),
             SecretSlot::HfToken => crate::hf_token_store::get(),
             SecretSlot::ApiBearerToken => crate::api_token_store::get(),
+            SecretSlot::BriefApiKey => crate::brief_key_store::get(),
         }
     }
 
@@ -769,6 +828,7 @@ impl SecretStore for OsSecretStore {
             SecretSlot::GeminiApiKey => crate::gemini_key_store::set(value),
             SecretSlot::HfToken => crate::hf_token_store::set(value),
             SecretSlot::ApiBearerToken => crate::api_token_store::set(value),
+            SecretSlot::BriefApiKey => crate::brief_key_store::set(value),
         }
     }
 }
@@ -923,14 +983,14 @@ pub fn load_with_documents(
         let in_file = !slot.value(&s).trim().is_empty();
         match store.get(slot) {
             Ok(Some(stored)) => {
-                *slot.value_mut(&mut s) = stored;
+                *slot.value_mut(&mut s) = slot.from_entry(stored);
                 if in_file {
                     redundant_in_file.push(slot);
                 }
             }
             Ok(None) => {
-                let value = slot.value(&s);
-                if in_file && store.set(slot, value).is_ok() && reads_back(store, slot, value) {
+                let entry = slot.to_entry(slot.value(&s), None, &s);
+                if in_file && store.set(slot, &entry).is_ok() && reads_back(store, slot, &entry) {
                     redundant_in_file.push(slot);
                 }
             }
@@ -1000,8 +1060,15 @@ pub fn save_to(
                 String::new()
             }
         } else {
-            match store.set(slot, value) {
-                Ok(()) if on_disk == value && !reads_back(store, slot, value) => value.to_string(),
+            // Without knowing the address a saved Brief key belongs to, it must
+            // not be given a new one.
+            let previous_entry = match slot {
+                SecretSlot::BriefApiKey => store.get(slot)?,
+                _ => None,
+            };
+            let entry = slot.to_entry(value, previous_entry.as_deref(), settings);
+            match store.set(slot, &entry) {
+                Ok(()) if on_disk == value && !reads_back(store, slot, &entry) => value.to_string(),
                 Ok(()) => String::new(),
                 Err(_) if on_disk == value => value.to_string(),
                 Err(e) => return Err(e),

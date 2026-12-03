@@ -85,7 +85,8 @@
       "apiKey": "Ключ API",
       "geminiApiKey": "Ключ Gemini API",
       "hfToken": "Токен Hugging Face",
-      "apiBearerToken": "Токен REST API"
+      "apiBearerToken": "Токен REST API",
+      "briefApiKey": "Ключ сервиса итогов"
     }
   }
 }

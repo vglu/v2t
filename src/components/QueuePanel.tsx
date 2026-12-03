@@ -25,6 +25,7 @@ import {
   quickToggleWebVtt,
 } from "../lib/effectiveSettings";
 import { reconcileProfileId } from "../lib/profiles";
+import { briefServiceReady, isLocalAddress } from "../lib/briefService";
 import { createQueue } from "../lib/queueLifecycle/queue";
 import { tauriStages, tauriStore } from "../lib/queueLifecycle/tauriAdapter";
 import type { NewSource, Outcome, QueueLogEntry } from "../lib/queueLifecycle/types";
@@ -822,9 +823,11 @@ export function QueuePanel({
       label: settings.briefDocMode === "fdd" ? "FDD" : "Brief",
       kind: "brief" as const,
       pressed: settings.generateBrief,
-      disabled: !onPersistSettings || !settings.geminiApiKey,
-      title: !settings.geminiApiKey
-        ? t("profile.chip_brief_needs_key")
+      disabled: !onPersistSettings || !briefServiceReady(settings),
+      title: !briefServiceReady(settings)
+        ? settings.briefProvider === "gemini"
+          ? t("profile.chip_brief_needs_key")
+          : t("profile.chip_brief_needs_service")
         : settings.briefDocMode === "fdd"
           ? t("profile.chip_fdd")
           : t("profile.chip_brief"),
@@ -1035,7 +1038,13 @@ export function QueuePanel({
         {briefPrivacyPending && (
           <div className="brief-privacy-warning" role="alert">
             <strong>{t("profile.brief_privacy_title")}</strong>
-            <p>{t("profile.brief_privacy_warning")}</p>
+            <p>
+              {settings.briefProvider !== "openaiCompatible"
+                ? t("profile.brief_privacy_warning")
+                : isLocalAddress(settings.briefBaseUrl)
+                  ? t("profile.brief_privacy_local")
+                  : t("profile.brief_privacy_service", { address: settings.briefBaseUrl })}
+            </p>
             <div className="brief-privacy-actions">
               <button
                 type="button"
@@ -1300,7 +1309,7 @@ export function QueuePanel({
                               onRetryStage={retryTranscribeStage}
                               retryDisabled={queueRunning || busyItemIds.has(it.id)}
                               onRetrySubtask={() => retryTranscribeStage(it)}
-                              showRetryBrief={settings.generateBrief && Boolean(settings.geminiApiKey)}
+                              showRetryBrief={settings.generateBrief && briefServiceReady(settings)}
                               briefRunning={briefRunning}
                               onRetryBrief={retryBriefForItem}
                               onCancelBrief={queue.cancelBrief}

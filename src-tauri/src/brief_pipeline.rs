@@ -10,15 +10,24 @@ use tokio_util::sync::CancellationToken;
 use crate::brief_ado;
 use crate::brief_frames;
 use crate::brief_gate;
+use crate::brief_key::{self, KeyChoice};
 use crate::brief_md;
+use crate::brief_openai::OpenAiProvider;
 use crate::brief_pdf;
 use crate::brief_provider::{BriefAnchor, BriefFrame, BriefProvider, GeminiProvider};
 use crate::deps;
-use crate::gemini_key_store;
 use crate::pipeline;
 use crate::progress::{emit_result_file, QueueJobProgressEvent, ResultFileKind, SinkHandle};
-use crate::settings::{AppSettings, BriefDocMode};
+use crate::settings::{
+    AppSettings, BriefDocMode, BriefProviderKind, OsSecretStore, SecretSlot, SecretStore,
+};
 use crate::settings_file;
+
+/// How long "Check the service" waits.
+const CHECK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+
+const WITHOUT_FRAMES_NOTE: &str =
+    "Without frames: the model does not accept images, so this document is made from the text only.";
 
 /// Maximum transcript length (chars) sent to the LLM in a single call.
 /// Approx 50k chars ≈ 1.5h of dense speech. Above this we truncate with a note.
@@ -54,17 +63,7 @@ pub async fn run_brief_pipeline(
         return Err(pipeline::JOB_CANCELLED_MSG.to_string());
     }
 
-    // Resolve Gemini API key (same keyring as Vision OCR, D10)
-    let api_key = gemini_key_store::get()
-        .map_err(|e| format!("Could not read Gemini API key: {e}"))?
-        .or_else(|| {
-            if settings.gemini_api_key.is_empty() {
-                None
-            } else {
-                Some(settings.gemini_api_key.clone())
-            }
-        })
-        .ok_or("Design document requires a Gemini API key — add it in Settings → Brief / FDD.")?;
+    let provider = build_provider(settings, &OsSecretStore)?.provider;
 
     let mode_label = settings.brief_doc_mode.label();
     emit_brief_progress(
@@ -74,12 +73,101 @@ pub async fn run_brief_pipeline(
         &format!("Starting {mode_label} generation…"),
     );
 
-    // Build provider — model selected by quality profile (accurate uses full Flash for FDD)
-    let model = settings.effective_brief_model();
-    let provider: Box<dyn BriefProvider> =
-        Box::new(GeminiProvider::new(api_key, model, settings.brief_doc_mode));
-
     run_pipeline_with_provider(sink, job_id, transcript_path, vtt_path, video_path, settings, cancel, provider).await
+}
+
+/// The service that writes the document, as the settings name it.
+pub(crate) struct BriefService {
+    pub provider: Box<dyn BriefProvider>,
+}
+
+pub(crate) fn build_provider(
+    settings: &AppSettings,
+    secrets: &dyn SecretStore,
+) -> Result<BriefService, String> {
+    let provider: Box<dyn BriefProvider> = match settings.brief_provider {
+        BriefProviderKind::NotChosen => {
+            return Err(
+                "Choose the service for Brief / FDD in Settings → Brief / FDD.".to_string(),
+            )
+        }
+        BriefProviderKind::Gemini => {
+            // Same keyring entry as Vision OCR (D10).
+            let api_key = secrets
+                .get(SecretSlot::GeminiApiKey)
+                .map_err(|e| format!("Could not read Gemini API key: {e}"))?
+                .or_else(|| {
+                    (!settings.gemini_api_key.is_empty()).then(|| settings.gemini_api_key.clone())
+                })
+                .ok_or(
+                    "Design document requires a Gemini API key — add it in Settings → Brief / FDD.",
+                )?;
+            // Model selected by quality profile (accurate uses full Flash for FDD).
+            let model = settings.effective_brief_model();
+            Box::new(GeminiProvider::new(api_key, model, settings.brief_doc_mode))
+        }
+        BriefProviderKind::OpenAiCompatible => {
+            let address = &settings.brief_base_url;
+            // Without the saved entry nothing says whose the key is.
+            let (key, notice) = match secrets.get(SecretSlot::BriefApiKey) {
+                Ok(stored) => {
+                    match brief_key::choose(stored.as_deref(), &settings.brief_api_key, address) {
+                        KeyChoice::Send(key) => (Some(key), None),
+                        KeyChoice::NoKey => (None, None),
+                        KeyChoice::Withheld => (
+                            None,
+                            Some(
+                                "The saved key belongs to another address and was not sent. \
+                                 Enter a key for this address in Settings → Brief / FDD."
+                                    .to_string(),
+                            ),
+                        ),
+                    }
+                }
+                Err(_) => (
+                    None,
+                    Some(
+                        "The credential store could not be read: no key was sent.".to_string(),
+                    ),
+                ),
+            };
+            Box::new(
+                OpenAiProvider::new(
+                    address,
+                    &settings.brief_openai_model,
+                    key,
+                    settings.brief_doc_mode,
+                )?
+                .with_notice(notice),
+            )
+        }
+    };
+    Ok(BriefService { provider })
+}
+
+/// Result of "Check the service".
+#[derive(Debug, Clone, Copy, serde::Serialize)]
+pub(crate) struct ServiceCheck {
+    /// The address is on this computer.
+    pub local: bool,
+}
+
+/// One small request to the chosen service; no text of the user goes with it.
+pub(crate) fn check_service(
+    settings: &AppSettings,
+    secrets: &dyn SecretStore,
+) -> impl std::future::Future<Output = Result<ServiceCheck, String>> + Send {
+    let service = build_provider(settings, secrets);
+    let local = settings.brief_provider == BriefProviderKind::OpenAiCompatible
+        && crate::brief_openai::is_local_address(&settings.brief_base_url);
+    async move {
+        let provider = service?.provider;
+        let cancel = CancellationToken::new();
+        tokio::time::timeout(CHECK_TIMEOUT, provider.check(&cancel))
+            .await
+            .map_err(|_| "The service did not answer in time".to_string())??;
+        Ok(ServiceCheck { local })
+    }
 }
 
 /// Same as run_brief_pipeline but accepts a provider parameter (testable).
@@ -95,6 +183,10 @@ pub async fn run_pipeline_with_provider(
 ) -> Result<PathBuf, String> {
     if cancel.is_cancelled() {
         return Err(pipeline::JOB_CANCELLED_MSG.to_string());
+    }
+
+    for notice in provider.notices() {
+        emit_brief_progress(sink, job_id, "brief-service", &notice);
     }
 
     // ── Read transcript ───────────────────────────────────────────────────────
@@ -320,6 +412,13 @@ pub async fn run_pipeline_with_provider(
              Enable 'Save downloaded video' or use a local video file for screenshots."
                 .to_string(),
         );
+    }
+    // What the model has not seen is not in its document.
+    let mut frames = frames;
+    if doc.without_frames {
+        frames.clear();
+        doc.no_video_warning = Some(WITHOUT_FRAMES_NOTE.to_string());
+        emit_brief_progress(sink, job_id, "brief-no-frames", WITHOUT_FRAMES_NOTE);
     }
     // Update frame captions from screenshot_annotations
     let mut frames_with_captions: Vec<BriefFrame> = frames;

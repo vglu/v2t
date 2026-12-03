@@ -15,6 +15,15 @@ const API_KEY_HEADER: &str = "x-goog-api-key";
 /// follows a redirect only within the origin (scheme, host, port) it first asked. A
 /// redirect elsewhere is not followed: the 3xx response is what the caller gets.
 pub(crate) fn client() -> reqwest::Client {
+    same_origin_builder()
+        .build()
+        // `reqwest::Client::new()` panics on the same failure.
+        .expect("failed to build the Gemini HTTP client")
+}
+
+/// A client builder with that redirect rule, for any request that carries a key
+/// or the user's text.
+pub(crate) fn same_origin_builder() -> reqwest::ClientBuilder {
     let same_origin_only = Policy::custom(|attempt| {
         let same_origin = attempt
             .previous()
@@ -27,11 +36,7 @@ pub(crate) fn client() -> reqwest::Client {
             attempt.stop()
         }
     });
-    reqwest::Client::builder()
-        .redirect(same_origin_only)
-        .build()
-        // `reqwest::Client::new()` panics on the same failure.
-        .expect("failed to build the Gemini HTTP client")
+    reqwest::Client::builder().redirect(same_origin_only)
 }
 
 /// The key as it is sent. A pasted key may carry spaces or a line break, which a header

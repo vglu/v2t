@@ -75,10 +75,19 @@ pub fn stage_design_markdown(
         Some(dir)
     };
 
-    let body = match doc.doc_mode {
+    let mut body = match doc.doc_mode {
         BriefDocMode::Fdd => render_fdd_md(doc, &copied),
         BriefDocMode::Brief => render_brief_md(doc, &copied),
     };
+    if doc.without_frames {
+        // Under the title.
+        let at = body.find("\n\n").map_or(body.len(), |i| i + 2);
+        body.insert_str(
+            at,
+            "> Without frames: the model does not accept images, so this document is made from \
+             the text only.\n\n",
+        );
+    }
 
     let file = settings_file::stage(&md_path, body.as_bytes())
         .map_err(|e| format!("write markdown: {e}"))?;
