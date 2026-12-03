@@ -147,6 +147,33 @@ mod tests {
         assert!(problems.is_empty(), "{}", problems.join("\n"));
     }
 
+    /// yt-dlp is pinned to the release whose checksums were read from the official
+    /// `SHA2-256SUMS` file and the GitHub release API (card 66, 03.12.2026). Both sources agreed.
+    #[test]
+    fn yt_dlp_is_pinned_to_release_2026_11_23_with_its_official_checksums() {
+        let expected = [
+            (
+                "windows.yt_dlp_exe",
+                "https://github.com/yt-dlp/yt-dlp/releases/download/2026.11.23/yt-dlp.exe",
+                "622ed48023cac1daa52a3bf3a6ac38f03514de214b5f0fa069389fd0f6d17e5c",
+            ),
+            (
+                "macos.yt_dlp",
+                "https://github.com/yt-dlp/yt-dlp/releases/download/2026.11.23/yt-dlp_macos",
+                "57654854886d0398a798895aadf5173e2749fbb5e249b9f3728022ab376e11fb",
+            ),
+        ];
+        let entries = raw_entries();
+        for (name, url, sha) in expected {
+            let entry = entries
+                .iter()
+                .find(|(n, _)| n == name)
+                .unwrap_or_else(|| panic!("manifest has no entry {name}"));
+            assert_eq!(entry.1["url"].as_str(), Some(url), "{name} url");
+            assert_eq!(entry.1["sha256"].as_str(), Some(sha), "{name} sha256");
+        }
+    }
+
     #[test]
     fn only_vulkan_has_no_download() {
         let without_url: Vec<String> = raw_entries()

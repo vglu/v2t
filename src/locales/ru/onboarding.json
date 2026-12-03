@@ -67,10 +67,10 @@
     "js_runtimes_aria": "yt-dlp JavaScript runtimes для EJS",
     "js_runtimes_placeholder": "deno — смотрите вики yt-dlp (EJS)",
     "common_label": "Общее:",
-    "js_runtimes_tip": "Если YouTube не работает с сообщением \"нет поддерживаемого JavaScript-런тайма\", установите Deno или Node и укажите имя рантайма, который yt-dlp ожидает (обычно <code>deno</code>).",
+    "js_runtimes_tip": "Если YouTube не работает с сообщением \"нет поддерживаемого JavaScript-рантайма\", установите Deno или Node и укажите имя рантайма, который yt-dlp ожидает (обычно <code>deno</code>).",
     "btn_install_deno": "Скачать и установить Deno для меня",
     "btn_install_deno_busy": "Установка…",
-    "deno_success": "<strong>Готово.</strong> Deno установлен; JavaScript-런타имы настроены на <code>deno</code>.",
+    "deno_success": "<strong>Готово.</strong> Deno установлен; JavaScript-рантаймы настроены на <code>deno</code>.",
     "cookies_label": "Cookies браузера для YouTube / TikTok",
     "cookies_aria": "Сайт для чтения куки из браузера",
     "cookies_options": {

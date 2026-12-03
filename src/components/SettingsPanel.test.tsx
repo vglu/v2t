@@ -23,6 +23,31 @@ vi.mock("../lib/invokeSafe", async (importOriginal) => {
 });
 
 describe("SettingsPanel", () => {
+  it("uses the yt-dlp node runtime name for the nodejs shortcut", async () => {
+    const onChange = vi.fn();
+    render(
+      <SettingsPanel
+        settings={defaultAppSettings}
+        onChange={onChange}
+        onSave={vi.fn()}
+        apiInfo={null}
+        onApplyApiSettings={vi.fn()}
+        onRegenerateApiToken={vi.fn()}
+        onPersistChange={vi.fn().mockResolvedValue(undefined)}
+        onChangeAfterWait={vi.fn()}
+        onLanguageChange={vi.fn()}
+        saving={false}
+        depth="advanced"
+      />,
+    );
+    const { default: userEvent } = await import("@testing-library/user-event");
+    await userEvent.setup().click(screen.getByRole("button", { name: "nodejs" }));
+    expect(onChange).toHaveBeenCalledWith({
+      ...defaultAppSettings,
+      ytDlpJsRuntimes: "node",
+    });
+  });
+
   it("shows OS credential store API key hint", async () => {
     render(
       <SettingsPanel

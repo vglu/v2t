@@ -1429,7 +1429,7 @@ export function SettingsPanel({
               <button
                 type="button"
                 className="lang-code-chip"
-                onClick={() => onChange({ ...settings, ytDlpJsRuntimes: "nodejs" })}
+                onClick={() => onChange({ ...settings, ytDlpJsRuntimes: "node" })}
               >
                 nodejs
               </button>

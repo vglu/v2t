@@ -758,6 +758,24 @@ mod tests {
     use crate::brief_provider::BriefDoc;
 
     #[test]
+    fn bundled_noto_sans_has_a_license_notice() {
+        let config: tauri::utils::config::Config =
+            serde_json::from_str(include_str!("../tauri.conf.json")).expect("Tauri bundle config");
+        let Some(tauri::utils::config::BundleResources::List(resources)) = config.bundle.resources
+        else {
+            panic!("Tauri bundle has no resource list for the Noto Sans license");
+        };
+        let license = resources
+            .iter()
+            .find(|path| path.as_str() == "assets/fonts/OFL.txt")
+            .expect("Noto Sans license must be included in the bundle");
+        let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(license))
+            .expect("bundled Noto Sans license must exist");
+        assert!(text.contains("NotoSans-Regular.ttf") && text.contains("NotoSans-Bold.ttf"));
+        assert!(text.contains("SIL OPEN FONT LICENSE Version 1.1"));
+    }
+
+    #[test]
     fn wrap_basic() {
         let lines = wrap_text("hello world foo bar baz qux long line here yes", 15);
         for l in &lines { assert!(l.len() <= 20, "Line too long: '{l}'"); }

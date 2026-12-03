@@ -686,7 +686,7 @@ export function OnboardingWizard({
                       <button
                         type="button"
                         className="lang-code-chip"
-                        onClick={() => patchSettings({ ytDlpJsRuntimes: "nodejs" })}
+                        onClick={() => patchSettings({ ytDlpJsRuntimes: "node" })}
                       >
                         nodejs
                       </button>
