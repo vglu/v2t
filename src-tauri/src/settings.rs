@@ -270,15 +270,16 @@ fn cookies_as_2x_read_them() -> CookiesFromBrowser {
     CookiesFromBrowser::Auto
 }
 
-/// Whether a profile name can follow `browser:` on a yt-dlp command line: it
-/// must not read as an option, climb out of the profile folder, or turn into a
-/// container name (`::`).
+/// Whether a profile name can follow `browser:` on a yt-dlp command line. It is
+/// the plain folder name the discovery lists: yt-dlp takes a path as the place
+/// to read cookies from, so no separator and no `:` (drive letter, container).
+/// It must not read as an option either.
 pub(crate) fn is_usable_profile(profile: &str) -> bool {
     !profile.starts_with('-')
-        && !profile.starts_with(':')
-        && !profile.contains("::")
+        && profile != "."
+        && profile != ".."
+        && !profile.contains(['/', '\\', ':'])
         && !profile.chars().any(char::is_control)
-        && !profile.split(['/', '\\']).any(|part| part == "..")
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -638,7 +639,7 @@ impl AppSettings {
         }
     }
 
-    fn chosen_profile(&self) -> Option<&str> {
+    pub(crate) fn chosen_profile(&self) -> Option<&str> {
         self.cookies_profile
             .as_deref()
             .map(str::trim)
@@ -649,8 +650,9 @@ impl AppSettings {
     pub(crate) fn check_cookies_profile(&self) -> Result<(), String> {
         match self.chosen_profile() {
             Some(p) if self.cookies_from_browser.yt_dlp_arg().is_some() && !is_usable_profile(p) => {
-                Err("The browser profile is not usable: it must not start with '-' or ':' or \
-                     contain '..' or '::'. Choose the profile again in Settings."
+                Err("The browser profile is not usable: it must be a profile name, not a path, \
+                     without '/', '\\' or ':' and not starting with '-'. Choose the profile \
+                     again in Settings."
                     .to_string())
             }
             _ => Ok(()),

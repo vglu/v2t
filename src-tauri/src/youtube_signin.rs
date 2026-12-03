@@ -14,7 +14,7 @@ use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
 use crate::pipeline::{self, JOB_CANCELLED_MSG};
-use crate::settings::{is_usable_profile, CookiesFromBrowser};
+use crate::settings::{is_usable_profile, AppSettings, CookiesFromBrowser};
 use crate::yt_dlp_args::{YtDlpArgs, YtDlpConfigFiles};
 use crate::yt_dlp_error::{self, DownloadFailureKind};
 
@@ -135,6 +135,27 @@ pub fn discover_profiles(
         },
         None => BrowserDiscovery::not_found(),
     })
+}
+
+/// A profile chosen in the settings must be one the browser lists. Nothing is
+/// read without a browser and a profile. The error names neither.
+pub(crate) fn check_profile_is_listed(
+    settings: &AppSettings,
+    data_dir: impl FnOnce(CookiesFromBrowser) -> Option<PathBuf>,
+) -> Result<(), String> {
+    settings.check_cookies_profile()?;
+    let browser = &settings.cookies_from_browser;
+    let (Some(_), Some(profile)) = (browser.yt_dlp_arg(), settings.chosen_profile()) else {
+        return Ok(());
+    };
+    let found = discover_profiles(browser.clone(), data_dir)?;
+    if found.profiles.iter().any(|p| p.id == profile) {
+        Ok(())
+    } else {
+        Err("The browser does not list the chosen profile. Choose the profile again in \
+             Settings."
+            .to_string())
+    }
 }
 
 /// `None` when there is no such file. The error names no path.

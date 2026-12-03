@@ -638,7 +638,10 @@ pub async fn run_acquire_stage(
     crate::yt_dlp_args::check_url_source(&source, &source_kind)?;
     // Before any request: a link must not go out without the profile asked for.
     if source_kind == "url" || pipeline::is_http_url(&source) {
-        settings.check_cookies_profile()?;
+        crate::youtube_signin::check_profile_is_listed(
+            &settings,
+            crate::youtube_signin::browser_data_dir,
+        )?;
     }
     let out_dir = require_output_dir(&settings)?;
     let law = OutputLaw::for_app(&app);

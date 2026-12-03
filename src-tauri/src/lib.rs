@@ -685,7 +685,7 @@ async fn check_youtube_signin(
     let mut s = settings::load(&app)?;
     s.cookies_from_browser = browser;
     s.cookies_profile = profile;
-    s.check_cookies_profile()?;
+    youtube_signin::check_profile_is_listed(&s, youtube_signin::browser_data_dir)?;
     let yt_dlp = deps::resolve_tool_path(s.yt_dlp_path.as_deref(), "yt-dlp")
         .ok_or_else(|| "yt-dlp not found (needed for URLs)".to_string())?;
     let args = youtube_signin::build_check_args(
