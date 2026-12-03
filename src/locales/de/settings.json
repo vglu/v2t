@@ -1,6 +1,18 @@
 {
   "title": "Einstellungen",
   "panel_aria": "Einstellungen",
+  "appearance": {
+    "title": "Darstellung",
+    "theme": "Farbschema",
+    "theme_system": "Wie im System",
+    "theme_light": "Hell",
+    "theme_dark": "Dunkel",
+    "skin": "Stil",
+    "skin_auto": "Auto",
+    "skin_paper": "Papier",
+    "skin_studio": "Studio",
+    "hint": "Auto zeigt im hellen Schema Papier und im dunklen Studio."
+  },
   "section": {
     "language": "Sprache",
     "output": "Ausgabe",

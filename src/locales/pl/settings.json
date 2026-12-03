@@ -1,6 +1,18 @@
 {
   "title": "Ustawienia",
   "panel_aria": "Ustawienia",
+  "appearance": {
+    "title": "Wygląd",
+    "theme": "Motyw",
+    "theme_system": "Jak w systemie",
+    "theme_light": "Jasny",
+    "theme_dark": "Ciemny",
+    "skin": "Styl",
+    "skin_auto": "Auto",
+    "skin_paper": "Papier",
+    "skin_studio": "Studio",
+    "hint": "Auto pokazuje Papier w jasnym motywie i Studio w ciemnym."
+  },
   "section": {
     "language": "Język",
     "output": "Wyjście",

@@ -1,6 +1,18 @@
 {
   "title": "Settings",
   "panel_aria": "Settings",
+  "appearance": {
+    "title": "Appearance",
+    "theme": "Theme",
+    "theme_system": "Same as system",
+    "theme_light": "Light",
+    "theme_dark": "Dark",
+    "skin": "Look",
+    "skin_auto": "Auto",
+    "skin_paper": "Paper",
+    "skin_studio": "Studio",
+    "hint": "Auto shows Paper in the light theme and Studio in the dark one."
+  },
   "section": {
     "language": "Language",
     "output": "Output",
