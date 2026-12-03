@@ -173,7 +173,7 @@ async fn the_list_of_what_goes_matches_the_request() {
         let url = format!("{}/v1", server.url);
         let provider = OpenAiProvider::new(&url, "small-model", None, BriefDocMode::Brief).unwrap();
         provider
-            .generate_doc("We agreed.", &frames, "talk", &CancellationToken::new())
+            .generate_doc("We agreed.", &frames, "quarterly-review.mp4", &CancellationToken::new())
             .await
             .unwrap();
         let body = format!("{:?}", server.requests());
@@ -181,6 +181,8 @@ async fn the_list_of_what_goes_matches_the_request() {
         let listed = outgoing_summary(&settings_for(&url), !frames.is_empty()).unwrap().parts;
 
         assert!(listed.contains(&Part::Text) && body.contains("We agreed."));
+        // The name of the file goes too, as the title of the document.
+        assert!(listed.contains(&Part::Title) && body.contains("quarterly-review.mp4"));
         assert_eq!(listed.contains(&Part::Frames), body.contains("image_url"), "{body}");
         assert!(!listed.contains(&Part::Audio) && !body.contains("input_audio"));
     }
@@ -273,11 +275,11 @@ fn the_planned_sends_follow_the_sources_and_the_consents() {
     assert_eq!(kinds(&["a.mp4", "b.png"], false), [sound.clone(), pictures]);
     assert_eq!(
         kinds(&["a.mp3"], true),
-        [sound.clone(), (SendKind::Summary, vec![Part::Text])]
+        [sound.clone(), (SendKind::Summary, vec![Part::Text, Part::Title])]
     );
     assert_eq!(
         kinds(&["https://example.com/v"], true),
-        [sound, (SendKind::Summary, vec![Part::Text, Part::Frames])]
+        [sound, (SendKind::Summary, vec![Part::Text, Part::Frames, Part::Title])]
     );
 
     let dir = tempfile::tempdir().unwrap();

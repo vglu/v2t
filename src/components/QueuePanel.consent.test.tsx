@@ -6,7 +6,13 @@ import { defaultAppSettings } from "../types/settings";
 import { QueuePanel } from "./QueuePanel";
 
 const settings = { ...defaultAppSettings, outputDir: "C:\\Out" };
-const send = { kind: "summary", host: "one.example", local: false, parts: ["text", "frames"] };
+const withFrames = {
+  kind: "summary",
+  host: "one.example",
+  local: false,
+  parts: ["text", "frames", "title"],
+};
+let send = withFrames;
 let invoked: Array<{ cmd: string; args: unknown }> = [];
 
 const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 30)));
@@ -18,6 +24,7 @@ const called = (cmd: string) => invoked.filter((c) => c.cmd === cmd);
 
 beforeEach(() => {
   invoked = [];
+  send = withFrames;
   mockWindows("main");
   mockIPC((cmd, args) => {
     invoked.push({ cmd, args });
@@ -58,6 +65,21 @@ describe("consent before sending", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(called("grant_send_consent")).toHaveLength(0);
     expect(called("acquire_media_item")).toHaveLength(0);
+  });
+
+  it("names the file name among what goes, and promises nothing next to frames", async () => {
+    await startOneUrl();
+
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("the file name, as the title of the document");
+    expect(dialog).not.toHaveTextContent("The recording itself stays");
+  });
+
+  it("says the recording stays when only text goes", async () => {
+    send = { ...withFrames, parts: ["text", "title"] };
+    await startOneUrl();
+
+    expect(await screen.findByRole("dialog")).toHaveTextContent("The recording itself stays");
   });
 
   it("records the consent and then starts", async () => {
