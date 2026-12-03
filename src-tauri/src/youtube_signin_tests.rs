@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 
 use crate::settings::{load_from, AppSettings, CookiesFromBrowser, SecretSlot, SecretStore};
 use crate::youtube_signin::{
-    build_check_args, classify_signin, discover_profiles, BrowserProfile, SignInResult,
+    build_check_args, check_profile_is_listed, classify_signin, discover_profiles, BrowserProfile,
+    SignInResult,
 };
 use crate::yt_dlp_args::{YtDlpArgs, YtDlpConfigFiles};
 use crate::yt_dlp_error::{self, DownloadFailureKind};
@@ -165,6 +166,63 @@ fn an_unusable_profile_is_refused_and_reads_nothing() {
         // Not the default profile instead of the one asked for.
         assert_eq!(settings.cookies_arg(), None, "{profile:?}");
     }
+}
+
+/// A profile is the plain name the discovery lists, never a path: yt-dlp would
+/// take a path as the place to read a cookie database from.
+#[test]
+fn a_profile_that_names_a_path_is_refused() {
+    for profile in [
+        "C:\\made-up\\profile",
+        "C:/made-up/profile",
+        "C:",
+        "d:profile",
+        "\\\\host\\share\\profile",
+        "//host/share/profile",
+        "\\made-up",
+        "/home/made-up",
+        "Profiles/abc.default",
+        "Profiles\\abc.default",
+        "-x",
+        ":x",
+        "a:b",
+        ".",
+        "..",
+    ] {
+        let settings = chosen("firefox", profile);
+        assert!(settings.check_cookies_profile().is_err(), "{profile:?}");
+        assert_eq!(settings.cookies_arg(), None, "{profile:?}");
+    }
+}
+
+#[test]
+fn only_a_profile_the_discovery_lists_passes() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("profiles.ini"),
+        "[Profile0]\nName=default\nIsRelative=1\nPath=Profiles/abc.default\n",
+    )
+    .unwrap();
+    let check = |profile: &str| {
+        check_profile_is_listed(&chosen("firefox", profile), |_| {
+            Some(dir.path().to_path_buf())
+        })
+    };
+    assert_eq!(check("abc.default"), Ok(()));
+    assert_eq!(check("  abc.default  "), Ok(()));
+    for other in ["xyz.default", "Profiles/abc.default", "C:\\made-up"] {
+        let refused = check(other).unwrap_err();
+        assert!(!refused.contains(other), "{refused}");
+    }
+    // Without a profile, or without a browser, no list is read.
+    for settings in [chosen("firefox", "  "), chosen("none", "abc.default")] {
+        let result = check_profile_is_listed(&settings, |_| -> Option<PathBuf> {
+            panic!("looked for browser data")
+        });
+        assert_eq!(result, Ok(()));
+    }
+    // A browser that is not there lists nothing.
+    assert!(check_profile_is_listed(&chosen("firefox", "abc.default"), |_| None).is_err());
 }
 
 #[test]
