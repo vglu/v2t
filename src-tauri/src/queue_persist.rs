@@ -182,8 +182,37 @@ pub struct QueueState {
     pub disk: serde_json::Map<String, Value>,
 }
 
-pub fn load_queue_state(_conn: &Connection) -> Result<QueueState, String> {
-    Ok(QueueState::default())
+pub fn load_queue_state(conn: &Connection) -> Result<QueueState, String> {
+    let items = read_rows(conn)?.items;
+    let disk = items
+        .iter()
+        .filter_map(|item| Some((item["id"].as_str()?.to_string(), disk_facts(item))))
+        .collect();
+    Ok(QueueState { items, disk })
+}
+
+fn disk_facts(item: &Value) -> Value {
+    let fact = |key: &str, present: fn(Option<&Value>) -> bool| match item.get(key) {
+        None | Some(Value::Null) => "none",
+        stored if present(stored) => "present",
+        _ => "missing",
+    };
+    json!({
+        "artifact": fact("artifact", artifact_present),
+        "browser": fact("browserPrepared", browser_prepared_present),
+        "briefVideoOutsideWorkDir": brief_video_outside_work_dir(item),
+    })
+}
+
+/// The same rule as `artifact::surviving_brief_video`, on a stored row.
+fn brief_video_outside_work_dir(item: &Value) -> bool {
+    let text = |pointer: &str| item.pointer(pointer).and_then(Value::as_str);
+    match (text("/artifact/videoForBrief"), text("/artifact/workDir")) {
+        (Some(video), Some(work_dir)) => {
+            !Path::new(video).starts_with(work_dir) && Path::new(video).is_file()
+        }
+        _ => false,
+    }
 }
 
 /// Payloads already moved out of the queue table.
