@@ -1,6 +1,18 @@
 {
   "title": "Настройки",
   "panel_aria": "Настройки",
+  "appearance": {
+    "title": "Оформление",
+    "theme": "Тема",
+    "theme_system": "Как в системе",
+    "theme_light": "Светлая",
+    "theme_dark": "Тёмная",
+    "skin": "Вид",
+    "skin_auto": "Авто",
+    "skin_paper": "Бумага",
+    "skin_studio": "Студия",
+    "hint": "«Авто»: в светлой теме — «Бумага», в тёмной — «Студия»."
+  },
   "section": {
     "language": "Язык",
     "output": "Выходной каталог",

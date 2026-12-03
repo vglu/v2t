@@ -1,6 +1,18 @@
 {
   "title": "Paramètres",
   "panel_aria": "Paramètres",
+  "appearance": {
+    "title": "Apparence",
+    "theme": "Thème",
+    "theme_system": "Comme le système",
+    "theme_light": "Clair",
+    "theme_dark": "Sombre",
+    "skin": "Style",
+    "skin_auto": "Auto",
+    "skin_paper": "Papier",
+    "skin_studio": "Studio",
+    "hint": "Auto affiche Papier en thème clair et Studio en thème sombre."
+  },
   "section": {
     "language": "Langue",
     "output": "Sortie",

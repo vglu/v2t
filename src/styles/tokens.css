@@ -1,0 +1,153 @@
+/*
+ * Design tokens (card 94), from prototypes/C2-wow.html and DESIGN-NOTES.md.
+ * Two skins (paper, studio), each light and dark. The only place where colours are written.
+ * System fonts only; nothing is downloaded.
+ */
+:root {
+  --ui: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --read: Charter, "Bitstream Charter", "Sitka Text", Cambria, Georgia, serif;
+  --mono: ui-monospace, "Cascadia Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  --out: cubic-bezier(0.23, 1, 0.32, 1);
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+}
+
+/* Studio: a console — deep indigo, teal signal. */
+[data-skin="studio"] {
+  --display: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --track: -0.025em;
+  --r-s: 10px;
+  --r-m: 16px;
+  --r-l: 22px;
+}
+
+/* Paper: an editorial desk — warm sheet, ink ultramarine, yellow marker. */
+:root,
+[data-skin="paper"] {
+  --display: "Sitka Display", "Sitka Heading", Charter, Cambria, Georgia, serif;
+  --track: -0.012em;
+  --r-s: 7px;
+  --r-m: 10px;
+  --r-l: 12px;
+}
+
+:root,
+[data-skin="paper"][data-mode="light"] {
+  color-scheme: light;
+  --bg: #ece7dc;
+  --panel: #fbf8f1;
+  --panel2: #f1ede3;
+  --sheet: #fffdf8;
+  --ink: #1b2038;
+  --muted: #50536a;
+  --line: rgb(48 40 20 / 0.16);
+  --edge: #807a6c;
+  --accent: #2a40b0;
+  --accent2: #6b7fe0;
+  --on: #fff;
+  --tint: rgb(42 64 176 / 0.08);
+  --ok: #175c3a;
+  --ok-bg: #e5efe2;
+  --warn: #6f4a00;
+  --warn-bg: #fbefc9;
+  --bad: #9f2b1b;
+  --bad-bg: #fbe9e3;
+  --mark: #ffe681;
+  --on-mark: #312600;
+  --glow1: rgb(255 255 255 / 0.8);
+  --glow2: rgb(255 214 120 / 0.22);
+  --scrim: rgb(40 32 16 / 0.45);
+  --lift: 0 1px 1px rgb(60 45 15 / 0.1), 0 3px 6px rgb(60 45 15 / 0.05), 0 22px 40px -24px rgb(60 45 15 / 0.38);
+  --neon: 0 8px 18px -10px rgb(42 64 176 / 0.75);
+}
+
+[data-skin="paper"][data-mode="dark"] {
+  color-scheme: dark;
+  --bg: #191613;
+  --panel: #262119;
+  --panel2: #302a21;
+  --sheet: #241f19;
+  --ink: #f1e9da;
+  --muted: #bfb4a1;
+  --line: rgb(255 232 190 / 0.14);
+  --edge: #837865;
+  --accent: #aebdff;
+  --accent2: #7d8fe6;
+  --on: #131a3d;
+  --tint: rgb(174 189 255 / 0.11);
+  --ok: #93d9ae;
+  --ok-bg: rgb(147 217 174 / 0.11);
+  --warn: #f2c76b;
+  --warn-bg: rgb(255 200 80 / 0.11);
+  --bad: #ffa08c;
+  --bad-bg: rgb(255 120 90 / 0.12);
+  --mark: #5a4a12;
+  --on-mark: #ffeaa0;
+  --glow1: rgb(255 190 90 / 0.11);
+  --glow2: rgb(120 130 220 / 0.09);
+  --scrim: rgb(0 0 0 / 0.65);
+  --lift: 0 1px 0 rgb(255 235 200 / 0.05) inset, 0 2px 6px rgb(0 0 0 / 0.35), 0 22px 44px -22px rgb(0 0 0 / 0.75);
+  --neon: 0 8px 22px -12px rgb(174 189 255 / 0.6);
+}
+
+[data-skin="studio"][data-mode="light"] {
+  color-scheme: light;
+  --bg: #e9eef8;
+  --panel: #fff;
+  --panel2: #f0f3fb;
+  --sheet: #fff;
+  --ink: #111a33;
+  --muted: #46516f;
+  --line: rgb(40 62 120 / 0.14);
+  --edge: #76819f;
+  --accent: #006d66;
+  --accent2: #4b4fd0;
+  --on: #fff;
+  --tint: rgb(0 125 116 / 0.09);
+  --ok: #0d6a43;
+  --ok-bg: #e2f4ea;
+  --warn: #744900;
+  --warn-bg: #fff2d4;
+  --bad: #b01645;
+  --bad-bg: #fdeaf0;
+  --mark: #dfe6ff;
+  --on-mark: #22307a;
+  --glow1: rgb(0 200 180 / 0.18);
+  --glow2: rgb(110 100 255 / 0.16);
+  --scrim: rgb(8 10 22 / 0.5);
+  --lift: 0 1px 2px rgb(24 40 90 / 0.07), 0 18px 40px -22px rgb(24 40 90 / 0.32);
+  --neon: 0 8px 24px -10px rgb(0 109 102 / 0.7);
+}
+
+[data-skin="studio"][data-mode="dark"] {
+  color-scheme: dark;
+  --bg: #0d1222;
+  --panel: #171f38;
+  --panel2: #202a49;
+  --sheet: #151c33;
+  --ink: #eef2ff;
+  --muted: #a9b3d3;
+  --line: rgb(160 182 255 / 0.16);
+  --edge: #6a769f;
+  --accent: #58e8d3;
+  --accent2: #8fa2ff;
+  --on: #032420;
+  --tint: rgb(88 232 211 / 0.11);
+  --ok: #7ce7b0;
+  --ok-bg: rgb(124 231 176 / 0.11);
+  --warn: #ffd479;
+  --warn-bg: rgb(255 200 80 / 0.11);
+  --bad: #ff9aae;
+  --bad-bg: rgb(255 90 126 / 0.12);
+  --mark: #2b3563;
+  --on-mark: #bfe9ff;
+  --glow1: rgb(88 232 211 / 0.15);
+  --glow2: rgb(124 108 255 / 0.22);
+  --scrim: rgb(2 4 12 / 0.68);
+  --lift: 0 1px 0 rgb(255 255 255 / 0.05) inset, 0 2px 6px rgb(0 0 0 / 0.3), 0 22px 48px -20px rgb(0 0 0 / 0.65);
+  --neon: 0 0 0 1px rgb(88 232 211 / 0.35), 0 8px 28px -8px rgb(88 232 211 / 0.55);
+}

@@ -1,6 +1,18 @@
 {
   "title": "Configuración",
   "panel_aria": "Ajustes",
+  "appearance": {
+    "title": "Apariencia",
+    "theme": "Tema",
+    "theme_system": "Como el sistema",
+    "theme_light": "Claro",
+    "theme_dark": "Oscuro",
+    "skin": "Estilo",
+    "skin_auto": "Auto",
+    "skin_paper": "Papel",
+    "skin_studio": "Estudio",
+    "hint": "Auto muestra Papel en el tema claro y Estudio en el oscuro."
+  },
   "section": {
     "language": "Idioma",
     "output": "Salida",

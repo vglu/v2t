@@ -1,6 +1,18 @@
 {
   "title": "Налаштування",
   "panel_aria": "Налаштування",
+  "appearance": {
+    "title": "Оформлення",
+    "theme": "Тема",
+    "theme_system": "Як у системі",
+    "theme_light": "Світла",
+    "theme_dark": "Темна",
+    "skin": "Вигляд",
+    "skin_auto": "Авто",
+    "skin_paper": "Папір",
+    "skin_studio": "Студія",
+    "hint": "«Авто»: у світлій темі — «Папір», у темній — «Студія»."
+  },
   "section": {
     "language": "Мова",
     "output": "Результати",

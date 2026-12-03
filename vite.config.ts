@@ -29,5 +29,7 @@ export default defineConfig(async () => ({
     globals: true,
     setupFiles: ["./src/test/setup.ts"],
     include: ["src/**/*.{test,spec}.{ts,tsx}"],
+    // Style tests read the style sheets as text; without this they arrive empty.
+    css: { include: [/\?raw$/] },
   },
 }));
