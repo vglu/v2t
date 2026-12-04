@@ -457,6 +457,10 @@ pub struct AppSettings {
     /// User has acknowledged that transcripts + screenshots will be sent to a cloud provider.
     #[serde(default)]
     pub brief_provider_privacy_acknowledged: bool,
+    /// Sent with one job only and never stored: the user asked to make a result
+    /// again although a finished one exists (card 90).
+    #[serde(default, skip_serializing)]
+    pub redo_existing: bool,
     /// When the design-doc stage fails: keep transcript (soft fail) or fail the whole job.
     #[serde(default)]
     pub brief_fail_policy: BriefFailPolicy,
@@ -637,6 +641,7 @@ impl Default for AppSettings {
             brief_doc_mode: BriefDocMode::Brief,
             brief_model: default_brief_model(),
             brief_provider_privacy_acknowledged: false,
+            redo_existing: false,
             brief_fail_policy: BriefFailPolicy::KeepTranscript,
             brief_model_profile: BriefModelProfile::Fast,
             brief_model_accurate: default_brief_model_accurate(),

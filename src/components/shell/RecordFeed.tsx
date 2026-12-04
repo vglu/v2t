@@ -1,0 +1,150 @@
+import { type KeyboardEvent, memo, type ReactNode, useCallback, useEffect, useRef } from "react";
+import { useTranslation } from "react-i18next";
+import { recordTitle } from "../../lib/queueLifecycle/queue";
+import { itemStatus, type QueueItem } from "../../types/queue";
+import { trapTab } from "../Modal";
+import { StatusMark, Wave } from "./StatusMark";
+
+type ItemProps = {
+  item: QueueItem;
+  current: boolean;
+  /** 0..100 of the running stage, when known. */
+  percent: number | undefined;
+  onSelect: (id: string) => void;
+};
+
+/** One row of the feed. Memoised: typing elsewhere must not redraw 500 of them. */
+const FeedItem = memo(function FeedItem({ item, current, percent, onSelect }: ItemProps) {
+  const { t, i18n } = useTranslation("shell");
+  const status = itemStatus(item);
+  const title = recordTitle(item);
+  return (
+    <li className="feed-row" data-testid="queue-row">
+      <button
+        type="button"
+        className="feed-item"
+        data-record={item.id}
+        aria-current={current ? "true" : undefined}
+        title={`${title}\n${item.source}`}
+        onClick={() => onSelect(item.id)}
+      >
+        <span className={`feed-glyph state--${status}`}>
+          <StatusMark status={status} />
+        </span>
+        <span className="feed-title">{title}</span>
+        <span className="feed-meta">
+          <span className={`state-label state--${status}`} data-testid={`job-status-${item.id}`}>
+            {t(`status.${status}`)}
+          </span>
+          {percent !== undefined ? <span>{percent}%</span> : null}
+          {item.createdAt ? (
+            <span>{new Date(item.createdAt).toLocaleDateString(i18n.language)}</span>
+          ) : null}
+        </span>
+      </button>
+    </li>
+  );
+});
+
+type Props = {
+  items: readonly QueueItem[];
+  selectedId: string | null;
+  percents: Record<string, number | undefined>;
+  onSelect: (id: string) => void;
+  onNew: () => void;
+  /** Below 760px the feed is a sheet over the screen. */
+  open: boolean;
+  onClose: () => void;
+  footer?: ReactNode;
+};
+
+export function RecordFeed({
+  items,
+  selectedId,
+  percents,
+  onSelect,
+  onNew,
+  open,
+  onClose,
+  footer,
+}: Props) {
+  const { t } = useTranslation("shell");
+  const sheet = useRef<HTMLElement>(null);
+  const newButton = useRef<HTMLButtonElement>(null);
+
+  // The sheet takes the focus and gives it back to whatever opened it.
+  useEffect(() => {
+    if (!open) return;
+    const opener = document.activeElement as HTMLElement | null;
+    newButton.current?.focus();
+    return () => opener?.focus?.();
+  }, [open]);
+
+  // The latest callback behind a stable one, so that rows stay memoised.
+  const selectRef = useRef(onSelect);
+  selectRef.current = onSelect;
+  const select = useCallback((id: string) => selectRef.current(id), []);
+
+  function onKeyDown(event: KeyboardEvent<HTMLElement>) {
+    if (open && event.key === "Escape") {
+      event.stopPropagation();
+      onClose();
+      return;
+    }
+    if (open && sheet.current) trapTab(event, sheet.current);
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    const from = (event.target as HTMLElement).dataset.record;
+    const index = items.findIndex((it) => it.id === from);
+    if (index < 0) return;
+    event.preventDefault();
+    const next = items[index + (event.key === "ArrowDown" ? 1 : -1)];
+    if (!next) return;
+    sheet.current?.querySelector<HTMLElement>(`[data-record="${next.id}"]`)?.focus();
+    // In the sheet the arrows only move: choosing would close it.
+    if (!open) onSelect(next.id);
+  }
+
+  return (
+    <>
+      {open ? <div className="sheet-scrim" data-testid="sheet-scrim" onClick={onClose} /> : null}
+      <aside
+        ref={sheet}
+        id="record-feed"
+        className={open ? "feed feed--open" : "feed"}
+        aria-label={t("feed.label")}
+        aria-modal={open ? "true" : undefined}
+        onKeyDown={onKeyDown}
+      >
+        <div className="feed-top">
+          <button ref={newButton} type="button" className="feed-new" onClick={onNew}>
+            <span aria-hidden="true">+ </span>
+            {t("feed.new")}
+          </button>
+          <button type="button" className="feed-close" onClick={onClose}>
+            {t("feed.close")}
+          </button>
+        </div>
+        {items.length === 0 ? (
+          <div className="feed-empty">
+            <Wave />
+            <p>{t("feed.empty")}</p>
+          </div>
+        ) : (
+          <ul className="feed-list">
+            {items.map((item) => (
+              <FeedItem
+                key={item.id}
+                item={item}
+                current={item.id === selectedId}
+                percent={percents[item.id]}
+                onSelect={select}
+              />
+            ))}
+          </ul>
+        )}
+        <p className="feed-hint">{t("feed.hint")}</p>
+        {footer ? <div className="feed-footer">{footer}</div> : null}
+      </aside>
+    </>
+  );
+}

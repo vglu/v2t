@@ -1,7 +1,6 @@
 import type {
   AcquireOutcome,
   BrowserTrackInfo,
-  ProcessQueueItemOutcome,
   ProcessQueueItemResult,
   StageFailure,
 } from "../types/job";
@@ -261,39 +260,6 @@ export async function downloadWhisperModel(
     modelId,
     modelsDir,
   });
-}
-
-export async function processQueueItem(args: {
-  jobId: string;
-  jobIndex: number;
-  source: string;
-  sourceKind: "url" | "file";
-  displayLabel: string;
-  settings: AppSettings;
-}): Promise<ProcessQueueItemOutcome> {
-  try {
-    const { invoke } = await import("@tauri-apps/api/core");
-    const { settings, jobId, jobIndex, source, sourceKind, displayLabel } =
-      args;
-    return await invoke<ProcessQueueItemOutcome>("process_queue_item", {
-      jobId,
-      jobIndex,
-      source,
-      sourceKind,
-      displayLabel,
-      settings,
-      ffmpegPathOverride: settings.ffmpegPath,
-      ytDlpPathOverride: settings.ytDlpPath,
-    });
-  } catch (e) {
-    const msg =
-      typeof e === "string"
-        ? e
-        : e instanceof Error
-          ? e.message
-          : "invoke failed (run inside Tauri app)";
-    throw new Error(msg);
-  }
 }
 
 export async function acquireMediaItem(args: {
@@ -560,6 +526,10 @@ export async function uiQueueUnreadRows(): Promise<number> {
  * Run Brief (design-doc PDF) generation for a completed job item.
  * Returns the path to the generated PDF. Cancellation and failures are rejected.
  */
+/** A summary of any finished TXT, SRT or VTT file; no recording is needed. */
+export const briefFromTranscript = (jobId: string, path: string, settings: AppSettings) =>
+  runBriefForItem(jobId, path, null, settings);
+
 export async function runBriefForItem(
   jobId: string,
   transcriptPath: string,

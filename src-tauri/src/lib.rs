@@ -17,12 +17,18 @@ mod brief_key;
 mod brief_key_store;
 mod brief_openai;
 pub mod brief_md;
+mod brief_input;
+mod send_consent;
 #[cfg(test)]
 mod brief_minor_tests;
 #[cfg(test)]
 mod brief_chunks_tests;
 #[cfg(test)]
 mod brief_openai_tests;
+#[cfg(test)]
+mod brief_input_tests;
+#[cfg(test)]
+mod send_consent_tests;
 #[cfg(test)]
 mod test_http;
 pub mod brief_pdf;
@@ -102,7 +108,7 @@ mod yt_dlp_progress;
 use api_server::ApiServerSupervisor;
 use cancel_registry::JobCancelRegistry;
 use net_pacing::HostGate;
-use job::{AcquiredArtifact, AcquireOutcome, BrowserTrackInfo, ProcessQueueItemOutcome, ProcessQueueItemResult};
+use job::{AcquiredArtifact, AcquireOutcome, BrowserTrackInfo, ProcessQueueItemResult};
 use progress::{SinkHandle, TauriSink};
 use serde::Serialize;
 use serde_json::Value as JsonValue;
@@ -207,46 +213,6 @@ async fn prepare_media_audio(
 }
 
 #[tauri::command]
-async fn process_queue_item(
-    app: tauri::AppHandle,
-    registry: tauri::State<'_, JobCancelRegistry>,
-    gate: tauri::State<'_, HostGate>,
-    job_id: String,
-    job_index: u32,
-    source: String,
-    source_kind: String,
-    display_label: String,
-    settings: AppSettings,
-    ffmpeg_path_override: Option<String>,
-    yt_dlp_path_override: Option<String>,
-) -> Result<ProcessQueueItemOutcome, String> {
-    let slot = artifact::StageSlot::register(&registry, &job_id, "");
-    let cancel = slot.token();
-    let sink: SinkHandle = TauriSink::handle(app.clone());
-    let pacing_cfg = net_pacing::PacingConfig::from_settings(&settings);
-    let out = job::run_process_queue_item(
-        app,
-        sink,
-        job_id.clone(),
-        job_index,
-        source,
-        source_kind,
-        display_label,
-        settings,
-        ffmpeg_path_override,
-        yt_dlp_path_override,
-        cancel,
-        Some(&gate),
-        Some(&pacing_cfg),
-    )
-    .await;
-    if matches!(out, Ok(ProcessQueueItemOutcome::BrowserPrepared { .. })) {
-        slot.keep_claims();
-    }
-    out
-}
-
-#[tauri::command]
 fn browser_queue_job_finish(
     app: tauri::AppHandle,
     registry: tauri::State<'_, JobCancelRegistry>,
@@ -303,7 +269,7 @@ fn begin_browser_queue_job(
     tracks: Vec<BrowserTrackInfo>,
 ) -> Result<Option<Vec<BrowserTrackInfo>>, String> {
     job::begin_browser_queue_job(
-        &output_names::OutputLaw::for_app(&app),
+        &output_names::OutputLaw::for_app(&app).redoing(settings.redo_existing),
         &TauriSink::handle(app),
         &registry,
         &job_id,
@@ -339,6 +305,7 @@ async fn acquire_media_item(
     display_label: String,
     settings: AppSettings,
 ) -> Result<AcquireOutcome, String> {
+    send_consent::admit_acquire(|| consent_gate(&app), &source, &settings)?;
     let slot = artifact::StageSlot::register(&registry, &job_id, ":acquire");
     let job_id_for_slot = job_id.clone();
     let cancel = slot.token();
@@ -390,10 +357,18 @@ async fn transcribe_artifact(
     artifact: AcquiredArtifact,
     settings: AppSettings,
 ) -> Result<ProcessQueueItemResult, job::StageFailure> {
+    let files = artifact.clone();
+    let mut settings = settings;
+    let video = artifact.video_for_brief.is_some();
+    let summary_refused =
+        send_consent::admit_transcribe(consent_gate(&app), &mut settings, video)
+            .map_err(|e| job::StageFailure::new(e, None, &files))?;
     let slot = artifact::StageSlot::register(&registry, &job_id, ":transcribe");
     let cancel = slot.token();
     let sink: SinkHandle = TauriSink::handle(app.clone());
-    let files = artifact.clone();
+    if let Some(warning) = summary_refused {
+        pipeline::emit_pipeline_text(&sink, &job_id, "brief-warn", &warning);
+    }
     let mut completed_transcript = None;
     let result = job::run_transcribe_stage(
         app,
@@ -411,6 +386,57 @@ async fn transcribe_artifact(
     .await;
     drop(slot);
     result.map_err(|e| job::StageFailure::new(e, completed_transcript, &files))
+}
+
+fn consent_store(app: &tauri::AppHandle) -> Result<send_consent::ConsentStore, String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("app_data_dir: {e}"))?;
+    let path = dir.join("send-consent.json");
+    let carried = !path.exists()
+        && settings::load(app)
+            .is_ok_and(|saved| send_consent::ConsentStore::had_gemini_consent(&saved));
+    Ok(send_consent::ConsentStore::open(path, carried))
+}
+
+fn consent_gate(app: &tauri::AppHandle) -> Result<send_consent::Gate, String> {
+    consent_store(app).map(send_consent::Gate::new)
+}
+
+/// The sends a run over `sources` would make that still wait for consent: who
+/// receives them and what goes.
+#[tauri::command]
+fn pending_sends(
+    app: tauri::AppHandle,
+    settings: AppSettings,
+    sources: Vec<String>,
+    summary: bool,
+) -> Result<Vec<send_consent::Outgoing>, String> {
+    Ok(send_consent::pending(&consent_gate(&app)?, &settings, &sources, summary))
+}
+
+#[tauri::command]
+fn grant_send_consent(
+    app: tauri::AppHandle,
+    kind: send_consent::SendKind,
+    host: String,
+) -> Result<(), String> {
+    consent_store(&app)?.grant(kind, &host)
+}
+
+#[tauri::command]
+fn revoke_send_consent(
+    app: tauri::AppHandle,
+    kind: send_consent::SendKind,
+    host: String,
+) -> Result<(), String> {
+    consent_store(&app)?.revoke(kind, &host)
+}
+
+#[tauri::command]
+fn list_send_consents(app: tauri::AppHandle) -> Result<Vec<send_consent::Consent>, String> {
+    Ok(consent_store(&app)?.list())
 }
 
 /// Delete a temp artifact's work_dir. Refuses anything but a work directory.
@@ -627,23 +653,20 @@ async fn run_brief_for_item(
     let cancel = registry.register_brief_retry(&job_id)?;
     let sink: SinkHandle = TauriSink::handle(app.clone());
 
-    let vtt_path: Option<std::path::PathBuf> = {
-        let p = std::path::Path::new(&transcript_path).with_extension("vtt");
-        if p.is_file() { Some(p) } else { None }
-    };
     let video_pb: Option<std::path::PathBuf> = video_path
         .as_deref()
         .filter(|s| !s.is_empty())
         .map(std::path::PathBuf::from);
 
-    let result = brief_pipeline::run_brief_pipeline(
+    let result = brief_pipeline::run_brief_from_file(
         &sink,
         &job_id,
         std::path::Path::new(&transcript_path),
-        vtt_path.as_deref(),
         video_pb.as_deref(),
         &settings,
         &cancel,
+        &settings::OsSecretStore,
+        &consent_gate(&app)?,
     )
     .await;
     registry.finish_job(&format!("{job_id}:brief"));
@@ -794,7 +817,6 @@ pub fn run() {
             scan_media_folder,
             expand_media_paths,
             prepare_media_audio,
-            process_queue_item,
             browser_queue_job_finish,
             release_queue_job_slot,
             begin_browser_queue_job,
@@ -825,6 +847,10 @@ pub fn run() {
             save_ui_queue,
             resolve_castbox_channel,
             run_brief_for_item,
+            pending_sends,
+            grant_send_consent,
+            revoke_send_consent,
+            list_send_consents,
             detect_browser_profiles,
             check_youtube_signin,
             cancel_youtube_signin_check,

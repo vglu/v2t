@@ -192,6 +192,8 @@ export type AppSettings = {
   briefModel: string;
   /** User acknowledged that transcripts + screenshots will be sent to a cloud provider. */
   briefProviderPrivacyAcknowledged: boolean;
+  /** One job only, never stored: write a new result although a finished one exists. */
+  redoExisting?: boolean;
   /** When the design-doc stage fails: keep transcript or fail the whole job. */
   briefFailPolicy: BriefFailPolicy;
   /** Quality profile: "fast" uses briefModel (lite), "accurate" uses briefModelAccurate for FDD. */

@@ -11,6 +11,7 @@ import { defaultAppSettings } from "../types/settings";
 import type { QueueItem } from "../types/queue";
 import { asArtifact, storedState } from "../lib/queueLifecycle/testPorts";
 import stageFailure from "../test-fixtures/stage-failure.json";
+import { clearAll, openRecord } from "../test/records";
 import { QueuePanel } from "./QueuePanel";
 
 const LOAD_ERROR =
@@ -154,7 +155,7 @@ describe("a queue that was not read is never written", () => {
     expect(screen.getByTestId(/^job-status-/)).toHaveTextContent("done");
     await click(button("Clear done"));
     await addUrl("https://example.com/second");
-    await click(button("Clear all"));
+    clearAll(); await settle();
     await afterDebounce();
 
     expect(calls).not.toContain("save_ui_queue");
@@ -358,7 +359,7 @@ describe("a late read cannot be dropped by work in progress", () => {
     await addUrl("https://example.com/new");
     await click(screen.getByTestId("start-queue"));
 
-    await click(button("Clear all"));
+    clearAll(); await settle();
     expect(calls).toContain("discard_artifact");
     await click(retry());
     discard.resolve(null);
@@ -384,7 +385,7 @@ describe("queue changes during a run", () => {
     };
     mockBackend({ load_ui_queue: () => [item] });
     await renderPanel();
-    await click(button("Retry this video"));
+    openRecord(); await click(button("Retry this video"));
     await afterDebounce();
 
     expect(calls).not.toContain("discard_temp_work_dir");
@@ -406,8 +407,8 @@ describe("queue changes during a run", () => {
     await click(screen.getByTestId("stop-all"));
     first.reject("Job cancelled");
     await settle();
-    expect(screen.getByTestId("job-status-resume")).toHaveTextContent("cancelled");
-    await click(button("Retry this video"));
+    expect(screen.getByTestId("job-status-resume")).toHaveTextContent("stopped");
+    openRecord(); await click(button("Retry this video"));
     await click(screen.getByTestId("start-queue"));
     expect(screen.getByTestId("job-status-resume")).toHaveTextContent("done");
     expect(attempts).toBe(2);
@@ -460,20 +461,21 @@ describe("queue changes during a run", () => {
       await act(async () => stopStage(first));
 
       try {
-        expect(screen.getByTestId("job-status-first")).toHaveTextContent("cancelled");
+        expect(screen.getByTestId("job-status-first")).toHaveTextContent("stopped");
         expect(screen.getByTestId("stop-all")).toBeInTheDocument();
+        openRecord("stored-first");
         expect(button("Retry this video")).toBeDisabled();
       } finally {
         await act(async () => stopStage(second));
       }
 
       expect(screen.queryByTestId("stop-all")).not.toBeInTheDocument();
-      expect(screen.getByTestId("job-status-second")).toHaveTextContent("cancelled");
-      const firstRow = rows().find((row) => row.textContent?.includes("stored-first"))!;
-      await click(within(firstRow).getByRole("button", { name: "Retry this video" }));
+      expect(screen.getByTestId("job-status-second")).toHaveTextContent("stopped");
+      openRecord("stored-first");
+      await click(button("Retry this video"));
       await click(screen.getByTestId("start-queue"));
       await waitFor(() => expect(screen.getByTestId("job-status-first")).toHaveTextContent("done"));
-      expect(screen.getByTestId("job-status-second")).toHaveTextContent("cancelled");
+      expect(screen.getByTestId("job-status-second")).toHaveTextContent("stopped");
       expect(screen.queryByTestId("stop-all")).not.toBeInTheDocument();
     },
   );
@@ -524,8 +526,8 @@ describe("queue changes during a run", () => {
     });
     await renderPanel();
     await click(screen.getByTestId("start-queue"));
-    const secondRow = rows().find((row) => row.textContent?.includes("stored-second"))!;
-    fireEvent.change(within(secondRow).getByRole("combobox"), { target: { value: "uk" } });
+    openRecord("stored-second");
+    fireEvent.change(screen.getByRole("combobox", { name: /stored-second/ }), { target: { value: "uk" } });
     await settle();
 
     first.resolve(completed);
@@ -613,8 +615,8 @@ describe("queue changes during a run", () => {
     expect(calls).toContain("release_queue_job_slot");
     await act(async () => transcribe.resolve(completed));
 
-    const browserRow = rows().find((row) => row.textContent?.includes("stored-browser"))!;
-    const retryBrowser = within(browserRow).getByRole("button", { name: "Retry this video" });
+    openRecord("stored-browser");
+    const retryBrowser = button("Retry this video");
     try {
       expect(retryBrowser).toBeDisabled();
     } finally {
@@ -676,7 +678,7 @@ describe("card 60: Stop keeps what was downloaded", () => {
       expect(calls).not.toContain("discard_artifact");
       expect(lastSaved()[0].artifact?.workDir).toBe("C:\\Temp\\v2t-work-kept");
 
-      await click(button("Retry this video"));
+      openRecord(); await click(button("Retry this video"));
       await click(screen.getByTestId("start-queue"));
 
       expect(screen.getByTestId("job-status-kept")).toHaveTextContent("done");
@@ -746,7 +748,7 @@ describe("card 60: releasing the files", () => {
       },
     });
     await renderPanel();
-    await click(button("Clear all"));
+    clearAll(); await settle();
 
     expect(released.sort()).toEqual(
       ["browserFailed", "browserPaused", "failed", "paused"].map((id) => `C:\\Temp\\v2t-work-${id}`),
@@ -765,7 +767,7 @@ describe("card 60: releasing the files", () => {
       discard_temp_work_dir: (args) => fail(args.workDir as string)(),
     });
     await renderPanel();
-    await click(button("Clear all"));
+    clearAll(); await settle();
 
     for (const id of ["paused", "failed", "browserPaused", "browserFailed"]) {
       expect(logText()).toContain(`locked C:\\Temp\\v2t-work-${id}`);
@@ -783,7 +785,7 @@ describe("card 60: releasing the files", () => {
       },
     });
     await renderPanel();
-    await click(button("Retry this video"));
+    openRecord(); await click(button("Retry this video"));
 
     expect(calls).toContain("discard_temp_work_dir");
     expect(logText()).toContain("locked stale");
@@ -869,8 +871,8 @@ describe("card 60: the language of a downloaded row", () => {
     });
     await renderPanel();
     await click(screen.getByTestId("start-queue"));
-    const row = rows().find((r) => r.textContent?.includes("stored-b"))!;
-    fireEvent.change(within(row).getByRole("combobox"), { target: { value: "uk" } });
+    openRecord("stored-b");
+    fireEvent.change(screen.getByRole("combobox", { name: /stored-b/ }), { target: { value: "uk" } });
     await settle();
     await act(async () => first.resolve(completed));
     await afterDebounce();
@@ -909,15 +911,16 @@ describe("card 60: a failed transcribe stage", () => {
     expect(logText()).toContain("Brief generation failed: boom");
     expect(lastSaved()[0].transcriptPath).toBe("C:\\Out\\a.txt");
     expect(lastSaved()[0].artifact).toBeDefined();
+    openRecord();
     expect(button("Show in folder")).toBeEnabled();
     expect(button("Open file")).toBeEnabled();
     // Brief alone is repeated by Retry; its own button is for finished rows.
-    expect(within(rows()[0]).queryByRole("button", { name: "Brief" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Brief" })).toBeNull();
 
-    await click(button("Retry this video"));
+    openRecord(); await click(button("Retry this video"));
     await click(screen.getByTestId("start-queue"));
     expect(status()).toBe("done");
-    expect(within(rows()[0]).getByRole("button", { name: "Brief" })).toBeEnabled();
+    expect(button("Brief")).toBeEnabled();
     expect(artifacts).toHaveLength(2);
     expect(calls).not.toContain("acquire_media_item");
   });
@@ -925,8 +928,9 @@ describe("card 60: a failed transcribe stage", () => {
   it("a cancelled stage is cancelled, not an error, and keeps the written text", async () => {
     await failWith({ ...stageFailure, message: "Job cancelled", cancelled: true });
 
-    expect(status()).toBe("cancelled");
+    expect(status()).toBe("stopped");
     expect(lastSaved()[0].transcriptPath).toBe("C:\\Out\\a.txt");
+    openRecord();
     expect(button("Open file")).toBeEnabled();
   });
 
@@ -942,7 +946,7 @@ describe("card 60: a failed transcribe stage", () => {
     expect(logText()).toContain("whisper failed");
     expect(lastSaved()[0].artifact).toBeUndefined();
 
-    await click(button("Retry this video"));
+    openRecord(); await click(button("Retry this video"));
     await click(screen.getByTestId("start-queue"));
     expect(calls).toContain("acquire_media_item");
     expect(status()).toBe("done");
@@ -967,7 +971,7 @@ describe("jobIndex of a retried row", () => {
     await renderPanel();
     await click(screen.getByTestId("start-queue"));
     await click(button("Clear done"));
-    await click(button("Retry this video"));
+    openRecord(); await click(button("Retry this video"));
     await click(screen.getByTestId("start-queue"));
 
     expect(indexes).toEqual([1, 2, 2]);
@@ -993,7 +997,7 @@ describe("a refused intent is said, not passed over", () => {
     });
     await renderPanel();
 
-    await click(button("Retry this video"));
+    openRecord(); await click(button("Retry this video"));
 
     const alert = screen.getByTestId("queue-retry-error");
     expect(alert).toHaveAttribute("role", "alert");
@@ -1003,7 +1007,7 @@ describe("a refused intent is said, not passed over", () => {
     expect(logText()).not.toContain("Retry enqueued");
 
     locked = false;
-    await click(button("Retry this video"));
+    openRecord(); await click(button("Retry this video"));
 
     expect(screen.queryByTestId("queue-retry-error")).not.toBeInTheDocument();
     expect(logText()).toContain("Retry enqueued: stored-a");
@@ -1037,7 +1041,7 @@ describe("a refused intent is said, not passed over", () => {
     await renderPanel();
     await click(screen.getByTestId("start-queue"));
 
-    await click(button("Clear all"));
+    clearAll(); await settle();
 
     expect(logText()).toContain("Queue not cleared: Queue is already running");
     expect(logText()).not.toContain("Cleared queue");

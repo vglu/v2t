@@ -1,6 +1,6 @@
 /** In-memory adapter of the two ports: every stage call waits for the test. */
 import type { ArtifactRef, BrowserPreparedPayload, QueueItem } from "../../types/queue";
-import { defaultAppSettings } from "../../types/settings";
+import { type AppSettings, defaultAppSettings } from "../../types/settings";
 import { createQueue } from "./queue";
 import type {
   AcquireResult,
@@ -121,8 +121,14 @@ export function harness() {
   /** Set to false to answer a call by hand. */
   const auto = { cancel: true, releaseSlot: true, release: true };
 
+  /** The settings of every acquire call, in order. */
+  const acquireSettings: AppSettings[] = [];
+
   const stages: StagePort = {
-    acquire: (job, s) => acquire.next({ job, language: s.language }),
+    acquire: (job, s) => {
+      acquireSettings.push(s);
+      return acquire.next({ job, language: s.language });
+    },
     transcribe: (job, holding, s, stopped) =>
       transcribe.next({ job, holding, language: s.language, stopped }),
     brief: (job, transcriptPath, video) => brief.next({ job, transcriptPath, video }),
@@ -172,6 +178,7 @@ export function harness() {
     items,
     item,
     acquire: acquire.list,
+    acquireSettings,
     transcribe: transcribe.list,
     brief: brief.list,
     cancel: cancel.list,

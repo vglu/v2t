@@ -11,6 +11,7 @@ use crate::brief_ado;
 use crate::brief_chunks::InParts;
 use crate::brief_frames;
 use crate::brief_gate;
+use crate::brief_input::{self, TranscriptInput};
 use crate::brief_key::{self, KeyChoice};
 use crate::brief_md;
 use crate::brief_openai::OpenAiProvider;
@@ -19,6 +20,7 @@ use crate::brief_provider::{BriefAnchor, BriefFrame, BriefProvider, GeminiProvid
 use crate::deps;
 use crate::pipeline;
 use crate::progress::{emit_result_file, QueueJobProgressEvent, ResultFileKind, SinkHandle};
+use crate::send_consent::{self, Gate};
 use crate::settings::{
     AppSettings, BriefDocMode, BriefProviderKind, OsSecretStore, SecretSlot, SecretStore,
 };
@@ -167,6 +169,52 @@ pub(crate) fn check_service(
     }
 }
 
+/// A summary of a finished transcript file (card 85): the file is only read, a
+/// bad one is refused before anything goes out, and nothing is written over.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn run_brief_from_file(
+    sink: &SinkHandle,
+    job_id: &str,
+    transcript_path: &Path,
+    video_path: Option<&Path>,
+    settings: &AppSettings,
+    cancel: &CancellationToken,
+    secrets: &(dyn SecretStore + Sync),
+    gate: &Gate,
+) -> Result<PathBuf, String> {
+    let input = brief_input::read_input(transcript_path)?;
+    // The recording of the answer: nothing leaves without it.
+    let video = video_path.is_some_and(Path::is_file);
+    gate.require(send_consent::outgoing_summary(settings, video).as_ref())?;
+    let provider = build_provider(settings, secrets)?.provider;
+    let stem = brief_input::free_stem(
+        transcript_path.parent().unwrap_or(Path::new(".")),
+        transcript_path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("brief"),
+        settings.brief_doc_mode.pdf_suffix(),
+    );
+    emit_brief_progress(
+        sink,
+        job_id,
+        "brief-start",
+        &format!("Starting {} generation…", settings.brief_doc_mode.label()),
+    );
+    run_on_input(
+        sink,
+        job_id,
+        transcript_path,
+        input,
+        &stem,
+        video_path,
+        settings,
+        cancel,
+        provider,
+    )
+    .await
+}
+
 /// Same as run_brief_pipeline but accepts a provider parameter (testable).
 pub async fn run_pipeline_with_provider(
     sink: &SinkHandle,
@@ -182,22 +230,57 @@ pub async fn run_pipeline_with_provider(
         return Err(pipeline::JOB_CANCELLED_MSG.to_string());
     }
 
+    // ── Read transcript ───────────────────────────────────────────────────────
+    let text = std::fs::read_to_string(transcript_path)
+        .map_err(|e| format!("Could not read transcript: {e}"))?;
+    // Prefer VTT for richer timestamps; fall back to plain TXT.
+    let vtt = vtt_path
+        .filter(|p| p.is_file())
+        .and_then(|p| std::fs::read_to_string(p).ok());
+    let stem = transcript_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("brief");
+
+    run_on_input(
+        sink,
+        job_id,
+        transcript_path,
+        TranscriptInput { text, vtt },
+        stem,
+        video_path,
+        settings,
+        cancel,
+        provider,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_on_input(
+    sink: &SinkHandle,
+    job_id: &str,
+    transcript_path: &Path,
+    input: TranscriptInput,
+    stem: &str,
+    video_path: Option<&Path>,
+    settings: &AppSettings,
+    cancel: &CancellationToken,
+    provider: Box<dyn BriefProvider>,
+) -> Result<PathBuf, String> {
+    if cancel.is_cancelled() {
+        return Err(pipeline::JOB_CANCELLED_MSG.to_string());
+    }
+
     for notice in provider.notices() {
         emit_brief_progress(sink, job_id, "brief-service", &notice);
     }
 
-    // ── Read transcript ───────────────────────────────────────────────────────
-    let transcript_text = std::fs::read_to_string(transcript_path)
-        .map_err(|e| format!("Could not read transcript: {e}"))?;
-
-    // Prefer VTT for richer timestamps; fall back to plain TXT.
-    let vtt_text = vtt_path
-        .filter(|p| p.is_file())
-        .and_then(|p| std::fs::read_to_string(p).ok());
-    let transcript_for_llm = vtt_text.as_deref().unwrap_or(&transcript_text);
+    let vtt_text = input.vtt.as_deref();
+    let timed = input.is_timed();
 
     // Nothing is cut off: a long transcript is read part by part.
-    let transcript_llm = transcript_for_llm.to_string();
+    let transcript_llm = input.for_model().to_string();
     let on_part = |message: String| emit_brief_progress(sink, job_id, "brief-part", &message);
     let provider = InParts {
         provider: provider.as_ref(),
@@ -221,10 +304,6 @@ pub async fn run_pipeline_with_provider(
         .and_then(|n| n.to_str())
         .unwrap_or("recording");
 
-    let stem = transcript_path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("brief");
     let out_dir = transcript_path
         .parent()
         .unwrap_or(Path::new("."));
@@ -392,8 +471,9 @@ pub async fn run_pipeline_with_provider(
         Err(e) => return Err(format!("{mode_label} document generation failed: {e}")),
     };
     doc.doc_mode = settings.brief_doc_mode;
-    if let Some(recording_secs) = video_secs.or_else(|| vtt_text.as_deref().and_then(last_cue_end))
-    {
+    if !timed {
+        brief_input::drop_marks(&mut doc);
+    } else if let Some(recording_secs) = video_secs.or_else(|| vtt_text.and_then(last_cue_end)) {
         repair_document_marks(&mut doc, recording_secs);
     }
 

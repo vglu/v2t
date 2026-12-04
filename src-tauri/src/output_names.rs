@@ -62,6 +62,9 @@ pub enum TranscriptUse {
 pub struct OutputLaw {
     registry_file: Option<PathBuf>,
     reserved: Reservations,
+    /// The user asked to make a result again: nothing finished is reused, and no
+    /// file of the earlier result is written over.
+    redo: bool,
 }
 
 /// Every file a transcript job may write or delete on one name.
@@ -803,7 +806,13 @@ impl OutputLaw {
         Self {
             registry_file,
             reserved,
+            redo: false,
         }
+    }
+
+    pub fn redoing(mut self, redo: bool) -> Self {
+        self.redo = redo;
+        self
     }
 
     /// Law with the owner registry in the app data folder.
@@ -856,7 +865,7 @@ impl OutputLaw {
         owners: &Owners,
         reserved: &HashMap<String, (String, usize)>,
     ) -> Result<Option<(u32, TranscriptNames)>, String> {
-        if req.purpose == TranscriptUse::Ocr {
+        if self.redo || req.purpose == TranscriptUse::Ocr {
             return Ok(None);
         }
         let found = existing_candidates(req);
@@ -940,10 +949,12 @@ impl OutputLaw {
         for k in 1..=MAX_CANDIDATES {
             let names = transcript_candidate(req, k);
             let taken = checked_files(&names, req).iter().any(|p| {
-                matches!(
-                    holder(p, &me, &owners, &reserved),
-                    Holder::Other | Holder::Unknown
-                )
+                match holder(p, &me, &owners, &reserved) {
+                    Holder::Other | Holder::Unknown => true,
+                    // The earlier result may have been edited: keep it.
+                    Holder::Mine => self.redo && p.exists(),
+                    Holder::Free => false,
+                }
             });
             if taken {
                 continue;
@@ -1000,6 +1011,39 @@ mod tests {
 
     fn same(a: &str, b: &str) -> bool {
         source_identity(a) == source_identity(b)
+    }
+
+    /// Card 90: "make it again" writes a new file and never replaces the old one.
+    #[test]
+    fn redo_ignores_the_finished_result_and_takes_a_free_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let law = OutputLaw::with_reservations(
+            Some(dir.path().join("owners.json")),
+            Reservations::new(),
+        );
+        let request = TranscriptRequest {
+            out_dir: dir.path(),
+            file_name: "talk.txt",
+            srt_file_name: None,
+            source: "https://example.com/talk",
+            track: 1,
+            purpose: TranscriptUse::Asr,
+            export_webvtt: false,
+            writes_info: false,
+        };
+        let first = law.plan_transcript(&request).unwrap();
+        fs::write(&first.names.txt, "edited by the user").unwrap();
+        first.claim.commit();
+        assert!(law.plan_transcript(&request).unwrap().skip);
+
+        let again = law.clone().redoing(true).plan_transcript(&request).unwrap();
+        assert!(!again.skip);
+        assert_eq!(again.names.txt, dir.path().join("talk (2).txt"));
+        assert!(law
+            .redoing(true)
+            .find_finished_transcript(&request)
+            .unwrap()
+            .is_none());
     }
 
     #[test]

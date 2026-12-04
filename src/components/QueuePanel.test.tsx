@@ -2,6 +2,7 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QueuePanel } from "./QueuePanel";
+import { openRecord } from "../test/records";
 
 vi.mock("@tauri-apps/api/webview", () => ({
   getCurrentWebview: () => ({
@@ -48,7 +49,6 @@ vi.mock("../lib/invokeSafe", async () => ({
   transcribeArtifact: vi.fn(),
   discardArtifact: vi.fn().mockResolvedValue(undefined),
   discardTempWorkDir: vi.fn().mockResolvedValue(undefined),
-  processQueueItem: vi.fn(), // unused in the refactored QueuePanel (kept for backwards compat in mocks)
   saveFailedLinks: vi.fn().mockResolvedValue(0),
   resolveCastboxChannel: vi.fn(),
   uiQueueUnreadRows: vi.fn().mockResolvedValue(0),
@@ -161,7 +161,6 @@ describe("QueuePanel", () => {
   it("offers images, PDF and DOCX in the file dialog", async () => {
     const user = userEvent.setup();
     render(<QueuePanel settings={settingsFixture} readinessComplete={true} />);
-    await user.click(screen.getByText("Files & folders"));
     await user.click(screen.getByRole("button", { name: "Choose files" }));
 
     const { filters } = vi.mocked(open).mock.calls[0][0] as { filters: { extensions: string[] }[] };
@@ -220,7 +219,7 @@ describe("QueuePanel", () => {
 
       await screen.findByText("retry");
       expect(screen.getByTestId("start-queue")).toBeDisabled();
-      await user.click(screen.getByRole("button", { name: "Retry this video" }));
+      openRecord(); await user.click(screen.getByRole("button", { name: "Retry this video" }));
       expect(screen.getByTestId("start-queue")).toBeEnabled();
       await user.click(screen.getByTestId("start-queue"));
       await waitFor(() => expect(transcribeArtifact).toHaveBeenCalledWith(
@@ -309,8 +308,8 @@ describe("QueuePanel", () => {
     await user.click(screen.getByTestId("start-queue"));
     await expect.poll(() => vi.mocked(acquireMediaItem).mock.calls.length).toBe(2);
     await waitFor(() => expect(screen.queryByTestId("stop-all")).not.toBeInTheDocument());
-    expect(screen.getByTestId("job-status-first")).toHaveTextContent(message === "cancelled" ? "cancelled" : "error");
-    expect(screen.getByTestId("job-status-second")).toHaveTextContent(message === "cancelled" ? "cancelled" : "error");
+    expect(screen.getByTestId("job-status-first")).toHaveTextContent(message === "cancelled" ? "stopped" : "error");
+    expect(screen.getByTestId("job-status-second")).toHaveTextContent(message === "cancelled" ? "stopped" : "error");
   });
 
   it.each(["stop-downloads", "stop-all"])("%s cancels a held download before transcription finishes", async (button) => {
@@ -329,7 +328,7 @@ describe("QueuePanel", () => {
       await user.click(screen.getByTestId("start-queue"));
       await waitFor(() => expect(transcribeArtifact).toHaveBeenCalledTimes(1));
       await user.click(screen.getByTestId(button));
-      expect(screen.getByTestId("job-status-second")).toHaveTextContent("cancelled");
+      expect(screen.getByTestId("job-status-second")).toHaveTextContent("stopped");
       expect(acquireMediaItem).not.toHaveBeenCalled();
     } finally {
       await act(async () => finish({ transcriptPath: "/out/transcript.txt", summary: "Saved" }));
@@ -409,7 +408,7 @@ describe("QueuePanel", () => {
     render(<QueuePanel settings={settingsFixture} readinessComplete={true} />);
     expect(screen.getByRole("heading", { name: "Transcribe media" })).toBeVisible();
     expect(screen.getByTestId("batch-profile-bar")).toHaveTextContent("Defaults");
-    expect(screen.getByRole("heading", { name: /Current batch/ })).toBeVisible();
+    expect(screen.getByRole("complementary", { name: "Records" })).toBeVisible();
   });
 
   it("toggles VTT / Video / Audio chips and persists settings", async () => {
@@ -470,6 +469,7 @@ describe("QueuePanel", () => {
     await user.type(screen.getByTestId("url-input"), "https://example.com/video");
     await user.click(screen.getByTestId("add-urls"));
 
+    openRecord();
     const itemLanguage = document.querySelector(".queue-language-select") as HTMLSelectElement;
     expect(itemLanguage).toHaveValue("de");
 
@@ -715,7 +715,7 @@ describe("QueuePanel", () => {
     expect(releaseQueueJobSlot).toHaveBeenCalledWith("second");
     expect(browserQueueJobFinish).not.toHaveBeenCalled();
     for (const { id } of items) {
-      expect(screen.getByTestId(`job-status-${id}`)).toHaveTextContent("cancelled");
+      expect(screen.getByTestId(`job-status-${id}`)).toHaveTextContent("stopped");
     }
   });
 
@@ -733,8 +733,8 @@ describe("QueuePanel", () => {
     await user.click(screen.getByTestId("stop-all"));
     await act(async () => stopAcquire(new Error("Job cancelled")));
     await waitFor(() => expect(screen.getByTestId("queue-panel")).toHaveAttribute("data-queue-running", "false"));
-    expect(screen.getByTestId(/^job-status-/)).toHaveTextContent("cancelled");
-    await user.click(screen.getByRole("button", { name: "Retry this video" }));
+    expect(screen.getByTestId(/^job-status-/)).toHaveTextContent("stopped");
+    openRecord(); await user.click(screen.getByRole("button", { name: "Retry this video" }));
     await user.click(screen.getByTestId("start-queue"));
     await waitFor(() => expect(screen.getByTestId(/^job-status-/)).toHaveTextContent("done"));
     expect(acquireMediaItem).toHaveBeenCalledTimes(2);
@@ -756,7 +756,7 @@ describe("QueuePanel", () => {
     await act(async () => cancel(new Error("cancelled")));
     await waitFor(() => expect(screen.getByTestId("queue-panel")).toHaveAttribute("data-queue-running", "false"));
     expect(discardArtifact).not.toHaveBeenCalled();
-    await user.click(screen.getByRole("button", { name: "Retry this video" }));
+    openRecord(); await user.click(screen.getByRole("button", { name: "Retry this video" }));
     await user.click(screen.getByTestId("start-queue"));
     await waitFor(() => expect(screen.getByTestId("job-status-stopped-transcription")).toHaveTextContent("done"));
     expect(acquireMediaItem).not.toHaveBeenCalled();
@@ -784,7 +784,7 @@ describe("QueuePanel", () => {
     await act(async () => stopAcquire(new Error("Job cancelled")));
     await waitFor(() => expect(screen.getByTestId("queue-panel")).toHaveAttribute("data-queue-running", "false"));
     expect(screen.getByTestId("job-status-remote")).toHaveTextContent("pending");
-    expect(screen.getByTestId("job-status-local")).toHaveTextContent("cancelled");
+    expect(screen.getByTestId("job-status-local")).toHaveTextContent("stopped");
   });
 
   it("stop transcription cancels only transcribe stage (skips browser finish)", async () => {
@@ -837,7 +837,7 @@ describe("QueuePanel", () => {
 
     await waitFor(() => {
       const el = document.querySelector('[data-testid^="job-status-"]');
-      expect(el?.textContent).toBe("cancelled");
+      expect(el?.textContent).toBe("stopped");
     });
 
     expect(browserQueueJobFinish).not.toHaveBeenCalled();
@@ -846,7 +846,7 @@ describe("QueuePanel", () => {
     // Card 60: Retry recognises the same audio again, without a new download.
     vi.mocked(transcribeBrowserTracks).mockResolvedValueOnce([makeTimedTranscript("again")]);
     await waitFor(() => expect(screen.getByTestId("queue-panel")).toHaveAttribute("data-queue-running", "false"));
-    await user.click(screen.getByRole("button", { name: "Retry this video" }));
+    openRecord(); await user.click(screen.getByRole("button", { name: "Retry this video" }));
     await waitFor(() => expect(screen.getByTestId("start-queue")).toBeEnabled());
     await user.click(screen.getByTestId("start-queue"));
     await waitFor(() => expect(screen.getByTestId(/^job-status-/)).toHaveTextContent("done"));
@@ -1059,7 +1059,7 @@ describe("QueuePanel", () => {
 
     await waitFor(() => {
       const el = document.querySelector('[data-testid^="job-status-"]');
-      expect(el?.textContent).toBe("cancelled");
+      expect(el?.textContent).toBe("stopped");
     });
 
     expect(browserQueueJobFinish).not.toHaveBeenCalled();
@@ -1129,7 +1129,7 @@ describe("QueuePanel", () => {
 
     await waitFor(() => {
       const el = document.querySelector('[data-testid^="job-status-"]');
-      expect(el?.textContent).toBe("cancelled");
+      expect(el?.textContent).toBe("stopped");
     });
 
     expect(finishInvokeCount).toBe(0);

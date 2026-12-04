@@ -171,6 +171,8 @@
     "cleared_all": "Cleared queue",
     "queue_restored": "Restored {{count}} item(s) from last session",
     "queue_load_failed": "Saved queue could not be read: {{error}}",
+    "brief_not_utf8": "No summary for {{label}}: the transcript file is not saved as UTF-8 text. Save it as UTF-8 and try again.",
+    "brief_too_large": "No summary for {{label}}: the transcript file is larger than 5 MB. Split it into smaller files.",
     "queue_unread_rows": "{{count}} saved queue row(s) could not be read. They are not shown and are kept unchanged in the queue database.",
     "running": "Run: {{label}}",
     "stopped_label": "Stopped: {{label}}",
