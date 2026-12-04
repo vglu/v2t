@@ -191,7 +191,96 @@ const signIn = (
   },
 });
 
+/** One made-up record, opened (card 97). */
+const only = (row: QueueItem, more: Partial<MockState> = {}, after?: Screen["open"]): Screen => ({
+  state: (s) => {
+    const disk = { artifact: row.artifact ? "present" : "none", browser: "none", briefVideoOutsideWorkDir: false };
+    return {
+      ...backend(s, { load_ui_queue_state: { items: [row], disk: { [row.id]: disk } } }),
+      ...more,
+    };
+  },
+  open: async (page) => {
+    await page.getByTestId("queue-row").first().waitFor({ state: "attached" });
+    await showFeed(page);
+    await page.locator(`[data-record="${row.id}"]`).click();
+    await after?.(page);
+  },
+});
+
+/** Start the run, then say what the backend would say about it. */
+const working = (row: QueueItem, command: string, progress: Record<string, unknown>): Screen => {
+  const screen = only(row, {}, async (page) => {
+    await page.getByTestId("start-queue").click();
+    await page.getByTestId("queue-progress-row").waitFor();
+    await page.evaluate(
+      (payload) => {
+        const emit = (window as unknown as { __emit: (e: string, p: unknown) => void }).__emit;
+        emit("queue-job-progress", payload);
+      },
+      { jobId: row.id, message: "", ...progress },
+    );
+  });
+  return { ...screen, state: (s) => ({ ...screen.state(s), hangs: [command] }) };
+};
+
+const artifact = { workDir: "C:\\Temp\\v2t-demo", bytesOnDisk: 4 } as unknown as QueueItem["artifact"];
+const videos = (statuses: Array<[string, string?]>): QueueItem["subtasks"] =>
+  statuses.map(([status, reason], i) => ({
+    id: `v${i + 1}`,
+    index: i + 1,
+    title: i === 1 ? "Ролик с очень длинным названием о том, как мы собирали выпуск" : `Reel ${i + 1}`,
+    originalUrl: `https://youtu.be/v${i + 1}`,
+    status: status as "done",
+    reason,
+  }));
+const link = (extra: Partial<QueueItem> = {}, acquire = "pending", transcribe = "pending") =>
+  stored("job", "Как я снимаю неделю роликов за вечер", stage(acquire as "done"), stage(transcribe as "done"), extra);
+
+const processingScreens: Record<string, Screen> = {
+  "proc-download": working(link(), "acquire_media_item", { phase: "yt-dlp", subtaskPercent: 40 }),
+  "proc-parts": working(link({ artifact }, "done"), "transcribe_artifact", {
+    phase: "transcribe",
+    message: "Transcribing track 2/3 (splitting if file is large)…",
+  }),
+  "proc-playlist": working(
+    link(
+      {
+        artifact,
+        playlistTitle: "Reels of the week",
+        subtasks: videos([["done"], ["running"], ["pending"], ["skipped", "already done"]]),
+      },
+      "done",
+    ),
+    "transcribe_artifact",
+    { phase: "whisper", message: "Local Whisper: 55%" },
+  ),
+  "proc-stopped": only(
+    link(
+      { artifact, subtasks: videos([["done"], ["pending"], ["error", "HTTP Error 404"]]) },
+      "done",
+      "cancelled",
+    ),
+  ),
+  "proc-partial": only(
+    link(
+      {
+        transcriptPath: "C:\\Users\\demo\\Documents\\v2t\\reels.txt",
+        scenario: "summary",
+        summaryIssue: "summaryFailed",
+        reasons: [{ field: "keepMediaInfo", reasonCode: "visionInput" }],
+      },
+      "done",
+      "done",
+    ),
+  ),
+  "proc-refused": only(
+    link({ acquire: { status: "error", attempts: 1, detail: "HTTP Error 429: Too Many Requests" } }),
+  ),
+};
+
 export const screens: Record<string, Screen> = {
+  ...processingScreens,
   "signin-off": signIn("none"),
   "signin-found": signIn("firefox"),
   "signin-notfound": signIn("firefox", { found: false }),

@@ -124,6 +124,8 @@ export type BackendEvent =
       status: SubtaskStatus;
       reason?: string | null;
     }
+  /** The text is written; the summary made with it is not. */
+  | { type: "summaryFailed"; jobId: string }
   | {
       type: "settingNotApplied";
       jobId: string;
@@ -157,6 +159,8 @@ export type QueueSnapshot = {
   busyItemIds: ReadonlySet<string>;
   /** A repeat of Brief is in progress. */
   briefItemIds: ReadonlySet<string>;
+  /** The rows of the run in progress; empty when none runs. */
+  runItemIds: ReadonlySet<string>;
 };
 
 export interface Queue {
@@ -182,6 +186,8 @@ export interface Queue {
   /** A finished row is made again, into new files. */
   redo(itemId: string): Outcome;
   stop(scope: "downloads" | "transcription" | "all"): void;
+  /** Stop one row; the others of the run go on. */
+  stopItem(itemId: string): void;
   retry(itemId: string, stage: "acquire" | "transcribe"): Promise<Outcome>;
   /** The summary stage alone, over the finished text; recognises nothing. */
   retryBrief(itemId: string, settings: AppSettings): Promise<Outcome>;

@@ -3,8 +3,10 @@ import { errorReason } from "../../lib/addInput";
 import { recordTitle } from "../../lib/queueLifecycle/queue";
 import { SPEECH_LANGUAGE_OPTIONS } from "../../lib/speechLanguages";
 import { itemStatus, type JobProgressSnapshot, type QueueItem } from "../../types/queue";
-import { JobProgressBar } from "../JobProgressBar";
 import { SubtaskList } from "../SubtaskList";
+import { type SignInFields, SignInTrouble } from "../YouTubeSignIn";
+import { keepsWork, processingOf } from "./processing";
+import { ProcessingPanel } from "./ProcessingPanel";
 import { StatusMark } from "./StatusMark";
 
 /** Which button of the screen is the main one; the others are secondary. */
@@ -51,6 +53,12 @@ type Props = {
   continueDisabled: boolean;
   briefRunning: boolean;
   showBrief: boolean;
+  /** The run in progress holds this record, so it can be stopped. */
+  inRun: boolean;
+  /** The saved YouTube sign-in choice. */
+  signIn: SignInFields;
+  onStop: () => void;
+  onUseFirefox: (fields: SignInFields) => void;
   onContinue: () => void;
   onRetry: () => void;
   onRedo: () => void;
@@ -71,6 +79,10 @@ export function RecordView({
   continueDisabled,
   briefRunning,
   showBrief,
+  inRun,
+  signIn,
+  onStop,
+  onUseFirefox,
   onContinue,
   onRetry,
   onRedo,
@@ -105,12 +117,48 @@ export function RecordView({
   const failed = acquire.status === "error" ? acquire : transcribe;
   const error = failed.detail;
   const reason = errorReason(failed);
-  const waitingTurn = acquire.status === "done" && transcribe.status === "pending";
-  const shown: JobProgressSnapshot | undefined = waitingTurn
-    ? { phase: "queue", message: tQueue("progress.waiting_transcription") }
-    : acquire.status === "running" || transcribe.status === "running" || briefRunning
-      ? progress
-      : undefined;
+  // A stopped or failed record has no stage, whatever is left of its progress.
+  const processing =
+    status === "cancelled" || status === "error"
+      ? null
+      : processingOf(item, progress, briefRunning);
+  const working =acquire.status === "running" || transcribe.status === "running" || briefRunning;
+  // Only a download that was turned away: the transcription service has no browser.
+  const refusal =
+    status === "error" && failed === acquire && item.kind === "url"
+      ? reason === "botCheck"
+        ? "botCheck"
+        : reason === "rateLimited" || acquire.failureKind === "rateLimited"
+          ? "rateLimited"
+          : null
+      : null;
+  // What a stop leaves, by what is stored on the record.
+  const after = keepsWork(item) ? "keeps" : item.kind === "url" ? "restarts" : "restarts_file";
+  // What the screen reader hears: a new state or stage, and each quarter.
+  const quarter = Math.floor((processing?.percent ?? 0) / 25) * 25;
+  const announcement = processing
+    ? [
+        t(`processing.stage.${processing.stage}`),
+        processing.part ? t("processing.part", processing.part) : "",
+        quarter > 0 ? `${quarter}%` : "",
+      ]
+        .filter(Boolean)
+        .join(", ")
+    : t(`status.${status}`, { defaultValue: t("status.pending") });
+  const notApplied = [
+    ...new Set(
+      (item.reasons ?? []).map(({ field, reasonCode }) =>
+        t("processing.not_applied.line", {
+          what: t(`processing.not_applied.field.${field}`, {
+            defaultValue: t("processing.not_applied.field.other"),
+          }),
+          why: t(`processing.not_applied.why.${reasonCode}`, {
+            defaultValue: t("processing.not_applied.why.other"),
+          }),
+        }),
+      ),
+    ),
+  ];
   const button = (name: RecordPrimary) => (primary === name ? "primary" : undefined);
   const retry = canRetry ? (
     <button
@@ -132,6 +180,9 @@ export function RecordView({
           <StatusMark status={status} />
           <span>{t(`status.${status}`)}</span>
         </p>
+        <p className="sr-only" role="status" aria-live="polite" data-testid="record-announce">
+          {announcement}
+        </p>
         <h2 data-testid="record-title">{heading}</h2>
         <p className="record-source">
           {t(`kind.${item.kind}`)} · {item.source}
@@ -147,13 +198,27 @@ export function RecordView({
           <LanguageSelect item={item} title={heading} onChange={onLanguageChange} />
         </label>
 
-        {shown ? (
-          <div data-testid="queue-progress-row">
-            <JobProgressBar progress={shown} />
+        {processing ? <ProcessingPanel processing={processing} /> : null}
+        {/* A summary alone has its own "Stop Brief" below. */}
+        {inRun && !briefRunning && ["pending", "waiting", "running"].includes(status) ? (
+          <div className="record-stop">
+            <button type="button" onClick={onStop}>
+              {t("processing.stop")}
+            </button>
+            <span>{t(`processing.stop_${after}`)}</span>
           </div>
         ) : null}
 
-        {status === "error" ? (
+        {refusal ? (
+          <div className="record-refused">
+            <SignInTrouble
+              reason={refusal}
+              settings={signIn}
+              onUseFirefox={onUseFirefox}
+              details={error}
+            />
+          </div>
+        ) : status === "error" ? (
           <div className="record-problem" data-testid="record-problem">
             <strong>{t("record.error_title")}</strong>
             {reason ? (
@@ -169,15 +234,32 @@ export function RecordView({
             ) : null}
           </div>
         ) : null}
-        {stopped ? <p className="record-note">{t("record.stopped_hint")}</p> : null}
+        {stopped ? (
+          <p className="record-note">
+            {t(`processing.stopped_${after}`)}
+            {subtasks.some((s) => s.status === "done") ? ` ${t("processing.saved_stay")}` : ""}
+          </p>
+        ) : null}
+        {notApplied.length > 0 ? (
+          <ul className="record-note record-not-applied" data-testid="record-not-applied">
+            {notApplied.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        ) : null}
         {result ? (
           <p className="record-note">
             {t("record.saved_as")} <span className="record-path">{result}</span>
           </p>
         ) : null}
-        {item.summaryIssue && transcribe.status === "done" ? (
+        {item.summaryIssue === "summaryNotConfigured" && transcribe.status === "done" ? (
           <p className="record-note" role="status">
             {tQueue("msg.summary_not_configured", { label: heading })}
+          </p>
+        ) : null}
+        {item.summaryIssue === "summaryFailed" && !briefRunning ? (
+          <p className="record-note record-partial" role="status">
+            {t("processing.summary_failed")}
           </p>
         ) : null}
         {item.reused && transcribe.status === "done" ? (
@@ -191,13 +273,13 @@ export function RecordView({
           </div>
         ) : null}
 
-        {subtasks.length > 0 &&
-        acquire.status === "done" &&
-        (transcribe.status === "running" || transcribe.status === "error") ? (
+        {subtasks.length > 0 ? (
           <div data-testid="queue-subtasks-row">
             <SubtaskList
               subtasks={subtasks}
-              activeIndex={progress?.subtaskIndex}
+              activeIndex={working ? progress?.subtaskIndex : undefined}
+              stopped={stopped}
+              canRetry={!retryDisabled}
               onOpen={onOpenSubtaskLink}
               onRetry={onRetry}
             />

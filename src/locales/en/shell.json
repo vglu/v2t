@@ -66,6 +66,55 @@
       "botCheck": "The site wants to see you are a person. Sign in to the site in Settings and retry."
     }
   },
+  "processing": {
+    "stage": {
+      "downloading": "Downloading",
+      "preparing": "Preparing audio",
+      "transcribing": "Transcribing",
+      "summarising": "Writing the summary",
+      "waitingTurn": "Waiting for its turn to be transcribed"
+    },
+    "part": "part {{n}} of {{total}}",
+    "working": "Work in progress",
+    "stop": "Stop",
+    "stop_keeps": "You can continue at any time: the prepared audio is kept.",
+    "stop_restarts": "If you stop now, the download will start from the beginning.",
+    "stop_restarts_file": "If you stop now, this recording will start from the beginning.",
+    "stopped_keeps": "Stopped. You can continue at any time: the prepared audio is kept.",
+    "stopped_restarts": "Stopped. Continue will start the download from the beginning.",
+    "stopped_restarts_file": "Stopped. Continue will start this recording from the beginning.",
+    "saved_stay": "Texts already saved stay.",
+    "more": "More",
+    "details_show": "Details ▾",
+    "details_hide": "Hide details ▴",
+    "summary_failed": "The text is ready, but the summary did not work. You can ask for it again.",
+    "video": {
+      "pending": "waiting",
+      "running": "in progress",
+      "done": "done",
+      "skipped": "skipped",
+      "error": "error",
+      "stopped": "stopped"
+    },
+    "video_reason": {
+      "earlier": "made earlier",
+      "subtitles": "taken from subtitles"
+    },
+    "not_applied": {
+      "line": "Will not be made: {{what}}. Reason: {{why}}.",
+      "field": {
+        "generateBrief": "the summary",
+        "keepMediaInfo": "the file with details about the video",
+        "exportWebVtt": "subtitles",
+        "other": "one of the chosen extras"
+      },
+      "why": {
+        "browserWhisper": "transcription inside the app writes only the text",
+        "visionInput": "from images and documents only the text is taken",
+        "other": "this way of working cannot do it"
+      }
+    }
+  },
   "exists": {
     "body": "“{{title}}” is already done.",
     "open": "Open",

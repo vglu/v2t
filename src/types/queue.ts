@@ -91,7 +91,7 @@ export type QueueItem = {
   /** Absent in older saved queues: "text". */
   scenario?: Scenario;
   /** Why the finished text of a "summary" record has no summary. */
-  summaryIssue?: "summaryNotConfigured";
+  summaryIssue?: "summaryNotConfigured" | "summaryFailed";
   kind: QueueJobKind;
   /** Path or URL — passed to backend pipeline later */
   source: string;

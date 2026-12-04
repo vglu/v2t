@@ -150,7 +150,7 @@ describe("every state of a record", () => {
     expect(screen.queryByTestId("record-problem")).toBeNull();
     expect(document.querySelector(".state-badge")).toHaveClass("state--cancelled");
     expect(document.querySelector(".state--error")).toBeNull();
-    expect(announced()).toHaveTextContent("Stopped");
+    expect(announced()).toHaveTextContent(/stopped/i);
   });
 });
 

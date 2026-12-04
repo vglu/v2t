@@ -53,6 +53,7 @@ import {
   SkippedNotice,
   type SkipReport,
 } from "./shell/AddScreen";
+import { processingOf } from "./shell/processing";
 import { RecordFeed } from "./shell/RecordFeed";
 import { type RecordPrimary, RecordView } from "./shell/RecordView";
 import { Wave } from "./shell/StatusMark";
@@ -232,6 +233,7 @@ export function QueuePanel({
     running: queueRunning,
     busyItemIds,
     briefItemIds: briefRetries,
+    runItemIds,
   } = useSyncExternalStore(queue.subscribe, queue.getSnapshot);
 
   useEffect(() => {
@@ -407,6 +409,10 @@ export function QueuePanel({
           if (ac.signal.aborted) return;
           const p = ev.payload;
           appendLog(`[${p.phase}] ${p.message}`);
+          // The text is written and the summary made with it is not.
+          if (p.jobId && (p.phase === "brief-warn" || p.phase === "brief-error")) {
+            queue.applyBackendEvent({ type: "summaryFailed", jobId: p.jobId });
+          }
           if (p.jobId) {
             setItemProgress((prev) => ({
               ...prev,
@@ -1104,7 +1110,7 @@ export function QueuePanel({
   const percents: Record<string, number | undefined> = {};
   for (const it of items) {
     if (it.acquire.status === "running" || it.transcribe.status === "running") {
-      percents[it.id] = progressOf(it, itemProgress[it.id], false)?.subtaskPercent;
+      percents[it.id] = processingOf(it, progressOf(it, itemProgress[it.id], false), false)?.percent;
     }
   }
 
@@ -1475,6 +1481,14 @@ export function QueuePanel({
             }
             briefRunning={briefRetries.has(selected.id)}
             showBrief={selected.scenario === "summary" || briefServiceReady(settings)}
+            inRun={runItemIds.has(selected.id)}
+            signIn={settings}
+            onStop={() => {
+              queue.stopItem(selected.id);
+              appendLog(t("msg.stop_requested"));
+            }}
+            // Only the two sign-in fields change; nothing is downloaded again by itself.
+            onUseFirefox={(fields) => void onPersistSettings?.({ ...settings, ...fields })}
             onContinue={() => continueRecord(selected.id)}
             onRetry={() => void retryStage(selected)}
             onRedo={() => redoRecord(selected.id)}
@@ -1515,24 +1529,28 @@ export function QueuePanel({
           className="queue-run-row batch-bar"
           hidden={!queueRunning && (!selected || ownWayOn)}
         >
-          {!selected || ownWayOn ? null : mainButton}
+          {/* A record the run holds has "Stop" on itself: no dead Start under it. */}
+          {!selected || ownWayOn || runItemIds.has(selected.id) ? null : mainButton}
 
           {queueRunning ? (
-            <>
-              <button type="button" data-testid="stop-downloads" onClick={() => stop("downloads")}>
-                {t("btn.stop_downloads")}
-              </button>
-              <button
-                type="button"
-                data-testid="stop-transcription"
-                onClick={() => stop("transcription")}
-              >
-                {t("btn.stop_transcription")}
-              </button>
-              <button type="button" data-testid="stop-all" onClick={() => stop("all")}>
-                {t("btn.stop_all")}
-              </button>
-            </>
+            <details className="stop-more">
+              <summary>{tShell("processing.more")}</summary>
+              <div>
+                <button type="button" data-testid="stop-all" onClick={() => stop("all")}>
+                  {t("btn.stop_all")}
+                </button>
+                <button type="button" data-testid="stop-downloads" onClick={() => stop("downloads")}>
+                  {t("btn.stop_downloads")}
+                </button>
+                <button
+                  type="button"
+                  data-testid="stop-transcription"
+                  onClick={() => stop("transcription")}
+                >
+                  {t("btn.stop_transcription")}
+                </button>
+              </div>
+            </details>
           ) : null}
         </div>
 
@@ -1545,9 +1563,9 @@ export function QueuePanel({
               aria-controls="queue-log-body"
               onClick={() => setLogVisible((v) => !v)}
             >
-              {logVisible ? t("log.hide") : t("log.show")}
+              {logVisible ? tShell("processing.details_hide") : tShell("processing.details_show")}
             </button>
-            {logVisible || logLines.length > 0 ? (
+            {logVisible ? (
               <div className="log-header-actions">
                 <label className="log-filter">
                   <input
