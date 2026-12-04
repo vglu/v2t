@@ -165,6 +165,167 @@ describe("a finished record", () => {
   });
 });
 
+const cloudSettings = {
+  ...settings,
+  transcriptionMode: "httpApi" as const,
+  apiBaseUrl: "https://api.openai.com/v1",
+};
+const localSettings = { ...settings, transcriptionMode: "localWhisper" as const };
+
+describe("what the blogger could not read", () => {
+  it("turns the copy button itself into a tick for two seconds", async () => {
+    await open();
+    const button = copy();
+    vi.useFakeTimers();
+    try {
+      await act(async () => {
+        fireEvent.click(button);
+      });
+      expect(button).toHaveAccessibleName("Copied");
+      expect(button).toHaveTextContent("✓");
+      // Said aloud without a new line pushing the text down.
+      expect(screen.getByTestId("copy-status")).toHaveClass("sr-only");
+      await act(async () => {
+        vi.advanceTimersByTime(2100);
+      });
+      expect(button).toHaveAccessibleName("Copy text");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps a refusal of the clipboard in sight", async () => {
+    writeText = vi.fn(async () => {
+      throw new Error("denied");
+    });
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    await open();
+    fireEvent.click(copy());
+    await settle();
+    expect(screen.getByTestId("copy-status")).not.toHaveClass("sr-only");
+  });
+
+  it("says what a summary gives and that a cloud service gets the text", async () => {
+    await open({ ...settings, geminiApiKey: "made-up" });
+    const button = screen.getByRole("button", { name: "Make a summary" });
+    expect(button).not.toHaveClass("primary");
+    expect(button).toHaveAccessibleDescription(/text does not change.*sends the text to Google/);
+  });
+
+  it("does not speak of sending when the summary is made on this computer", async () => {
+    await open({
+      ...settings,
+      briefProvider: "openaiCompatible",
+      briefBaseUrl: "http://127.0.0.1:11434/v1",
+      briefOpenaiModel: "made-up",
+    });
+    const button = screen.getByRole("button", { name: "Make a summary" });
+    expect(button).toHaveAccessibleDescription(/text does not change/);
+    expect(button).not.toHaveAccessibleDescription(/sends/);
+  });
+
+  it("names the cloud service and offers to switch to this computer", async () => {
+    stored = [done({ madeBy: "cloud", madeByHost: "api.openai.com" })];
+    const toEngine = vi.fn();
+    render(
+      <QueuePanel
+        settings={cloudSettings}
+        readinessComplete={true}
+        onOpenEngineSettings={toEngine}
+      />,
+    );
+    await settle();
+    const feed = screen.getByRole("complementary", { name: "Records" });
+    fireEvent.click(within(feed).getByRole("button", { name: /first/ }));
+    await settle();
+
+    const line = screen.getByTestId("text-origin");
+    expect(line).toHaveTextContent("OpenAI");
+    expect(line).toHaveTextContent("chosen in the settings");
+    fireEvent.click(within(line).getByRole("button", { name: "Switch to this computer" }));
+    expect(toEngine).toHaveBeenCalled();
+  });
+
+  it("offers no switch when this computer already does the work", async () => {
+    stored = [done({ madeBy: "cloud" })];
+    await open(localSettings);
+    expect(screen.queryByRole("button", { name: "Switch to this computer" })).toBeNull();
+  });
+
+  it.each([
+    [localSettings, false],
+    [cloudSettings, true],
+  ])("puts first what brings a lost text back (cloud: %#)", async (panel, paid) => {
+    reply = () => {
+      throw "transcript-missing: gone";
+    };
+    await open(panel);
+
+    const redo = screen.getByRole("button", { name: "Make it again" });
+    expect(redo).toHaveClass("primary");
+    expect(redo).toHaveAccessibleDescription(/takes time/);
+    expect(/cost money/.test(document.body.textContent ?? "")).toBe(paid);
+    expect(screen.getByRole("button", { name: "Check again" })).toHaveClass("link-button");
+    expect(screen.getByText("File: first.txt")).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(PATH);
+    // The file is gone, so the folder it was in is what can be shown.
+    expect(screen.getByRole("button", { name: "Show in folder" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Make a summary" })).toBeNull();
+  });
+
+  it("warns that subtitles of the video may be rough", async () => {
+    stored = [
+      done({ transcribe: { status: "done", attempts: 1, detail: "Saved (subs en): x" } }),
+    ];
+    await open();
+    expect(screen.getByTestId("text-origin")).toHaveTextContent(
+      "may have mistakes and no punctuation",
+    );
+  });
+
+  it("says a short text needs no end mark", async () => {
+    await open();
+    expect(screen.queryByText("The whole text is shown")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+  });
+
+  it("explains a path that is too long", async () => {
+    reply = () => {
+      throw "transcript-path-too-long: long";
+    };
+    await open();
+    expect(screen.getByTestId("text-problem")).toHaveTextContent("path of this file is too long");
+  });
+
+  const RUSSIAN =
+    "Всем привет! Сегодня покажу, как я снимаю неделю роликов за один вечер и не выгораю. " +
+    "Это очень удобный способ, объясняю по шагам.";
+  const UKRAINIAN =
+    "Усім привіт! Сьогодні покажу, як я знімаю тиждень роликів за один вечір і не вигораю. " +
+    "Це дуже зручний спосіб, пояснюю крок за кроком.";
+  const ENGLISH =
+    "Hello everyone! Today I will show how I film a week of reels in one evening and stay sane.";
+
+  it.each([
+    ["ru", UKRAINIAN, true],
+    ["uk", RUSSIAN, true],
+    ["ru", ENGLISH, true],
+    ["en", RUSSIAN, true],
+    ["ru", RUSSIAN, false],
+    ["uk", UKRAINIAN, false],
+    ["en", ENGLISH, false],
+    [null, UKRAINIAN, false],
+    ["ja", ENGLISH, false],
+  ])("language %s: hint by the alphabet (%#)", async (language, words, hinted) => {
+    stored = [done({ language })];
+    reply = () => words;
+    await open();
+    expect(screen.queryByTestId("text-language") !== null).toBe(hinted);
+    // Only a hint: nothing is blocked.
+    expect(copy()).toBeEnabled();
+  });
+});
+
 describe("how a text was made is stored on the record", () => {
   const saved = { kind: "done" as const, transcriptPath: PATH, summary: "Saved: x" };
   const options = { canDownloadUrls: true };
@@ -188,6 +349,16 @@ describe("how a text was made is stored on the record", () => {
     expect((await transcribed(mode)).madeBy).toBe(madeBy);
   });
 
+  it("remembers which service heard the speech", async () => {
+    const item = await transcribed({
+      transcriptionMode: "httpApi",
+      apiBaseUrl: "https://api.openai.com/v1",
+    });
+    expect(item.madeByHost).toBe("api.openai.com");
+    const own = await transcribed({ transcriptionMode: "localWhisper" });
+    expect(own.madeByHost).toBeUndefined();
+  });
+
   it("is not claimed for a result found on disk", async () => {
     const item = await transcribed({ transcriptionMode: "localWhisper" }, { reused: true });
     expect(item.madeBy).toBeUndefined();
@@ -207,7 +378,7 @@ describe("a text of three hours", () => {
     expect(paragraphs(sentence.repeat(3000)).length).toBeGreaterThan(100);
   });
 
-  it("shows the first page at once, the rest after it, and copies at once", async () => {
+  it("shows the first page at once, the rest when asked, and copies at once", async () => {
     reply = () => long;
     render(<QueuePanel settings={settings} readinessComplete={true} />);
     await settle();
@@ -219,10 +390,12 @@ describe("a text of three hours", () => {
     const firstPage = performance.now() - started;
     const total = paragraphs(long).length;
     expect(sheet().querySelectorAll("p").length).toBeLessThan(total);
-    await vi.waitFor(() => expect(sheet().querySelectorAll("p")).toHaveLength(total), {
-      interval: 20,
-      timeout: 10_000,
-    });
+    expect(screen.queryByText("The whole text is shown")).toBeNull();
+    for (let more; (more = screen.queryByRole("button", { name: "Show more" })); ) {
+      fireEvent.click(more);
+    }
+    expect(sheet().querySelectorAll("p")).toHaveLength(total);
+    expect(screen.getByText("The whole text is shown")).toBeInTheDocument();
     const whole = performance.now() - started;
 
     const asked = performance.now();
