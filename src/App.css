@@ -1194,6 +1194,115 @@ button.log-toggle,
   overflow-wrap: anywhere;
 }
 
+/* ───────── YouTube sign-in (card 81) ───────── */
+
+.signin {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  margin-bottom: var(--space-4);
+  padding: var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+  background: var(--panel);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.signin h3 {
+  margin: 0 0 var(--space-2);
+  font: 600 17px/1.3 var(--display);
+}
+
+.signin p {
+  margin: 0 0 var(--space-2);
+  font-size: 14px;
+}
+
+.signin p.hint {
+  font-size: 12.5px;
+}
+
+.signin .signin-account {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--r-s);
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+
+.signin-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.signin-result {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  margin-top: var(--space-3);
+  padding: var(--space-3) var(--space-3) var(--space-1);
+  border: 1px solid var(--line);
+  border-radius: var(--r-s);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.signin-result p {
+  margin: 0 0 var(--space-2);
+}
+
+.signin-result button {
+  margin-bottom: var(--space-2);
+}
+
+.signin-result--ok {
+  background: var(--ok-bg);
+}
+
+.signin-result--warn {
+  background: var(--warn-bg);
+}
+
+.signin-result .signin-what {
+  font-weight: 600;
+}
+
+.signin-result--ok .signin-what {
+  color: var(--ok);
+}
+
+.signin-result--warn .signin-what {
+  color: var(--warn);
+}
+
+.signin-details {
+  max-width: 100%;
+  margin-bottom: var(--space-2);
+}
+
+.signin-details pre {
+  margin: var(--space-1) 0 0;
+  font: 12px/1.4 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 759px) {
+  .signin .field.checkbox,
+  .signin select,
+  .signin button {
+    min-height: 44px;
+  }
+
+  .signin-details summary {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+  }
+}
+
 /* ───────── fields and hints ───────── */
 
 .field {

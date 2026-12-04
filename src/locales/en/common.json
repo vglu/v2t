@@ -69,6 +69,70 @@
     "saved": "Settings saved.",
     "save_failed": "Could not save settings."
   },
+  "youtube_signin": {
+    "title": "YouTube sign-in",
+    "intro": "YouTube often refuses to give videos to a downloader that is not signed in. v2t can use the sign-in your browser already has.",
+    "toggle": "Use the sign-in from my browser",
+    "reads": "What is read: the cookies of the browser you choose, which are the passes that keep you signed in to sites. Passwords are not read. The downloader reads them on this computer when it downloads from a link, and gives each site only its own. v2t does not save or copy them. While this is off, v2t reads nothing from your browser.",
+    "separate_account": "Use a separate account: the site may restrict an account that downloads a lot. Do not use the account of your blog.",
+    "browser": "Browser",
+    "profile": "Browser profile",
+    "profile_default": "The one the browser opens by default",
+    "looking": "Looking for {{browser}}…",
+    "found": "{{browser}} is found on this computer.",
+    "not_found": "{{browser}} is not found on this computer. Install it and sign in to YouTube there, or choose another browser.",
+    "look_failed": "Could not see whether {{browser}} is here. Close it and open these settings again.",
+    "close_firefox": "It is better to close Firefox before checking and downloading.",
+    "prefer_firefox": "On Windows, Chrome, Edge and Brave often do not let their sign-in be used. Firefox is more reliable.",
+    "check": "Check",
+    "checking": "Checking, this takes up to a minute…",
+    "cancel": "Cancel check",
+    "details": "Technical details",
+    "use_firefox": "Use Firefox",
+    "firefox_chosen": "Firefox is chosen. Nothing is repeated by itself: check or start the download again when you are ready.",
+    "result": {
+      "ok": {
+        "what": "YouTube answered the check.",
+        "todo": "If you changed the choice, save the settings, then download. The check opens a public video, so it does not prove that you are signed in."
+      },
+      "browserNotFound": {
+        "what": "The browser or its profile was not found.",
+        "todo": "Install the browser, open it once and sign in to YouTube, or choose another browser or profile."
+      },
+      "cookieStoreLocked": {
+        "what": "The browser did not let its cookies be read.",
+        "todo": "Close the browser completely and check again. If this is Chrome, Edge or Brave, use Firefox."
+      },
+      "rateLimited": {
+        "what": "YouTube says there were too many requests.",
+        "todo": "Wait about an hour before trying again. Signing in with a separate account in Firefox can help."
+      },
+      "botCheck": {
+        "what": "YouTube wants proof that you are not a robot.",
+        "todo": "Sign in to YouTube in Firefox with a separate account, close Firefox and try again."
+      },
+      "notSignedIn": {
+        "what": "The YouTube sign-in in this browser is missing or out of date.",
+        "todo": "Open the browser, sign in to YouTube again, close it and check."
+      },
+      "ytdlpOutdated": {
+        "what": "The downloader is too old for YouTube as it is today.",
+        "todo": "Update the downloader in the media tools section of the settings, then check again."
+      },
+      "offline": {
+        "what": "YouTube did not answer.",
+        "todo": "Check the internet connection, VPN or proxy, and try again."
+      },
+      "unknown": {
+        "what": "The check failed for a reason v2t does not recognise.",
+        "todo": "Try again later. If it happens again, update the downloader."
+      },
+      "failed": {
+        "what": "The check could not run.",
+        "todo": "Open the technical details. Usually the downloader is missing, or the chosen profile no longer exists."
+      }
+    }
+  },
   "cookies_notice": {
     "text": "v2t no longer reads browser cookies unless you choose the browser. If a link needs your sign-in, choose the browser in Settings.",
     "dismiss": "Got it"

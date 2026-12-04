@@ -151,7 +151,54 @@ const emitDrag = (page: Page, event: string) =>
     emit(name, { paths: ["D:\\a\\one.mp4"], position: { x: 1, y: 1 } });
   }, event);
 
+/** The YouTube sign-in block (card 81), in its temporary place in the settings. */
+const signIn = (
+  browser: AppSettings["cookiesFromBrowser"],
+  more: { found?: boolean; answer?: string } = {},
+): Screen => ({
+  state: (s) => {
+    const state = backend(
+      { ...s, cookiesFromBrowser: browser },
+      {
+        detect_browser_profiles:
+          more.found === false
+            ? { found: false, profiles: [] }
+            : { found: true, profiles: [{ id: "ab12.blog", name: "blog" }] },
+        check_youtube_signin: more.answer ?? null,
+      },
+    );
+    return more.answer === "hang" ? { ...state, hangs: ["check_youtube_signin"] } : state;
+  },
+  open: async (page) => {
+    await page.getByTestId("open-preferences-header").click();
+    await page.getByTestId("prefs-depth-advanced").click();
+    const block = page.getByTestId("youtube-signin");
+    await page.locator("details.help-details", { has: block }).locator("> summary").click();
+    if (browser !== "none") {
+      await page.getByTestId("signin-found").filter({ hasText: /Firefox|Chrome/ }).waitFor();
+    }
+    if (!more.answer) {
+      // Off: the top, with what is read. On: the browser, whether it is found, the button.
+      if (browser === "none") await block.evaluate((el) => el.scrollIntoView({ block: "start" }));
+      else await block.locator(".signin-actions").evaluate((el) => el.scrollIntoView({ block: "end" }));
+      return;
+    }
+    await block.locator(".signin-actions button").click();
+    // The end of the block: the button, what is going on and the answer.
+    const end =
+      more.answer === "hang" ? block.locator(".signin-actions") : page.getByTestId("signin-result");
+    await end.evaluate((el) => el.scrollIntoView({ block: "end" }));
+  },
+});
+
 export const screens: Record<string, Screen> = {
+  "signin-off": signIn("none"),
+  "signin-found": signIn("firefox"),
+  "signin-notfound": signIn("firefox", { found: false }),
+  "signin-checking": signIn("firefox", { answer: "hang" }),
+  "signin-ok": signIn("firefox", { answer: "ok" }),
+  "signin-locked": signIn("chrome", { answer: "cookieStoreLocked" }),
+  "signin-botcheck": signIn("chrome", { answer: "botCheck" }),
   home: { state: (s) => backend(s) },
   "add-files": {
     state: (s) =>

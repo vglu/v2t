@@ -108,10 +108,9 @@ describe("browser cookies are the user's own choice", () => {
         saving={false}
       />,
     );
-    const select = screen.getByLabelText("Browser to read cookies from") as HTMLSelectElement;
-    expect([...select.options].map((o) => o.value)).not.toContain("auto");
-    expect(select.value).toBe("none");
-  });
+    // Card 81: a switch, off, instead of a list with "none"; no list until it is on.
+    expect(screen.getByRole("checkbox", { name: en.youtube_signin.toggle })).not.toBeChecked();
+    expect(screen.queryByLabelText(en.youtube_signin.browser)).not.toBeInTheDocument();  });
 
   it.each(["simple", "quality", "power"] as const)("are kept by the %s preset", (id) => {
     const mine = stored({ cookiesFromBrowser: "firefox", profileId: "custom" });
