@@ -4,6 +4,7 @@
  */
 import type { AppSettings } from "../../types/settings";
 import type { QueueItem } from "../../types/queue";
+import { briefServiceReady } from "../briefService";
 import type { AcquireResult, Holding, JobRef, QueuePorts, TranscribeResult } from "./types";
 
 export type Run = {
@@ -124,10 +125,13 @@ export function pump(host: Host, run: Run) {
   if (run.effects.size === 0) host.ended(run);
 }
 
-/** The settings of one job: those of the run, with what the row itself asks. */
+/** The settings of one job: those of the run, with what the row itself asks.
+ * `generateBrief` here is what the stage is to do: the row's scenario, and only
+ * where the language model can be asked. */
 const jobSettings = (run: Run, item: QueueItem): AppSettings => ({
   ...run.settings,
   language: item.language,
+  generateBrief: item.scenario === "summary" && briefServiceReady(run.settings),
   ...(item.redo && { redoExisting: true }),
 });
 
@@ -166,10 +170,19 @@ function startAcquire(host: Host, run: Run, item: QueueItem) {
   track(host, run, effect());
 }
 
-/** Subtitles, text recognition and the in-app transcription write the text
- * without a summary: it is asked for here. */
-function summarize(host: Host, run: Run, id: string) {
-  if (!run.settings.generateBrief || run.stopTranscription) return;
+/** The summary stage of a "summary" row whose text is ready. The transcription
+ * of an artifact makes it itself (`madeByStage`); subtitles, text recognition
+ * and the in-app transcription do not, so it is asked for here. A model that is
+ * not set up leaves the text ready and the reason on the row. */
+function summarize(host: Host, run: Run, id: string, madeByStage = false) {
+  const item = host.find(id);
+  if (item?.scenario !== "summary") return;
+  if (!briefServiceReady(run.settings)) {
+    host.update(id, (it) => ({ ...it, summaryIssue: "summaryNotConfigured" }));
+    host.ports.log({ kind: "summaryNotConfigured", label: item.displayLabel });
+    return;
+  }
+  if (madeByStage || run.stopTranscription) return;
   track(host, run, host.brief(id, run.settings).then(() => {}));
 }
 
@@ -283,7 +296,7 @@ function startTranscribe(host: Host, run: Run, item: QueueItem) {
       return;
     }
     transcribed(host, run, id, result);
-    if (result.kind === "done" && holding && "browser" in holding) summarize(host, run, id);
+    if (result.kind === "done" && holding) summarize(host, run, id, !("browser" in holding));
   };
   track(host, run, effect());
 }

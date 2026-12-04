@@ -17,9 +17,10 @@ export function useSendConsent() {
     async (
       settings: AppSettings,
       sources: string[],
-      only?: PendingSend["kind"],
+      /** `summary`: some of these rows are to get one. */
+      { summary, only }: { summary: boolean; only?: PendingSend["kind"] },
     ): Promise<boolean> => {
-      const all = await pendingSends(settings, sources, settings.generateBrief || only === "summary");
+      const all = await pendingSends(settings, sources, summary);
       const sends = only ? all.filter((s) => s.kind === only) : all;
       if (sends.length === 0) return true;
       const allowed = await new Promise<boolean>((answer) => setQuestion({ sends, answer }));

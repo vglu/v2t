@@ -545,6 +545,7 @@ export default function App() {
         <QueuePanel
           settings={settings}
           readinessComplete={readinessComplete}
+          settingsReady={settingsHydrated}
           ytDlpAvailable={deps?.ytDlpFound ?? false}
           onOpenOutputSettings={() =>
             openPreferences({ depth: "essentials", focus: "output-dir" })

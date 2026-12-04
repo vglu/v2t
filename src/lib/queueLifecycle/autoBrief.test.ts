@@ -3,13 +3,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { briefFromTranscript } from "../invokeSafe";
 import { artifact, browserPayload, harness, row, settings, tick } from "./testPorts";
 
-const withBrief = { ...settings, generateBrief: true };
+const withBrief = { ...settings, generateBrief: true, geminiApiKey: "test-key" };
 const options = { canDownloadUrls: true };
+const summary = { scenario: "summary" as const };
 
 describe("summary of a ready text", () => {
   it("is made after subtitles or text recognition, without a video", async () => {
     const h = harness();
-    await h.seed(row("a"));
+    await h.seed(row("a", "pending", "pending", summary));
     const run = h.queue.start(withBrief, options);
     await tick();
     h.acquire[0].resolve({ kind: "completed", transcriptPath: "C:\\Out\\a.txt", summary: "ok" });
@@ -23,7 +24,7 @@ describe("summary of a ready text", () => {
 
   it("is made after the in-app transcription", async () => {
     const h = harness();
-    await h.seed(row("a", "done", "pending", { browserPrepared: browserPayload("a") }));
+    await h.seed(row("a", "done", "pending", { ...summary, browserPrepared: browserPayload("a") }));
     void h.queue.start(withBrief, options);
     await tick();
     h.transcribe[0].resolve({ kind: "done", transcriptPath: "C:\\Out\\a.txt", summary: "ok" });
@@ -34,7 +35,7 @@ describe("summary of a ready text", () => {
 
   it("is not asked for twice where the transcription stage makes it", async () => {
     const h = harness();
-    await h.seed(row("a", "done", "pending", { artifact: artifact("a") }));
+    await h.seed(row("a", "done", "pending", { ...summary, artifact: artifact("a") }));
     void h.queue.start(withBrief, options);
     await tick();
     h.transcribe[0].resolve({ kind: "done", transcriptPath: "C:\\Out\\a.txt", summary: "ok" });
@@ -43,10 +44,10 @@ describe("summary of a ready text", () => {
     expect(h.brief).toHaveLength(0);
   });
 
-  it("is not made when summaries are off", async () => {
+  it("is not made for a text record", async () => {
     const h = harness();
     await h.seed(row("a"));
-    void h.queue.start(settings, options);
+    void h.queue.start(withBrief, options);
     await tick();
     h.acquire[0].resolve({ kind: "completed", transcriptPath: "C:\\Out\\a.txt", summary: "ok" });
     await tick();

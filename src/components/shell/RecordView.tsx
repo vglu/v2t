@@ -162,6 +162,11 @@ export function RecordView({
             {t("record.saved_as")} <span className="record-path">{result}</span>
           </p>
         ) : null}
+        {item.summaryIssue && transcribe.status === "done" ? (
+          <p className="record-note" role="status">
+            {tQueue("msg.summary_not_configured", { label: heading })}
+          </p>
+        ) : null}
         {item.reused && transcribe.status === "done" ? (
           <div className="record-reused">
             <p>

@@ -69,3 +69,32 @@ fn rows_come_back_unchanged_with_facts_about_the_disk() {
         })
     );
 }
+
+/// Card 91: the record's scenario is stored with the row; a row without one is
+/// returned without one (the window reads it as "text").
+#[test]
+fn the_scenario_of_a_record_is_stored_as_given() {
+    let root = tempfile::tempdir().unwrap();
+    let conn = open_db(&root.path().join("queue.db")).unwrap();
+    let items = vec![
+        item("old", json!({})),
+        item("summary", json!({ "scenario": "summary", "summaryIssue": "summaryNotConfigured" })),
+    ];
+    save_queue(&conn, &items).unwrap();
+
+    assert_eq!(load_queue_state(&conn).unwrap().items, items);
+}
+
+/// Card 91: REST has no scenario; it keeps deciding by its settings alone.
+#[test]
+fn the_rest_chain_does_not_read_the_scenario_of_a_record() {
+    for source in [
+        include_str!("api_server.rs"),
+        include_str!("api_job_registry.rs"),
+        include_str!("api_folders.rs"),
+        include_str!("job.rs"),
+        include_str!("settings.rs"),
+    ] {
+        assert!(!source.contains("scenario"));
+    }
+}

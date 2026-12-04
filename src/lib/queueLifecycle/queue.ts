@@ -1,6 +1,8 @@
-import type { QueueItem, StageState, StageStatus } from "../../types/queue";
+import type { QueueItem, Scenario, StageState, StageStatus } from "../../types/queue";
 import type { AppSettings } from "../../types/settings";
+import { briefServiceReady } from "../briefService";
 import { isUnsupportedMediaUrl } from "../queueUtils";
+import { missingFor } from "./readiness";
 import { restore } from "./restore";
 import { type Host, holdingOf, jobRef, pump, releaseSlot, type Run, track } from "./scheduler";
 import type { Outcome, Queue, QueuePorts, QueueSnapshot, StoreLoad } from "./types";
@@ -106,6 +108,13 @@ export function createQueue(ports: QueuePorts): Queue {
     emit();
   }
 
+  function setScenario(scenario: Scenario, applies: (item: QueueItem) => boolean) {
+    const changes = (it: QueueItem) => applies(it) && it.scenario !== scenario;
+    if (!items.some(changes)) return;
+    items = items.map((it) => (changes(it) ? { ...it, scenario } : it));
+    emit();
+  }
+
   function setBusy(id: string, isBusy: boolean) {
     const count = (busy.get(id) ?? 0) + (isBusy ? 1 : -1);
     if (count > 0) busy.set(id, count);
@@ -192,7 +201,7 @@ export function createQueue(ports: QueuePorts): Queue {
 
     // With files only the transcription is repeated, browser audio included.
     if (stage === "transcribe" && holdingOf(item)) {
-      update(itemId, (it) => ({
+      update(itemId, ({ summaryIssue: _s, ...it }) => ({
         ...it,
         transcriptPath: null,
         transcribe: { status: "pending", attempts: it.transcribe.attempts },
@@ -207,7 +216,7 @@ export function createQueue(ports: QueuePorts): Queue {
     if (!released) return refused("releaseFailed");
     // The row may have been removed while its files were being released.
     if (!find(itemId)) return refused("notAllowed");
-    update(itemId,({ artifact: _a, browserPrepared: _b, ...it }) => ({
+    update(itemId, ({ artifact: _a, browserPrepared: _b, summaryIssue: _s, ...it }) => ({
       ...it,
       transcriptPath: null,
       briefVideo: null,
@@ -271,7 +280,7 @@ export function createQueue(ports: QueuePorts): Queue {
     if (run) return refused("running");
     if (busy.has(itemId) || briefs.has(itemId)) return refused("busy");
     if (find(itemId)?.transcribe.status !== "done") return refused("notAllowed");
-    update(itemId, ({ reused: _r, artifact: _a, browserPrepared: _b, ...it }) => ({
+    update(itemId, ({ reused: _r, artifact: _a, browserPrepared: _b, summaryIssue: _s, ...it }) => ({
       ...it,
       redo: true,
       transcriptPath: null,
@@ -288,10 +297,16 @@ export function createQueue(ports: QueuePorts): Queue {
     const item = find(itemId);
     if (!item?.transcriptPath) return refused("notAllowed");
     if (briefs.has(itemId)) return refused("busy");
+    const label = item.displayLabel;
+    if (!briefServiceReady(settings)) {
+      update(itemId, (it) => ({ ...it, summaryIssue: "summaryNotConfigured" }));
+      log({ kind: "summaryNotConfigured", label });
+      return refused("summaryNotConfigured");
+    }
+    update(itemId, ({ summaryIssue: _s, ...it }) => it);
     const brief = { cancelled: false };
     briefs.set(itemId, brief);
     emit();
-    const label = item.displayLabel;
     log({ kind: "briefStarted", label });
     try {
       const path = await stages.brief(
@@ -312,6 +327,13 @@ export function createQueue(ports: QueuePorts): Queue {
       emit();
     }
     return done;
+  }
+
+  async function makeSummary(itemId: string, settings: AppSettings): Promise<Outcome> {
+    const item = find(itemId);
+    if (item?.transcribe.status !== "done" || !item.transcriptPath) return refused("notAllowed");
+    update(itemId, (it) => ({ ...it, scenario: "summary" }));
+    return retryBrief(itemId, settings);
   }
 
   const host: Host = {
@@ -370,7 +392,7 @@ export function createQueue(ports: QueuePorts): Queue {
       }
     },
 
-    add(sources, language) {
+    add(sources, language, scenario = "text") {
       const finished = new Map(
         items.filter((it) => it.transcribe.status === "done").map((it) => [it.source, it.id]),
       );
@@ -385,6 +407,7 @@ export function createQueue(ports: QueuePorts): Queue {
             id: ports.newId(),
             createdAt,
             language,
+            scenario,
             acquire: unsupported ? stage("unsupported", "Unsupported") : stage("pending"),
             transcribe: unsupported ? stage("cancelled", "Cancelled") : stage("pending"),
           };
@@ -398,6 +421,16 @@ export function createQueue(ports: QueuePorts): Queue {
     remove,
     resume,
     redo,
+
+    applyDefaultScenario(scenario) {
+      setScenario(scenario, (it) => !it.scenario && it.transcribe.status !== "done");
+    },
+    setScenarioForPending(scenario) {
+      setScenario(
+        scenario,
+        (it) => it.acquire.status === "pending" && it.transcribe.status === "pending",
+      );
+    },
 
     setLanguage(itemId, language) {
       const item = find(itemId);
@@ -419,6 +452,13 @@ export function createQueue(ports: QueuePorts): Queue {
       if (run) return refused("running");
       if (busy.size > 0) return refused("busy");
       if (!settings.outputDir?.trim()) return refused("notAllowed");
+      // Said before anything starts; a link without yt-dlp is not taken at all.
+      for (const item of items) {
+        if ((only && !only.includes(item.id)) || !hasPendingWork(item)) continue;
+        for (const code of missingFor(item, settings, { ytDlpAvailable: canDownloadUrls })) {
+          log({ kind: "missing", code, label: item.displayLabel });
+        }
+      }
       const indexes = jobIndexes(items);
       const runnable = items
         .map((item) => ({ item, jobIndex: indexes.get(item.id)! }))
@@ -452,6 +492,7 @@ export function createQueue(ports: QueuePorts): Queue {
     cancelBrief,
 
     retryBrief,
+    makeSummary,
 
     clearDone() {
       items = items.filter((it) => it.transcribe.status !== "done");
