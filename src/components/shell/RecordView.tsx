@@ -3,6 +3,7 @@ import { errorReason, isImageOrDocument } from "../../lib/addInput";
 import { recordTitle } from "../../lib/queueLifecycle/queue";
 import { SPEECH_LANGUAGE_OPTIONS } from "../../lib/speechLanguages";
 import { itemStatus, type JobProgressSnapshot, type QueueItem } from "../../types/queue";
+import type { AppSettings } from "../../types/settings";
 import { SubtaskList } from "../SubtaskList";
 import { type SignInFields, SignInTrouble } from "../YouTubeSignIn";
 import { keepsWork, processingOf } from "./processing";
@@ -58,6 +59,9 @@ type Props = {
   inRun: boolean;
   /** The saved YouTube sign-in choice. */
   signIn: SignInFields;
+  /** Who recognises the speech and who writes summaries, for a finished record. */
+  settings: AppSettings;
+  onSwitchLocal?: () => void;
   onStop: () => void;
   onUseFirefox: (fields: SignInFields) => void;
   onContinue: () => void;
@@ -82,6 +86,8 @@ export function RecordView({
   showBrief,
   inRun,
   signIn,
+  settings,
+  onSwitchLocal,
   onStop,
   onUseFirefox,
   onContinue,
@@ -196,11 +202,12 @@ export function RecordView({
       {tQueue("btn.stop_brief")}
     </button>
   ) : showBrief && ready ? (
-    <button type="button" onClick={onBrief}>
+    <button type="button" aria-describedby="result-summary-note" onClick={onBrief}>
       {t("result.summary")}
     </button>
   ) : null;
-  const savedAs = result ? (
+  // A finished record says where it is saved next to its text.
+  const savedAs = result && !ready ? (
     <p className="record-note">
       {t("record.saved_as")} <span className="record-path">{result}</span>
     </p>
@@ -298,12 +305,15 @@ export function RecordView({
             <ResultText
               item={item}
               path={ready}
+              settings={settings}
               main={primary === "open"}
               summary={summaryAction}
+              summaryRunning={briefRunning}
               redoDisabled={retryDisabled}
               onRedo={onRedo}
               onOpenFile={onOpenFile}
               onReveal={onReveal}
+              onSwitchLocal={onSwitchLocal}
             />
           </>
         ) : null}

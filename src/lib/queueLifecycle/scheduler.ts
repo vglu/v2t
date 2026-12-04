@@ -4,6 +4,7 @@
  */
 import type { AppSettings } from "../../types/settings";
 import type { QueueItem } from "../../types/queue";
+import { serviceLabel } from "../addInput";
 import { briefServiceReady, isLocalAddress } from "../briefService";
 import type { AcquireResult, Holding, JobRef, QueuePorts, TranscribeResult } from "./types";
 
@@ -303,21 +304,26 @@ function startTranscribe(host: Host, run: Run, item: QueueItem) {
   track(host, run, effect());
 }
 
-/** Whether the speech stays on this computer with these settings. */
-function madeBy(settings: AppSettings, holding: Holding | null): "local" | "cloud" {
+/** Whether the speech stays on this computer with these settings, and if not,
+ * which host hears it. */
+function madeBy(settings: AppSettings, holding: Holding | null): Made {
   const online =
     settings.transcriptionMode === "httpApi" &&
     !isLocalAddress(settings.apiBaseUrl) &&
     !(holding && "browser" in holding);
-  return online ? "cloud" : "local";
+  if (!online) return { madeBy: "local", madeByHost: undefined };
+  const { name, host } = serviceLabel(settings.apiBaseUrl);
+  return { madeBy: "cloud", madeByHost: host ?? name };
 }
+
+type Made = Pick<QueueItem, "madeBy" | "madeByHost">;
 
 function transcribed(
   host: Host,
   run: Run,
   id: string,
   result: TranscribeResult,
-  by: "local" | "cloud",
+  by: Made,
 ) {
   const item = host.find(id);
   if (!item) return;
@@ -329,7 +335,9 @@ function transcribed(
       ...it,
       transcriptPath: result.transcriptPath,
       // A result found on disk was made some other time, by who knows what.
-      madeBy: it.reused || result.summary.startsWith("Already done") ? undefined : by,
+      ...(it.reused || result.summary.startsWith("Already done")
+        ? { madeBy: undefined, madeByHost: undefined }
+        : by),
       briefVideo: result.briefVideo ?? null,
       transcribe: { status: "done", attempts, detail: result.summary },
     }));

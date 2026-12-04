@@ -265,7 +265,7 @@ describe("what the blogger could not read", () => {
     expect(redo).toHaveClass("primary");
     expect(redo).toHaveAccessibleDescription(/takes time/);
     expect(/cost money/.test(document.body.textContent ?? "")).toBe(paid);
-    expect(screen.getByRole("button", { name: "Check again" })).toHaveClass("link-button");
+    expect(screen.getByRole("button", { name: "Check again" })).toHaveClass("text-link");
     expect(screen.getByText("File: first.txt")).toBeInTheDocument();
     expect(document.body).not.toHaveTextContent(PATH);
     // The file is gone, so the folder it was in is what can be shown.

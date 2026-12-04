@@ -66,6 +66,8 @@ type Props = {
   settingsReady?: boolean;
   ytDlpAvailable?: boolean;
   onOpenOutputSettings?: () => void;
+  /** Opens the settings where who recognises the speech is chosen. */
+  onOpenEngineSettings?: () => void;
   /** Persist quick Defaults toggles (VTT / video / audio) immediately. */
   onPersistSettings?: (next: AppSettings) => void | Promise<void>;
   /** Why `readinessComplete` is false. */
@@ -172,6 +174,7 @@ export function QueuePanel({
   settingsReady = true,
   ytDlpAvailable = true,
   onOpenOutputSettings,
+  onOpenEngineSettings,
   onPersistSettings,
   blocker,
   onFix,
@@ -1542,6 +1545,8 @@ export function QueuePanel({
             showBrief={selected.scenario === "summary" || briefServiceReady(settings)}
             inRun={runItemIds.has(selected.id)}
             signIn={settings}
+            settings={settings}
+            onSwitchLocal={onOpenEngineSettings}
             onStop={() => {
               queue.stopItem(selected.id);
               appendLog(t("msg.stop_requested"));

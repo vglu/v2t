@@ -313,6 +313,7 @@ export function createQueue(ports: QueuePorts): Queue {
     update(itemId, ({ reused: _r, artifact: _a, browserPrepared: _b, summaryIssue: _s, ...it }) => ({
       ...it,
       madeBy: undefined,
+      madeByHost: undefined,
       redo: true,
       transcriptPath: null,
       briefVideo: null,

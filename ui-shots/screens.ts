@@ -347,9 +347,27 @@ const withText = (screen: Screen, text: string): Screen => ({
   },
 });
 
+/** The same screen with the speech sent to an online service. */
+const cloud = (screen: Screen): Screen => ({
+  ...screen,
+  state: (s) => screen.state({ ...s, transcriptionMode: "httpApi", apiKey: "made-up" }),
+});
+
 const resultScreens: Record<string, Screen> = {
   "result-short": withText(finished(shortText), shortText),
   "result-long": withText(finished(longText, { madeBy: "cloud" }), longText),
+  "result-cloud": cloud(
+    withText(finished(shortText, { madeBy: "cloud", madeByHost: "api.openai.com" }), shortText),
+  ),
+  "result-long-end": withText(
+    finished(longText, {}, async (page) => {
+      const more = page.locator(".result-more");
+      while (await more.count()) await more.click();
+      await page.locator(".result-end").evaluate((el) => el.scrollIntoView({ block: "center" }));
+    }),
+    longText,
+  ),
+  "result-language": withText(finished(longText, { language: "ru" }), longText),
   "result-copied": withText(
     finished(shortText, {}, async (page) => {
       await page.evaluate(() => {

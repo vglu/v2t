@@ -100,6 +100,8 @@ export type QueueItem = {
   createdAt?: number;
   /** Where the speech was recognised, as the run that wrote the text had it. */
   madeBy?: "local" | "cloud";
+  /** The host of the online service that heard it, when `madeBy` is "cloud". */
+  madeByHost?: string;
   /** The last run found a finished result on disk and wrote nothing. */
   reused?: boolean;
   /** Asked to make the result again: the next run does not reuse a finished one. */

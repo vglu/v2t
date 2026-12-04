@@ -1,7 +1,13 @@
 /** The text of a finished record: reading it and laying it out (card 98). */
 import type { QueueItem } from "../types/queue";
 
-export type TextProblem = "missing" | "too_large" | "not_text" | "outside" | "failed";
+export type TextProblem =
+  | "missing"
+  | "too_large"
+  | "not_text"
+  | "outside"
+  | "path_too_long"
+  | "failed";
 
 /** Rust answers a refusal with a code in front of the English text. */
 const CODES: Array<[string, TextProblem]> = [
@@ -9,6 +15,7 @@ const CODES: Array<[string, TextProblem]> = [
   ["transcript-too-large:", "too_large"],
   ["transcript-not-utf8:", "not_text"],
   ["transcript-outside:", "outside"],
+  ["transcript-path-too-long:", "path_too_long"],
 ];
 
 export async function readRecordText(
@@ -63,6 +70,36 @@ export function originOf(item: QueueItem): "local" | "cloud" | "subtitles" | nul
   // Rust says it in the summary of the stage: "Saved (subs en): …".
   if (/^(Saved|Already done) \(subs /.test(item.transcribe.detail ?? "")) return "subtitles";
   return item.madeBy ?? null;
+}
+
+const LATIN_LANGUAGES = ["en", "de", "es", "fr", "pt", "pl", "it", "nl", "tr"];
+
+/** A rough look at the letters: is the text clearly not in the chosen language?
+ * Only the alphabet is compared, and Russian against Ukrainian by the letters
+ * one has and the other does not. A hint, never a verdict. */
+export function languageMismatch(text: string, language: string | null): boolean {
+  if (!language) return false;
+  const sample = text.slice(0, 5000).toLowerCase();
+  const count = (letters: RegExp) => sample.match(letters)?.length ?? 0;
+  const latin = count(/\p{Script=Latin}/gu);
+  const cyrillic = count(/\p{Script=Cyrillic}/gu);
+  const letters = latin + cyrillic;
+  // Too little to judge by.
+  if (letters < 40) return false;
+  if (LATIN_LANGUAGES.includes(language)) return cyrillic / letters > 0.8;
+  if (language !== "ru" && language !== "uk") return false;
+  if (latin / letters > 0.8) return true;
+  const ukrainian = count(/[іїєґ]/g) / (cyrillic || 1);
+  const russian = count(/[ыэъё]/g) / (cyrillic || 1);
+  return language === "ru"
+    ? ukrainian > 0.02 && ukrainian > russian
+    : russian > 0.01 && ukrainian < 0.005;
+}
+
+/** The file's own name, and the folder it was in. */
+export function nameAndFolder(path: string): { name: string; folder: string } {
+  const cut = Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/"));
+  return { name: path.slice(cut + 1), folder: path.slice(0, Math.max(cut, 0)) || path };
 }
 
 /** Whether the record's file holds the text of one video of several. */
