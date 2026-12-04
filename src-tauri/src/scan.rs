@@ -210,6 +210,97 @@ mod tests {
         assert!(scan_media_folder(dir.path(), true).unwrap().is_empty());
     }
 
+    /// A link to a folder: a junction on Windows (needs no rights), else a symlink.
+    fn link_dir(target: &Path, link: &Path) {
+        #[cfg(windows)]
+        {
+            let made = std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(link)
+                .arg(target)
+                .output()
+                .unwrap();
+            assert!(made.status.success(), "{made:?}");
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, link).unwrap();
+    }
+
+    fn named(dir: &Path) -> Vec<String> {
+        vec![dir.to_string_lossy().into_owned()]
+    }
+
+    #[test]
+    fn card96_a_link_to_a_folder_is_not_walked_but_counted() {
+        let outside = tempfile::tempdir().unwrap();
+        File::create(outside.path().join("private.mp3")).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        File::create(dir.path().join("a.mp3")).unwrap();
+        // A loop back to the folder itself, and a way out of it.
+        link_dir(dir.path(), &dir.path().join("loop"));
+        link_dir(outside.path(), &dir.path().join("away"));
+
+        let got = expand_media_paths(&named(dir.path()), true);
+
+        assert!(got.errors.is_empty(), "{:?}", got.errors);
+        assert_eq!(got.files.len(), 1, "{:?}", got.files);
+        assert_eq!(got.skipped_folder_links, 2);
+        assert_eq!(scan_media_folder(dir.path(), true).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn card96_left_out_files_are_named() {
+        let dir = tempfile::tempdir().unwrap();
+        File::create(dir.path().join("notes.txt")).unwrap();
+        File::create(dir.path().join("a.mp3")).unwrap();
+
+        let got = expand_media_paths(&named(dir.path()), false);
+
+        assert_eq!(got.skipped_in_folders, 1);
+        assert_eq!(got.skipped_names, ["notes.txt"]);
+        assert!(!got.too_many_files);
+    }
+
+    #[test]
+    fn card96_the_walk_stops_at_the_file_limit_and_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        for i in 0..5 {
+            File::create(dir.path().join(format!("{i}.mp3"))).unwrap();
+        }
+        let limits = ScanLimits {
+            max_files: 3,
+            max_depth: 8,
+        };
+
+        let got = expand_with(&named(dir.path()), true, limits);
+        assert_eq!(got.files.len(), 3);
+        assert!(got.too_many_files);
+
+        let exact = ScanLimits {
+            max_files: 5,
+            max_depth: 8,
+        };
+        assert!(!expand_with(&named(dir.path()), true, exact).too_many_files);
+    }
+
+    #[test]
+    fn card96_folders_below_the_depth_limit_are_counted_not_walked() {
+        let dir = tempfile::tempdir().unwrap();
+        let deep = dir.path().join("one").join("two");
+        fs::create_dir_all(&deep).unwrap();
+        File::create(dir.path().join("one").join("a.mp3")).unwrap();
+        File::create(deep.join("b.mp3")).unwrap();
+        let limits = ScanLimits {
+            max_files: 100,
+            max_depth: 1,
+        };
+
+        let got = expand_with(&named(dir.path()), true, limits);
+
+        assert_eq!(got.files.len(), 1, "{:?}", got.files);
+        assert_eq!(got.skipped_too_deep, 1);
+    }
+
     #[test]
     fn expand_mixes_folder_and_file() {
         let dir = std::env::temp_dir().join("v2t-scan-test-expand");

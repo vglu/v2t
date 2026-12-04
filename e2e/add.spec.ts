@@ -74,12 +74,44 @@ test("dragging in: 2 actions", async ({ page }) => {
   expect(user.count).toBe(2);
 });
 
+/** Whether the whole element is in sight: nothing lies over it, nothing cuts it. */
+const inSight = (page: Page, selector: string) =>
+  page.locator(selector).evaluate((el) => {
+    const box = el.getBoundingClientRect();
+    return [box.top + 3, box.bottom - 3].every((y) =>
+      el.contains(document.elementFromPoint(box.left + box.width / 2, y)),
+    );
+  });
+
+for (const lang of ["en", "ru", "uk"] as const) {
+  for (const [screen, selectors] of [
+    ["add-summary", [".drop-zone", ".send-line", '[data-testid="start-queue"]']],
+    ["add-missing", ['[data-testid="not-ready"]', ".drop-zone"]],
+  ] as const) {
+    test(`800×600 ${lang} ${screen}: the form is not cut`, async ({ page }) => {
+      await page.setViewportSize({ width: 800, height: 600 });
+      const shot = screens[screen];
+      await installTauriMock(
+        page,
+        shot.state(baseSettings({ uiLanguage: lang, geminiApiKey: "made-up" })),
+      );
+      await page.goto("/");
+      await expect(page.getByTestId("app-version")).toBeVisible();
+      await shot.open?.(page);
+
+      for (const selector of selectors) {
+        expect(await inSight(page, selector), selector).toBe(true);
+      }
+    });
+  }
+}
+
 test("a summary of a transcript: at most 4 actions", async ({ page }) => {
   // One file is chosen, not a list of them.
   await start(page, { "plugin:dialog|open": "D:\\Мои тексты\\-call.srt" });
   const user = counter();
   await user.act(() => page.getByRole("radio", { name: "Summary" }).check());
-  await user.act(() => page.getByRole("button", { name: /From a transcript/ }).click(), 2);
+  await user.act(() => page.getByRole("button", { name: /From ready text/ }).click(), 2);
 
   await expect(page.getByTestId("file-summary")).toContainText("call.brief.pdf");
   expect(user.count).toBeLessThanOrEqual(4);
