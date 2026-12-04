@@ -124,13 +124,18 @@ export function harness() {
   /** The settings of every acquire call, in order. */
   const acquireSettings: AppSettings[] = [];
 
+  /** The settings of every transcribe call, in order. */
+  const transcribeSettings: AppSettings[] = [];
+
   const stages: StagePort = {
     acquire: (job, s) => {
       acquireSettings.push(s);
       return acquire.next({ job, language: s.language });
     },
-    transcribe: (job, holding, s, stopped) =>
-      transcribe.next({ job, holding, language: s.language, stopped }),
+    transcribe: (job, holding, s, stopped) => {
+      transcribeSettings.push(s);
+      return transcribe.next({ job, holding, language: s.language, stopped });
+    },
     brief: (job, transcriptPath, video) => brief.next({ job, transcriptPath, video }),
     cancel: (itemId, scope) => {
       const done = cancel.next({ itemId, scope });
@@ -179,6 +184,7 @@ export function harness() {
     item,
     acquire: acquire.list,
     acquireSettings,
+    transcribeSettings,
     transcribe: transcribe.list,
     brief: brief.list,
     cancel: cancel.list,
