@@ -98,6 +98,8 @@ export type QueueItem = {
   displayLabel: string;
   /** When the record was added, epoch ms. Older saved queues have none. */
   createdAt?: number;
+  /** Where the speech was recognised, as the run that wrote the text had it. */
+  madeBy?: "local" | "cloud";
   /** The last run found a finished result on disk and wrote nothing. */
   reused?: boolean;
   /** Asked to make the result again: the next run does not reuse a finished one. */
