@@ -14,6 +14,8 @@ export type Run = {
   members: ReadonlyMap<string, number>;
   stopDownloads: boolean;
   stopTranscription: boolean;
+  /** Rows stopped one by one: nothing more starts for them in this run. */
+  stopped: Set<string>;
   acquiring: Set<string>;
   transcribing: Set<string>;
   /** Rows paused with files by this run: they keep their place under the cap. */
@@ -182,7 +184,7 @@ function summarize(host: Host, run: Run, id: string, madeByStage = false) {
     host.ports.log({ kind: "summaryNotConfigured", label: item.displayLabel });
     return;
   }
-  if (madeByStage || run.stopTranscription) return;
+  if (madeByStage || run.stopTranscription || run.stopped.has(id)) return;
   track(host, run, host.brief(id, run.settings).then(() => {}));
 }
 
@@ -198,7 +200,7 @@ function acquired(host: Host, run: Run, id: string, result: AcquireResult) {
     }));
 
   if (result.kind === "failed" || result.kind === "cancelled") {
-    const stopped = result.kind === "cancelled" || run.stopDownloads;
+    const stopped = result.kind === "cancelled" || run.stopDownloads || run.stopped.has(id);
     host.update(id, (it) => ({
       ...it,
       acquire: {
@@ -227,7 +229,7 @@ function acquired(host: Host, run: Run, id: string, result: AcquireResult) {
     return;
   }
 
-  const paused = run.stopTranscription;
+  const paused = run.stopTranscription || run.stopped.has(id);
   if (paused) run.paused.add(id);
   const transcribe: QueueItem["transcribe"] = {
     ...item.transcribe,
@@ -281,7 +283,7 @@ function startTranscribe(host: Host, run: Run, item: QueueItem) {
         job,
         holding,
         jobSettings(run, item),
-        () => run.stopTranscription || host.removed(id) !== undefined,
+        () => run.stopTranscription || run.stopped.has(id) || host.removed(id) !== undefined,
       );
     } catch (e) {
       result = { kind: "failed", message: message(e), holding: "kept" };

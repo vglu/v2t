@@ -53,6 +53,7 @@ import {
   SkippedNotice,
   type SkipReport,
 } from "./shell/AddScreen";
+import { processingOf } from "./shell/processing";
 import { RecordFeed } from "./shell/RecordFeed";
 import { type RecordPrimary, RecordView } from "./shell/RecordView";
 import { Wave } from "./shell/StatusMark";
@@ -159,6 +160,12 @@ function progressOf(
  * else (item count, extract-audio, errors, etc.) visible. */
 const YT_DLP_PERCENT_LINE_RE = /^\[\d{2}:\d{2}:\d{2}\] \[yt-dlp(?:-video)?\] \d+%/;
 
+/** A command of closing the window. */
+async function tellRust(command: "confirm_close" | "close_question_shown" | "close_question_stay") {
+  const { invoke } = await import("@tauri-apps/api/core");
+  await invoke(command);
+}
+
 export function QueuePanel({
   settings,
   readinessComplete,
@@ -191,6 +198,9 @@ export function QueuePanel({
   const [choice, setChoice] = useState<string | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [confirmingClear, setConfirmingClear] = useState(false);
+  /** How many times closing was asked about; 0 while no question is shown. */
+  const [closeAsked, setCloseAsked] = useState(0);
+  const [closeFailed, setCloseFailed] = useState(false);
   /** Finished records whose source was just added again. */
   const [existingIds, setExistingIds] = useState<string[]>([]);
   /** "Get text" or "Summary" for what is added next. */
@@ -232,6 +242,7 @@ export function QueuePanel({
     running: queueRunning,
     busyItemIds,
     briefItemIds: briefRetries,
+    runItemIds,
   } = useSyncExternalStore(queue.subscribe, queue.getSnapshot);
 
   useEffect(() => {
@@ -393,6 +404,7 @@ export function QueuePanel({
     let unlistenPlaylist: (() => void) | undefined;
     let unlistenSubtask: (() => void) | undefined;
     let unlistenReason: (() => void) | undefined;
+    let unlistenClose: (() => void) | undefined;
     const ac = new AbortController();
     void import("@tauri-apps/api/event")
       .then(async ({ listen }) => {
@@ -407,6 +419,10 @@ export function QueuePanel({
           if (ac.signal.aborted) return;
           const p = ev.payload;
           appendLog(`[${p.phase}] ${p.message}`);
+          // The text is written and the summary made with it is not.
+          if (p.jobId && (p.phase === "brief-warn" || p.phase === "brief-error")) {
+            queue.applyBackendEvent({ type: "summaryFailed", jobId: p.jobId });
+          }
           if (p.jobId) {
             setItemProgress((prev) => ({
               ...prev,
@@ -486,7 +502,11 @@ export function QueuePanel({
           );
           queue.applyBackendEvent({ type: "settingNotApplied", jobId, field, reasonCode });
         });
-        return [u1, u2, u3, u4, u5] as const;
+        // Rust holds the window open while work goes on and asks here (card 97).
+        const u6 = await listen("close-while-busy", () => {
+          if (!ac.signal.aborted) setCloseAsked((n) => n + 1);
+        });
+        return [u1, u2, u3, u4, u5, u6] as const;
       })
       .then((tuple) => {
         if (!ac.signal.aborted && tuple) {
@@ -495,6 +515,7 @@ export function QueuePanel({
           unlistenPlaylist = tuple[2];
           unlistenSubtask = tuple[3];
           unlistenReason = tuple[4];
+          unlistenClose = tuple[5];
         }
       })
       .catch(() => {
@@ -507,8 +528,32 @@ export function QueuePanel({
       unlistenPlaylist?.();
       unlistenSubtask?.();
       unlistenReason?.();
+      unlistenClose?.();
     };
   }, [appendLog, queue, t]);
+
+  // Said after the question is drawn: Rust closes over a page that stays silent.
+  useEffect(() => {
+    if (closeAsked > 0) void tellRust("close_question_shown").catch(() => {});
+  }, [closeAsked]);
+
+  function stay() {
+    setCloseAsked(0);
+    void tellRust("close_question_stay").catch(() => {});
+  }
+
+  /** Nothing new is started on the way out; Rust then closes the window. */
+  async function stopAndClose() {
+    setCloseAsked(0);
+    setCloseFailed(false);
+    queue.stop("all");
+    try {
+      await tellRust("confirm_close");
+    } catch (error) {
+      appendLog(`[close] ${String(error)}`);
+      setCloseFailed(true);
+    }
+  }
 
   // Ctrl+V anywhere in the window puts a link into the link field.
   useEffect(() => {
@@ -1104,7 +1149,7 @@ export function QueuePanel({
   const percents: Record<string, number | undefined> = {};
   for (const it of items) {
     if (it.acquire.status === "running" || it.transcribe.status === "running") {
-      percents[it.id] = progressOf(it, itemProgress[it.id], false)?.subtaskPercent;
+      percents[it.id] = processingOf(it, progressOf(it, itemProgress[it.id], false), false)?.percent;
     }
   }
 
@@ -1133,6 +1178,9 @@ export function QueuePanel({
       {makesSummary ? tShell("add.make_summary") : t("btn.start")}
     </button>
   );
+
+  // A record the run holds has "Stop" on itself: no dead Start under it.
+  const barButton = !selected || ownWayOn || runItemIds.has(selected.id) ? null : mainButton;
 
   const feedFooter =
     items.length > 0 ? (
@@ -1172,6 +1220,17 @@ export function QueuePanel({
           <p>{tShell("clear.body")}</p>
         </Modal>
       ) : null}
+      {closeAsked > 0 ? (
+        <Modal
+          title={tShell("close.title")}
+          confirm={tShell("close.confirm")}
+          cancel={tShell("close.cancel")}
+          onConfirm={() => void stopAndClose()}
+          onCancel={stay}
+        >
+          <p>{tShell("close.body")}</p>
+        </Modal>
+      ) : null}
 
       <div className="shell-topbar">
         <button
@@ -1209,6 +1268,12 @@ export function QueuePanel({
             retryDisabled={queueRunning}
             onRetry={() => void queue.load()}
           />
+        ) : null}
+
+        {closeFailed ? (
+          <div className="settings-alert settings-alert--error" role="alert">
+            <p>{tShell("close.failed")}</p>
+          </div>
         ) : null}
 
         {retryError && items.some((it) => it.id === retryError.id) ? (
@@ -1475,6 +1540,14 @@ export function QueuePanel({
             }
             briefRunning={briefRetries.has(selected.id)}
             showBrief={selected.scenario === "summary" || briefServiceReady(settings)}
+            inRun={runItemIds.has(selected.id)}
+            signIn={settings}
+            onStop={() => {
+              queue.stopItem(selected.id);
+              appendLog(t("msg.stop_requested"));
+            }}
+            // Only the two sign-in fields change; nothing is downloaded again by itself.
+            onUseFirefox={(fields) => void onPersistSettings?.({ ...settings, ...fields })}
             onContinue={() => continueRecord(selected.id)}
             onRetry={() => void retryStage(selected)}
             onRedo={() => redoRecord(selected.id)}
@@ -1510,29 +1583,43 @@ export function QueuePanel({
           </details>
         ) : null}
 
-        {/* Always in sight on a record: its way on, and stopping a run. */}
+        {/* The way on of a record stays in sight. With only "More" in it the
+            bar is not pinned: it would lie over the videos of a playlist. Nor on
+            a failed record: its way on is "Retry", in the record itself. */}
         <div
-          className="queue-run-row batch-bar"
+          className={
+            barButton && selectedStatus !== "error"
+              ? "queue-run-row batch-bar batch-bar--pinned"
+              : "queue-run-row batch-bar"
+          }
           hidden={!queueRunning && (!selected || ownWayOn)}
         >
-          {!selected || ownWayOn ? null : mainButton}
+          {barButton}
+          {barButton && startDisabled && selectedStatus === "error" && !queueRunning && !notReady ? (
+            <p className="start-off" data-testid="start-off">
+              {tShell("processing.start_off")}
+            </p>
+          ) : null}
 
           {queueRunning ? (
-            <>
-              <button type="button" data-testid="stop-downloads" onClick={() => stop("downloads")}>
-                {t("btn.stop_downloads")}
-              </button>
-              <button
-                type="button"
-                data-testid="stop-transcription"
-                onClick={() => stop("transcription")}
-              >
-                {t("btn.stop_transcription")}
-              </button>
-              <button type="button" data-testid="stop-all" onClick={() => stop("all")}>
-                {t("btn.stop_all")}
-              </button>
-            </>
+            <details className="stop-more">
+              <summary>{tShell("processing.more")}</summary>
+              <div>
+                <button type="button" data-testid="stop-all" onClick={() => stop("all")}>
+                  {t("btn.stop_all")}
+                </button>
+                <button type="button" data-testid="stop-downloads" onClick={() => stop("downloads")}>
+                  {t("btn.stop_downloads")}
+                </button>
+                <button
+                  type="button"
+                  data-testid="stop-transcription"
+                  onClick={() => stop("transcription")}
+                >
+                  {t("btn.stop_transcription")}
+                </button>
+              </div>
+            </details>
           ) : null}
         </div>
 
@@ -1545,9 +1632,9 @@ export function QueuePanel({
               aria-controls="queue-log-body"
               onClick={() => setLogVisible((v) => !v)}
             >
-              {logVisible ? t("log.hide") : t("log.show")}
+              {logVisible ? tShell("processing.details_hide") : tShell("processing.details_show")}
             </button>
-            {logVisible || logLines.length > 0 ? (
+            {logVisible ? (
               <div className="log-header-actions">
                 <label className="log-filter">
                   <input

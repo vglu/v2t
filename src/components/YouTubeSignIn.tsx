@@ -55,12 +55,12 @@ function Details({ text }: { text?: string }) {
 }
 
 /** What happened and what to do about it. */
-function Outcome({ code }: { code: ResultCode }) {
+function Outcome({ code, todo = true }: { code: ResultCode; todo?: boolean }) {
   const { t } = useTranslation("common");
   return (
     <>
       <p className="signin-what">{t(`youtube_signin.result.${code}.what`)}</p>
-      <p>{t(`youtube_signin.result.${code}.todo`)}</p>
+      {todo ? <p>{t(`youtube_signin.result.${code}.todo`)}</p> : null}
     </>
   );
 }
@@ -73,6 +73,8 @@ type TroubleProps = {
   details?: string;
   /** Off where the same warning is already on the screen. */
   warn?: boolean;
+  /** Off where the screen already says what to do. */
+  todo?: boolean;
 };
 
 /** A site turned the download away: say so and offer Firefox. */
@@ -82,13 +84,14 @@ export function SignInTrouble({
   onUseFirefox,
   details,
   warn = true,
+  todo,
 }: TroubleProps) {
   const { t } = useTranslation("common");
   const [chosen, setChosen] = useState(false);
   const onFirefox = settings.cookiesFromBrowser === "firefox";
   return (
     <div className="signin-result signin-result--warn" role="status" data-testid="signin-result">
-      <Outcome code={reason} />
+      <Outcome code={reason} todo={todo} />
       {!onFirefox ? (
         <>
           {warn ? <p>{t("youtube_signin.separate_account")}</p> : null}
@@ -101,6 +104,7 @@ export function SignInTrouble({
           >
             {t("youtube_signin.use_firefox")}
           </button>
+          <p className="hint">{t("youtube_signin.why_firefox")}</p>
         </>
       ) : chosen ? (
         <p>{t("youtube_signin.firefox_chosen")}</p>

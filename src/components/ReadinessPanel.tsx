@@ -185,9 +185,9 @@ export function ReadinessPanel({
       ? t("ready.mode.app", { defaultValue: "Inside the app" })
       : t("ready.mode.online", { defaultValue: "Online service" });
 
-  // All green → collapse to a single satisfied line. The 5-row checklist is
-  // onboarding reassurance; once everything's set it shouldn't eat half the
-  // window on every launch. Click to re-expand the details.
+  // All set → one neutral line naming the way of transcription. The 5-row
+  // checklist is onboarding reassurance; once everything's set it shouldn't eat
+  // half the window. No "Ready": it read as the state of the open record.
   if (allOk) {
     return (
       <div
@@ -195,10 +195,6 @@ export function ReadinessPanel({
         data-testid="readiness-panel"
         role="status"
       >
-        <span className="readiness-dot readiness-dot-ok" aria-hidden />
-        <strong className="readiness-summary-text">
-          {t("ready.title", { defaultValue: "Ready" })}
-        </strong>
         <span className="readiness-summary-detail">
           {t("ready.detail", {
             mode: modeLabel,

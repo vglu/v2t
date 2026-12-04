@@ -36,6 +36,7 @@ pub mod brief_pipeline;
 pub mod brief_provider;
 mod cancel_registry;
 mod castbox;
+mod close_guard;
 pub mod deps;
 mod diarize;
 mod doc_extract;
@@ -107,6 +108,7 @@ mod yt_dlp_progress;
 
 use api_server::ApiServerSupervisor;
 use cancel_registry::JobCancelRegistry;
+use close_guard::{CloseAction, CloseEvent, CloseGuard};
 use net_pacing::HostGate;
 use job::{AcquiredArtifact, AcquireOutcome, BrowserTrackInfo, ProcessQueueItemResult};
 use progress::{SinkHandle, TauriSink};
@@ -115,7 +117,7 @@ use serde_json::Value as JsonValue;
 use session_log::SessionLog;
 use settings::{AppSettings, WhisperAcceleration};
 use std::path::PathBuf;
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 use tokio_util::sync::CancellationToken;
 use tool_download::yt_dlp_version;
 
@@ -289,6 +291,54 @@ fn cancel_queue_job(
 ) -> Result<(), String> {
     registry.cancel_job_and_stages(&job_id);
     Ok(())
+}
+
+/// How long closing waits for the cancelled stages and their child processes.
+const CLOSE_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Cancels everything, lets the stages end their child processes, then destroys
+/// the window. Destroyed here, so the webview needs no permission for it.
+async fn stop_and_destroy(window: tauri::Window) -> Result<(), String> {
+    let registry = window.state::<JobCancelRegistry>();
+    if !registry.cancel_all_and_wait(CLOSE_WAIT).await {
+        session_log::try_append(
+            window.app_handle(),
+            None,
+            "close",
+            "some work did not stop in time",
+        );
+    }
+    window.destroy().map_err(|e| e.to_string())
+}
+
+/// Closing without a question: nobody is there to be told of a failure.
+fn force_close(window: tauri::Window) {
+    tauri::async_runtime::spawn(async move {
+        let app = window.app_handle().clone();
+        if let Err(e) = stop_and_destroy(window).await {
+            session_log::try_append(&app, None, "close", &format!("destroy failed: {e}"));
+            app.exit(0);
+        }
+    });
+}
+
+/// "Stop and close" of the question asked on closing while work goes on.
+#[tauri::command]
+async fn confirm_close(window: tauri::Window) -> Result<(), String> {
+    window.state::<CloseGuard>().on(CloseEvent::Answered);
+    stop_and_destroy(window).await
+}
+
+/// The page has put the question on the screen.
+#[tauri::command]
+fn close_question_shown(guard: tauri::State<'_, CloseGuard>) {
+    guard.on(CloseEvent::QuestionShown);
+}
+
+/// "Stay" was chosen.
+#[tauri::command]
+fn close_question_stay(guard: tauri::State<'_, CloseGuard>) {
+    guard.on(CloseEvent::Answered);
 }
 
 /// Stage A command: source URL/file → AcquireOutcome (wav artifact or fast-path result).
@@ -759,6 +809,7 @@ pub fn run() {
     }));
     builder
         .manage(JobCancelRegistry::default())
+        .manage(CloseGuard::default())
         .manage(CancellationToken::new())
         .manage(ApiServerSupervisor::new())
         .manage(HostGate::new())
@@ -810,7 +861,45 @@ pub fn run() {
             }
             Ok(())
         })
+        // Closing while work goes on is asked about first (card 97). A page
+        // that does not answer, or a second close, closes without the answer.
+        .on_window_event(|window, event| {
+            let tauri::WindowEvent::CloseRequested { api, .. } = event else {
+                return;
+            };
+            if window.label() != "main" {
+                return;
+            }
+            let has_work = window.state::<JobCancelRegistry>().has_work();
+            let guard = window.state::<CloseGuard>();
+            match guard.on(CloseEvent::CloseRequested { has_work }) {
+                CloseAction::Ask => {
+                    // A question that cannot be asked must not hold the window.
+                    if window.emit("close-while-busy", ()).is_err() {
+                        guard.on(CloseEvent::Answered);
+                        return;
+                    }
+                    api.prevent_close();
+                    let window = window.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(close_guard::PAGE_SILENCE);
+                        let guard = window.state::<CloseGuard>();
+                        if guard.on(CloseEvent::SilenceElapsed) == CloseAction::Force {
+                            force_close(window.clone());
+                        }
+                    });
+                }
+                CloseAction::Force => {
+                    api.prevent_close();
+                    force_close(window.clone());
+                }
+                CloseAction::Pass | CloseAction::Nothing => {}
+            }
+        })
         .invoke_handler(tauri::generate_handler![
+            confirm_close,
+            close_question_shown,
+            close_question_stay,
             load_settings,
             save_settings,
             check_dependencies,

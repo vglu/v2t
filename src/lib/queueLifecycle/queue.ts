@@ -75,6 +75,7 @@ export function createQueue(ports: QueuePorts): Queue {
       running: run !== null,
       busyItemIds: new Set(busy.keys()),
       briefItemIds: new Set(briefs.keys()),
+      runItemIds: new Set(run?.members.keys()),
     };
   }
 
@@ -189,6 +190,35 @@ export function createQueue(ports: QueuePorts): Queue {
         }));
         if (item.browserPrepared) releaseSlot(host, current, item);
       }
+    }
+    pump(host, current);
+  }
+
+  function stopItem(itemId: string) {
+    cancelBrief(itemId);
+    const current = run;
+    const item = find(itemId);
+    if (!current || !item || !current.members.has(itemId)) return;
+    current.stopped.add(itemId);
+    if (current.acquiring.has(itemId) || current.transcribing.has(itemId)) {
+      setBusy(itemId, true);
+      track(
+        host,
+        current,
+        stages.cancel(itemId, "item").finally(() => setBusy(itemId, false)),
+      );
+    } else if (item.acquire.status === "pending" || item.acquire.status === "waiting") {
+      update(itemId, (it) => ({
+        ...it,
+        acquire: { ...it.acquire, status: "cancelled", detail: "Cancelled" },
+      }));
+    } else if (item.acquire.status === "done" && item.transcribe.status === "pending") {
+      current.paused.add(itemId);
+      update(itemId, (it) => ({
+        ...it,
+        transcribe: { ...it.transcribe, status: "cancelled", detail: "Cancelled" },
+      }));
+      if (item.browserPrepared) releaseSlot(host, current, item);
     }
     pump(host, current);
   }
@@ -322,6 +352,7 @@ export function createQueue(ports: QueuePorts): Queue {
           ? { kind: "briefCancelled", label }
           : { kind: "briefFailed", label, message: message(e) },
       );
+      if (!brief.cancelled) update(itemId, (it) => ({ ...it, summaryIssue: "summaryFailed" }));
     } finally {
       briefs.delete(itemId);
       emit();
@@ -475,6 +506,7 @@ export function createQueue(ports: QueuePorts): Queue {
           members: new Map(runnable.map(({ item, jobIndex }) => [item.id, jobIndex])),
           stopDownloads: false,
           stopTranscription: false,
+          stopped: new Set(),
           acquiring: new Set(),
           transcribing: new Set(),
           paused: new Set(),
@@ -488,6 +520,7 @@ export function createQueue(ports: QueuePorts): Queue {
       return done;
     },
     stop,
+    stopItem,
     retry,
     cancelBrief,
 
@@ -517,6 +550,10 @@ export function createQueue(ports: QueuePorts): Queue {
     },
 
     applyBackendEvent(event) {
+      if (event.type === "summaryFailed") {
+        update(event.jobId, (it) => ({ ...it, summaryIssue: "summaryFailed" }));
+        return;
+      }
       if (event.type === "playlistResolved") {
         if (event.subtasks.length === 0) return;
         update(event.jobId, (it) => ({

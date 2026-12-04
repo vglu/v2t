@@ -458,12 +458,7 @@ select.app-lang-select {
   padding: 10px 14px;
   border: 1px solid var(--line);
   border-radius: var(--r-m);
-  background: var(--ok-bg);
-}
-
-.readiness-summary-text {
-  font-size: 13.5px;
-  color: var(--ok);
+  background: var(--panel);
 }
 
 .readiness-summary-detail {
@@ -2518,6 +2513,134 @@ button.feed-item:focus-visible {
   width: min(240px, 100%);
 }
 
+/* Work in progress: the voice turning into a page, the stage in words, a bar. */
+.processing {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.processing-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+  font-size: 14px;
+}
+
+.processing-line strong {
+  font-size: 17px;
+}
+
+.processing-percent {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.processing-bar {
+  height: 8px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel2);
+}
+
+.processing-bar span {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--accent);
+  transform-origin: left;
+  transition: transform 300ms ease-out;
+}
+
+/* How far is not known: a piece that only moves. */
+.processing-bar--unknown span {
+  width: 40%;
+  animation: processing-slide 1.6s ease-in-out infinite alternate;
+}
+
+@keyframes processing-slide {
+  to {
+    transform: translateX(150%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .processing .wave-bar,
+  .processing-bar span {
+    animation: none;
+    transition: none;
+  }
+}
+
+.record-stop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.record-stop span {
+  flex: 1 1 200px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.record-not-applied {
+  padding-left: var(--space-4);
+}
+
+.record-partial {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--warn);
+  border-radius: var(--r-s);
+  background: var(--warn-bg);
+}
+
+.record-refused .signin-result {
+  margin: 0;
+}
+
+/* A long title is cut well before the state word. */
+.subtask-status {
+  margin-left: var(--space-2);
+  font-weight: 600;
+}
+
+.subtask-row--done .subtask-status {
+  color: var(--ok);
+}
+
+.subtask-row--running .subtask-status {
+  color: var(--accent);
+}
+
+.subtask-row--error .subtask-status {
+  color: var(--bad);
+}
+
+.subtask-row--stopped .subtask-status,
+.subtask-row--stopped .subtask-icon {
+  color: var(--warn);
+}
+
+.stop-more > summary {
+  min-height: 44px;
+  align-content: center;
+  padding: var(--space-1) var(--space-2);
+  cursor: pointer;
+}
+
+.stop-more > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding-top: var(--space-2);
+}
+
 .record-problem {
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--bad);
@@ -2563,11 +2686,26 @@ button.feed-item:focus-visible {
 }
 
 .batch-bar {
+  padding: var(--space-2) 0;
+  background: var(--bg);
+}
+
+.batch-bar--pinned {
   position: sticky;
   z-index: 5;
   bottom: 0;
-  padding: var(--space-2) 0;
-  background: var(--bg);
+}
+
+/* What is brought into view stops above the pinned bar. */
+.shell-main:has(> .batch-bar--pinned:not([hidden])) {
+  scroll-padding-bottom: 110px;
+}
+
+.start-off {
+  flex: 1 1 200px;
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
 }
 
 .broken-links-save[hidden] {

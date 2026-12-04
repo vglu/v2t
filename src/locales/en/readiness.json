@@ -2,7 +2,6 @@
   "title": "Before you start",
   "panel_aria": "Setup checklist",
   "ready": {
-    "title": "Ready",
     "detail": "Transcription: {{mode}}",
     "mode": {
       "local": "On this computer",

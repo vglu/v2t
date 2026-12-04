@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
+use std::time::Duration;
 
 use tokio_util::sync::CancellationToken;
 
@@ -20,6 +21,11 @@ impl JobCancelRegistry {
 
     pub fn finish_job(&self, job_id: &str) {
         self.inner.lock().unwrap().remove(job_id);
+    }
+
+    /// Whether any stage, of the window or of the REST API, is being worked on.
+    pub fn has_work(&self) -> bool {
+        !self.inner.lock().unwrap().is_empty()
     }
 
     pub fn register_brief_retry(&self, job_id: &str) -> Result<CancellationToken, String> {
@@ -76,6 +82,23 @@ impl JobCancelRegistry {
         }
     }
 
+    /// Cancel everything and wait until every stage has let go of its slot, so
+    /// that its child processes are gone. `false`: some did not within `limit`.
+    pub async fn cancel_all_and_wait(&self, limit: Duration) -> bool {
+        let deadline = tokio::time::Instant::now() + limit;
+        loop {
+            // Again on each turn: a stage may register while we wait.
+            self.cancel_all();
+            if !self.has_work() {
+                return true;
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return false;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
     /// Cancel every active job (e.g. app exit).
     pub fn cancel_all(&self) {
         let g = self.inner.lock().unwrap();
@@ -88,6 +111,48 @@ impl JobCancelRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Card 97: closing the window asks only while something is being worked on.
+    #[test]
+    fn closing_asks_only_while_work_goes_on() {
+        let reg = JobCancelRegistry::default();
+        assert!(!reg.has_work());
+        reg.register_job("j1:acquire");
+        assert!(reg.has_work());
+        reg.finish_job("j1:acquire");
+        assert!(!reg.has_work());
+        reg.register_brief_retry("j1").unwrap();
+        assert!(reg.has_work());
+    }
+
+    /// Card 97: closing waits for the stages to end, not only asks them to.
+    #[tokio::test(start_paused = true)]
+    async fn closing_waits_until_the_cancelled_stages_are_gone() {
+        let reg = std::sync::Arc::new(JobCancelRegistry::default());
+        let token = reg.register_job("j1:acquire");
+        let stage = {
+            let reg = reg.clone();
+            tokio::spawn(async move {
+                token.cancelled().await;
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                reg.finish_job("j1:acquire");
+            })
+        };
+        assert!(reg.cancel_all_and_wait(Duration::from_secs(3)).await);
+        assert!(!reg.has_work());
+        stage.await.unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn closing_does_not_wait_for_ever_on_a_stuck_stage() {
+        let reg = JobCancelRegistry::default();
+        let token = reg.register_job("stuck");
+        let before = tokio::time::Instant::now();
+        assert!(!reg.cancel_all_and_wait(Duration::from_secs(3)).await);
+        assert!(before.elapsed() >= Duration::from_secs(3));
+        assert!(before.elapsed() < Duration::from_secs(4));
+        assert!(token.is_cancelled());
+    }
 
     #[test]
     fn cancel_marks_token() {

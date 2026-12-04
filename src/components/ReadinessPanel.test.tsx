@@ -93,6 +93,29 @@ describe("ReadinessPanel", () => {
     expect(screen.getByTestId("ytdlp-status")).toHaveTextContent("ok");
   });
 
+  // The strip is about the setup; "Ready" over a working or failed record
+  // reads as the state of that record (card 97).
+  it("names the way of transcription without calling anything ready", () => {
+    render(
+      <ReadinessPanel
+        report={{
+          ffmpegFound: true, ffmpegPath: "/bin/ffmpeg",
+          ytDlpFound: true, ytDlpPath: "/bin/yt-dlp",
+          whisperCliFound: true, whisperCliPath: null, whisperModelReady: true,
+        }}
+        documentsPath={null}
+        settings={{ outputDir: "/out", apiKey: "", transcriptionMode: "localWhisper", whisperCliPath: null }}
+        onOpenPreferences={() => {}}
+      />,
+    );
+    const panel = screen.getByTestId("readiness-panel");
+    // The strip of a finished setup, not the checklist of an unfinished one.
+    expect(panel).toHaveClass("readiness-all-ok");
+    expect(panel).toHaveTextContent("Transcription: On this computer");
+    // No word boundary: the word glued to its neighbour is still the word.
+    expect(panel).not.toHaveTextContent(/Ready/);
+  });
+
   it("calls onOpenPreferences with Fix target when button clicked", async () => {
     const user = userEvent.setup();
     const fn = vi.fn();
