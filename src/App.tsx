@@ -572,6 +572,7 @@ export default function App() {
           onOpenOutputSettings={() =>
             openPreferences({ depth: "essentials", focus: "output-dir" })
           }
+          onOpenEngineSettings={() => openPreferences({ depth: "engine" })}
           onPersistSettings={(next) => {
             setPrefsDraft(withApiToken(next, settingsRef.current.apiServer.bearerToken));
             return persistSettings(next);

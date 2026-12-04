@@ -66,6 +66,40 @@
       "botCheck": "The site wants to see you are a person. Sign in to the site in Settings and retry."
     }
   },
+  "result": {
+    "label": "Text",
+    "loading": "Opening the text…",
+    "copy": "Copy text",
+    "copied": "Copied",
+    "copy_failed": "Could not copy. Select the text and copy it by hand.",
+    "summary": "Make a summary",
+    "check_again": "Check again",
+    "summary_note": "A short summary, kept apart: the text does not change.",
+    "summary_sends": "This sends the text to {{to}}.",
+    "summary_sends_frames": "This sends the text and video frames to {{to}}.",
+    "switch_local": "Switch to this computer",
+    "file": "File: {{name}}",
+    "redo_note": "“Make it again” recognises the recording anew; that takes time.",
+    "redo_note_cloud": "“Make it again” recognises the recording anew; that takes time and may cost money.",
+    "more": "Show more",
+    "whole": "The whole text is shown",
+    "language_hint": "The text does not look like the language chosen for this recording ({{language}}). Check it: this is only a hint.",
+    "one_of_many": "This is the text of the last video only. The others are in the folder.",
+    "origin": {
+      "local": "Speech was recognised on this computer: the sound was not sent anywhere.",
+      "cloud": "Speech was recognised by an online service chosen in the settings: the sound was sent over the internet.",
+      "cloud_named": "Speech was recognised by the online service {{service}}, as chosen in the settings: the sound was sent over the internet.",
+      "subtitles": "This is the video's own text: it may have mistakes and no punctuation. It comes from its subtitles; speech was not recognised."
+    },
+    "problem": {
+      "missing": "The file with this text is gone: it was deleted or moved.",
+      "too_large": "The file is too large to show here. Open it instead.",
+      "not_text": "The file is not readable text. Open it to check.",
+      "outside": "The file is outside the results folder, so it is not shown here. Open it instead.",
+      "path_too_long": "The path of this file is too long for the system. Move the file or shorten the folder names.",
+      "failed": "Could not read the text. Open the file instead."
+    }
+  },
   "processing": {
     "stage": {
       "downloading": "Downloading",

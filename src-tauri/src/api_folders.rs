@@ -158,7 +158,7 @@ fn has_dot_segment(path: &str) -> bool {
 }
 
 /// The path without the `\\?\` form, or why it cannot be judged.
-fn plain_path(path: &str) -> Result<PathBuf, &'static str> {
+pub(crate) fn plain_path(path: &str) -> Result<PathBuf, &'static str> {
     if path.contains('\0') {
         return Err("it contains a zero byte");
     }
@@ -202,13 +202,13 @@ fn starts_with_drive(path: &str) -> bool {
     bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
 }
 
-fn is_network(path: &Path) -> bool {
+pub(crate) fn is_network(path: &Path) -> bool {
     cfg!(windows) && path.as_os_str().to_string_lossy().starts_with(r"\\")
 }
 
 /// `path` with every link resolved. The part that does not exist yet is kept as
 /// written.
-fn resolve(path: &Path) -> Result<PathBuf, &'static str> {
+pub(crate) fn resolve(path: &Path) -> Result<PathBuf, &'static str> {
     let mut existing = path;
     let mut missing = Vec::new();
     loop {
@@ -259,7 +259,7 @@ fn segments(path: &Path) -> Vec<String> {
         .collect()
 }
 
-fn is_inside(path: &Path, folder: &Path) -> bool {
+pub(crate) fn is_inside(path: &Path, folder: &Path) -> bool {
     let (path, folder) = (segments(path), segments(folder));
     !folder.is_empty() && path.starts_with(&folder)
 }

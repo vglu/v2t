@@ -5,6 +5,7 @@ import i18next from "i18next";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import "../../i18n";
 import type { JobProgressSnapshot, QueueItem, StageStatus } from "../../types/queue";
+import { defaultAppSettings } from "../../types/settings";
 import { RecordView } from "./RecordView";
 
 const item = (
@@ -50,6 +51,7 @@ function view(row: QueueItem, over: Partial<Props> = {}) {
     showBrief: false,
     inRun: false,
     signIn: { cookiesFromBrowser: "none", cookiesProfile: null },
+    settings: defaultAppSettings,
     ...spies,
     ...over,
   };

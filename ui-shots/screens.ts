@@ -304,7 +304,94 @@ const processingScreens: Record<string, Screen> = {
   ),
 };
 
+/** The finished record (card 98). */
+const shortText = [
+  "Всем привет! Сегодня покажу, как я снимаю неделю роликов за один вечер и не выгораю.",
+  "",
+  "Сначала пишу список тем: семь строк, по одной на день. Свет ставлю у окна и больше не двигаю.",
+  "Потом снимаю подряд и меняю только кофту.",
+].join("\n");
+const longText = Array.from(
+  { length: 900 },
+  (_, i) =>
+    `${i + 1}. Це довге речення з тригодинного запису, сказане спокійним голосом без поспіху.`,
+).join("\n");
+
+const finished = (
+  text: string | null,
+  extra: Partial<QueueItem> = {},
+  after?: Screen["open"],
+): Screen => {
+  const row = link(
+    { transcriptPath: "C:\\Users\\demo\\Documents\\v2t\\reels.txt", madeBy: "local", ...extra },
+    "done",
+    "done",
+  );
+  return only(
+    row,
+    text === null
+      ? { failures: { read_record_text: "transcript-missing: gone" } }
+      : {},
+    async (page) => {
+      await page.getByTestId(text === null ? "text-problem" : "result-text").waitFor();
+      await after?.(page);
+    },
+  );
+};
+/** `only` replaces the replies when given them, so the text is added on top. */
+const withText = (screen: Screen, text: string): Screen => ({
+  ...screen,
+  state: (s) => {
+    const state = screen.state({ ...s, geminiApiKey: "made-up" });
+    return { ...state, replies: { ...state.replies, read_record_text: text } };
+  },
+});
+
+/** The same screen with the speech sent to an online service. */
+const cloud = (screen: Screen): Screen => ({
+  ...screen,
+  state: (s) => screen.state({ ...s, transcriptionMode: "httpApi", apiKey: "made-up" }),
+});
+
+const resultScreens: Record<string, Screen> = {
+  "result-short": withText(finished(shortText), shortText),
+  "result-long": withText(finished(longText, { madeBy: "cloud" }), longText),
+  "result-cloud": cloud(
+    withText(finished(shortText, { madeBy: "cloud", madeByHost: "api.openai.com" }), shortText),
+  ),
+  "result-long-end": withText(
+    finished(longText, {}, async (page) => {
+      const more = page.locator(".result-more");
+      while (await more.count()) await more.click();
+      await page.locator(".result-end").evaluate((el) => el.scrollIntoView({ block: "center" }));
+    }),
+    longText,
+  ),
+  "result-language": withText(finished(longText, { language: "ru" }), longText),
+  "result-copied": withText(
+    finished(shortText, {}, async (page) => {
+      await page.evaluate(() => {
+        Object.defineProperty(navigator, "clipboard", {
+          value: { writeText: async () => {} },
+        });
+      });
+      await page.locator(".result-copy").click();
+      await page.getByTestId("copy-status").filter({ hasText: /./ }).waitFor();
+    }),
+    shortText,
+  ),
+  "result-subtitles": withText(
+    finished(shortText, {
+      madeBy: undefined,
+      transcribe: { status: "done", attempts: 1, detail: "Saved (subs ru): reels.txt" },
+    }),
+    shortText,
+  ),
+  "result-missing": finished(null),
+};
+
 export const screens: Record<string, Screen> = {
+  ...resultScreens,
   ...processingScreens,
   "signin-off": signIn("none"),
   "signin-found": signIn("firefox"),

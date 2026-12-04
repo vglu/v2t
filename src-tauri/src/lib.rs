@@ -63,6 +63,7 @@ mod queue_keep_rows_tests;
 mod queue_persist;
 #[cfg(test)]
 mod queue_state_tests;
+mod record_text;
 #[cfg(test)]
 mod rest_folders_tests;
 #[cfg(test)]
@@ -728,6 +729,26 @@ async fn run_brief_for_item(
         .ok_or_else(|| "PDF path is not valid UTF-8".to_string())
 }
 
+/// The text of a finished record, to show and copy (see `record_text`).
+#[tauri::command]
+async fn read_record_text(
+    app: tauri::AppHandle,
+    item_id: String,
+    path: String,
+) -> Result<String, String> {
+    let settings = settings::load(&app)?;
+    // The row may not be saved yet, or the queue not readable: then only the
+    // results folder allows the file.
+    let stored = load_ui_queue_state(app).ok().and_then(|state| {
+        state
+            .items
+            .iter()
+            .find(|item| item["id"].as_str() == Some(item_id.as_str()))
+            .and_then(|item| item["transcriptPath"].as_str().map(str::to_string))
+    });
+    record_text::read(&path, settings.output_dir.as_deref(), stored.as_deref())
+}
+
 /// Generate a fresh bearer token, persist it, and restart the server if running.
 #[tauri::command]
 fn api_server_regenerate_token(
@@ -936,6 +957,7 @@ pub fn run() {
             save_ui_queue,
             resolve_castbox_channel,
             run_brief_for_item,
+            read_record_text,
             pending_sends,
             grant_send_consent,
             revoke_send_consent,
