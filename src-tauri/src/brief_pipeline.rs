@@ -215,6 +215,37 @@ pub(crate) async fn run_brief_from_file(
     .await
 }
 
+/// The transcript of one track and the video its screenshots come from.
+pub(crate) struct TrackBrief {
+    pub transcript: PathBuf,
+    pub video: Option<PathBuf>,
+}
+
+type MakeProvider = dyn Fn() -> Result<Box<dyn BriefProvider>, String> + Send + Sync;
+
+/// The summaries of the tracks of one job.
+pub(crate) async fn run_brief_tracks(
+    sink: &SinkHandle,
+    job_id: &str,
+    tracks: &[TrackBrief],
+    settings: &AppSettings,
+    cancel: &CancellationToken,
+    make_provider: &MakeProvider,
+) -> Result<PathBuf, String> {
+    let last = tracks.last().ok_or("No transcript written")?;
+    run_pipeline_with_provider(
+        sink,
+        job_id,
+        &last.transcript,
+        None,
+        last.video.as_deref(),
+        settings,
+        cancel,
+        make_provider()?,
+    )
+    .await
+}
+
 /// Same as run_brief_pipeline but accepts a provider parameter (testable).
 pub async fn run_pipeline_with_provider(
     sink: &SinkHandle,

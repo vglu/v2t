@@ -18,6 +18,9 @@ mod brief_key_store;
 mod brief_openai;
 pub mod brief_md;
 mod brief_input;
+pub mod brief_result;
+#[cfg(test)]
+mod brief_result_tests;
 mod send_consent;
 #[cfg(test)]
 mod brief_minor_tests;

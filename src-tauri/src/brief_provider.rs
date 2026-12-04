@@ -143,7 +143,8 @@ impl BriefDoc {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct BriefGlossaryEntry {
     pub term: String,
     pub meaning: String,
@@ -151,7 +152,8 @@ pub struct BriefGlossaryEntry {
     pub type_format: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct BriefBusinessRule {
     pub id: String,
     pub text: String,
@@ -162,7 +164,7 @@ pub struct BriefBusinessRule {
     pub screenshot_refs: Vec<usize>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BriefFormula {
     pub name: String,
     pub formula: String,
@@ -170,20 +172,20 @@ pub struct BriefFormula {
     pub example: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BriefWorkedExample {
     pub title: String,
     pub steps: Vec<String>,
     pub timestamp: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BriefEdgeCase {
     pub case: String,
     pub expected: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BriefWorkItem {
     /// Numeric ADO id, e.g. "1129017".
     pub id: String,
@@ -210,7 +212,7 @@ pub struct BriefActionItem {
     pub timestamp: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BriefRisk {
     pub text: String,
     pub severity: String, // "high" | "medium" | "low"
