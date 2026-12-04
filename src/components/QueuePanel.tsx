@@ -65,6 +65,8 @@ function queueLogLine(entry: QueueLogEntry, t: TFunction<"queue">): string {
       return t("msg.queue_restored", { count: entry.count });
     case "unreadRows":
       return t("msg.queue_unread_rows", { count: entry.count });
+    case "summaryNotConfigured":
+      return t("msg.summary_not_configured", { label: entry.label });
     case "briefStarted":
       return `Brief: generating design doc for ${entry.label}…`;
     case "briefSaved":
@@ -237,10 +239,12 @@ export function QueuePanel({
     (incoming: NewSource[]) => {
       // What was just added is shown on the add screen, ready to start.
       setChoice("new");
-      const { existing } = queue.add(incoming, batchLanguage);
+      // The global switch is only the default of a new row.
+      const scenario = settings.generateBrief ? "summary" : "text";
+      const { existing } = queue.add(incoming, batchLanguage, scenario);
       setExistingIds(existing);
     },
-    [batchLanguage, queue],
+    [batchLanguage, queue, settings.generateBrief],
   );
 
   const changeItemLanguage = useCallback(
@@ -584,7 +588,11 @@ export function QueuePanel({
       appendLog(t("msg.nothing_to_run"));
       return;
     }
-    if (!(await consent.ensure(settings, pending.map((it) => it.source)))) return;
+    // A model that is not set up is sent nothing: no question about it.
+    const summary =
+      briefServiceReady(settings) && pending.some((it) => it.scenario === "summary");
+    const sources = pending.map((it) => it.source);
+    if (!(await consent.ensure(settings, sources, { summary }))) return;
     const run = queue.start(settings, {
       canDownloadUrls: ytDlpAvailable,
       only: only ? [only] : undefined,
@@ -720,9 +728,11 @@ export function QueuePanel({
     else if (outcome.reason === "releaseFailed") setRetryError(item);
   }
 
-  function retryBriefForItem(item: QueueItem) {
-    void consent.ensure(settings, [item.source], "summary").then((allowed) => {
-      if (allowed) void queue.retryBrief(item.id, settings);
+  /** "Make the summary" of a finished record, the first time or again. */
+  function makeSummaryForItem(item: QueueItem) {
+    const ask = { summary: briefServiceReady(settings), only: "summary" as const };
+    void consent.ensure(settings, [item.source], ask).then((allowed) => {
+      if (allowed) void queue.makeSummary(item.id, settings);
     });
   }
 
@@ -1211,14 +1221,14 @@ export function QueuePanel({
               !readinessComplete || queueRunning || busyItemIds.has(selected.id)
             }
             briefRunning={briefRetries.has(selected.id)}
-            showBrief={settings.generateBrief && briefServiceReady(settings)}
+            showBrief={selected.scenario === "summary" || briefServiceReady(settings)}
             onContinue={() => continueRecord(selected.id)}
             onRetry={() => void retryStage(selected)}
             onRedo={() => redoRecord(selected.id)}
             onRemove={() => void removeRecord(selected)}
             onOpenFile={(path) => void openTranscriptFile(path)}
             onReveal={(path) => void revealTranscriptInFolder(path)}
-            onBrief={() => retryBriefForItem(selected)}
+            onBrief={() => makeSummaryForItem(selected)}
             onCancelBrief={() => queue.cancelBrief(selected.id)}
             onLanguageChange={changeItemLanguage}
             onOpenSubtaskLink={openSubtaskLink}

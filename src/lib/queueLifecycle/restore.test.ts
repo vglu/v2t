@@ -46,7 +46,7 @@ describe("restore", () => {
   it("leaves an unsupported pair untouched", async () => {
     const item = row("a", "unsupported", "done");
     const h = await restartWithoutFiles(item);
-    expect(h.item("a")).toEqual(item);
+    expect(h.item("a")).toEqual({ ...item, scenario: "text" });
   });
 
   it.each([

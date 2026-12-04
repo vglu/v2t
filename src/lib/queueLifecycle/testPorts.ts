@@ -16,6 +16,8 @@ import type {
 export const settings = {
   ...defaultAppSettings,
   outputDir: "C:\\Out",
+  /** The summary service is set up unless a test says otherwise. */
+  geminiApiKey: "test-key",
   acquireConcurrency: 2,
   transcribeConcurrency: 2,
   maxPendingArtifacts: 4,

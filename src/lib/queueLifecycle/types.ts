@@ -4,6 +4,7 @@ import type {
   ArtifactRef,
   BrowserPreparedPayload,
   QueueItem,
+  Scenario,
   SubtaskStatus,
 } from "../../types/queue";
 
@@ -91,6 +92,7 @@ export type QueueLogEntry =
   | { kind: "restored"; count: number }
   | { kind: "unreadRows"; count: number }
   | { kind: "saveFailed"; error: string }
+  | { kind: "summaryNotConfigured"; label: string }
   | { kind: "briefStarted"; label: string }
   | { kind: "briefSaved"; label: string; path: string }
   | { kind: "briefCancelled"; label: string }
@@ -137,7 +139,8 @@ export type Outcome =
         | "nothingToRun"
         | "notLoaded"
         | "releaseFailed"
-        | "notConfirmed";
+        | "notConfirmed"
+        | "summaryNotConfigured";
     };
 
 /** Ids of the rows added, and of finished rows that already have an incoming source. */
@@ -158,7 +161,7 @@ export interface Queue {
   getSnapshot(): QueueSnapshot;
   load(): Promise<void>;
   /** A source a finished row already has is not added again (see `redo`). */
-  add(sources: NewSource[], language: string | null): AddResult;
+  add(sources: NewSource[], language: string | null, scenario?: Scenario): AddResult;
   setLanguage(itemId: string, language: string | null): Outcome;
   /** `only` limits the run to these rows. */
   start(
@@ -173,7 +176,10 @@ export interface Queue {
   redo(itemId: string): Outcome;
   stop(scope: "downloads" | "transcription" | "all"): void;
   retry(itemId: string, stage: "acquire" | "transcribe"): Promise<Outcome>;
+  /** The summary stage alone, over the finished text; recognises nothing. */
   retryBrief(itemId: string, settings: AppSettings): Promise<Outcome>;
+  /** A finished record becomes a "summary" one and gets its summary. */
+  makeSummary(itemId: string, settings: AppSettings): Promise<Outcome>;
   cancelBrief(itemId: string): void;
   clearDone(): void;
   /** Refused without `confirmed`: the caller has to ask the user first. */

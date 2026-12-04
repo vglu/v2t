@@ -1073,3 +1073,42 @@ describe("other outcomes of the read", () => {
     expect(screen.getByTestId("start-queue")).toBeEnabled();
   });
 });
+
+describe("card 91: the scenario of a record", () => {
+  const withBrief = { ...settings, generateBrief: true, geminiApiKey: "test-key" };
+
+  it.each([
+    [true, "summary"],
+    [false, "text"],
+  ])("a new row takes it from the global switch (%s)", async (generateBrief, scenario) => {
+    mockBackend({ load_ui_queue: () => [] });
+    render(<QueuePanel settings={{ ...withBrief, generateBrief }} readinessComplete={true} />);
+    await settle();
+    await addUrl("https://example.com/new");
+    await afterDebounce();
+
+    expect(lastSaved()[0].scenario).toBe(scenario);
+  });
+
+  it("consent for a summary is asked by the rows, not by the switch", async () => {
+    let asked: unknown;
+    mockBackend({
+      load_ui_queue: () => [{ ...storedItem("a"), scenario: "summary" }],
+      pending_sends: (args) => {
+        asked = args.summary;
+        return [];
+      },
+      acquire_media_item: () => completed,
+    });
+    render(
+      <QueuePanel
+        settings={{ ...withBrief, generateBrief: false }}
+        readinessComplete={true}
+      />,
+    );
+    await settle();
+    await click(screen.getByTestId("start-queue"));
+
+    expect(asked).toBe(true);
+  });
+});

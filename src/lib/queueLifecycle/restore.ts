@@ -18,6 +18,8 @@ function withStatus(stage: StageState, status: StageState["status"]): StageState
 export function restore(saved: QueueItem, disk: DiskFacts | undefined): QueueItem {
   const item: QueueItem = {
     ...saved,
+    // Rows saved before scenarios existed asked for the text.
+    scenario: saved.scenario === "summary" ? "summary" : "text",
     acquire: demote(saved.acquire),
     transcribe: demote(saved.transcribe),
   };
