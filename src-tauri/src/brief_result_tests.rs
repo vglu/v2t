@@ -522,6 +522,117 @@ fn a_link_another_kind_of_file_and_a_bad_file_are_refused() {
     assert_eq!(refusal(read(&foreign)), "brief-not-readable");
 }
 
+// ── Card 99: the window finds the summary of a record ───────────────────────
+
+/// A result file of a kind, last written `age` seconds ago.
+fn saved_as(path: &Path, kind: BriefDocMode, age: u64) {
+    let result = BriefResult {
+        version: 1,
+        kind,
+        ..BriefResult::default()
+    };
+    std::fs::write(path, serde_json::to_vec(&result).unwrap()).unwrap();
+    let then = std::time::SystemTime::now() - std::time::Duration::from_secs(age);
+    std::fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(then)
+        .unwrap();
+}
+
+fn name_of(path: &str) -> String {
+    Path::new(path).file_name().unwrap().to_str().unwrap().to_string()
+}
+
+#[test]
+fn the_newest_summary_of_a_record_is_found_with_its_documents() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path();
+    let record = transcript(out, "talk.txt", "words");
+    let find = || brief_result::find(record.to_str().unwrap(), out.to_str(), &[]);
+    assert!(find().is_none());
+
+    saved_as(&out.join("talk.brief.json"), BriefDocMode::Brief, 60);
+    std::fs::write(out.join("talk.brief.pdf"), "pdf").unwrap();
+    std::fs::write(out.join("talk.brief.md"), "md").unwrap();
+    let found = find().unwrap();
+    assert_eq!(name_of(&found.data), "talk.brief.json");
+    assert_eq!(name_of(found.pdf.as_deref().unwrap()), "talk.brief.pdf");
+    assert_eq!(name_of(found.markdown.as_deref().unwrap()), "talk.brief.md");
+
+    // A repeat takes the next free name; the later one is shown.
+    saved_as(&out.join("talk (2).fdd.brief.json"), BriefDocMode::Fdd, 30);
+    std::fs::write(out.join("talk (2).fdd.pdf"), "pdf").unwrap();
+    let found = find().unwrap();
+    assert_eq!(name_of(&found.data), "talk (2).fdd.brief.json");
+    assert_eq!(name_of(found.pdf.as_deref().unwrap()), "talk (2).fdd.pdf");
+    assert_eq!(found.markdown, None);
+}
+
+#[test]
+fn the_summary_of_another_record_or_a_bad_file_is_not_taken() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path();
+    let record = transcript(out, "talk.txt", "words");
+    // `talk (2).txt` is a recording of its own, and so is its summary.
+    transcript(out, "talk (2).txt", "other words");
+    saved_as(&out.join("talk (2).brief.json"), BriefDocMode::Brief, 0);
+    saved_as(&out.join("other.brief.json"), BriefDocMode::Brief, 0);
+    std::fs::write(out.join("talk.brief.json"), "broken").unwrap();
+
+    assert!(brief_result::find(record.to_str().unwrap(), out.to_str(), &[]).is_none());
+}
+
+#[test]
+fn nothing_is_found_for_a_transcript_that_is_not_of_a_record() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out");
+    let old = dir.path().join("old");
+    std::fs::create_dir_all(&out).unwrap();
+    std::fs::create_dir_all(&old).unwrap();
+    let record = std::fs::canonicalize(transcript(&old, "talk.txt", "words")).unwrap();
+    saved_as(&old.join("talk.brief.json"), BriefDocMode::Brief, 0);
+    let path = record.to_str().unwrap();
+
+    assert!(brief_result::find(path, out.to_str(), &[]).is_none());
+    // The results folder was changed since: the stored record still has it.
+    let records = vec![path.to_string()];
+    assert!(brief_result::find(path, out.to_str(), &records).is_some());
+}
+
+#[test]
+fn the_timed_pair_of_the_transcript_comes_with_the_summary() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path();
+    let record = transcript(out, "talk.txt", "hello there");
+    saved_as(&out.join("talk.brief.json"), BriefDocMode::Brief, 0);
+    let find = || brief_result::find(record.to_str().unwrap(), out.to_str(), &[]).unwrap();
+    assert_eq!(find().timed, None);
+
+    let vtt = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nhello there\n";
+    std::fs::write(out.join("talk.vtt"), vtt).unwrap();
+    assert_eq!(find().timed.as_deref(), Some(vtt));
+
+    // Times of other words would point at the wrong places.
+    std::fs::write(out.join("talk.vtt"), vtt.replace("hello there", "something else")).unwrap();
+    assert_eq!(find().timed, None);
+}
+
+#[tokio::test]
+async fn the_clipboard_command_gives_the_plain_text_under_the_same_rules() {
+    let dir = tempfile::tempdir().unwrap();
+    summarize(dir.path(), BriefDocMode::Brief).await;
+    let path = dir.path().join("talk.brief.json");
+    let path = path.to_str().unwrap();
+
+    let text = brief_result::clipboard(path, dir.path().to_str(), &[]).unwrap();
+
+    assert_eq!(text, brief_plain_text(&read_in(dir.path(), Path::new(path)).unwrap()));
+    let refused = brief_result::clipboard(path, None, &[]).unwrap_err();
+    assert!(refused.starts_with("brief-outside:"), "{refused}");
+}
+
 #[cfg(windows)]
 #[test]
 fn a_network_or_device_path_to_a_result_is_refused() {
