@@ -172,6 +172,8 @@
     "queue_restored": "Restored {{count}} item(s) from last session",
     "queue_load_failed": "Saved queue could not be read: {{error}}",
     "summary_not_configured": "No summary for {{label}}: no language model is set up for summaries. The text is ready. Set up the service in Settings, then ask for the summary again.",
+    "missing_ytDlpMissing": "{{label}}: yt-dlp is not found, so the link is not downloaded. Install it in Settings.",
+    "missing_summaryNotConfigured": "{{label}}: no language model is set up for summaries, so only the text will be made.",
     "brief_not_utf8":"No summary for {{label}}: the transcript file is not saved as UTF-8 text. Save it as UTF-8 and try again.",
     "brief_too_large": "No summary for {{label}}: the transcript file is larger than 5 MB. Split it into smaller files.",
     "queue_unread_rows": "{{count}} saved queue row(s) could not be read. They are not shown and are kept unchanged in the queue database.",

@@ -1,7 +1,8 @@
-import type { QueueItem, StageState, StageStatus } from "../../types/queue";
+import type { QueueItem, Scenario, StageState, StageStatus } from "../../types/queue";
 import type { AppSettings } from "../../types/settings";
 import { briefServiceReady } from "../briefService";
 import { isUnsupportedMediaUrl } from "../queueUtils";
+import { missingFor } from "./readiness";
 import { restore } from "./restore";
 import { type Host, holdingOf, jobRef, pump, releaseSlot, type Run, track } from "./scheduler";
 import type { Outcome, Queue, QueuePorts, QueueSnapshot, StoreLoad } from "./types";
@@ -104,6 +105,13 @@ export function createQueue(ports: QueuePorts): Queue {
   function update(id: string, change: (item: QueueItem) => QueueItem) {
     if (!find(id)) return;
     items = items.map((it) => (it.id === id ? change(it) : it));
+    emit();
+  }
+
+  function setScenario(scenario: Scenario, applies: (item: QueueItem) => boolean) {
+    const changes = (it: QueueItem) => applies(it) && it.scenario !== scenario;
+    if (!items.some(changes)) return;
+    items = items.map((it) => (changes(it) ? { ...it, scenario } : it));
     emit();
   }
 
@@ -414,6 +422,16 @@ export function createQueue(ports: QueuePorts): Queue {
     resume,
     redo,
 
+    applyDefaultScenario(scenario) {
+      setScenario(scenario, (it) => !it.scenario && it.transcribe.status !== "done");
+    },
+    setScenarioForPending(scenario) {
+      setScenario(
+        scenario,
+        (it) => it.acquire.status === "pending" && it.transcribe.status === "pending",
+      );
+    },
+
     setLanguage(itemId, language) {
       const item = find(itemId);
       if (
@@ -434,6 +452,13 @@ export function createQueue(ports: QueuePorts): Queue {
       if (run) return refused("running");
       if (busy.size > 0) return refused("busy");
       if (!settings.outputDir?.trim()) return refused("notAllowed");
+      // Said before anything starts; a link without yt-dlp is not taken at all.
+      for (const item of items) {
+        if ((only && !only.includes(item.id)) || !hasPendingWork(item)) continue;
+        for (const code of missingFor(item, settings, { ytDlpAvailable: canDownloadUrls })) {
+          log({ kind: "missing", code, label: item.displayLabel });
+        }
+      }
       const indexes = jobIndexes(items);
       const runnable = items
         .map((item) => ({ item, jobIndex: indexes.get(item.id)! }))

@@ -7,6 +7,7 @@ import type {
   Scenario,
   SubtaskStatus,
 } from "../../types/queue";
+import type { MissingCode } from "./readiness";
 
 /** The files a row keeps between the stages. */
 export type Holding = { artifact: ArtifactRef } | { browser: BrowserPreparedPayload };
@@ -93,6 +94,8 @@ export type QueueLogEntry =
   | { kind: "unreadRows"; count: number }
   | { kind: "saveFailed"; error: string }
   | { kind: "summaryNotConfigured"; label: string }
+  /** What a record lacks when Start is asked. */
+  | { kind: "missing"; code: MissingCode; label: string }
   | { kind: "briefStarted"; label: string }
   | { kind: "briefSaved"; label: string; path: string }
   | { kind: "briefCancelled"; label: string }
@@ -163,6 +166,10 @@ export interface Queue {
   /** A source a finished row already has is not added again (see `redo`). */
   add(sources: NewSource[], language: string | null, scenario?: Scenario): AddResult;
   setLanguage(itemId: string, language: string | null): Outcome;
+  /** For the unfinished rows saved without a scenario; call once the settings are read. */
+  applyDefaultScenario(scenario: Scenario): void;
+  /** For the rows no stage has started on. */
+  setScenarioForPending(scenario: Scenario): void;
   /** `only` limits the run to these rows. */
   start(
     settings: AppSettings,

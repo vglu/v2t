@@ -43,6 +43,8 @@ type Props = {
   settings: AppSettings;
   /** Derived in App from deps + output folder + API key */
   readinessComplete: boolean;
+  /** False while `settings` are still the defaults, not what was stored. */
+  settingsReady?: boolean;
   ytDlpAvailable?: boolean;
   onOpenOutputSettings?: () => void;
   /** Persist quick Defaults toggles (VTT / video / audio) immediately. */
@@ -67,6 +69,8 @@ function queueLogLine(entry: QueueLogEntry, t: TFunction<"queue">): string {
       return t("msg.queue_unread_rows", { count: entry.count });
     case "summaryNotConfigured":
       return t("msg.summary_not_configured", { label: entry.label });
+    case "missing":
+      return t(`msg.missing_${entry.code}`, { label: entry.label });
     case "briefStarted":
       return `Brief: generating design doc for ${entry.label}…`;
     case "briefSaved":
@@ -136,6 +140,7 @@ const YT_DLP_PERCENT_LINE_RE = /^\[\d{2}:\d{2}:\d{2}\] \[yt-dlp(?:-video)?\] \d+
 export function QueuePanel({
   settings,
   readinessComplete,
+  settingsReady = true,
   ytDlpAvailable = true,
   onOpenOutputSettings,
   onPersistSettings,
@@ -230,6 +235,12 @@ export function QueuePanel({
   }, [queue]);
 
   const queueLoadError = queueLoad.status === "ready" ? null : queueLoad.error;
+
+  // Rows of an older queue take the switch, once it is the stored one.
+  useEffect(() => {
+    if (!settingsReady || queueLoad.status !== "ready") return;
+    queue.applyDefaultScenario(settings.generateBrief ? "summary" : "text");
+  }, [queue, queueLoad.status, settings.generateBrief, settingsReady]);
 
   useEffect(() => {
     setBatchLanguage(settings.language);
@@ -890,19 +901,21 @@ export function QueuePanel({
           return;
         }
         next = toggled;
+        queue.setScenarioForPending(next.generateBrief ? "summary" : "text");
       } else {
         next.keepMediaInfo = !settings.keepMediaInfo;
       }
       void onPersistSettings(reconcileProfileId(next));
     },
-    [onPersistSettings, settings],
+    [onPersistSettings, queue, settings],
   );
 
   const handleBriefPrivacyConfirm = useCallback(() => {
     if (!onPersistSettings) return;
     setBriefPrivacyPending(false);
+    queue.setScenarioForPending("summary");
     void onPersistSettings(reconcileProfileId(confirmBriefPrivacy(settings)));
-  }, [onPersistSettings, settings]);
+  }, [onPersistSettings, queue, settings]);
 
   const handleBriefPrivacyCancel = useCallback(() => {
     setBriefPrivacyPending(false);

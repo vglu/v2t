@@ -18,11 +18,12 @@ function withStatus(stage: StageState, status: StageState["status"]): StageState
 export function restore(saved: QueueItem, disk: DiskFacts | undefined): QueueItem {
   const item: QueueItem = {
     ...saved,
-    // Rows saved before scenarios existed asked for the text.
-    scenario: saved.scenario === "summary" ? "summary" : "text",
     acquire: demote(saved.acquire),
     transcribe: demote(saved.transcribe),
   };
+  // Rows saved before scenarios existed: a finished one asked for the text, an
+  // unfinished one waits for the settings (`Queue.applyDefaultScenario`).
+  if (!item.scenario && item.transcribe.status === "done") item.scenario = "text";
   if (item.subtasks) {
     item.subtasks = item.subtasks.map((s) =>
       s.status === "running" ? { ...s, status: "pending" } : s,
