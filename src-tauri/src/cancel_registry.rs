@@ -84,8 +84,19 @@ impl JobCancelRegistry {
 
     /// Cancel everything and wait until every stage has let go of its slot, so
     /// that its child processes are gone. `false`: some did not within `limit`.
-    pub async fn cancel_all_and_wait(&self, _limit: Duration) -> bool {
-        false
+    pub async fn cancel_all_and_wait(&self, limit: Duration) -> bool {
+        let deadline = tokio::time::Instant::now() + limit;
+        loop {
+            // Again on each turn: a stage may register while we wait.
+            self.cancel_all();
+            if !self.has_work() {
+                return true;
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return false;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
     }
 
     /// Cancel every active job (e.g. app exit).

@@ -160,6 +160,12 @@ function progressOf(
  * else (item count, extract-audio, errors, etc.) visible. */
 const YT_DLP_PERCENT_LINE_RE = /^\[\d{2}:\d{2}:\d{2}\] \[yt-dlp(?:-video)?\] \d+%/;
 
+/** A command of closing the window. */
+async function tellRust(command: "confirm_close" | "close_question_shown" | "close_question_stay") {
+  const { invoke } = await import("@tauri-apps/api/core");
+  await invoke(command);
+}
+
 export function QueuePanel({
   settings,
   readinessComplete,
@@ -192,7 +198,9 @@ export function QueuePanel({
   const [choice, setChoice] = useState<string | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [confirmingClear, setConfirmingClear] = useState(false);
-  const [confirmingClose, setConfirmingClose] = useState(false);
+  /** How many times closing was asked about; 0 while no question is shown. */
+  const [closeAsked, setCloseAsked] = useState(0);
+  const [closeFailed, setCloseFailed] = useState(false);
   /** Finished records whose source was just added again. */
   const [existingIds, setExistingIds] = useState<string[]>([]);
   /** "Get text" or "Summary" for what is added next. */
@@ -496,7 +504,7 @@ export function QueuePanel({
         });
         // Rust holds the window open while work goes on and asks here (card 97).
         const u6 = await listen("close-while-busy", () => {
-          if (!ac.signal.aborted) setConfirmingClose(true);
+          if (!ac.signal.aborted) setCloseAsked((n) => n + 1);
         });
         return [u1, u2, u3, u4, u5, u6] as const;
       })
@@ -524,12 +532,27 @@ export function QueuePanel({
     };
   }, [appendLog, queue, t]);
 
+  // Said after the question is drawn: Rust closes over a page that stays silent.
+  useEffect(() => {
+    if (closeAsked > 0) void tellRust("close_question_shown").catch(() => {});
+  }, [closeAsked]);
+
+  function stay() {
+    setCloseAsked(0);
+    void tellRust("close_question_stay").catch(() => {});
+  }
+
   /** Nothing new is started on the way out; Rust then closes the window. */
   async function stopAndClose() {
-    setConfirmingClose(false);
+    setCloseAsked(0);
+    setCloseFailed(false);
     queue.stop("all");
-    const { invoke } = await import("@tauri-apps/api/core");
-    await invoke("confirm_close");
+    try {
+      await tellRust("confirm_close");
+    } catch (error) {
+      appendLog(`[close] ${String(error)}`);
+      setCloseFailed(true);
+    }
   }
 
   // Ctrl+V anywhere in the window puts a link into the link field.
@@ -1197,13 +1220,13 @@ export function QueuePanel({
           <p>{tShell("clear.body")}</p>
         </Modal>
       ) : null}
-      {confirmingClose ? (
+      {closeAsked > 0 ? (
         <Modal
           title={tShell("close.title")}
           confirm={tShell("close.confirm")}
           cancel={tShell("close.cancel")}
           onConfirm={() => void stopAndClose()}
-          onCancel={() => setConfirmingClose(false)}
+          onCancel={stay}
         >
           <p>{tShell("close.body")}</p>
         </Modal>
@@ -1245,6 +1268,12 @@ export function QueuePanel({
             retryDisabled={queueRunning}
             onRetry={() => void queue.load()}
           />
+        ) : null}
+
+        {closeFailed ? (
+          <div className="settings-alert settings-alert--error" role="alert">
+            <p>{tShell("close.failed")}</p>
+          </div>
         ) : null}
 
         {retryError && items.some((it) => it.id === retryError.id) ? (
@@ -1555,9 +1584,14 @@ export function QueuePanel({
         ) : null}
 
         {/* The way on of a record stays in sight. With only "More" in it the
-            bar is not pinned: it would lie over the videos of a playlist. */}
+            bar is not pinned: it would lie over the videos of a playlist. Nor on
+            a failed record: its way on is "Retry", in the record itself. */}
         <div
-          className={barButton ? "queue-run-row batch-bar batch-bar--pinned" : "queue-run-row batch-bar"}
+          className={
+            barButton && selectedStatus !== "error"
+              ? "queue-run-row batch-bar batch-bar--pinned"
+              : "queue-run-row batch-bar"
+          }
           hidden={!queueRunning && (!selected || ownWayOn)}
         >
           {barButton}

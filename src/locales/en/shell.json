@@ -126,7 +126,8 @@
     "title": "Work is going on. Close?",
     "body": "What is already processed can be continued later; an unfinished download starts from the beginning.",
     "confirm": "Stop and close",
-    "cancel": "Stay"
+    "cancel": "Stay",
+    "failed": "The window could not be closed. The work is stopped; press the close button of the window once more."
   },
   "exists": {
     "body": "“{{title}}” is already done.",

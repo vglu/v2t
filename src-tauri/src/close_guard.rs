@@ -1,6 +1,7 @@
 //! Closing the window while work goes on (card 97): the page is asked, and the
 //! window must close even if the page never answers.
 
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 /// The page has this long to say that the question is on the screen.
@@ -33,10 +34,51 @@ pub enum CloseAction {
 }
 
 #[derive(Default)]
-pub struct CloseState {}
+pub struct CloseState {
+    /// When the close now waiting for an answer was held.
+    held_at: Option<Instant>,
+    /// The page has said that the question is on the screen.
+    shown: bool,
+}
 
-pub fn decide(_state: &mut CloseState, _now: Instant, _event: CloseEvent) -> CloseAction {
-    CloseAction::Nothing
+pub fn decide(state: &mut CloseState, now: Instant, event: CloseEvent) -> CloseAction {
+    let since_held = state.held_at.map(|held| now.saturating_duration_since(held));
+    let (next, action) = match event {
+        CloseEvent::CloseRequested { has_work: false } => (CloseState::default(), CloseAction::Pass),
+        CloseEvent::CloseRequested { has_work: true } => {
+            if since_held.is_some_and(|since| since < SECOND_CLOSE) {
+                (CloseState::default(), CloseAction::Force)
+            } else {
+                let held = CloseState { held_at: Some(now), shown: false };
+                (held, CloseAction::Ask)
+            }
+        }
+        CloseEvent::QuestionShown => {
+            state.shown = state.held_at.is_some();
+            return CloseAction::Nothing;
+        }
+        CloseEvent::Answered => (CloseState::default(), CloseAction::Nothing),
+        CloseEvent::SilenceElapsed => {
+            // A shown question waits for the person as long as it takes.
+            if !state.shown && since_held.is_some_and(|since| since >= PAGE_SILENCE) {
+                (CloseState::default(), CloseAction::Force)
+            } else {
+                return CloseAction::Nothing;
+            }
+        }
+    };
+    *state = next;
+    action
+}
+
+/// The state of the one window, shared by its events and the page's answers.
+#[derive(Default)]
+pub struct CloseGuard(Mutex<CloseState>);
+
+impl CloseGuard {
+    pub fn on(&self, event: CloseEvent) -> CloseAction {
+        decide(&mut self.0.lock().unwrap(), Instant::now(), event)
+    }
 }
 
 #[cfg(test)]

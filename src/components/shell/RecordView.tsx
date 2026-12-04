@@ -230,7 +230,10 @@ export function RecordView({
             <p className="refused-next" data-testid="refused-next">
               {t(`processing.refused_next.${refusedNext}`)}
             </p>
+            {/* Right under the words that name it, above the fold at 800×600. */}
+            {retry}
             <SignInTrouble
+              todo={false}
               reason={refusal}
               settings={signIn}
               onUseFirefox={onUseFirefox}
@@ -317,7 +320,7 @@ export function RecordView({
               {t("record.continue")}
             </button>
           ) : null}
-          {stopped ? null : retry}
+          {stopped || refusal ? null : retry}
           {result ? (
             <>
               <button type="button" className={button("open")} onClick={() => onOpenFile(result)}>
