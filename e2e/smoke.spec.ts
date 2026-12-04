@@ -22,7 +22,9 @@ test("queue: add URL and start (browser shows error without Tauri)", async ({
   await expect(page.getByTestId("queue-row")).toHaveCount(1);
   await page.getByTestId("queue-row").getByRole("button").click();
   await expect(page.locator(".queue-language-select")).toHaveValue("uk");
-  await expect(page.getByTestId("start-queue")).toBeDisabled();
+  // Outside the app nothing is installed: the reason, not a pale button.
+  await expect(page.getByTestId("not-ready").first()).toBeAttached();
+  await expect(page.getByTestId("start-queue")).toHaveCount(0);
 });
 
 test("preferences sheet opens panel", async ({ page }) => {

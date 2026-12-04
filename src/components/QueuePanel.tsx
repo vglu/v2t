@@ -3,6 +3,15 @@ import type { TFunction } from "i18next";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import {
+  type Blocker,
+  type FixTarget,
+  oneVideo,
+  playlistKind,
+  readLinks,
+  sendLines,
+} from "../lib/addInput";
+import {
+  briefFromTranscript,
   estimateOcrBatch,
   openSessionLog,
   resolveCastboxChannel,
@@ -15,7 +24,6 @@ import {
   fileBasenameNoExt,
   isCastboxChannelUrl,
   newJobId,
-  parseInputLines,
   shortLabel,
 } from "../lib/queueUtils";
 import { SPEECH_LANGUAGE_OPTIONS } from "../lib/speechLanguages";
@@ -29,12 +37,13 @@ import { briefServiceReady, isLocalAddress } from "../lib/briefService";
 import { createQueue, recordTitle } from "../lib/queueLifecycle/queue";
 import { tauriStages, tauriStore } from "../lib/queueLifecycle/tauriAdapter";
 import type { NewSource, Outcome, QueueLogEntry } from "../lib/queueLifecycle/types";
-import type { JobProgressSnapshot, QueueItem, SubtaskStatus } from "../types/queue";
+import type { JobProgressSnapshot, QueueItem, Scenario, SubtaskStatus } from "../types/queue";
 import { itemStatus } from "../types/queue";
 import type { AppSettings, CostEstimate } from "../types/settings";
 import { Modal } from "./Modal";
 import { QueueLoadError } from "./QueueLoadError";
 import { useSendConsent } from "./SendConsent";
+import { AddedList, DropOverlay, NotReady, ScenarioSwitch, SendLines } from "./shell/AddScreen";
 import { RecordFeed } from "./shell/RecordFeed";
 import { type RecordPrimary, RecordView } from "./shell/RecordView";
 import { Wave } from "./shell/StatusMark";
@@ -49,6 +58,10 @@ type Props = {
   onOpenOutputSettings?: () => void;
   /** Persist quick Defaults toggles (VTT / video / audio) immediately. */
   onPersistSettings?: (next: AppSettings) => void | Promise<void>;
+  /** Why `readinessComplete` is false. */
+  blocker?: Blocker | null;
+  /** Open the place where the named lack is fixed. */
+  onFix?: (target: FixTarget) => void;
 };
 
 const MAX_LOG = 200;
@@ -144,6 +157,8 @@ export function QueuePanel({
   ytDlpAvailable = true,
   onOpenOutputSettings,
   onPersistSettings,
+  blocker,
+  onFix,
 }: Props) {
   const { t } = useTranslation("queue");
   const { t: tShell } = useTranslation("shell");
@@ -169,6 +184,22 @@ export function QueuePanel({
   const [confirmingClear, setConfirmingClear] = useState(false);
   /** Finished records whose source was just added again. */
   const [existingIds, setExistingIds] = useState<string[]>([]);
+  /** "Get text" or "Summary" for what is added next. */
+  const [scenario, setScenario] = useState<Scenario>(settings.generateBrief ? "summary" : "text");
+  const [wholePlaylist, setWholePlaylist] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  /** What the last folder or drop left out. */
+  const [skipped, setSkipped] = useState<{ inFolders: number; names: string[] } | null>(null);
+  /** How many were dropped while a record was open. */
+  const [droppedBehind, setDroppedBehind] = useState(0);
+  /** The summary of a transcript file; null while none was asked. */
+  const [fileSummary, setFileSummary] = useState<
+    { state: "running" } | { state: "done"; path: string } | { state: "failed"; text: string } | null
+  >(null);
+  /** A second press while the first is still being taken in adds nothing. */
+  const submitting = useRef(false);
+  const choiceRef = useRef<string | null>(null);
+  choiceRef.current = choice;
   const mountedRef = useRef(true);
   const queueLogRef = useRef<(entry: QueueLogEntry) => void>(() => {});
   // The only owner of the queue state; the panel reads snapshots of it.
@@ -246,16 +277,22 @@ export function QueuePanel({
     setBatchLanguage(settings.language);
   }, [settings.language]);
 
+  // The global switch is only the default of the next record.
+  useEffect(() => {
+    setScenario(settings.generateBrief ? "summary" : "text");
+  }, [settings.generateBrief]);
+
   const addItems = useCallback(
-    (incoming: NewSource[]) => {
-      // What was just added is shown on the add screen, ready to start.
-      setChoice("new");
-      // The global switch is only the default of a new row.
-      const scenario = settings.generateBrief ? "summary" : "text";
-      const { existing } = queue.add(incoming, batchLanguage, scenario);
+    /** `behind`: an open record stays on the screen. */
+    (incoming: NewSource[], behind = false) => {
+      const { added, existing } = queue.add(incoming, batchLanguage, scenario);
       setExistingIds(existing);
+      const open = queue.getSnapshot().items.some((it) => it.id === choiceRef.current);
+      if (behind && open) setDroppedBehind((count) => count + added.length);
+      // What was just added is shown on the add screen, ready to start.
+      else setChoice("new");
     },
-    [batchLanguage, queue, settings.generateBrief],
+    [batchLanguage, queue, scenario],
   );
 
   const changeItemLanguage = useCallback(
@@ -277,10 +314,13 @@ export function QueuePanel({
             source,
             displayLabel: fileBasenameNoExt(source),
           }));
-          addItems(incoming);
+          addItems(incoming, true);
           appendLog(t("msg.added_paths_drop", { count: incoming.length }));
           return;
         }
+        const inFolders = expanded.skippedInFolders ?? 0;
+        const names = expanded.skippedNonMedia.map((path) => path.split(/[\\/]/).pop() || path);
+        setSkipped(inFolders > 0 || names.length > 0 ? { inFolders, names } : null);
         for (const folder of expanded.emptyFolders) {
           appendLog(
             t("msg.drop_empty_folder", { path: shortLabel(folder, 80) }),
@@ -306,6 +346,7 @@ export function QueuePanel({
             source,
             displayLabel: fileBasenameNoExt(source),
           })),
+          true,
         );
         appendLog(t("msg.added_paths_drop", { count: expanded.files.length }));
       })();
@@ -320,6 +361,8 @@ export function QueuePanel({
       .then(({ getCurrentWebview }) =>
         getCurrentWebview().onDragDropEvent((event) => {
           if (ac.signal.aborted) return;
+          const { type } = event.payload;
+          setDragging(type === "enter" || type === "over");
           if (event.payload.type === "drop") {
             onPathsDropped(event.payload.paths);
           }
@@ -460,8 +503,27 @@ export function QueuePanel({
     };
   }, [appendLog, queue, t]);
 
+  // Ctrl+V anywhere in the window puts a link into the link field.
+  useEffect(() => {
+    function onPaste(event: ClipboardEvent) {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest?.("input, textarea, select, [contenteditable], [aria-modal='true']")) return;
+      const { links } = readLinks(event.clipboardData?.getData("text") ?? "");
+      if (links.length === 0) return;
+      event.preventDefault();
+      setUrlDraft((draft) => [draft.trim(), ...links].filter(Boolean).join("\n"));
+      setChoice("new");
+    }
+    document.addEventListener("paste", onPaste);
+    return () => document.removeEventListener("paste", onPaste);
+  }, []);
+
   async function addUrlsFromDraft() {
-    const lines = parseInputLines(urlDraft);
+    const { links, notLinks } = readLinks(urlDraft);
+    // The window takes one video of a link that names a playlist (REST: as before).
+    const lines = links.map((link) =>
+      playlistKind(link) === "videoInList" && !wholePlaylist ? oneVideo(link) : link,
+    );
     if (lines.length === 0) return;
 
     const toAdd: Array<{
@@ -504,14 +566,77 @@ export function QueuePanel({
     if (toAdd.length === 0) return;
     addItems(toAdd);
     appendLog(t("msg.added_urls", { count: toAdd.length }));
-    setUrlDraft("");
+    setUrlDraft(notLinks.join("\n"));
+    setWholePlaylist(false);
+  }
+
+  /** One press at a time, until the work is done or says it is under way. */
+  async function oncePressed(work: (release: () => void) => Promise<unknown>) {
+    if (submitting.current) return;
+    submitting.current = true;
+    const release = () => {
+      submitting.current = false;
+    };
+    try {
+      await work(release);
+    } finally {
+      release();
+    }
+  }
+
+  /** The main button: what is typed is added, then everything listed starts. */
+  const getText = () =>
+    oncePressed(async (release) => {
+      if (!selected) await addUrlsFromDraft();
+      // A running queue must not keep "Add to list" waiting.
+      await startQueue(undefined, release);
+    });
+
+  const addToList = () => oncePressed(addUrlsFromDraft);
+
+  /** A summary of a transcript that already exists; nothing is recognised. */
+  const summariseFile = () =>
+    oncePressed(async () => {
+      const path = await open({
+        multiple: false,
+        filters: [{ name: "TXT, SRT, VTT", extensions: ["txt", "srt", "vtt"] }],
+      });
+      if (typeof path !== "string") return;
+      if (!(await consent.ensure(settings, [path], { summary: true, only: "summary" }))) return;
+      setFileSummary({ state: "running" });
+      const label = path.split(/[\\/]/).pop() || path;
+      try {
+        const pdf = await briefFromTranscript(newJobId(), path, settings);
+        setFileSummary({ state: "done", path: pdf });
+        appendLog(queueLogLine({ kind: "briefSaved", label, path: pdf }, t));
+      } catch (e) {
+        const message = e instanceof Error ? e.message : String(e);
+        const text = queueLogLine({ kind: "briefFailed", label, message }, t);
+        setFileSummary({ state: "failed", text });
+        appendLog(text);
+      }
+    });
+
+  function chooseScenario(next: Scenario) {
+    setScenario(next);
+    queue.setScenarioForPending(next);
+  }
+
+  /** The language of the recording applies to what is listed and added next. */
+  function chooseLanguage(next: string | null) {
+    setBatchLanguage(next);
+    for (const item of listed) queue.setLanguage(item.id, next);
   }
 
   async function addFolder() {
     const dir = await open({ directory: true, multiple: false });
     if (typeof dir !== "string" || !dir.trim()) return;
     appendLog(t("msg.scanning_folder", { path: shortLabel(dir, 80) }));
-    const files = await scanMediaFolder(dir.trim(), recursiveFolderScan);
+    // Expanding says how many files were left out; scanning alone does not.
+    const expanded = await expandMediaPaths([dir.trim()], recursiveFolderScan);
+    const files = expanded?.files ?? (await scanMediaFolder(dir.trim(), recursiveFolderScan));
+    const inFolders = expanded?.skippedInFolders ?? 0;
+    setSkipped(inFolders > 0 ? { inFolders, names: [] } : null);
     if (!files || files.length === 0) {
       appendLog(t("msg.no_media_found"));
       return;
@@ -588,7 +713,7 @@ export function QueuePanel({
     (ytDlpAvailable || item.kind !== "url" || item.acquire.status === "done");
 
   /** Ask for consent where needed, then run every row that can start, or `only`. */
-  async function startQueue(only?: string) {
+  async function startQueue(only?: string, launched?: () => void) {
     const current = queue.getSnapshot();
     if (current.running) {
       appendLog(t("msg.queue_already_running"));
@@ -612,6 +737,7 @@ export function QueuePanel({
     if (queue.getSnapshot().running) {
       appendLog(t("msg.starting_queue", { count: pending.length }));
     }
+    launched?.();
     const outcome = await run;
     appendLog(
       outcome.ok
@@ -758,14 +884,9 @@ export function QueuePanel({
     return logLines.filter((l) => !YT_DLP_PERCENT_LINE_RE.test(l));
   }, [logLines, showDownloadPercents]);
 
-  const pendingUrlCount = useMemo(
-    () =>
-      urlDraft
-        .split(/\r?\n/)
-        .map((line) => line.trim())
-        .filter(Boolean).length,
-    [urlDraft],
-  );
+  const draft = useMemo(() => readLinks(urlDraft), [urlDraft]);
+  const pendingUrlCount = draft.links.length;
+  const draftPlaylists = draft.links.map(playlistKind);
 
   const failedUrlItems = useMemo(
     () =>
@@ -817,17 +938,10 @@ export function QueuePanel({
     unsupportedUrlItems,
   ]);
 
-  const addUrlsLabel =
-    pendingUrlCount <= 0
-      ? t("btn.add_urls")
-      : pendingUrlCount === 1
-        ? t("btn.add_item")
-        : t("btn.add_items", { count: pendingUrlCount });
-
   const outputFormatChips = [
     {
       id: "txt",
-      label: "TXT",
+      label: t("format.txt"),
       kind: "txt" as const,
       pressed: true,
       disabled: true,
@@ -835,7 +949,7 @@ export function QueuePanel({
     },
     {
       id: "vtt",
-      label: "VTT",
+      label: t("format.vtt"),
       kind: "vtt" as const,
       pressed: settings.exportWebVtt,
       disabled: !onPersistSettings,
@@ -843,7 +957,7 @@ export function QueuePanel({
     },
     {
       id: "video",
-      label: "Video",
+      label: t("format.video"),
       kind: "video" as const,
       pressed: settings.keepDownloadedVideo,
       disabled: !onPersistSettings,
@@ -851,7 +965,7 @@ export function QueuePanel({
     },
     {
       id: "audio",
-      label: "Audio",
+      label: t("format.audio"),
       kind: "audio" as const,
       pressed: settings.keepDownloadedAudio,
       disabled: !onPersistSettings,
@@ -859,7 +973,7 @@ export function QueuePanel({
     },
     {
       id: "info",
-      label: "Info",
+      label: t("format.info"),
       kind: "info" as const,
       pressed: settings.keepMediaInfo,
       disabled: !onPersistSettings,
@@ -867,7 +981,7 @@ export function QueuePanel({
     },
     {
       id: "brief",
-      label: settings.briefDocMode === "fdd" ? "FDD" : "Brief",
+      label: settings.briefDocMode === "fdd" ? "FDD" : t("format.brief"),
       kind: "brief" as const,
       pressed: settings.generateBrief,
       disabled: !onPersistSettings || !briefServiceReady(settings),
@@ -933,8 +1047,7 @@ export function QueuePanel({
         data-testid="batch-language-select"
         aria-label={t("language.label")}
         value={batchLanguage ?? ""}
-        // Only affects newly added items. Already queued rows keep their own.
-        onChange={(event) => setBatchLanguage(event.target.value || null)}
+        onChange={(event) => chooseLanguage(event.target.value || null)}
       >
         {SPEECH_LANGUAGE_OPTIONS.map(({ value, key, defaultLabel }) => (
           <option key={value || "auto"} value={value}>
@@ -949,20 +1062,29 @@ export function QueuePanel({
   // The add screen until a record of the feed is chosen.
   const selected = items.find((it) => it.id === choice);
   const startable = items.some(canStart);
+  /** Added and not started: the list of the add screen. */
+  const listed = items.filter(
+    (it) => hasPendingWork(it) && !(queueRunning && it.acquire.status === "done"),
+  );
+  // Links are all there is, and nothing can download them.
+  const linksBlocked =
+    !ytDlpAvailable &&
+    !startable &&
+    (pendingUrlCount > 0 || listed.some((it) => it.kind === "url"));
+  const notReady: Blocker | null = !readinessComplete
+    ? (blocker ?? "setup")
+    : linksBlocked
+      ? "ytdlp"
+      : null;
+  const somethingToTake = startable || (!selected && pendingUrlCount > 0);
   const startDisabled =
-    !readinessComplete ||
-    queueRunning ||
-    queueLoad.status === "loading" ||
-    busyItemIds.size > 0 ||
-    !startable;
+    queueRunning || queueLoad.status === "loading" || busyItemIds.size > 0 || !somethingToTake;
 
   // One main action on the screen.
   const selectedStatus = selected && itemStatus(selected);
   // A finished or stopped record has its own way on: no run of the queue there.
   const ownWayOn = selectedStatus === "done" || selectedStatus === "cancelled";
-  const startIsPrimary = selected
-    ? !ownWayOn && (startable || queueRunning)
-    : pendingUrlCount === 0 && startable;
+  const startIsPrimary = selected ? !ownWayOn && (startable || queueRunning) : true;
   const recordPrimary: RecordPrimary = !selected
     ? null
     : selectedStatus === "cancelled"
@@ -985,7 +1107,22 @@ export function QueuePanel({
   const choose = (id: string) => {
     setChoice(id);
     setSheetOpen(false);
+    if (id === "new") setDroppedBehind(0);
   };
+
+  const mainButton = notReady ? (
+    <NotReady what={notReady} onFix={onFix} />
+  ) : (
+    <button
+      type="button"
+      className={startIsPrimary ? "primary motion-button--start" : "motion-button--start"}
+      data-testid="start-queue"
+      disabled={startDisabled}
+      onClick={() => void getText()}
+    >
+      {t("btn.start")}
+    </button>
+  );
 
   const feedFooter =
     items.length > 0 ? (
@@ -1013,6 +1150,7 @@ export function QueuePanel({
       data-queue-running={queueRunning ? "true" : "false"}
     >
       {consent.dialog}
+      {dragging ? <DropOverlay /> : null}
       {confirmingClear ? (
         <Modal
           title={tShell("clear.title")}
@@ -1073,6 +1211,15 @@ export function QueuePanel({
           </div>
         ) : null}
 
+        {selected && droppedBehind > 0 ? (
+          <div className="exists-notice" role="status">
+            <p>{tShell("add.dropped", { count: droppedBehind })}</p>
+            <button type="button" onClick={() => choose("new")}>
+              {tShell("add.show_dropped")}
+            </button>
+          </div>
+        ) : null}
+
         {/* The add screen stays mounted: what was typed is not lost. */}
         <div className="add-screen" hidden={selected !== undefined}>
           <header className="queue-intro">
@@ -1093,6 +1240,8 @@ export function QueuePanel({
             </div>
           ))}
 
+          <ScenarioSwitch value={scenario} onChange={chooseScenario} />
+
           <section className="source-composer">
             <label className="field url-field">
               <span>{tShell("add.link")}</span>
@@ -1104,6 +1253,33 @@ export function QueuePanel({
                 placeholder={t("url_field.placeholder")}
               />
             </label>
+
+            {draft.notLinks.length > 0 || draft.unsupported.length > 0 ? (
+              <div className="link-problems" role="status" data-testid="link-problems">
+                {draft.notLinks.length > 0 ? (
+                  <p>{tShell("add.not_links", { names: draft.notLinks.join(", ") })}</p>
+                ) : null}
+                {draft.unsupported.length > 0 ? (
+                  <p>{tShell("add.unsupported", { names: draft.unsupported.join(", ") })}</p>
+                ) : null}
+              </div>
+            ) : null}
+            {draftPlaylists.includes("videoInList") ? (
+              <div className="playlist-offer">
+                <p>{tShell("add.playlist.one")}</p>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={wholePlaylist}
+                    onChange={(e) => setWholePlaylist(e.target.checked)}
+                  />
+                  <span>{tShell("add.playlist.whole")}</span>
+                </label>
+              </div>
+            ) : null}
+            {draftPlaylists.includes("wholeList") ? (
+              <p className="playlist-offer">{tShell("add.playlist.list")}</p>
+            ) : null}
 
             <div
               className="drop-zone"
@@ -1127,17 +1303,73 @@ export function QueuePanel({
               </div>
             </div>
 
+            {skipped ? (
+              <p className="skipped-notice" role="status" data-testid="skipped-notice">
+                {skipped.inFolders > 0
+                  ? tShell("add.skipped_folder", { count: skipped.inFolders })
+                  : null}{" "}
+                {skipped.names.length > 0
+                  ? tShell("add.skipped_files", { names: skipped.names.join(", ") })
+                  : null}
+              </p>
+            ) : null}
+
+            <AddedList items={listed} onRemove={(item) => void removeRecord(item)} />
+
+            {scenario === "summary" ? (
+              <div className="summary-input">
+                <button
+                  type="button"
+                  disabled={!briefServiceReady(settings) || fileSummary?.state === "running"}
+                  onClick={() => void summariseFile()}
+                >
+                  {tShell("add.from_transcript")}
+                </button>
+                {fileSummary ? (
+                  <div role="status" data-testid="file-summary">
+                    {fileSummary.state === "running" ? (
+                      <p>{tShell("add.summary_running")}</p>
+                    ) : fileSummary.state === "failed" ? (
+                      <p>{fileSummary.text}</p>
+                    ) : (
+                      <>
+                        <p>
+                          {tShell("add.summary_saved")}{" "}
+                          <span className="record-path">{fileSummary.path}</span>
+                        </p>
+                        <button type="button" onClick={() => void openTranscriptFile(fileSummary.path)}>
+                          {t("actions.open_file")}
+                        </button>
+                      </>
+                    )}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+            {scenario === "summary" && !briefServiceReady(settings) ? (
+              <NotReady what="summary" onFix={onFix} />
+            ) : null}
+
+            <SendLines
+              lines={sendLines(
+                settings,
+                listed.map((it) => it.source),
+                scenario === "summary" && briefServiceReady(settings),
+              )}
+            />
+
             <div className="source-composer-actions">
               {languageSelect}
-              <button
-                type="button"
-                className={startIsPrimary ? "motion-button--add" : "primary motion-button--add"}
-                data-testid="add-urls"
-                onClick={addUrlsFromDraft}
-              >
-                {addUrlsLabel}
-              </button>
+              {pendingUrlCount > 0 ? (
+                <button type="button" data-testid="add-urls" onClick={() => void addToList()}>
+                  {t("btn.add_urls")}
+                </button>
+              ) : null}
+              {selected ? null : mainButton}
             </div>
+            {!selected && !notReady && !somethingToTake && !queueRunning ? (
+              <p className="add-hint">{tShell("add.nothing_yet")}</p>
+            ) : null}
           </section>
 
           <div className="batch-profile-bar" data-testid="batch-profile-bar">
@@ -1249,7 +1481,8 @@ export function QueuePanel({
         ) : null}
 
         {failedUrlCount > 0 ? (
-          <div className="broken-links-save" hidden={selected !== undefined}>
+          <details className="broken-links-save" hidden={selected !== undefined}>
+            <summary>{tShell("add.advanced")}</summary>
             <input
               className="broken-links-input"
               type="text"
@@ -1266,25 +1499,15 @@ export function QueuePanel({
             >
               {t("btn.save_broken_links")}
             </button>
-          </div>
+          </details>
         ) : null}
 
-        {/* Always in sight: the run of the whole queue. */}
+        {/* Always in sight on a record: its way on, and stopping a run. */}
         <div
           className="queue-run-row batch-bar"
-          hidden={items.length === 0 || (ownWayOn && !queueRunning)}
+          hidden={!queueRunning && (!selected || ownWayOn)}
         >
-          {ownWayOn ? null : (
-            <button
-              type="button"
-              className={startIsPrimary ? "primary motion-button--start" : "motion-button--start"}
-              data-testid="start-queue"
-              disabled={startDisabled}
-              onClick={() => void startQueue()}
-            >
-              {t("btn.start")}
-            </button>
-          )}
+          {!selected || ownWayOn ? null : mainButton}
 
           {queueRunning ? (
             <>

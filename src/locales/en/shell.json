@@ -18,6 +18,7 @@
     },
     "recording_stays": "The recording itself stays on this computer.",
     "once": "You are asked once, until the service changes.",
+    "summary_why": "A summary is a short retelling with decisions and tasks; a language model writes it from the text.",
     "send": "Allow and continue",
     "cancel": "Cancel"
   },
@@ -54,7 +55,16 @@
     "redo": "Make it again",
     "redo_hint": "A new file is written; the earlier one stays.",
     "saved_as": "Saved as",
-    "language": "Speech language"
+    "language": "Speech language",
+    "details": "Details",
+    "reason": {
+      "forbidden": "The site refused to give the file. Wait a few minutes and retry, or sign in to the site in Settings.",
+      "rateLimited": "The site asks to slow down. Wait an hour and retry.",
+      "serviceUnavailable": "The site is not answering now. Retry later.",
+      "unavailable": "The video is private or removed. Check the link in a browser.",
+      "unsupported": "Nothing can be downloaded from this link. Save the file yourself and add it.",
+      "botCheck": "The site wants to see you are a person. Sign in to the site in Settings and retry."
+    }
   },
   "exists": {
     "body": "“{{title}}” is already done.",
@@ -72,6 +82,53 @@
     "link": "Link to a video or recording",
     "drop_title": "Drop files or a folder here",
     "drop_hint": "Anywhere in the window works.",
-    "waiting": "Waiting to start"
+    "waiting": "Waiting to start",
+    "scenario": { "label": "What you need", "text": "Get text", "summary": "Summary" },
+    "added": "Added",
+    "remove": "Remove",
+    "remove_named": "Remove {{name}}",
+    "skipped_folder": "From a folder only video and audio are taken. Left out: {{count}}.",
+    "skipped_files": "Not video or audio, left out: {{names}}.",
+    "not_links": "Not a link: {{names}}",
+    "unsupported": "Nothing can be downloaded from: {{names}}",
+    "playlist": {
+      "one": "This link is from a playlist. Only this video is taken.",
+      "whole": "Take the whole playlist",
+      "list": "This is a playlist: all its videos are taken."
+    },
+    "send": {
+      "audioStays": "Speech is recognised on this computer: the recording is not sent anywhere.",
+      "audioGoes": "The sound of the recording goes to {{to}}.",
+      "imagesGo": "Images and pages go to {{to}}.",
+      "summaryStays": "The summary is written on this computer.",
+      "summaryGoes": "For the summary the text and video frames go to {{to}}."
+    },
+    "from_transcript": "From a transcript (TXT, SRT, VTT)…",
+    "summary_running": "Writing the summary…",
+    "summary_saved": "Summary saved as",
+    "nothing_yet": "First paste a link or choose a file.",
+    "advanced": "More: links that failed",
+    "dropped": "Added to the list: {{count}}.",
+    "show_dropped": "Show what was added",
+    "overlay_title": "Drop it here",
+    "overlay_hint": "Files and folders. What is open stays.",
+    "not_ready": {
+      "ffmpeg": "A component for video and audio is not installed.",
+      "ytdlp": "A component for downloading links is not installed. Files from this computer work.",
+      "output": "No folder is chosen for the results.",
+      "apiKey": "The online recognition service has no key.",
+      "whisper": "Recognition on this computer is not installed yet.",
+      "setup": "The setup is not finished.",
+      "summary": "No service is set up for summaries; only the text will be made."
+    },
+    "fix": {
+      "ffmpeg": "Install the component",
+      "ytdlp": "Install the component",
+      "output": "Choose the folder",
+      "apiKey": "Enter the key",
+      "whisper": "Install recognition",
+      "setup": "Open settings",
+      "summary": "Set up summaries"
+    }
   }
 }

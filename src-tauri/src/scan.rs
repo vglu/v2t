@@ -39,35 +39,36 @@ fn resolve_dir(root: &Path) -> Result<std::path::PathBuf, String> {
 
 /// List media files under `root`. Sorted for stable output. Skips symlinks to dirs for safety.
 pub fn scan_media_folder(root: &Path, recursive: bool) -> Result<Vec<String>, String> {
+    scan_counting(root, recursive, &mut 0)
+}
+
+/// [`scan_media_folder`] that also counts the files it leaves out.
+fn scan_counting(root: &Path, recursive: bool, skipped: &mut usize) -> Result<Vec<String>, String> {
     let root = resolve_dir(root)?;
-
     let mut out: Vec<String> = Vec::new();
-
-    if recursive {
-        walk_recursive(&root, &root, &mut out)?;
-    } else {
-        for entry in fs::read_dir(&root).map_err(|e| format!("read_dir: {e}"))? {
-            let entry = entry.map_err(|e| format!("entry: {e}"))?;
-            let p = entry.path();
-            if p.is_file() && is_media_file(&p) {
-                push_path(&mut out, &p)?;
-            }
-        }
-    }
-
+    walk(&root, recursive, &mut out, skipped)?;
     out.sort();
     out.dedup();
     Ok(out)
 }
 
-fn walk_recursive(_root: &Path, current: &Path, out: &mut Vec<String>) -> Result<(), String> {
+fn walk(
+    current: &Path,
+    recursive: bool,
+    out: &mut Vec<String>,
+    skipped: &mut usize,
+) -> Result<(), String> {
     for entry in fs::read_dir(current).map_err(|e| format!("read_dir: {e}"))? {
         let entry = entry.map_err(|e| format!("entry: {e}"))?;
         let p = entry.path();
-        if p.is_dir() {
-            walk_recursive(_root, &p, out)?;
-        } else if p.is_file() && is_media_file(&p) {
-            push_path(out, &p)?;
+        if recursive && p.is_dir() {
+            walk(&p, recursive, out, skipped)?;
+        } else if p.is_file() {
+            if is_media_file(&p) {
+                push_path(out, &p)?;
+            } else {
+                *skipped += 1;
+            }
         }
     }
     Ok(())
@@ -93,6 +94,8 @@ pub struct ExpandMediaPathsResult {
     pub files: Vec<String>,
     pub empty_folders: Vec<String>,
     pub skipped_non_media: Vec<String>,
+    /// Files inside the scanned folders that are neither video nor sound.
+    pub skipped_in_folders: usize,
     pub errors: Vec<String>,
 }
 
@@ -101,6 +104,7 @@ pub fn expand_media_paths(paths: &[String], recursive: bool) -> ExpandMediaPaths
     let mut empty_folders: Vec<String> = Vec::new();
     let mut skipped_non_media: Vec<String> = Vec::new();
     let mut errors: Vec<String> = Vec::new();
+    let mut skipped_in_folders = 0;
 
     for raw in paths {
         let trimmed = raw.trim();
@@ -109,7 +113,7 @@ pub fn expand_media_paths(paths: &[String], recursive: bool) -> ExpandMediaPaths
         }
         let p = std::path::PathBuf::from(trimmed);
         if p.is_dir() {
-            match scan_media_folder(&p, recursive) {
+            match scan_counting(&p, recursive, &mut skipped_in_folders) {
                 Ok(found) if found.is_empty() => empty_folders.push(trimmed.to_string()),
                 Ok(found) => files.extend(found),
                 Err(e) => errors.push(format!("{trimmed}: {e}")),
@@ -137,6 +141,7 @@ pub fn expand_media_paths(paths: &[String], recursive: bool) -> ExpandMediaPaths
         files,
         empty_folders,
         skipped_non_media,
+        skipped_in_folders,
         errors,
     }
 }
@@ -231,6 +236,8 @@ mod tests {
         assert_eq!(result.skipped_non_media.len(), 1);
         assert!(result.empty_folders.is_empty());
         assert!(result.errors.is_empty());
+        // The folder's `notes.txt` is counted; the one named directly is listed.
+        assert_eq!(result.skipped_in_folders, 1);
 
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::remove_file(&loose);

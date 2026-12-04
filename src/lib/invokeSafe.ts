@@ -88,6 +88,8 @@ export type ExpandMediaPathsResult = {
   files: string[];
   emptyFolders: string[];
   skippedNonMedia: string[];
+  /** Files inside the scanned folders that are neither video nor sound. */
+  skippedInFolders?: number;
   errors: string[];
 };
 

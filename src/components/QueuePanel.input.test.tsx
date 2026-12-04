@@ -242,7 +242,7 @@ describe("summaries", () => {
     await settle();
     await act(() => new Promise<void>((r) => setTimeout(r, 500)));
 
-    const saved = calls("save_ui_queue").at(-1);
+    const saved = calls("save_ui_queue").slice(-1)[0];
     expect(JSON.stringify(saved)).toContain('"scenario":"summary"');
   });
 

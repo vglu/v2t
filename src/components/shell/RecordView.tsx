@@ -1,4 +1,5 @@
 import { useTranslation } from "react-i18next";
+import { errorReason } from "../../lib/addInput";
 import { recordTitle } from "../../lib/queueLifecycle/queue";
 import { SPEECH_LANGUAGE_OPTIONS } from "../../lib/speechLanguages";
 import { itemStatus, type JobProgressSnapshot, type QueueItem } from "../../types/queue";
@@ -101,7 +102,9 @@ export function RecordView({
     acquire.status === "done" && transcribe.status !== "pending" && transcribe.status !== "running"
       ? item.transcriptPath?.trim()
       : undefined;
-  const error = acquire.status === "error" ? acquire.detail : transcribe.detail;
+  const failed = acquire.status === "error" ? acquire : transcribe;
+  const error = failed.detail;
+  const reason = errorReason(failed);
   const waitingTurn = acquire.status === "done" && transcribe.status === "pending";
   const shown: JobProgressSnapshot | undefined = waitingTurn
     ? { phase: "queue", message: tQueue("progress.waiting_transcription") }
@@ -151,9 +154,19 @@ export function RecordView({
         ) : null}
 
         {status === "error" ? (
-          <div className="record-problem">
+          <div className="record-problem" data-testid="record-problem">
             <strong>{t("record.error_title")}</strong>
-            {error ? <p>{error}</p> : null}
+            {reason ? (
+              <>
+                <p>{t(`record.reason.${reason}`)}</p>
+                <details>
+                  <summary>{t("record.details")}</summary>
+                  <p>{error}</p>
+                </details>
+              </>
+            ) : error ? (
+              <p>{error}</p>
+            ) : null}
           </div>
         ) : null}
         {stopped ? <p className="record-note">{t("record.stopped_hint")}</p> : null}
@@ -219,7 +232,7 @@ export function RecordView({
             </button>
           ) : showBrief && result && transcribe.status === "done" ? (
             <button type="button" onClick={onBrief}>
-              Brief
+              {tQueue("format.brief")}
             </button>
           ) : null}
           {/* "Continue" is the way on; starting the step over is out of the way. */}

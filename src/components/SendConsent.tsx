@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { serviceName } from "../lib/addInput";
 import { grantSendConsent, pendingSends, type PendingSend } from "../lib/sendConsent";
 import type { AppSettings } from "../types/settings";
 import { Modal } from "./Modal";
@@ -47,12 +48,15 @@ function SendConsentDialog({ sends, answer }: Question) {
       onConfirm={() => answer(true)}
       onCancel={() => answer(false)}
     >
+      {sends.some((s) => s.kind === "summary") ? (
+        <p className="modal-note">{t("consent.summary_why")}</p>
+      ) : null}
       {sends.map((send) => (
         <dl className="consent-send" key={`${send.kind}:${send.host}`}>
           <dt>{t("consent.purpose")}</dt>
           <dd>{t(`consent.kind.${send.kind}`)}</dd>
           <dt>{t("consent.to")}</dt>
-          <dd>{send.host}</dd>
+          <dd>{serviceName(send.host)}</dd>
           <dt>{t("consent.what")}</dt>
           <dd>{send.parts.map((part) => t(`consent.part.${part}`)).join(", ")}</dd>
         </dl>

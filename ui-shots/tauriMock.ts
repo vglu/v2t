@@ -14,17 +14,34 @@ export async function installTauriMock(page: Page, state: MockState): Promise<vo
     let nextId = 1;
     const w = window as unknown as Record<string, unknown>;
     w.isTauri = true;
+    const callbacks = new Map<number, (event: unknown) => void>();
+    const listeners = new Map<string, number[]>();
+    const invoked: string[] = [];
+    w.__invoked = invoked;
+    /** Deliver a backend event, a drag over the window included. */
+    w.__emit = (event: string, payload: unknown) => {
+      for (const id of listeners.get(event) ?? []) callbacks.get(id)?.({ event, id, payload });
+    };
     w.__TAURI_INTERNALS__ = {
       metadata: {
         currentWindow: { label: "main" },
         currentWebview: { windowLabel: "main", label: "main" },
       },
-      transformCallback: () => nextId++,
-      unregisterCallback: () => {},
+      transformCallback: (callback: (event: unknown) => void) => {
+        const id = nextId++;
+        callbacks.set(id, callback);
+        return id;
+      },
+      unregisterCallback: (id: number) => callbacks.delete(id),
       convertFileSrc: (path: string) => path,
-      invoke: async (cmd: string) => {
+      invoke: async (cmd: string, args?: { event?: string; handler?: number }) => {
+        invoked.push(cmd);
         if (failures && cmd in failures) throw failures[cmd];
-        if (cmd === "plugin:event|listen") return nextId++;
+        if (cmd === "plugin:event|listen") {
+          const event = args?.event ?? "";
+          listeners.set(event, [...(listeners.get(event) ?? []), args?.handler ?? 0]);
+          return nextId++;
+        }
         return cmd in replies ? structuredClone(replies[cmd]) : null;
       },
     };

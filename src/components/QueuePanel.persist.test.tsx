@@ -916,12 +916,12 @@ describe("card 60: a failed transcribe stage", () => {
     expect(button("Show in folder")).toBeEnabled();
     expect(button("Open file")).toBeEnabled();
     // Brief alone is repeated by Retry; its own button is for finished rows.
-    expect(screen.queryByRole("button", { name: "Brief" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Summary" })).toBeNull();
 
     openRecord(); await click(button("Retry this video"));
     await click(screen.getByTestId("start-queue"));
     expect(status()).toBe("done");
-    expect(button("Brief")).toBeEnabled();
+    expect(button("Summary")).toBeEnabled();
     expect(artifacts).toHaveLength(2);
     expect(calls).not.toContain("acquire_media_item");
   });
@@ -1207,6 +1207,6 @@ describe("card 91: the summary on a finished record", () => {
   ] as const)("offers Brief (%s, key %j: %s)", async (scenario, key, shown) => {
     await openFinished({ scenario }, key);
 
-    expect(screen.queryByRole("button", { name: "Brief" }) !== null).toBe(shown);
+    expect(screen.queryByRole("button", { name: "Summary" }) !== null).toBe(shown);
   });
 });

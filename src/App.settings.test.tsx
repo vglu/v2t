@@ -134,7 +134,9 @@ describe("settings that were not read are never written", () => {
       expect(acquired).toEqual(["C:\\media\\a.mp4"]);
       expect(indexes).toEqual([2]);
       expect(screen.getByTestId("job-status-remote")).toHaveTextContent("pending");
-      expect(screen.getByTestId("start-queue")).toBeDisabled();
+      // Only the link is left: the reason and a button, not a pale button (card 96).
+      expect(screen.queryByTestId("start-queue")).toBeNull();
+      expect(screen.getByTestId("not-ready")).toBeInTheDocument();
     });
 
     it("transcribes an already acquired URL without yt-dlp", async () => {
@@ -190,7 +192,7 @@ describe("settings that were not read are never written", () => {
     render(<App />);
     await settle();
 
-    await click(button(/^VTT/));
+    await click(button(/^Subtitles/));
 
     expect(saved).toEqual([]);
   });
@@ -216,7 +218,7 @@ describe("settings that were not read are never written", () => {
     await settle();
 
     await switchLanguage("de");
-    await click(button(/^VTT/));
+    await click(button(/^Subtitles/));
 
     expect(saved).toEqual([]);
   });
@@ -993,7 +995,7 @@ describe("changes made while a Preferences save is in flight", () => {
     await save.press();
     await closeDiscarding();
 
-    await click(button(/^VTT/));
+    await click(button(/^Subtitles/));
     await save.finish();
 
     expect(lastSaved()).toMatchObject({
@@ -1256,7 +1258,7 @@ describe("the yt-dlp settings files option", () => {
     await settle();
 
     await switchLanguage("en");
-    await click(button(/^VTT/));
+    await click(button(/^Subtitles/));
     await openAdvancedPreferences();
     expect(ignoreConfigBox()).not.toBeChecked();
     await showDepth("essentials");

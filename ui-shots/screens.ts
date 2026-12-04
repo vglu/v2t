@@ -138,8 +138,68 @@ const record = (id: string): Screen => ({
   },
 });
 
+const picked = [
+  "D:\\Video\\Созвон с командой про выпуск.mp4",
+  "D:\\Video\\-interview with a very long file name about the whole release.mp3",
+  "D:\\Video\\recipe.m4a",
+];
+
+/** The add screen after something was chosen (card 96). */
+const emitDrag = (page: Page, event: string) =>
+  page.evaluate((name) => {
+    const emit = (window as unknown as { __emit: (e: string, p: unknown) => void }).__emit;
+    emit(name, { paths: ["D:\\a\\one.mp4"], position: { x: 1, y: 1 } });
+  }, event);
+
 export const screens: Record<string, Screen> = {
   home: { state: (s) => backend(s) },
+  "add-files": {
+    state: (s) =>
+      backend(
+        { ...s, transcriptionMode: "httpApi", apiKey: "made-up" },
+        {
+          "plugin:dialog|open": "D:\\Folder",
+          expand_media_paths: {
+            files: picked,
+            emptyFolders: [],
+            skippedNonMedia: [],
+            skippedInFolders: 5,
+            errors: [],
+          },
+        },
+      ),
+    open: async (page) => {
+      await page.locator(".queue-toolbar button").nth(1).click();
+      await page.getByTestId("skipped-notice").waitFor();
+    },
+  },
+  "add-drag": {
+    state: (s) => backend(s),
+    open: async (page) => {
+      await emitDrag(page, "tauri://drag-enter");
+      await page.getByTestId("drop-overlay").waitFor();
+    },
+  },
+  "add-summary": {
+    state: (s) => backend({ ...s, geminiApiKey: "made-up" }),
+    open: async (page) => {
+      await page.locator(".scenario-switch label").nth(1).click();
+    },
+  },
+  "add-playlist": {
+    state: (s) => backend(s),
+    open: async (page) => {
+      await page
+        .getByTestId("url-input")
+        .fill("https://www.youtube.com/watch?v=demo&list=PLdemo\njust some words");
+    },
+  },
+  "add-missing": {
+    state: (s) => backend(s, { check_dependencies: { ...readyDeps, ffmpegFound: false } }),
+    open: async (page) => {
+      await page.getByTestId("not-ready").waitFor();
+    },
+  },
   queue: {
     state: withRecords,
     open: async (page) => {

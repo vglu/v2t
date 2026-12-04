@@ -161,7 +161,7 @@ describe("QueuePanel", () => {
   it("offers images, PDF and DOCX in the file dialog", async () => {
     const user = userEvent.setup();
     render(<QueuePanel settings={settingsFixture} readinessComplete={true} />);
-    await user.click(screen.getByRole("button", { name: "Choose files" }));
+    await user.click(screen.getByRole("button", { name: "Choose files…" }));
 
     const { filters } = vi.mocked(open).mock.calls[0][0] as { filters: { extensions: string[] }[] };
     // The same files REST takes: recordings and what text extraction reads.
@@ -454,9 +454,10 @@ describe("QueuePanel", () => {
     );
   });
 
-  it("keeps start disabled when setup is incomplete", () => {
+  it("offers no start while setup is incomplete, but says why", () => {
     render(<QueuePanel settings={settingsFixture} readinessComplete={false} />);
-    expect(screen.getByTestId("start-queue")).toBeDisabled();
+    expect(screen.queryByTestId("start-queue")).toBeNull();
+    expect(screen.getByTestId("not-ready")).toBeInTheDocument();
   });
 
   it("uses the default language and allows a per-item override", async () => {
@@ -1194,7 +1195,7 @@ describe("Brief chip", () => {
     );
     const briefChip = screen.getByTestId("output-chip-brief");
     expect(briefChip).not.toBeDisabled();
-    expect(briefChip).toHaveTextContent("Brief");
+    expect(briefChip).toHaveTextContent("Summary");
   });
 
   it("clicking Brief chip when privacy not acknowledged shows privacy warning", async () => {
