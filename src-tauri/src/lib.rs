@@ -18,6 +18,9 @@ mod brief_key_store;
 mod brief_openai;
 pub mod brief_md;
 mod brief_input;
+pub mod brief_result;
+#[cfg(test)]
+mod brief_result_tests;
 mod send_consent;
 #[cfg(test)]
 mod brief_minor_tests;
@@ -749,6 +752,26 @@ async fn read_record_text(
     record_text::read(&path, settings.output_dir.as_deref(), stored.as_deref())
 }
 
+/// A saved summary (`.brief.json`), to show and copy (see `brief_result`).
+#[tauri::command]
+async fn read_brief_result(
+    app: tauri::AppHandle,
+    path: String,
+) -> Result<brief_result::BriefResult, String> {
+    let settings = settings::load(&app)?;
+    // An unreadable queue only leaves the results folder to allow the file.
+    let records: Vec<String> = load_ui_queue_state(app)
+        .map(|state| {
+            state
+                .items
+                .iter()
+                .filter_map(|item| item["transcriptPath"].as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    brief_result::read(&path, settings.output_dir.as_deref(), &records)
+}
+
 /// Generate a fresh bearer token, persist it, and restart the server if running.
 #[tauri::command]
 fn api_server_regenerate_token(
@@ -958,6 +981,7 @@ pub fn run() {
             resolve_castbox_channel,
             run_brief_for_item,
             read_record_text,
+            read_brief_result,
             pending_sends,
             grant_send_consent,
             revoke_send_consent,

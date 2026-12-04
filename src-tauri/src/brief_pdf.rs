@@ -9,7 +9,8 @@ use std::path::Path;
 
 use printpdf::*;
 
-use crate::brief_provider::{BriefDoc, BriefFrame};
+use crate::brief_provider::BriefFrame;
+use crate::brief_result::{BriefResult, ResultItem};
 use crate::settings::BriefDocMode;
 
 // Embed fonts at compile time — no runtime path lookups needed.
@@ -52,14 +53,14 @@ const PARA_AFTER_ITEM: f32 = 1.5;
 const NONE_STATED: &str = "None stated in the meeting.";
 
 /// Render `doc` with optional `frames` (screenshots) to `out_path` as PDF.
-pub fn render_brief_pdf(doc: &BriefDoc, frames: &[BriefFrame], out_path: &Path) -> Result<(), String> {
+pub fn render_brief_pdf(doc: &BriefResult, frames: &[BriefFrame], out_path: &Path) -> Result<(), String> {
     let bytes = render_brief_pdf_bytes(doc, frames)?;
     std::fs::write(out_path, bytes).map_err(|e| format!("Failed to write PDF: {e}"))
 }
 
 /// Same rendering without touching the disk, for callers that publish later.
-pub fn render_brief_pdf_bytes(doc: &BriefDoc, frames: &[BriefFrame]) -> Result<Vec<u8>, String> {
-    let default_title = match doc.doc_mode {
+pub fn render_brief_pdf_bytes(doc: &BriefResult, frames: &[BriefFrame]) -> Result<Vec<u8>, String> {
+    let default_title = match doc.kind {
         BriefDocMode::Fdd => "Functional Design Document",
         BriefDocMode::Brief => "Design Document",
     };
@@ -94,7 +95,7 @@ pub fn render_brief_pdf_bytes(doc: &BriefDoc, frames: &[BriefFrame]) -> Result<V
     write_header(&mut ctx, doc, &title);
 
     // Build set of frame indices already placed inline under Business Rules (FDD only).
-    let inline_indices: HashSet<usize> = if matches!(doc.doc_mode, BriefDocMode::Fdd) {
+    let inline_indices: HashSet<usize> = if matches!(doc.kind, BriefDocMode::Fdd) {
         doc.business_rules
             .iter()
             .flat_map(|br| br.screenshot_refs.iter().copied())
@@ -103,7 +104,7 @@ pub fn render_brief_pdf_bytes(doc: &BriefDoc, frames: &[BriefFrame]) -> Result<V
         HashSet::new()
     };
 
-    match doc.doc_mode {
+    match doc.kind {
         BriefDocMode::Fdd => write_fdd_body(&mut ctx, doc, frames),
         BriefDocMode::Brief => write_brief_body(&mut ctx, doc),
     }
@@ -119,12 +120,12 @@ pub fn render_brief_pdf_bytes(doc: &BriefDoc, frames: &[BriefFrame]) -> Result<V
     pdf.save_to_bytes().map_err(|e| format!("PDF save failed: {e}"))
 }
 
-fn write_header(ctx: &mut Ctx<'_>, doc: &BriefDoc, title: &str) {
+fn write_header(ctx: &mut Ctx<'_>, doc: &BriefResult, title: &str) {
     ctx.h1(title);
     ctx.gap(PARA_AFTER_H1);
 
     let mut meta: Vec<String> = Vec::new();
-    meta.push(format!("Document type: {}", doc.doc_mode.label()));
+    meta.push(format!("Document type: {}", doc.kind.label()));
     if !doc.date.is_empty() {
         meta.push(format!("Date: {}", doc.date));
     }
@@ -134,6 +135,7 @@ fn write_header(ctx: &mut Ctx<'_>, doc: &BriefDoc, title: &str) {
     if !doc.source.is_empty() {
         meta.push(format!("Source: {}", doc.source));
     }
+    meta.extend(doc.made_by_line());
     for m in &meta {
         ctx.body(m);
     }
@@ -141,17 +143,13 @@ fn write_header(ctx: &mut Ctx<'_>, doc: &BriefDoc, title: &str) {
         ctx.gap(PARA_AFTER_H2);
     }
 
-    if let Some(w) = &doc.no_video_warning {
-        ctx.small(&format!("Note: {w}"));
-        ctx.gap(PARA_AFTER_ITEM);
-    }
-    if doc.has_transcript_gaps {
-        ctx.small("Note: Transcript may contain ASR gaps. Verify decisions against recording.");
+    for note in doc.notes() {
+        ctx.small(&format!("Note: {note}"));
         ctx.gap(PARA_AFTER_ITEM);
     }
 }
 
-fn write_brief_body(ctx: &mut Ctx<'_>, doc: &BriefDoc) {
+fn write_brief_body(ctx: &mut Ctx<'_>, doc: &BriefResult) {
     ctx.h2("Context / Attendees");
     ctx.gap(PARA_AFTER_H2);
     if doc.attendees.is_empty() {
@@ -172,19 +170,14 @@ fn write_brief_body(ctx: &mut Ctx<'_>, doc: &BriefDoc) {
     }
     ctx.gap(PARA_AFTER_H2);
 
-    ctx.h2("Decisions");
-    ctx.gap(PARA_AFTER_H2);
-    if doc.decisions.is_empty() {
-        ctx.body(NONE_STATED);
-    } else {
-        for item in &doc.decisions {
-            let ts = ts_suffix(&item.timestamp);
-            ctx.paragraph(&format!("- {}{ts}", item.text));
-            ctx.gap(PARA_AFTER_ITEM);
-        }
+    if !doc.purpose.is_empty() {
+        ctx.h2("Purpose");
+        ctx.gap(PARA_AFTER_H2);
+        ctx.paragraph(&doc.purpose);
+        ctx.gap(PARA_AFTER_H2);
     }
-    ctx.gap(PARA_AFTER_H2);
 
+    write_decisions(ctx, doc);
     write_action_items(ctx, doc);
     write_open_questions(ctx, doc);
 
@@ -225,9 +218,42 @@ fn write_brief_body(ctx: &mut Ctx<'_>, doc: &BriefDoc) {
     ctx.gap(PARA_AFTER_H3);
 
     write_risks(ctx, doc);
+
+    // What a Brief is not asked for, but the model gave.
+    if !doc.glossary.is_empty() {
+        write_glossary(ctx, "Glossary & Data Dictionary", doc);
+    }
+    write_work_items(ctx, doc);
+    if !doc.business_rules.is_empty() {
+        // The screenshots of a Brief are all in the appendix.
+        write_rules(ctx, "Business Rules", doc, &[]);
+    }
+    if !doc.formulas.is_empty() {
+        write_formulas(ctx, "Calculations & Formulas", doc);
+    }
+    if !doc.worked_examples.is_empty() {
+        write_examples(ctx, "Worked Examples", doc);
+    }
+    if !doc.edge_cases.is_empty() {
+        write_edge_cases(ctx, "Edge Cases & Validation", doc);
+    }
+    write_list(ctx, "Release & Process Notes", &doc.release_notes);
 }
 
-fn write_fdd_body(ctx: &mut Ctx<'_>, doc: &BriefDoc, frames: &[BriefFrame]) {
+/// A section of plain bullets, left out when there are none.
+fn write_list(ctx: &mut Ctx<'_>, heading: &str, items: &[String]) {
+    if items.is_empty() {
+        return;
+    }
+    ctx.h2(heading);
+    ctx.gap(PARA_AFTER_H2);
+    for item in items {
+        ctx.bullet(item);
+    }
+    ctx.gap(PARA_AFTER_H2);
+}
+
+fn write_fdd_body(ctx: &mut Ctx<'_>, doc: &BriefResult, frames: &[BriefFrame]) {
     ctx.h2("1. Purpose & Scope");
     ctx.gap(PARA_AFTER_H2);
     if doc.purpose.is_empty() && doc.summary.is_empty() {
@@ -261,7 +287,30 @@ fn write_fdd_body(ctx: &mut Ctx<'_>, doc: &BriefDoc, frames: &[BriefFrame]) {
     }
     ctx.gap(PARA_AFTER_H2);
 
-    ctx.h2("2. Glossary & Data Dictionary");
+    write_glossary(ctx, "2. Glossary & Data Dictionary", doc);
+    write_work_items(ctx, doc);
+    write_rules(ctx, "3. Business Rules", doc, frames);
+    write_formulas(ctx, "4. Calculations & Formulas", doc);
+    write_examples(ctx, "5. Worked Examples", doc);
+    write_edge_cases(ctx, "6. Edge Cases & Validation", doc);
+    write_open_questions(ctx, doc);
+
+    if let Some(summary) = doc.summary_beside_purpose() {
+        ctx.h2("Summary");
+        ctx.gap(PARA_AFTER_H2);
+        ctx.paragraph(summary);
+        ctx.gap(PARA_AFTER_H2);
+    }
+    write_decisions(ctx, doc);
+    write_action_items(ctx, doc);
+    write_list(ctx, "Release & Process Notes", &doc.release_notes);
+    write_list(ctx, "Attendees", &doc.attendees);
+    write_list(ctx, "Acceptance Criteria", &doc.acceptance_criteria);
+    write_risks(ctx, doc);
+}
+
+fn write_glossary(ctx: &mut Ctx<'_>, heading: &str, doc: &BriefResult) {
+    ctx.h2(heading);
     ctx.gap(PARA_AFTER_H2);
     if doc.glossary.is_empty() {
         ctx.body(NONE_STATED);
@@ -285,7 +334,9 @@ fn write_fdd_body(ctx: &mut Ctx<'_>, doc: &BriefDoc, frames: &[BriefFrame]) {
         }
     }
     ctx.gap(PARA_AFTER_H2);
+}
 
+fn write_work_items(ctx: &mut Ctx<'_>, doc: &BriefResult) {
     if !doc.work_items.is_empty() {
         ctx.h2("Work Items (ADO)");
         ctx.gap(PARA_AFTER_H2);
@@ -304,8 +355,10 @@ fn write_fdd_body(ctx: &mut Ctx<'_>, doc: &BriefDoc, frames: &[BriefFrame]) {
         }
         ctx.gap(PARA_AFTER_H2);
     }
+}
 
-    ctx.h2("3. Business Rules");
+fn write_rules(ctx: &mut Ctx<'_>, heading: &str, doc: &BriefResult, frames: &[BriefFrame]) {
+    ctx.h2(heading);
     ctx.gap(PARA_AFTER_H2);
     if doc.business_rules.is_empty() {
         ctx.body(NONE_STATED);
@@ -338,8 +391,10 @@ fn write_fdd_body(ctx: &mut Ctx<'_>, doc: &BriefDoc, frames: &[BriefFrame]) {
         }
     }
     ctx.gap(PARA_AFTER_H2);
+}
 
-    ctx.h2("4. Calculations & Formulas");
+fn write_formulas(ctx: &mut Ctx<'_>, heading: &str, doc: &BriefResult) {
+    ctx.h2(heading);
     ctx.gap(PARA_AFTER_H2);
     if doc.formulas.is_empty() {
         ctx.body(NONE_STATED);
@@ -361,8 +416,10 @@ fn write_fdd_body(ctx: &mut Ctx<'_>, doc: &BriefDoc, frames: &[BriefFrame]) {
         }
     }
     ctx.gap(PARA_AFTER_H2);
+}
 
-    ctx.h2("5. Worked Examples");
+fn write_examples(ctx: &mut Ctx<'_>, heading: &str, doc: &BriefResult) {
+    ctx.h2(heading);
     ctx.gap(PARA_AFTER_H2);
     if doc.worked_examples.is_empty() {
         ctx.body(NONE_STATED);
@@ -383,8 +440,10 @@ fn write_fdd_body(ctx: &mut Ctx<'_>, doc: &BriefDoc, frames: &[BriefFrame]) {
         }
     }
     ctx.gap(PARA_AFTER_H2);
+}
 
-    ctx.h2("6. Edge Cases & Validation");
+fn write_edge_cases(ctx: &mut Ctx<'_>, heading: &str, doc: &BriefResult) {
+    ctx.h2(heading);
     ctx.gap(PARA_AFTER_H2);
     if doc.edge_cases.is_empty() {
         ctx.body(NONE_STATED);
@@ -395,50 +454,34 @@ fn write_fdd_body(ctx: &mut Ctx<'_>, doc: &BriefDoc, frames: &[BriefFrame]) {
         }
     }
     ctx.gap(PARA_AFTER_H2);
-
-    write_open_questions(ctx, doc);
-    write_action_items(ctx, doc);
-
-    if !doc.release_notes.is_empty() {
-        ctx.h2("Release & Process Notes");
-        ctx.gap(PARA_AFTER_H2);
-        for n in &doc.release_notes {
-            ctx.bullet(n);
-        }
-        ctx.gap(PARA_AFTER_H2);
-    }
-
-    write_risks(ctx, doc);
 }
 
-fn write_action_items(ctx: &mut Ctx<'_>, doc: &BriefDoc) {
+fn write_action_items(ctx: &mut Ctx<'_>, doc: &BriefResult) {
     ctx.h2("Action Items / Tasks");
     ctx.gap(PARA_AFTER_H2);
-    if doc.action_items.is_empty() {
+    if doc.tasks.is_empty() {
         ctx.body(NONE_STATED);
     } else {
-        for item in &doc.action_items {
-            let ts = ts_suffix(&item.timestamp);
-            ctx.paragraph(&format!("- {}{ts}", item.what));
-            ctx.small(&format!("  Who: {}  |  Deadline: {}", item.who, item.deadline));
+        for task in &doc.tasks {
+            let ts = ts_suffix(task.time.as_deref().unwrap_or_default());
+            ctx.paragraph(&format!("- {}{ts}", task.description));
+            if let Some(owner) = task.owner("  |  ") {
+                ctx.small(&format!("  {owner}"));
+            }
             ctx.gap(PARA_AFTER_ITEM);
         }
     }
     ctx.gap(PARA_AFTER_H2);
 }
 
-fn write_open_questions(ctx: &mut Ctx<'_>, doc: &BriefDoc) {
-    let heading = match doc.doc_mode {
-        BriefDocMode::Fdd => "7. Open Questions",
-        BriefDocMode::Brief => "Open Questions / Clarifications",
-    };
+fn write_items(ctx: &mut Ctx<'_>, heading: &str, items: &[ResultItem]) {
     ctx.h2(heading);
     ctx.gap(PARA_AFTER_H2);
-    if doc.open_questions.is_empty() {
+    if items.is_empty() {
         ctx.body(NONE_STATED);
     } else {
-        for item in &doc.open_questions {
-            let ts = ts_suffix(&item.timestamp);
+        for item in items {
+            let ts = ts_suffix(item.time.as_deref().unwrap_or_default());
             ctx.paragraph(&format!("- {}{ts}", item.text));
             ctx.gap(PARA_AFTER_ITEM);
         }
@@ -446,8 +489,20 @@ fn write_open_questions(ctx: &mut Ctx<'_>, doc: &BriefDoc) {
     ctx.gap(PARA_AFTER_H2);
 }
 
-fn write_risks(ctx: &mut Ctx<'_>, doc: &BriefDoc) {
-    if doc.risks.is_empty() && matches!(doc.doc_mode, BriefDocMode::Fdd) {
+fn write_decisions(ctx: &mut Ctx<'_>, doc: &BriefResult) {
+    write_items(ctx, "Decisions", &doc.decisions);
+}
+
+fn write_open_questions(ctx: &mut Ctx<'_>, doc: &BriefResult) {
+    let heading = match doc.kind {
+        BriefDocMode::Fdd => "7. Open Questions",
+        BriefDocMode::Brief => "Open Questions / Clarifications",
+    };
+    write_items(ctx, heading, &doc.open_questions);
+}
+
+fn write_risks(ctx: &mut Ctx<'_>, doc: &BriefResult) {
+    if doc.risks.is_empty() && matches!(doc.kind, BriefDocMode::Fdd) {
         return;
     }
     ctx.h3("Risks");
@@ -751,7 +806,6 @@ pub(crate) fn wrap_text(text: &str, max_chars: usize) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::brief_provider::BriefDoc;
 
     #[test]
     fn bundled_noto_sans_has_a_license_notice() {
@@ -802,12 +856,12 @@ mod tests {
     fn render_pdf_creates_file() {
         let dir = tempfile::tempdir().unwrap();
         let out = dir.path().join("test.brief.pdf");
-        let doc = BriefDoc {
+        let doc = BriefResult {
             title: "Test Meeting".to_string(),
             summary: "This is a test Кириллица summary with Cyrillic text.".to_string(),
-            decisions: vec![crate::brief_provider::BriefItem {
+            decisions: vec![ResultItem {
                 text: "Use Rust for the backend".to_string(),
-                timestamp: "00:05:00".to_string(),
+                time: Some("00:05:00".to_string()),
             }],
             ..Default::default()
         };
@@ -823,8 +877,8 @@ mod tests {
         // PDF must render without error (graceful missing image handling).
         let dir = tempfile::tempdir().unwrap();
         let out = dir.path().join("test.fdd.pdf");
-        let doc = BriefDoc {
-            doc_mode: BriefDocMode::Fdd,
+        let doc = BriefResult {
+            kind: BriefDocMode::Fdd,
             title: "FDD with inline screenshot refs".to_string(),
             business_rules: vec![crate::brief_provider::BriefBusinessRule {
                 id: "BR-01".to_string(),
@@ -863,8 +917,8 @@ mod tests {
                 caption: "Free screenshot".to_string(),
             },
         ];
-        let doc = BriefDoc {
-            doc_mode: BriefDocMode::Fdd,
+        let doc = BriefResult {
+            kind: BriefDocMode::Fdd,
             title: "Appendix filter test".to_string(),
             business_rules: vec![crate::brief_provider::BriefBusinessRule {
                 id: "BR-01".to_string(),

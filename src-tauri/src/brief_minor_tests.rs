@@ -97,6 +97,7 @@ fn text_of_the_model_cannot_change_the_markdown_structure() {
         }],
         ..BriefDoc::default()
     };
+    let doc = crate::brief_result::BriefResult::from_doc(&doc, Default::default(), false);
     let dir = tempfile::tempdir().unwrap();
     let path = crate::brief_md::stage_design_markdown(&doc, &[], dir.path(), "m")
         .unwrap()
@@ -105,7 +106,8 @@ fn text_of_the_model_cannot_change_the_markdown_structure() {
     let md = std::fs::read_to_string(path).unwrap();
 
     let headings: Vec<&str> = md.lines().filter(|l| l.starts_with('#')).collect();
-    assert_eq!(headings.len(), 3, "{md}"); // title, Summary, Decisions
+    // The title and the sections of a Brief, none of the model's own.
+    assert_eq!(headings.len(), 11, "{md}");
     for line in ["- not a list", "1. not numbered", "> not a quote"] {
         assert!(!md.lines().any(|l| l == line), "{md}");
     }

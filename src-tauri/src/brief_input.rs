@@ -191,12 +191,18 @@ pub(crate) fn drop_marks(doc: &mut BriefDoc) {
         .for_each(String::clear);
 }
 
-/// `stem`, or `stem (2)`, …: the first under which neither document exists.
+/// `stem`, or `stem (2)`, …: the first under which neither document nor saved
+/// result exists.
 pub(crate) fn free_stem(dir: &Path, stem: &str, suffix: &str) -> String {
+    let result = |name: &str| match suffix {
+        "brief" => format!("{name}.brief.json"),
+        _ => format!("{name}.{suffix}.brief.json"),
+    };
     let taken = |name: &str| {
         ["pdf", "md"]
             .iter()
             .any(|ext| dir.join(format!("{name}.{suffix}.{ext}")).exists())
+            || dir.join(result(name)).exists()
     };
     std::iter::once(stem.to_string())
         .chain((2..).map(|k| format!("{stem} ({k})")))

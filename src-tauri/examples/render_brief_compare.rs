@@ -13,6 +13,7 @@ use tokio_util::sync::CancellationToken;
 use v2t_lib::brief_frames;
 use v2t_lib::brief_pdf;
 use v2t_lib::brief_provider::{BriefAnchor, BriefDoc, BriefFrame};
+use v2t_lib::brief_result::{BriefResult, MadeBy};
 
 fn usage() -> ! {
     eprintln!(
@@ -110,7 +111,8 @@ async fn main() {
     if let Some(parent) = out.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    brief_pdf::render_brief_pdf(&doc, &frames, &out).expect("render pdf");
+    let result = BriefResult::from_doc(&doc, MadeBy::default(), frames.is_empty());
+    brief_pdf::render_brief_pdf(&result, &frames, &out).expect("render pdf");
     println!("Wrote {} ({} frames)", out.display(), frames.len());
     let _ = frames; // keep type linked
     let _: BriefFrame;

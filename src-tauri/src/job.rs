@@ -1134,6 +1134,23 @@ impl StageFailure {
     }
 }
 
+/// The video the screenshots of a track come from. With several tracks only the
+/// track's own source will do: another track's pictures are not its pictures.
+fn track_video(artifact: &AcquiredArtifact, track: u32) -> Option<PathBuf> {
+    let video = artifact
+        .video_for_brief
+        .as_deref()
+        .filter(|s| !s.is_empty())?;
+    if artifact.wav_paths.len() <= 1 {
+        return Some(PathBuf::from(video));
+    }
+    artifact
+        .source_media_files
+        .get((track as usize).checked_sub(1)?)
+        .map(PathBuf::from)
+        .filter(|path| pipeline::is_probably_video(path))
+}
+
 /// Brief post-step of the transcribe stage. All transcripts are written by now;
 /// `completed_transcript` receives the path so a failure here does not lose it.
 async fn finish_brief(
@@ -1204,7 +1221,8 @@ pub async fn run_transcribe_stage(
     let display_label = &artifact.display_label;
     let remote_media_info = artifact.remote_media_info.clone();
 
-    let mut last_transcript: Option<PathBuf> = None;
+    // Track number and transcript, one for every track.
+    let mut transcripts: Vec<(u32, PathBuf)> = Vec::new();
 
     for (ti, wav_s) in artifact.wav_paths.iter().enumerate() {
         if cancel.is_cancelled() {
@@ -1229,7 +1247,7 @@ pub async fn run_transcribe_stage(
         )?;
         let dest_path = plan.names.txt.clone();
         if plan.skip {
-            last_transcript = Some(dest_path);
+            transcripts.push((track, dest_path));
             continue;
         }
 
@@ -1259,7 +1277,7 @@ pub async fn run_transcribe_stage(
                     None,
                     settings.keep_media_info,
                 );
-                last_transcript = Some(existing);
+                transcripts.push((track, existing));
                 continue;
             }
         }
@@ -1509,11 +1527,13 @@ pub async fn run_transcribe_stage(
         }
 
         emit_subtask_status(&sink, &job_id, track, "done", None);
-        last_transcript = Some(dest_path);
+        transcripts.push((track, dest_path));
     }
 
-    let transcript_path = last_transcript
+    let transcript_path = transcripts
+        .last()
         .ok_or("No transcript written")?
+        .1
         .canonicalize()
         .map_err(|e| e.to_string())?
         .to_str()
@@ -1522,13 +1542,13 @@ pub async fn run_transcribe_stage(
 
     // ── Brief post-step (soft fail) ───────────────────────────────────────────
     if settings.generate_brief {
-        let vtt_p = Path::new(&transcript_path).with_extension("vtt");
-        let vtt_path = if vtt_p.is_file() { Some(vtt_p) } else { None };
-        let video_pb: Option<PathBuf> = artifact
-            .video_for_brief
-            .as_deref()
-            .filter(|s| !s.is_empty())
-            .map(PathBuf::from);
+        let tracks: Vec<brief_pipeline::TrackBrief> = transcripts
+            .iter()
+            .map(|(track, path)| brief_pipeline::TrackBrief {
+                transcript: path.canonicalize().unwrap_or_else(|_| path.clone()),
+                video: track_video(&artifact, *track),
+            })
+            .collect();
 
         finish_brief(
             &sink,
@@ -1537,15 +1557,7 @@ pub async fn run_transcribe_stage(
             settings.brief_fail_policy,
             Path::new(&transcript_path),
             completed_transcript,
-            brief_pipeline::run_brief_pipeline(
-                &sink,
-                &job_id,
-                Path::new(&transcript_path),
-                vtt_path.as_deref(),
-                video_pb.as_deref(),
-                &settings,
-                &cancel,
-            ),
+            brief_pipeline::run_brief_for_tracks(&sink, &job_id, &tracks, &settings, &cancel),
         )
         .await?;
     } else {
