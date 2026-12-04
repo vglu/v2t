@@ -22,6 +22,11 @@ impl JobCancelRegistry {
         self.inner.lock().unwrap().remove(job_id);
     }
 
+    /// Whether any stage, of the window or of the REST API, is being worked on.
+    pub fn has_work(&self) -> bool {
+        !self.inner.lock().unwrap().is_empty()
+    }
+
     pub fn register_brief_retry(&self, job_id: &str) -> Result<CancellationToken, String> {
         let mut jobs = self.inner.lock().unwrap();
         match jobs.entry(format!("{job_id}:brief")) {

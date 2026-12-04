@@ -142,7 +142,10 @@
     "status_header": "Status",
     "actions_header": "Actions",
     "no_jobs": "No jobs yet",
-    "playlist_header": "{{title}} ({{count}} videos)"
+    "playlist_header_one": "{{title}} ({{count}} video)",
+    "playlist_header_few": "{{title}} ({{count}} videos)",
+    "playlist_header_many": "{{title}} ({{count}} videos)",
+    "playlist_header_other": "{{title}} ({{count}} videos)"
   },
   "log": {
     "show": "Show log ▾",

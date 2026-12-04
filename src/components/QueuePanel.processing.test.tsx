@@ -152,7 +152,10 @@ describe("'Use Firefox' on a refused record", () => {
 });
 
 describe("closing the window while work goes on", () => {
-  const ask = () => act(async () => handlers.get("close-while-busy")?.({ payload: null }));
+  const ask = async () => {
+    await waitFor(() => expect([...handlers.keys()]).toContain("close-while-busy"));
+    act(() => handlers.get("close-while-busy")!({ payload: null }));
+  };
 
   it("asks, and 'Stay' changes nothing", async () => {
     const user = await running();

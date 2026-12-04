@@ -142,7 +142,10 @@
     "status_header": "Статус",
     "actions_header": "Действия",
     "no_jobs": "Нет заданий пока",
-    "playlist_header": "{{title}} ({{count}} видеороликов)"
+    "playlist_header_one": "{{title}} ({{count}} видеоролик)",
+    "playlist_header_few": "{{title}} ({{count}} видеоролика)",
+    "playlist_header_many": "{{title}} ({{count}} видеороликов)",
+    "playlist_header_other": "{{title}} ({{count}} видеоролика)"
   },
   "log": {
     "show": "Показать журнал ▾",

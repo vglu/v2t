@@ -142,7 +142,10 @@
     "status_header": "Стан",
     "actions_header": "Дії",
     "no_jobs": "Завдань ще немає",
-    "playlist_header": "{{title}} ({{count}} відео)"
+    "playlist_header_one": "{{title}} ({{count}} відеоролик)",
+    "playlist_header_few": "{{title}} ({{count}} відеоролики)",
+    "playlist_header_many": "{{title}} ({{count}} відеороликів)",
+    "playlist_header_other": "{{title}} ({{count}} відеоролика)"
   },
   "log": {
     "show": "Показати журнал ▾",

@@ -101,6 +101,7 @@ export function SignInTrouble({
           >
             {t("youtube_signin.use_firefox")}
           </button>
+          <p className="hint">{t("youtube_signin.why_firefox")}</p>
         </>
       ) : chosen ? (
         <p>{t("youtube_signin.firefox_chosen")}</p>

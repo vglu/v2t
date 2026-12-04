@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { errorReason } from "../../lib/addInput";
+import { errorReason, isImageOrDocument } from "../../lib/addInput";
 import { recordTitle } from "../../lib/queueLifecycle/queue";
 import { SPEECH_LANGUAGE_OPTIONS } from "../../lib/speechLanguages";
 import { itemStatus, type JobProgressSnapshot, type QueueItem } from "../../types/queue";
@@ -145,9 +145,16 @@ export function RecordView({
         .filter(Boolean)
         .join(", ")
     : t(`status.${status}`, { defaultValue: t("status.pending") });
+  // Only what concerns this record: no summary for who asked for the text, no
+  // word about images where there are none.
+  const reasons = (item.reasons ?? []).filter(
+    ({ field, reasonCode }) =>
+      !(field === "generateBrief" && item.scenario === "text") &&
+      !(reasonCode === "visionInput" && !isImageOrDocument(item.source)),
+  );
   const notApplied = [
     ...new Set(
-      (item.reasons ?? []).map(({ field, reasonCode }) =>
+      reasons.map(({ field, reasonCode }) =>
         t("processing.not_applied.line", {
           what: t(`processing.not_applied.field.${field}`, {
             defaultValue: t("processing.not_applied.field.other"),
@@ -159,6 +166,15 @@ export function RecordView({
       ),
     ),
   ];
+  // The one thing to do after a refusal; waiting helps only against "slow down".
+  const refusedNext =
+    signIn.cookiesFromBrowser === "firefox"
+      ? refusal === "botCheck"
+        ? "signInFirefox"
+        : "wait"
+      : refusal === "botCheck"
+        ? "firefox"
+        : "waitOrFirefox";
   const button = (name: RecordPrimary) => (primary === name ? "primary" : undefined);
   const retry = canRetry ? (
     <button
@@ -211,6 +227,9 @@ export function RecordView({
 
         {refusal ? (
           <div className="record-refused">
+            <p className="refused-next" data-testid="refused-next">
+              {t(`processing.refused_next.${refusedNext}`)}
+            </p>
             <SignInTrouble
               reason={refusal}
               settings={signIn}
@@ -240,6 +259,17 @@ export function RecordView({
             {subtasks.some((s) => s.status === "done") ? ` ${t("processing.saved_stay")}` : ""}
           </p>
         ) : null}
+        {/* What worked comes first, then what was not made. */}
+        {item.summaryIssue === "summaryFailed" && !briefRunning ? (
+          <p className="record-note record-partial" role="status">
+            {t("processing.summary_failed")}
+          </p>
+        ) : null}
+        {result ? (
+          <p className="record-note">
+            {t("record.saved_as")} <span className="record-path">{result}</span>
+          </p>
+        ) : null}
         {notApplied.length > 0 ? (
           <ul className="record-note record-not-applied" data-testid="record-not-applied">
             {notApplied.map((line) => (
@@ -247,19 +277,9 @@ export function RecordView({
             ))}
           </ul>
         ) : null}
-        {result ? (
-          <p className="record-note">
-            {t("record.saved_as")} <span className="record-path">{result}</span>
-          </p>
-        ) : null}
         {item.summaryIssue === "summaryNotConfigured" && transcribe.status === "done" ? (
           <p className="record-note" role="status">
             {tQueue("msg.summary_not_configured", { label: heading })}
-          </p>
-        ) : null}
-        {item.summaryIssue === "summaryFailed" && !briefRunning ? (
-          <p className="record-note record-partial" role="status">
-            {t("processing.summary_failed")}
           </p>
         ) : null}
         {item.reused && transcribe.status === "done" ? (

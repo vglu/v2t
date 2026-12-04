@@ -74,6 +74,9 @@ const GEMINI = "generativelanguage.googleapis.com";
 
 const PICTURES = /\.(jpe?g|png|gif|webp|bmp|tiff?|pdf)$/i;
 
+/** A source text is read from, not heard. */
+export const isImageOrDocument = (source: string) => PICTURES.test(source) || /\.docx$/i.test(source);
+
 export type SendLine =
   | { key: "audioStays" | "summaryStays" }
   | { key: "audioGoes" | "imagesGo" | "summaryGoes"; to: ServiceLabel };

@@ -458,12 +458,7 @@ select.app-lang-select {
   padding: 10px 14px;
   border: 1px solid var(--line);
   border-radius: var(--r-m);
-  background: var(--ok-bg);
-}
-
-.readiness-summary-text {
-  font-size: 13.5px;
-  color: var(--ok);
+  background: var(--panel);
 }
 
 .readiness-summary-detail {
@@ -2609,7 +2604,9 @@ button.feed-item:focus-visible {
   margin: 0;
 }
 
+/* A long title is cut well before the state word. */
 .subtask-status {
+  margin-left: var(--space-2);
   font-weight: 600;
 }
 
@@ -2689,11 +2686,26 @@ button.feed-item:focus-visible {
 }
 
 .batch-bar {
+  padding: var(--space-2) 0;
+  background: var(--bg);
+}
+
+.batch-bar--pinned {
   position: sticky;
   z-index: 5;
   bottom: 0;
-  padding: var(--space-2) 0;
-  background: var(--bg);
+}
+
+/* What is brought into view stops above the pinned bar. */
+.shell-main:has(> .batch-bar--pinned:not([hidden])) {
+  scroll-padding-bottom: 110px;
+}
+
+.start-off {
+  flex: 1 1 200px;
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
 }
 
 .broken-links-save[hidden] {

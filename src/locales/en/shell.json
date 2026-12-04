@@ -77,10 +77,10 @@
     "part": "part {{n}} of {{total}}",
     "working": "Work in progress",
     "stop": "Stop",
-    "stop_keeps": "You can continue at any time: the prepared audio is kept.",
+    "stop_keeps": "You can continue at any time: what is already processed is kept.",
     "stop_restarts": "If you stop now, the download will start from the beginning.",
     "stop_restarts_file": "If you stop now, this recording will start from the beginning.",
-    "stopped_keeps": "Stopped. You can continue at any time: the prepared audio is kept.",
+    "stopped_keeps": "Stopped. You can continue at any time: what is already processed is kept.",
     "stopped_restarts": "Stopped. Continue will start the download from the beginning.",
     "stopped_restarts_file": "Stopped. Continue will start this recording from the beginning.",
     "saved_stay": "Texts already saved stay.",
@@ -88,6 +88,13 @@
     "details_show": "Details ▾",
     "details_hide": "Hide details ▴",
     "summary_failed": "The text is ready, but the summary did not work. You can ask for it again.",
+    "refused_next": {
+      "waitOrFirefox": "Wait about an hour or press “Use Firefox”, then press “Retry”.",
+      "firefox": "Press “Use Firefox”, then press “Retry”.",
+      "wait": "Wait about an hour, then press “Retry”.",
+      "signInFirefox": "Sign in to YouTube in Firefox, then press “Retry”."
+    },
+    "start_off": "“Get text” is off: nothing is waiting to start. For this record press “Retry”.",
     "video": {
       "pending": "waiting",
       "running": "in progress",
@@ -114,6 +121,12 @@
         "other": "this way of working cannot do it"
       }
     }
+  },
+  "close": {
+    "title": "Work is going on. Close?",
+    "body": "What is already processed can be continued later; an unfinished download starts from the beginning.",
+    "confirm": "Stop and close",
+    "cancel": "Stay"
   },
   "exists": {
     "body": "“{{title}}” is already done.",

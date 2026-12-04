@@ -115,7 +115,7 @@ use serde_json::Value as JsonValue;
 use session_log::SessionLog;
 use settings::{AppSettings, WhisperAcceleration};
 use std::path::PathBuf;
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 use tokio_util::sync::CancellationToken;
 use tool_download::yt_dlp_version;
 
@@ -289,6 +289,17 @@ fn cancel_queue_job(
 ) -> Result<(), String> {
     registry.cancel_job_and_stages(&job_id);
     Ok(())
+}
+
+/// "Stop and close" of the question asked on closing while work goes on. The
+/// window is destroyed here, so the webview needs no permission for it.
+#[tauri::command]
+fn confirm_close(
+    window: tauri::WebviewWindow,
+    registry: tauri::State<'_, JobCancelRegistry>,
+) -> Result<(), String> {
+    registry.cancel_all();
+    window.destroy().map_err(|e| e.to_string())
 }
 
 /// Stage A command: source URL/file → AcquireOutcome (wav artifact or fast-path result).
@@ -810,7 +821,19 @@ pub fn run() {
             }
             Ok(())
         })
+        // Closing while work goes on is asked about first (card 97).
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "main" && window.state::<JobCancelRegistry>().has_work() {
+                    // A question that cannot be asked must not hold the window.
+                    if window.emit("close-while-busy", ()).is_ok() {
+                        api.prevent_close();
+                    }
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
+            confirm_close,
             load_settings,
             save_settings,
             check_dependencies,

@@ -78,7 +78,7 @@ export function SubtaskRow({
       <button
         type="button"
         className="subtask-link"
-        title={subtask.originalUrl}
+        title={`${subtask.title}\n${subtask.originalUrl}`}
         onClick={() => onOpen(subtask.originalUrl)}
       >
         {subtask.title}

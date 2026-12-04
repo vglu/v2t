@@ -89,6 +89,7 @@
     "cancel": "Cancel check",
     "details": "Technical details",
     "use_firefox": "Use Firefox",
+    "why_firefox": "This is so YouTube is less likely to take you for a robot.",
     "firefox_chosen": "Firefox is chosen. Nothing is repeated by itself: check or start the download again when you are ready.",
     "result": {
       "ok": {
@@ -104,7 +105,7 @@
         "todo": "Close the browser completely and check again. If this is Chrome, Edge or Brave, use Firefox."
       },
       "rateLimited": {
-        "what": "YouTube says there were too many requests.",
+        "what": "YouTube asks you to wait (it is not your fault).",
         "todo": "Wait about an hour before trying again. Signing in with a separate account in Firefox can help."
       },
       "botCheck": {
