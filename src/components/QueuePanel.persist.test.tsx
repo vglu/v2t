@@ -7,6 +7,7 @@
 import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import i18n from "../i18n";
 import { defaultAppSettings } from "../types/settings";
 import type { QueueItem } from "../types/queue";
 import { asArtifact, storedState } from "../lib/queueLifecycle/testPorts";
@@ -1110,5 +1111,102 @@ describe("card 91: the scenario of a record", () => {
     await click(screen.getByTestId("start-queue"));
 
     expect(asked).toBe(true);
+  });
+
+  it.each([
+    [true, "summary"],
+    [false, "text"],
+  ])(
+    "an old queue takes it from the switch once the settings are read (%s)",
+    async (generateBrief, scenario) => {
+      const done: QueueItem = {
+        ...storedItem("b"),
+        acquire: { status: "done", attempts: 1 },
+        transcribe: { status: "done", attempts: 1 },
+      };
+      mockBackend({ load_ui_queue: () => [storedItem("a"), done] });
+      // Until the settings are read, the panel holds the defaults.
+      const view = render(
+        <QueuePanel settings={settings} settingsReady={false} readinessComplete={false} />,
+      );
+      await settle();
+      view.rerender(
+        <QueuePanel
+          settings={{ ...withBrief, generateBrief }}
+          settingsReady={true}
+          readinessComplete={true}
+        />,
+      );
+      await afterDebounce();
+
+      expect(lastSaved().map((it) => it.scenario)).toEqual([scenario, "text"]);
+    },
+  );
+
+  it.each([
+    ["turned on", false, true, "summary"],
+    ["turned off", true, true, "text"],
+    ["confirmed", false, false, "summary"],
+  ])(
+    "the chip, %s, changes the rows not started yet",
+    async (_name, generateBrief, acknowledged, scenario) => {
+      mockBackend({ load_ui_queue: () => [] });
+      render(
+        <QueuePanel
+          settings={{ ...withBrief, generateBrief, briefProviderPrivacyAcknowledged: acknowledged }}
+          readinessComplete={true}
+          onPersistSettings={() => {}}
+        />,
+      );
+      await settle();
+      await addUrl("https://example.com/new");
+      await click(screen.getByTestId("output-chip-brief"));
+      if (!acknowledged) await click(button(/i understand/i));
+      await afterDebounce();
+
+      expect(lastSaved()[0].scenario).toBe(scenario);
+    },
+  );
+});
+
+describe("card 91: the summary on a finished record", () => {
+  const finished = (extra: Partial<QueueItem>): QueueItem => ({
+    ...storedItem("a"),
+    acquire: { status: "done", attempts: 1 },
+    transcribe: { status: "done", attempts: 1 },
+    transcriptPath: "C:\\Out\\a.txt",
+    ...extra,
+  });
+
+  async function openFinished(extra: Partial<QueueItem>, geminiApiKey: string) {
+    mockBackend({ load_ui_queue: () => [finished(extra)] });
+    render(<QueuePanel settings={{ ...settings, geminiApiKey }} readinessComplete={true} />);
+    await settle();
+    openRecord();
+  }
+
+  afterEach(async () => {
+    await i18n.changeLanguage("en");
+  });
+
+  it.each([
+    ["en", "no language model is set up"],
+    ["ru", "не настроена языковая модель"],
+    ["uk", "не налаштовано мовну модель"],
+  ])("says why there is no summary (%s)", async (language, text) => {
+    await i18n.changeLanguage(language);
+    await openFinished({ scenario: "summary", summaryIssue: "summaryNotConfigured" }, "");
+
+    expect(screen.getByText(new RegExp(text))).toHaveTextContent("stored-a");
+  });
+
+  it.each([
+    ["text", "test-key", true],
+    ["text", "", false],
+    ["summary", "", true],
+  ] as const)("offers Brief (%s, key %j: %s)", async (scenario, key, shown) => {
+    await openFinished({ scenario }, key);
+
+    expect(screen.queryByRole("button", { name: "Brief" }) !== null).toBe(shown);
   });
 });

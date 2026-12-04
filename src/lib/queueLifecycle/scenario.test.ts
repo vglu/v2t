@@ -51,11 +51,62 @@ describe("scenario of a record", () => {
     expect(h.items().map((it) => it.scenario)).toEqual(["text", "summary"]);
   });
 
-  it("is text for a row saved before scenarios existed", async () => {
-    const h = harness();
-    await h.seed(row("old"), row("kept", "pending", "pending", { scenario: "summary" }));
+  it.each(["summary", "text"] as const)(
+    "of an old unfinished row is the default given after the load (%s)",
+    async (scenario) => {
+      const h = harness();
+      await h.seed(
+        row("waiting"),
+        row("stopped", "done", "cancelled", { artifact: artifact("stopped") }),
+        row("ready", "done", "done"),
+        row("kept", "pending", "pending", { scenario: "text" }),
+      );
 
-    expect(h.items().map((it) => it.scenario)).toEqual(["text", "summary"]);
+      h.queue.applyDefaultScenario(scenario);
+
+      expect(h.items().map((it) => it.scenario)).toEqual([scenario, scenario, "text", "text"]);
+    },
+  );
+});
+
+describe("setScenarioForPending", () => {
+  it("changes only the rows no stage has started on", async () => {
+    const h = harness();
+    const text = { scenario: "text" as const };
+    await h.seed(
+      row("running", "pending", "pending", text),
+      row("pending", "pending", "pending", text),
+      row("downloaded", "done", "pending", { ...text, artifact: artifact("downloaded") }),
+      row("ready", "done", "done", text),
+    );
+    void h.queue.start({ ...ready, acquireConcurrency: 1, transcribeConcurrency: 0 }, options);
+    await tick();
+
+    h.queue.setScenarioForPending("summary");
+
+    expect(h.items().map((it) => it.scenario)).toEqual(["text", "summary", "text", "text"]);
+    h.queue.setScenarioForPending("text");
+    expect(h.item("pending").scenario).toBe("text");
+  });
+});
+
+describe("what a record lacks, before the start", () => {
+  it("is logged with its code, row by row", async () => {
+    const h = harness();
+    await h.seed(
+      row("link"),
+      row("file", "pending", "pending", { kind: "file", scenario: "summary" }),
+      row("fine", "pending", "pending", { kind: "file", scenario: "text" }),
+    );
+
+    void h.queue.start(notReady, { canDownloadUrls: false });
+
+    expect(h.log.filter((e) => e.kind === "missing")).toEqual([
+      { kind: "missing", code: "ytDlpMissing", label: "link" },
+      { kind: "missing", code: "summaryNotConfigured", label: "file" },
+    ]);
+    // The file rows run all the same; the link waits.
+    expect(h.acquire.map((c) => c.job.id)).toEqual(["file", "fine"]);
   });
 });
 
