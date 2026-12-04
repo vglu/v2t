@@ -6,11 +6,13 @@ export type MockState = {
   replies: Record<string, unknown>;
   /** Commands that fail, with their error text. */
   failures?: Record<string, string>;
+  /** Commands that never answer: the state "still working". */
+  hangs?: string[];
 };
 
 /** Must run before `page.goto`. */
 export async function installTauriMock(page: Page, state: MockState): Promise<void> {
-  await page.addInitScript(({ replies, failures }: MockState) => {
+  await page.addInitScript(({ replies, failures, hangs }: MockState) => {
     let nextId = 1;
     const w = window as unknown as Record<string, unknown>;
     w.isTauri = true;
@@ -37,6 +39,7 @@ export async function installTauriMock(page: Page, state: MockState): Promise<vo
       invoke: async (cmd: string, args?: { event?: string; handler?: number }) => {
         invoked.push(cmd);
         if (failures && cmd in failures) throw failures[cmd];
+        if (hangs?.includes(cmd)) return new Promise(() => {});
         if (cmd === "plugin:event|listen") {
           const event = args?.event ?? "";
           listeners.set(event, [...(listeners.get(event) ?? []), args?.handler ?? 0]);

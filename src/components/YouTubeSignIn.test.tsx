@@ -163,7 +163,10 @@ describe("turned on", () => {
     await settle();
 
     expect(changed).toHaveBeenLastCalledWith(CHROME);
-    expect(asked("detect_browser_profiles").at(-1)?.args).toEqual({ browser: "chrome" });
+    expect(asked("detect_browser_profiles").map((c) => c.args)).toEqual([
+      { browser: "firefox" },
+      { browser: "chrome" },
+    ]);
 
     fireEvent.click(toggle());
     expect(changed).toHaveBeenLastCalledWith(OFF);
@@ -292,7 +295,10 @@ describe("'Use Firefox'", () => {
   it.each(["rateLimited", "botCheck"] as const)(
     "after %s changes the cookie fields only and repeats nothing",
     (reason) => {
-      render(<SignInTrouble reason={reason} settings={OFF} onUseFirefox={usedFirefox} />);
+      const trouble = (settings: SignInFields) => (
+        <SignInTrouble reason={reason} settings={settings} onUseFirefox={usedFirefox} />
+      );
+      const view = render(trouble(OFF));
       expect(screen.getByText(en.youtube_signin.result[reason].what)).toBeInTheDocument();
       expect(screen.getByText(en.youtube_signin.separate_account)).toBeInTheDocument();
       expect(usedFirefox).not.toHaveBeenCalled();
@@ -301,6 +307,8 @@ describe("'Use Firefox'", () => {
 
       expect(usedFirefox.mock.calls).toEqual([[FIREFOX]]);
       expect(calls).toEqual([]);
+      // The parent shows what it was told to save.
+      view.rerender(trouble(FIREFOX));
       expect(screen.getByText(en.youtube_signin.firefox_chosen)).toBeInTheDocument();
       expect(useFirefoxButton()).toBeNull();
     },

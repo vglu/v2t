@@ -15,6 +15,7 @@ import {
 } from "../lib/invokeSafe";
 import { SPEECH_LANGUAGE_OPTIONS } from "../lib/speechLanguages";
 import { BriefServiceFields } from "./BriefServiceFields";
+import { YouTubeSignIn } from "./YouTubeSignIn";
 import { diarizeBlock, speakersAllowedForLanguage } from "../lib/effectiveSettings";
 import {
   clampBrowserWhisperModel,
@@ -25,7 +26,6 @@ import type { PrefsDepth, PrefsFocus } from "../types/preferences";
 import type {
   AppSettings,
   BriefProviderKind,
-  CookiesFromBrowser,
   GpuInfo,
   TranscriptionMode,
   UiLanguage,
@@ -1508,44 +1508,12 @@ export function SettingsPanel({
               {denoDlError ? <p className="hint" style={{ color: "var(--bad)" }}>{denoDlError}</p> : null}
             </div>
           ) : null}
-          <label className="field">
-            <span>{t("media_tools.cookies_label")}</span>
-            <select
-              aria-label={t("media_tools.cookies_aria")}
-              value={settings.cookiesFromBrowser}
-              onChange={(e) =>
-                // A profile belongs to the browser it was chosen for.
-                onChange({
-                  ...settings,
-                  cookiesFromBrowser: e.target.value as CookiesFromBrowser,
-                  cookiesProfile: null,
-                })
-              }
-            >
-              <option value="chrome">{t("media_tools.cookies_options.chrome")}</option>
-              <option value="brave">{t("media_tools.cookies_options.brave")}</option>
-              <option value="edge">{t("media_tools.cookies_options.edge")}</option>
-              <option value="firefox">{t("media_tools.cookies_options.firefox")}</option>
-              <option value="none">{t("media_tools.cookies_options.none")}</option>
-            </select>
-          </label>
-          <p className="hint">
-            <Trans
-              i18nKey="media_tools.cookies_hint"
-              t={t}
-              components={{
-                strong: <strong />,
-                code: <code />,
-                a: (
-                  <a
-                    href="https://github.com/yt-dlp/yt-dlp/issues/10927"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  />
-                ),
-              }}
-            />
-          </p>
+          {/* Temporary place, until the new settings screen (card 102). */}
+          <YouTubeSignIn
+            settings={settings}
+            onChange={(fields) => onChange({ ...settings, ...fields })}
+            onUseFirefox={(fields) => void onPersistChange((fresh) => ({ ...fresh, ...fields }))}
+          />
           <label className="field checkbox">
             <input
               type="checkbox"
