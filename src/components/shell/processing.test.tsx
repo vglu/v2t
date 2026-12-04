@@ -377,6 +377,23 @@ describe("what else the record says", () => {
     expect(screen.getByTestId("refused-next")).toHaveTextContent(words);
   });
 
+  it.each(["none", "firefox"] as const)("says to wait only once: %s", (browser) => {
+    view(refused("HTTP Error 429: Too Many Requests"), {
+      signIn: { cookiesFromBrowser: browser, cookiesProfile: null },
+    });
+    expect(document.body.textContent?.match(/Wait about an hour/g)).toHaveLength(1);
+  });
+
+  it("has its one 'Retry' in the block of the refusal, above the details", async () => {
+    const { spies } = view(refused("HTTP Error 429: Too Many Requests"));
+    const retry = screen.getByRole("button", { name: "Retry this video" });
+    const block = screen.getByTestId("signin-result");
+    expect(retry.closest(".record-refused")).not.toBeNull();
+    expect(retry.compareDocumentPosition(block) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await userEvent.click(retry);
+    expect(spies.onRetry).toHaveBeenCalledOnce();
+  });
+
   it("says why Firefox, and that waiting is not the person's fault", () => {
     view(refused("HTTP Error 429: Too Many Requests"));
     const block = screen.getByTestId("signin-result");

@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
+use std::time::Duration;
 
 use tokio_util::sync::CancellationToken;
 
@@ -81,6 +82,12 @@ impl JobCancelRegistry {
         }
     }
 
+    /// Cancel everything and wait until every stage has let go of its slot, so
+    /// that its child processes are gone. `false`: some did not within `limit`.
+    pub async fn cancel_all_and_wait(&self, _limit: Duration) -> bool {
+        false
+    }
+
     /// Cancel every active job (e.g. app exit).
     pub fn cancel_all(&self) {
         let g = self.inner.lock().unwrap();
@@ -105,6 +112,35 @@ mod tests {
         assert!(!reg.has_work());
         reg.register_brief_retry("j1").unwrap();
         assert!(reg.has_work());
+    }
+
+    /// Card 97: closing waits for the stages to end, not only asks them to.
+    #[tokio::test(start_paused = true)]
+    async fn closing_waits_until_the_cancelled_stages_are_gone() {
+        let reg = std::sync::Arc::new(JobCancelRegistry::default());
+        let token = reg.register_job("j1:acquire");
+        let stage = {
+            let reg = reg.clone();
+            tokio::spawn(async move {
+                token.cancelled().await;
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                reg.finish_job("j1:acquire");
+            })
+        };
+        assert!(reg.cancel_all_and_wait(Duration::from_secs(3)).await);
+        assert!(!reg.has_work());
+        stage.await.unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn closing_does_not_wait_for_ever_on_a_stuck_stage() {
+        let reg = JobCancelRegistry::default();
+        let token = reg.register_job("stuck");
+        let before = tokio::time::Instant::now();
+        assert!(!reg.cancel_all_and_wait(Duration::from_secs(3)).await);
+        assert!(before.elapsed() >= Duration::from_secs(3));
+        assert!(before.elapsed() < Duration::from_secs(4));
+        assert!(token.is_cancelled());
     }
 
     #[test]

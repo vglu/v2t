@@ -180,4 +180,64 @@ describe("closing the window while work goes on", () => {
     // The next record is not started on the way out.
     expect(downloads.has("b")).toBe(false);
   });
+
+  // Rust closes without asking when the page stays silent, so the page speaks.
+  it("tells Rust that the question is shown, and that 'Stay' was chosen", async () => {
+    const user = await running();
+    await ask();
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("close_question_shown"));
+    expect(invoke).not.toHaveBeenCalledWith("close_question_stay");
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Stay" }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("close_question_stay"));
+  });
+
+  it("tells it again for a question asked a second time", async () => {
+    await running();
+    await ask();
+    await ask();
+    await waitFor(() =>
+      expect(invoke.mock.calls.filter(([cmd]) => cmd === "close_question_shown")).toHaveLength(2),
+    );
+  });
+
+  it("says that the window could not be closed", async () => {
+    const user = await running();
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "confirm_close") throw "destroy failed";
+    });
+    await ask();
+    await user.click(
+      within(screen.getByRole("dialog")).getByRole("button", { name: "Stop and close" }),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent("could not be closed");
+  });
+});
+
+describe("the videos of a playlist", () => {
+  it("marks the video the progress event names", async () => {
+    await running();
+    act(() =>
+      handlers.get("playlist-resolved")!({
+        payload: {
+          jobId: "a",
+          playlistTitle: "Reels",
+          subtasks: [1, 2, 3].map((index) => ({
+            id: `v${index}`,
+            index,
+            title: `video ${index}`,
+            originalUrl: `https://youtu.be/v${index}`,
+          })),
+        },
+      }),
+    );
+    act(() =>
+      handlers.get("queue-job-progress")!({
+        payload: { jobId: "a", phase: "yt-dlp", message: "", subtaskIndex: 2, subtaskTotal: 3 },
+      }),
+    );
+    openRecord("Reels");
+    expect(screen.getByTestId("subtask-row-2")).toHaveTextContent("in progress");
+    expect(screen.getByTestId("subtask-row-1")).toHaveTextContent("waiting");
+    expect(screen.getByTestId("subtask-row-3")).toHaveTextContent("waiting");
+  });
 });

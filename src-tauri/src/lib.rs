@@ -36,6 +36,7 @@ pub mod brief_pipeline;
 pub mod brief_provider;
 mod cancel_registry;
 mod castbox;
+mod close_guard;
 pub mod deps;
 mod diarize;
 mod doc_extract;
