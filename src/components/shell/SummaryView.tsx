@@ -3,7 +3,7 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next";
 import { sendLines, serviceLabel } from "../../lib/addInput";
 import { loadSummary, type SavedSummary } from "../../lib/briefResult";
-import { briefServiceReady } from "../../lib/briefService";
+import { briefServiceReady, isLocalAddress } from "../../lib/briefService";
 import { nameAndFolder } from "../../lib/transcriptText";
 import type { QueueItem } from "../../types/queue";
 import type { AppSettings } from "../../types/settings";
@@ -13,6 +13,19 @@ const TICK_MS = 2000;
 
 /** What the transcript under the summary is given. */
 export type TranscriptSlot = { main: boolean; jump?: Jump };
+
+/** What is saved of the summary, for the state in the head of the record. */
+export type SummaryKept = "none" | "incomplete" | "whole";
+
+type Copied = { what: "summary" | "tasks"; ok: boolean; fresh: boolean };
+
+/** What the summary lacks, by the keys of `summary.lacks`. */
+const lacksOf = ({ incomplete }: SavedSummary["result"]) =>
+  [
+    incomplete.withoutFrames ? ("frames" as const) : null,
+    incomplete.transcriptGaps ? ("gaps" as const) : null,
+    incomplete.missingParts.includes("markdown") ? ("markdown" as const) : null,
+  ].filter((lack) => lack !== null);
 
 type Props = {
   item: QueueItem;
@@ -29,6 +42,8 @@ type Props = {
   onOpenFile: (path: string) => void;
   onReveal: (path: string) => void;
   transcript: (slot: TranscriptSlot) => ReactNode;
+  /** Said once the disk has answered. */
+  onKept: (kept: SummaryKept) => void;
 };
 
 export function SummaryView({
@@ -43,12 +58,13 @@ export function SummaryView({
   onOpenFile,
   onReveal,
   transcript,
+  onKept,
 }: Props) {
   const { t } = useTranslation("shell");
   const { t: tQueue } = useTranslation("queue");
   // Undefined: not asked yet. Null: there is none.
   const [saved, setSaved] = useState<SavedSummary | null>();
-  const [copied, setCopied] = useState<"copied" | "copy_failed" | null>(null);
+  const [copied, setCopied] = useState<Copied | null>(null);
   // Null: the user has not chosen; without a summary the text is shown.
   const [chosen, setChosen] = useState<boolean | null>(null);
   const [jump, setJump] = useState<Jump>();
@@ -71,11 +87,24 @@ export function SummaryView({
     };
   }, [load, running]);
 
+  // The tick goes; what is on the clipboard stays said.
   useEffect(() => {
-    if (copied !== "copied") return;
-    const timer = window.setTimeout(() => setCopied(null), TICK_MS);
+    if (!copied?.ok || !copied.fresh) return;
+    const timer = window.setTimeout(() => setCopied({ ...copied, fresh: false }), TICK_MS);
     return () => window.clearTimeout(timer);
   }, [copied]);
+
+  const kept: SummaryKept | undefined =
+    saved === undefined
+      ? undefined
+      : saved === null
+        ? "none"
+        : lacksOf(saved.result).length > 0
+          ? "incomplete"
+          : "whole";
+  useEffect(() => {
+    if (kept) onKept(kept);
+  }, [kept, onKept]);
 
   const issue = running ? undefined : item.summaryIssue;
   const shown = chosen ?? saved === null;
@@ -85,16 +114,27 @@ export function SummaryView({
     : undefined;
   const service = to && "to" in to ? to.to.name : undefined;
 
-  function copy(words: string) {
+  function copy(what: Copied["what"], words: string) {
     setCopied(null);
     new Promise<void>((resolve) => resolve(navigator.clipboard.writeText(words))).then(
-      () => setCopied("copied"),
-      () => setCopied("copy_failed"),
+      () => setCopied({ what, ok: true, fresh: true }),
+      () => setCopied({ what, ok: false, fresh: true }),
     );
   }
 
   const repeat = (primary: boolean) => (
     <div className="summary-repeat">
+      {/* Before the button: it is read before it is pressed. */}
+      <p className="summary-cloud" id="summary-repeat-note" data-testid="summary-repeat-note">
+        {t("summary.again_note")}
+        {service
+          ? ` ${t(item.briefVideo ? "summary.again_sends_frames" : "summary.again_sends", {
+              to: service,
+            })}`
+          : ready
+            ? ` ${t("add.send.summaryStays")}`
+            : ""}
+      </p>
       <button
         type="button"
         className={primary ? "primary" : undefined}
@@ -103,14 +143,6 @@ export function SummaryView({
       >
         {t("summary.again")}
       </button>
-      <p className="record-note" id="summary-repeat-note">
-        {t("summary.again_note")}
-        {service
-          ? ` ${t(item.briefVideo ? "summary.again_sends_frames" : "summary.again_sends", {
-              to: service,
-            })}`
-          : ""}
-      </p>
     </div>
   );
 
@@ -171,57 +203,70 @@ export function SummaryView({
     </section>
   );
 
-  function summaryOf({ files, result, clipboard }: SavedSummary) {
-    const lacks = [
-      result.incomplete.withoutFrames ? t("summary.lacks.frames") : null,
-      result.incomplete.transcriptGaps ? t("summary.lacks.gaps") : null,
-      result.incomplete.missingParts.includes("markdown") ? t("summary.lacks.markdown") : null,
-    ].filter(Boolean);
+  /** A copy button; the tick shows on the one that was pressed. */
+  const copyButton = (what: Copied["what"], words: string, more: object) => (
+    <button type="button" onClick={() => copy(what, words)} {...more}>
+      {copied?.ok && copied.fresh && copied.what === what ? (
+        <>
+          <span aria-hidden="true">✓ </span>
+          {t("result.copied")}
+        </>
+      ) : (
+        t(what === "summary" ? "summary.copy" : "summary.copy_tasks")
+      )}
+    </button>
+  );
+
+  /** Who wrote the summary and where the text went for it. */
+  function madeBy({ madeBy: by, incomplete }: SavedSummary["result"]) {
+    if (!by.host) return null;
+    const { name } = serviceLabel(by.host);
+    const frames = item.briefVideo && !incomplete.withoutFrames;
+    return (
+      <div className="summary-cloud" data-testid="summary-made-by">
+        <p title={[by.model, by.host].filter(Boolean).join(", ")}>
+          {t("summary.made_by", { who: name })}
+        </p>
+        <p>
+          {isLocalAddress(`http://${by.host}`)
+            ? t("add.send.summaryStays")
+            : t(frames ? "summary.sent_frames" : "summary.sent", { to: name })}
+        </p>
+      </div>
+    );
+  }
+
+  function summaryOf({ files, result, clipboard, tasks }: SavedSummary) {
+    const lacks = lacksOf(result).map((lack) => t(`summary.lacks.${lack}`));
     const { folder } = nameAndFolder(files.data);
     const names = [files.pdf, files.markdown]
       .filter((file): file is string => Boolean(file))
       .map((file) => nameAndFolder(file).name);
-    const { model, host } = result.madeBy;
-    const author = [host ? serviceLabel(host).name : "", model].filter(Boolean).join(", ");
-    const ticked = copied === "copied";
+    const held = copied?.ok ? copied.what : null;
     return (
       <div className="summary-result" data-testid="summary-result">
         <div className="record-actions result-actions">
-          <button
-            type="button"
-            className={main && !issue ? "primary result-copy" : "result-copy"}
-            onClick={() => copy(clipboard)}
-          >
-            {ticked ? (
-              <>
-                <span aria-hidden="true">✓ </span>
-                {t("result.copied")}
-              </>
-            ) : (
-              t("summary.copy")
-            )}
-          </button>
-          {files.pdf ? (
-            <button type="button" onClick={() => onOpenFile(files.pdf!)}>
-              {t("summary.open_pdf")}
-            </button>
-          ) : null}
-          {files.markdown ? (
-            <button type="button" onClick={() => onOpenFile(files.markdown!)}>
-              {t("summary.open_markdown")}
-            </button>
-          ) : null}
-          <button type="button" onClick={() => onReveal(files.pdf ?? files.data)}>
-            {tQueue("actions.show_in_folder")}
-          </button>
+          {copyButton("summary", clipboard, {
+            className: main && !issue ? "primary result-copy" : "result-copy",
+            "aria-describedby": "summary-copy-hint",
+          })}
+          {result.tasks.length > 0 ? copyButton("tasks", tasks, {}) : null}
         </div>
+        <p className="record-note" id="summary-copy-hint">
+          {t(held ? `summary.held_${held}` : "summary.copy_hint")}
+        </p>
         <p
-          className={ticked || !copied ? "sr-only" : "result-copied"}
+          className={copied && !copied.ok ? "result-copied" : "sr-only"}
           role="status"
           aria-live="polite"
         >
-          {copied ? t(`result.${copied}`) : ""}
+          {copied && !copied.ok
+            ? t("result.copy_failed")
+            : copied?.fresh
+              ? t("result.copied")
+              : ""}
         </p>
+        {madeBy(result)}
         {lacks.length > 0 ? (
           <p className="record-note record-partial" data-testid="summary-incomplete">
             {t("summary.incomplete", { what: lacks.join("; ") })}
@@ -232,7 +277,6 @@ export function SummaryView({
           <h3>{t("summary.short")}</h3>
           <p>{result.summary || result.purpose || t("summary.none")}</p>
         </section>
-        {items(t("summary.decisions"), result.decisions)}
         <section>
           <h3>{t("summary.tasks")}</h3>
           {result.tasks.length > 0 ? (
@@ -251,13 +295,28 @@ export function SummaryView({
             <p className="record-note">{t("summary.none")}</p>
           )}
         </section>
+        {items(t("summary.decisions"), result.decisions)}
         {items(t("summary.questions"), result.openQuestions)}
 
+        <div className="record-actions summary-files">
+          {files.pdf ? (
+            <button type="button" onClick={() => onOpenFile(files.pdf!)}>
+              {t("summary.open_pdf")}
+            </button>
+          ) : null}
+          {files.markdown ? (
+            <button type="button" onClick={() => onOpenFile(files.markdown!)}>
+              {t("summary.open_markdown")}
+            </button>
+          ) : null}
+          <button type="button" onClick={() => onReveal(files.pdf ?? files.data)}>
+            {tQueue("actions.show_in_folder")}
+          </button>
+        </div>
         <p className="record-note">
           {names.length > 0 ? `${t("summary.saved", { files: names.join(", ") })} ` : ""}
           <span className="record-path">{folder}</span>
         </p>
-        {author ? <p className="record-note">{t("summary.made_by", { who: author })}</p> : null}
       </div>
     );
   }

@@ -52,6 +52,7 @@ function Sheet({ text, jump }: { text: string; jump?: Jump }) {
         {all.slice(0, count).map((words, i) =>
           i === at ? (
             <p key={i} ref={marked} className="result-at" tabIndex={-1}>
+              <span className="result-at-time">{jump!.time}</span>
               {words}
             </p>
           ) : (

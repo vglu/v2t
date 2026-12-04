@@ -777,12 +777,21 @@ fn record_transcripts(app: tauri::AppHandle) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// A saved summary as plain text, for the clipboard.
+/// A saved summary as plain text, for the clipboard; with `tasks`, its tasks only.
 #[tauri::command]
-async fn brief_result_clipboard(app: tauri::AppHandle, path: String) -> Result<String, String> {
+async fn brief_result_clipboard(
+    app: tauri::AppHandle,
+    path: String,
+    tasks: Option<bool>,
+) -> Result<String, String> {
     let settings = settings::load(&app)?;
     let records = record_transcripts(app);
-    brief_result::clipboard(&path, settings.output_dir.as_deref(), &records)
+    let text = if tasks == Some(true) {
+        brief_result::tasks_clipboard
+    } else {
+        brief_result::clipboard
+    };
+    text(&path, settings.output_dir.as_deref(), &records)
 }
 
 /// Where the summary of a record is saved; `null` when it has none.

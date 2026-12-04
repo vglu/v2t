@@ -1,5 +1,24 @@
 /** What is known about the work on a record, for the words of the screen (card 97). */
-import type { JobProgressSnapshot, QueueItem } from "../../types/queue";
+import {
+  itemStatus,
+  type JobProgressSnapshot,
+  type QueueItem,
+  type QueueItemStatus,
+} from "../../types/queue";
+
+/** The state of a record as it is told: "done" only when what was asked for is there. */
+export type ShownStatus = QueueItemStatus | "text_only" | "incomplete";
+
+export function shownStatus(item: QueueItem): ShownStatus {
+  const status = itemStatus(item);
+  return status === "done" && item.scenario === "summary" && item.summaryIssue
+    ? "text_only"
+    : status;
+}
+
+/** "Part 2 of 5": parts of a summary are parts of the recording, and are said so. */
+export const partKey = (stage: Stage) =>
+  stage === "summarising" ? "processing.part_of_recording" : "processing.part";
 
 export type Stage = "downloading" | "preparing" | "transcribing" | "summarising" | "waitingTurn";
 

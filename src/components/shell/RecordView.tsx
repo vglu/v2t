@@ -1,4 +1,4 @@
-import type { ComponentProps } from "react";
+import { type ComponentProps, useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { errorReason, isImageOrDocument } from "../../lib/addInput";
 import { recordTitle } from "../../lib/queueLifecycle/queue";
@@ -7,11 +7,11 @@ import { itemStatus, type JobProgressSnapshot, type QueueItem } from "../../type
 import type { AppSettings } from "../../types/settings";
 import { SubtaskList } from "../SubtaskList";
 import { type SignInFields, SignInTrouble } from "../YouTubeSignIn";
-import { keepsWork, processingOf } from "./processing";
+import { keepsWork, partKey, processingOf, shownStatus } from "./processing";
 import { ProcessingPanel } from "./ProcessingPanel";
 import { ResultText } from "./ResultText";
 import { StatusMark } from "./StatusMark";
-import { SummaryView } from "./SummaryView";
+import { type SummaryKept, SummaryView } from "./SummaryView";
 
 /** Which button of the screen is the main one; the others are secondary. */
 export type RecordPrimary = "continue" | "retry" | "open" | null;
@@ -148,17 +148,38 @@ export function RecordView({
       : null;
   // What a stop leaves, by what is stored on the record.
   const after = keepsWork(item) ? "keeps" : item.kind === "url" ? "restarts" : "restarts_file";
+  // A finished "summary" record shows the summary, with the text under it.
+  const summaryScreen = Boolean(ready) && item.scenario === "summary";
+  // What the disk has of the summary, once the summary screen has asked.
+  const [found, setFound] = useState<{ of: string; kept: SummaryKept }>();
+  const onKept = useCallback(
+    (kept: SummaryKept) => setFound({ of: `${item.id}\n${ready}`, kept }),
+    [item.id, ready],
+  );
+  const kept = found?.of === `${item.id}\n${ready}` ? found.kept : undefined;
+  // "Done" only when there is a summary to show.
+  const told = !summaryScreen || status !== "done"
+    ? status
+    : briefRunning
+      ? "running"
+      : kept === "incomplete"
+        ? "incomplete"
+        : kept === "whole"
+          ? "done"
+          : kept === "none"
+            ? "text_only"
+            : shownStatus(item);
   // What the screen reader hears: a new state or stage, and each quarter.
   const quarter = Math.floor((processing?.percent ?? 0) / 25) * 25;
   const announcement = processing
     ? [
         t(`processing.stage.${processing.stage}`),
-        processing.part ? t("processing.part", processing.part) : "",
+        processing.part ? t(partKey(processing.stage), processing.part) : "",
         quarter > 0 ? `${quarter}%` : "",
       ]
         .filter(Boolean)
         .join(", ")
-    : t(`status.${status}`, { defaultValue: t("status.pending") });
+    : t(`status.${told}`, { defaultValue: t("status.pending") });
   // Only what concerns this record: no summary for who asked for the text, no
   // word about images where there are none.
   const reasons = (item.reasons ?? []).filter(
@@ -211,9 +232,7 @@ export function RecordView({
       {t("result.summary")}
     </button>
   ) : null;
-  // A finished "summary" record shows the summary, with the text under it.
-  const summaryScreen = Boolean(ready) && item.scenario === "summary";
-  const text = (more: Partial<ComponentProps<typeof ResultText>> = {}) => (
+  const text =(more: Partial<ComponentProps<typeof ResultText>> = {}) => (
     <ResultText
       item={item}
       path={ready!}
@@ -239,9 +258,9 @@ export function RecordView({
   return (
     <article className="record">
       <header className="record-head">
-        <p className={`state-label state-badge state--${status}`}>
-          <StatusMark status={status} />
-          <span>{t(`status.${status}`)}</span>
+        <p className={`state-label state-badge state--${told}`}>
+          <StatusMark status={told} />
+          <span>{t(`status.${told}`)}</span>
         </p>
         <p className="sr-only" role="status" aria-live="polite" data-testid="record-announce">
           {announcement}
@@ -333,6 +352,7 @@ export function RecordView({
             onOpenFile={onOpenFile}
             onReveal={onReveal}
             transcript={(slot) => text({ ...slot, summary: null, summaryRunning: false })}
+            onKept={onKept}
           />
         ) : ready ? (
           <>

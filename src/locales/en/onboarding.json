@@ -14,7 +14,7 @@
     "run": "Run jobs"
   },
   "intent": {
-    "intro": "Pick a starting profile. You can change it later in Preferences.",
+    "intro": "Pick a starting profile. You can change it later in Settings.",
     "group_aria": "Usage profile",
     "label": {
       "simple": "Simple",
@@ -34,7 +34,7 @@
     "skip": "Finish later",
     "done": "Done",
     "saving": "Saving…",
-    "open_settings": "Open Preferences",
+    "open_settings": "Open Settings",
     "close_aria": "Close"
   },
   "checklist_tip": "The checklist on the main screen updates as you go.",
@@ -42,8 +42,8 @@
     "intro": "<strong>Video to Text</strong> turns video, audio, and links into text files. A short setup matches your profile — then you can start the queue."
   },
   "done": {
-    "simple_tip": "Simple keeps advanced options hidden in Preferences. Switch profile anytime if you need WebVTT or stronger models.",
-    "power_tip": "REST, speakers, and other advanced controls live in Preferences → Tools & advanced."
+    "simple_tip": "Simple keeps advanced options hidden in Settings. Switch profile anytime if you need WebVTT or stronger models.",
+    "power_tip": "REST, speakers, and other advanced controls live in Settings → Tools & advanced."
   },
   "output": {
     "intro": "Choose where <strong>.txt</strong> transcripts are saved. <strong>Documents</strong> is the default and matches the checklist when selected.",
@@ -61,8 +61,8 @@
     "btn_install": "Install ffmpeg & yt-dlp for me",
     "btn_installing": "Downloading…",
     "install_success": "<strong>All set.</strong> ffmpeg and yt-dlp are installed; paths were saved. The checklist above should show them as found.",
-    "tip_manual": "Or install manually and set paths later in <strong>Preferences</strong>.",
-    "linux_hint": "On Linux install <code>ffmpeg</code> and <code>yt-dlp</code> with your package manager, then set paths in <strong>Preferences</strong>.",
+    "tip_manual": "Or install manually and set paths later in <strong>Settings</strong>.",
+    "linux_hint": "On Linux install <code>ffmpeg</code> and <code>yt-dlp</code> with your package manager, then set paths in <strong>Settings</strong>.",
     "js_runtimes_label": "yt-dlp JS runtimes (optional)",
     "js_runtimes_aria": "yt-dlp JavaScript runtimes for EJS",
     "js_runtimes_placeholder": "e.g. deno — see yt-dlp wiki (EJS)",

@@ -377,6 +377,29 @@ pub fn brief_plain_text(result: &BriefResult) -> String {
     blocks.join("\n\n")
 }
 
+/// The tasks alone, one on a line: `who — what — deadline`, only with what was
+/// said (card 87: nothing is written in place of an empty name or date).
+pub fn brief_tasks_text(result: &BriefResult) -> String {
+    result
+        .tasks
+        .iter()
+        .map(|task| {
+            [
+                task.assignee.as_deref(),
+                Some(task.description.as_str()),
+                task.deadline.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+            .map(one_line)
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" — ")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// Whether `path` is a summary of the record whose transcript is `stored`: beside
 /// it, under its name (`name`, `name (2)`, with `.fdd` for an FDD).
 fn is_summary_of(path: &Path, stored: &str) -> bool {
@@ -451,6 +474,15 @@ pub(crate) fn clipboard(
     records: &[String],
 ) -> Result<String, String> {
     read(path, results, records).map(|result| brief_plain_text(&result))
+}
+
+/// The tasks of a saved summary for the clipboard, under the rules of [`read`].
+pub(crate) fn tasks_clipboard(
+    path: &str,
+    results: Option<&str>,
+    records: &[String],
+) -> Result<String, String> {
+    read(path, results, records).map(|result| brief_tasks_text(&result))
 }
 
 /// The files of the summary of a record, for the window to show and open.

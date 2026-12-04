@@ -29,7 +29,13 @@ export type BriefFiles = {
   timed: string | null;
 };
 
-export type SavedSummary = { files: BriefFiles; result: BriefResult; clipboard: string };
+export type SavedSummary = {
+  files: BriefFiles;
+  result: BriefResult;
+  clipboard: string;
+  /** The tasks alone, one on a line. */
+  tasks: string;
+};
 
 /** Null: the record has no summary that can be shown. */
 export async function loadSummary(transcriptPath: string): Promise<SavedSummary | null> {
@@ -39,11 +45,12 @@ export async function loadSummary(transcriptPath: string): Promise<SavedSummary 
     if (!files?.data) return null;
     const path = files.data;
     // Read ahead: the clipboard is only open while the click is being handled.
-    const [result, clipboard] = await Promise.all([
+    const [result, clipboard, tasks] = await Promise.all([
       invoke<BriefResult | null>("read_brief_result", { path }),
       invoke<string>("brief_result_clipboard", { path }),
+      invoke<string>("brief_result_clipboard", { path, tasks: true }),
     ]);
-    return result ? { files, result, clipboard } : null;
+    return result ? { files, result, clipboard, tasks } : null;
   } catch {
     return null;
   }
