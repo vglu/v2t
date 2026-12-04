@@ -11,7 +11,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::brief_pipeline::{run_brief_tracks, run_pipeline_with_provider, TrackBrief};
 use crate::brief_provider::*;
-use crate::brief_result::{self, brief_plain_text, BriefResult};
+use crate::brief_result::{self, brief_plain_text, BriefResult, ResultTask};
 use crate::progress::{JobEvent, ProgressSink, SinkHandle};
 use crate::settings::{AppSettings, BriefDocMode, BriefProviderKind};
 
@@ -630,6 +630,44 @@ async fn the_clipboard_command_gives_the_plain_text_under_the_same_rules() {
 
     assert_eq!(text, brief_plain_text(&read_in(dir.path(), Path::new(path)).unwrap()));
     let refused = brief_result::clipboard(path, None, &[]).unwrap_err();
+    assert!(refused.starts_with("brief-outside:"), "{refused}");
+}
+
+#[test]
+fn the_tasks_alone_are_one_line_each_with_only_what_was_said() {
+    let task = |description: &str, assignee: Option<&str>, deadline: Option<&str>| ResultTask {
+        description: description.into(),
+        assignee: assignee.map(Into::into),
+        deadline: deadline.map(Into::into),
+        time: Some("00:01:00".into()),
+    };
+    let result = BriefResult {
+        title: "qqtitle".into(),
+        tasks: vec![
+            task("check\nthe installer", Some("Anna"), Some("Thursday")),
+            task("write the notes", None, None),
+            task("call", Some("Ben"), None),
+        ],
+        ..BriefResult::default()
+    };
+
+    assert_eq!(
+        brief_result::brief_tasks_text(&result),
+        "Anna — check the installer — Thursday\nwrite the notes\nBen — call"
+    );
+}
+
+#[tokio::test]
+async fn the_tasks_for_the_clipboard_are_read_under_the_same_rules() {
+    let dir = tempfile::tempdir().unwrap();
+    summarize(dir.path(), BriefDocMode::Brief).await;
+    let path = dir.path().join("talk.brief.json");
+    let path = path.to_str().unwrap();
+
+    let text = brief_result::tasks_clipboard(path, dir.path().to_str(), &[]).unwrap();
+
+    assert_eq!(text, "qqwho — qqnamedtask — qqdeadline\nqqorphantask");
+    let refused = brief_result::tasks_clipboard(path, None, &[]).unwrap_err();
     assert!(refused.starts_with("brief-outside:"), "{refused}");
 }
 

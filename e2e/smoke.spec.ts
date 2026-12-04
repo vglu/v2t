@@ -32,7 +32,7 @@ test("preferences sheet opens panel", async ({ page }) => {
   await page.getByTestId("open-preferences-header").click();
   await expect(page.getByTestId("preferences-sheet")).toBeVisible();
   await expect(
-    page.getByRole("heading", { name: "Preferences" }),
+    page.getByRole("heading", { name: "Settings", exact: true }),
   ).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Save changes" }),
