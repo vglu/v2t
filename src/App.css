@@ -2585,13 +2585,64 @@ button.feed-item:focus-visible {
 
 /* The main button stays in sight while the list above it grows. */
 @media (min-width: 760px) {
-  .add-screen .source-composer-actions {
+  .add-screen .source-composer-actions.is-pinned {
     position: sticky;
     z-index: 4;
     bottom: 0;
     padding: var(--space-2) 0;
     background: var(--sheet);
   }
+}
+
+/* A row of its own above the language and the button. */
+.source-composer-actions .send-line {
+  flex: 1 1 100%;
+  margin: 0;
+}
+
+.service-host {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.send-line .service-name,
+.consent-send .service-name {
+  font-size: 15px;
+  color: var(--ink);
+}
+
+.skipped-notice p {
+  margin: 0 0 var(--space-1);
+}
+
+.skipped-notice summary {
+  padding: var(--space-1) 0;
+  cursor: pointer;
+  color: var(--ink);
+  text-decoration: underline;
+}
+
+@media (max-width: 759px) {
+  .skipped-notice summary {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+  }
+}
+
+.skipped-notice ul {
+  max-height: 160px;
+  margin: 0;
+  padding-left: var(--space-4);
+  overflow-y: auto;
+}
+
+/* The second way of the setup notice: the add screen holds the main button. */
+.readiness-settings-btn.link-button {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  text-decoration: underline;
 }
 
 .drop-overlay {
@@ -2722,6 +2773,25 @@ button.feed-item:focus-visible {
   }
 
   .record {
+    gap: var(--space-2);
+  }
+
+  /* With something listed, the form above shrinks so the list shows over the pinned row. */
+  .add-screen .source-composer:has(.added) .drop-zone p {
+    display: none;
+  }
+
+  .add-screen .source-composer:has(.added) .url-field textarea {
+    height: 44px;
+  }
+
+  .add-screen .source-composer:has(.added) .added {
+    margin-top: var(--space-2);
+  }
+
+  .add-screen .source-composer:has(.added) .quick-language {
+    flex-direction: row;
+    align-items: center;
     gap: var(--space-2);
   }
 }

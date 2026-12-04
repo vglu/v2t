@@ -43,7 +43,16 @@ import type { AppSettings, CostEstimate } from "../types/settings";
 import { Modal } from "./Modal";
 import { QueueLoadError } from "./QueueLoadError";
 import { useSendConsent } from "./SendConsent";
-import { AddedList, DropOverlay, NotReady, ScenarioSwitch, SendLines } from "./shell/AddScreen";
+import {
+  AddedList,
+  DropOverlay,
+  NotReady,
+  ScenarioSwitch,
+  SendLines,
+  skipReport,
+  SkippedNotice,
+  type SkipReport,
+} from "./shell/AddScreen";
 import { RecordFeed } from "./shell/RecordFeed";
 import { type RecordPrimary, RecordView } from "./shell/RecordView";
 import { Wave } from "./shell/StatusMark";
@@ -189,7 +198,7 @@ export function QueuePanel({
   const [wholePlaylist, setWholePlaylist] = useState(false);
   const [dragging, setDragging] = useState(false);
   /** What the last folder or drop left out. */
-  const [skipped, setSkipped] = useState<{ inFolders: number; names: string[] } | null>(null);
+  const [skipped, setSkipped] = useState<SkipReport | null>(null);
   /** How many were dropped while a record was open. */
   const [droppedBehind, setDroppedBehind] = useState(0);
   /** The summary of a transcript file; null while none was asked. */
@@ -318,9 +327,7 @@ export function QueuePanel({
           appendLog(t("msg.added_paths_drop", { count: incoming.length }));
           return;
         }
-        const inFolders = expanded.skippedInFolders ?? 0;
-        const names = expanded.skippedNonMedia.map((path) => path.split(/[\\/]/).pop() || path);
-        setSkipped(inFolders > 0 || names.length > 0 ? { inFolders, names } : null);
+        setSkipped(skipReport(expanded));
         for (const folder of expanded.emptyFolders) {
           appendLog(
             t("msg.drop_empty_folder", { path: shortLabel(folder, 80) }),
@@ -588,7 +595,7 @@ export function QueuePanel({
   const getText = () =>
     oncePressed(async (release) => {
       if (!selected) await addUrlsFromDraft();
-      // A running queue must not keep "Add to list" waiting.
+      // A running queue must not keep "Only add" waiting.
       await startQueue(undefined, release);
     });
 
@@ -635,8 +642,7 @@ export function QueuePanel({
     // Expanding says how many files were left out; scanning alone does not.
     const expanded = await expandMediaPaths([dir.trim()], recursiveFolderScan);
     const files = expanded?.files ?? (await scanMediaFolder(dir.trim(), recursiveFolderScan));
-    const inFolders = expanded?.skippedInFolders ?? 0;
-    setSkipped(inFolders > 0 ? { inFolders, names: [] } : null);
+    setSkipped(expanded ? skipReport(expanded) : null);
     if (!files || files.length === 0) {
       appendLog(t("msg.no_media_found"));
       return;
@@ -1110,6 +1116,10 @@ export function QueuePanel({
     if (id === "new") setDroppedBehind(0);
   };
 
+  // Without a summary service only the text is made, and the button says so.
+  const makesSummary =
+    (selected?.scenario ?? scenario) === "summary" && briefServiceReady(settings);
+
   const mainButton = notReady ? (
     <NotReady what={notReady} onFix={onFix} />
   ) : (
@@ -1120,7 +1130,7 @@ export function QueuePanel({
       disabled={startDisabled}
       onClick={() => void getText()}
     >
-      {t("btn.start")}
+      {makesSummary ? tShell("add.make_summary") : t("btn.start")}
     </button>
   );
 
@@ -1243,6 +1253,12 @@ export function QueuePanel({
           <ScenarioSwitch value={scenario} onChange={chooseScenario} />
 
           <section className="source-composer">
+            {/* What is lacking comes first: it is the one thing to do. */}
+            {!selected && notReady ? <NotReady what={notReady} onFix={onFix} /> : null}
+            {scenario === "summary" && !briefServiceReady(settings) ? (
+              <NotReady what="summary" onFix={onFix} />
+            ) : null}
+
             <label className="field url-field">
               <span>{tShell("add.link")}</span>
               <textarea
@@ -1303,18 +1319,34 @@ export function QueuePanel({
               </div>
             </div>
 
-            {skipped ? (
-              <p className="skipped-notice" role="status" data-testid="skipped-notice">
-                {skipped.inFolders > 0
-                  ? tShell("add.skipped_folder", { count: skipped.inFolders })
-                  : null}{" "}
-                {skipped.names.length > 0
-                  ? tShell("add.skipped_files", { names: skipped.names.join(", ") })
-                  : null}
-              </p>
-            ) : null}
+            {skipped ? <SkippedNotice report={skipped} /> : null}
 
             <AddedList items={listed} onRemove={(item) => void removeRecord(item)} />
+
+            {/* What goes where stays with the button: pinned or not, they are read together. */}
+            <div
+              className={
+                notReady ? "source-composer-actions" : "source-composer-actions is-pinned"
+              }
+            >
+              <SendLines
+                lines={sendLines(
+                  settings,
+                  listed.map((it) => it.source),
+                  scenario === "summary" && briefServiceReady(settings),
+                )}
+              />
+              {languageSelect}
+              {pendingUrlCount > 0 ? (
+                <button type="button" data-testid="add-urls" onClick={() => void addToList()}>
+                  {t("btn.add_urls")}
+                </button>
+              ) : null}
+              {selected || notReady ? null : mainButton}
+            </div>
+            {!selected && !notReady && !somethingToTake && !queueRunning ? (
+              <p className="add-hint">{tShell("add.nothing_yet")}</p>
+            ) : null}
 
             {scenario === "summary" ? (
               <div className="summary-input">
@@ -1345,30 +1377,6 @@ export function QueuePanel({
                   </div>
                 ) : null}
               </div>
-            ) : null}
-            {scenario === "summary" && !briefServiceReady(settings) ? (
-              <NotReady what="summary" onFix={onFix} />
-            ) : null}
-
-            <SendLines
-              lines={sendLines(
-                settings,
-                listed.map((it) => it.source),
-                scenario === "summary" && briefServiceReady(settings),
-              )}
-            />
-
-            <div className="source-composer-actions">
-              {languageSelect}
-              {pendingUrlCount > 0 ? (
-                <button type="button" data-testid="add-urls" onClick={() => void addToList()}>
-                  {t("btn.add_urls")}
-                </button>
-              ) : null}
-              {selected ? null : mainButton}
-            </div>
-            {!selected && !notReady && !somethingToTake && !queueRunning ? (
-              <p className="add-hint">{tShell("add.nothing_yet")}</p>
             ) : null}
           </section>
 

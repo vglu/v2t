@@ -1,9 +1,10 @@
 import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { serviceName } from "../lib/addInput";
+import { serviceLabel } from "../lib/addInput";
 import { grantSendConsent, pendingSends, type PendingSend } from "../lib/sendConsent";
 import type { AppSettings } from "../types/settings";
 import { Modal } from "./Modal";
+import { ServiceName } from "./ServiceName";
 
 type Question = { sends: PendingSend[]; answer: (allowed: boolean) => void };
 
@@ -56,7 +57,9 @@ function SendConsentDialog({ sends, answer }: Question) {
           <dt>{t("consent.purpose")}</dt>
           <dd>{t(`consent.kind.${send.kind}`)}</dd>
           <dt>{t("consent.to")}</dt>
-          <dd>{serviceName(send.host)}</dd>
+          <dd>
+            <ServiceName service={serviceLabel(send.host)} />
+          </dd>
           <dt>{t("consent.what")}</dt>
           <dd>{send.parts.map((part) => t(`consent.part.${part}`)).join(", ")}</dd>
         </dl>

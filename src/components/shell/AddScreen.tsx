@@ -1,8 +1,11 @@
 /** The parts of the add screen (card 96). QueuePanel keeps the state. */
+import { Fragment } from "react";
 import { useTranslation } from "react-i18next";
 import { createPortal } from "react-dom";
 import type { Blocker, FixTarget, SendLine } from "../../lib/addInput";
+import type { ExpandMediaPathsResult } from "../../lib/invokeSafe";
 import type { QueueItem, Scenario } from "../../types/queue";
+import { ServiceName } from "../ServiceName";
 
 export function ScenarioSwitch({
   value,
@@ -66,12 +69,81 @@ export function AddedList({
   );
 }
 
+/** Stands in a translated sentence where the service goes. */
+const HERE = "\u0000";
+
 export function SendLines({ lines }: { lines: SendLine[] }) {
   const { t } = useTranslation("shell");
   return (
     <p className="send-line" data-testid="send-line">
-      {lines.map((line) => t(`add.send.${line.key}`, { to: "to" in line ? line.to : "" })).join(" ")}
+      {lines.map((line) => {
+        const [before, after] = t(`add.send.${line.key}`, { to: HERE }).split(HERE);
+        return (
+          <Fragment key={line.key}>
+            {before}
+            {"to" in line ? <ServiceName service={line.to} /> : null}
+            {after}{" "}
+          </Fragment>
+        );
+      })}
     </p>
+  );
+}
+
+/** What the last folder or drop left out. */
+export type SkipReport = {
+  /** Files of a folder that are neither video nor sound, with the first names. */
+  inFolders: number;
+  folderNames: string[];
+  /** Files named directly. */
+  names: string[];
+  folderLinks: number;
+  tooDeep: number;
+  tooMany: boolean;
+};
+
+export function skipReport(expanded: ExpandMediaPathsResult): SkipReport | null {
+  const report: SkipReport = {
+    inFolders: expanded.skippedInFolders ?? 0,
+    folderNames: expanded.skippedNames ?? [],
+    names: expanded.skippedNonMedia.map((path) => path.split(/[\\/]/).pop() || path),
+    folderLinks: expanded.skippedFolderLinks ?? 0,
+    tooDeep: expanded.skippedTooDeep ?? 0,
+    tooMany: expanded.tooManyFiles ?? false,
+  };
+  const { inFolders, names, folderLinks, tooDeep, tooMany } = report;
+  return inFolders + names.length + folderLinks + tooDeep > 0 || tooMany ? report : null;
+}
+
+export function SkippedNotice({ report }: { report: SkipReport }) {
+  const { t } = useTranslation("shell");
+  const unnamed = report.inFolders - report.folderNames.length;
+  return (
+    <div className="skipped-notice" role="status" data-testid="skipped-notice">
+      {report.tooMany ? <p>{t("add.too_many")}</p> : null}
+      {report.inFolders > 0 ? (
+        <p>{t("add.skipped_folder", { count: report.inFolders })}</p>
+      ) : null}
+      {report.folderLinks > 0 ? (
+        <p>{t("add.skipped_links", { count: report.folderLinks })}</p>
+      ) : null}
+      {report.tooDeep > 0 ? <p>{t("add.skipped_deep", { count: report.tooDeep })}</p> : null}
+      {report.names.length > 0 ? (
+        <p>{t("add.skipped_files", { names: report.names.join(", ") })}</p>
+      ) : null}
+      {report.folderNames.length > 0 ? (
+        <details>
+          <summary>{t("add.skipped_which")}</summary>
+          <ul>
+            {report.folderNames.map((name, index) => (
+              // Equal names may come from different folders.
+              <li key={`${index}:${name}`}>{name}</li>
+            ))}
+          </ul>
+          {unnamed > 0 ? <p>{t("add.skipped_more", { count: unnamed })}</p> : null}
+        </details>
+      ) : null}
+    </div>
   );
 }
 
@@ -88,7 +160,12 @@ export function NotReady({
     <div className="not-ready" role="status" data-testid="not-ready">
       <p>{t(`add.not_ready.${what}`)}</p>
       {onFix ? (
-        <button type="button" onClick={() => onFix(what)}>
+        // A missing summary service is not what stops the screen.
+        <button
+          type="button"
+          className={what === "summary" ? undefined : "primary"}
+          onClick={() => onFix(what)}
+        >
           {t(`add.fix.${what}`)}
         </button>
       ) : null}

@@ -164,6 +164,7 @@ export const screens: Record<string, Screen> = {
             emptyFolders: [],
             skippedNonMedia: [],
             skippedInFolders: 5,
+            skippedNames: ["notes.txt", "cover.psd", "plan.xlsx", "a.srt", "b.zip"],
             errors: [],
           },
         },
@@ -171,6 +172,25 @@ export const screens: Record<string, Screen> = {
     open: async (page) => {
       await page.locator(".queue-toolbar button").nth(1).click();
       await page.getByTestId("skipped-notice").waitFor();
+    },
+  },
+  "add-skipped": {
+    state: (s) =>
+      backend(s, {
+        "plugin:dialog|open": "D:\\Folder",
+        expand_media_paths: {
+          files: picked,
+          emptyFolders: [],
+          skippedNonMedia: [],
+          skippedInFolders: 5,
+          skippedNames: ["notes.txt", "обложка для выпуска с очень длинным названием.psd", "plan.xlsx"],
+          skippedFolderLinks: 1,
+          errors: [],
+        },
+      }),
+    open: async (page) => {
+      await page.locator(".queue-toolbar button").nth(1).click();
+      await page.locator(".skipped-notice summary").click();
     },
   },
   "add-drag": {

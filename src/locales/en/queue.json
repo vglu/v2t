@@ -42,7 +42,7 @@
     "title": "Defaults",
     "applies_to_batch": "Used for everything you add",
     "save_to": "Save to",
-    "processing": "Speech recognition",
+    "processing": "Transcription",
     "files": "Files",
     "output": "Output",
     "change": "Change…",
@@ -107,7 +107,7 @@
     "stop_brief": "Stop Brief",
     "add_files": "Choose files…",
     "add_folder": "Choose folder…",
-    "add_urls": "Add to list",
+    "add_urls": "Only add",
     "add_item": "Add to list",
     "add_items": "Add to list: {{count}}",
     "start": "Get text",
@@ -198,7 +198,7 @@
   "not_applied": {
     "generateBrief": "Brief",
     "keepMediaInfo": ".info.json",
-    "browserWhisper": "in-app recognition writes only the transcript",
+    "browserWhisper": "in-app transcription writes only the transcript",
     "visionInput": "text extraction from images and documents writes only the text"
   },
   "broken_links": {

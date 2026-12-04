@@ -100,7 +100,7 @@
     "diarize_fail_job": "Fail the job"
   },
   "transcription": {
-    "mode_label": "How should speech be recognized?",
+    "mode_label": "How should speech be transcribed?",
     "mode_aria": "Transcription mode",
     "mode_options": {
       "http_api": "Cloud — HTTP API (OpenAI-compatible)",

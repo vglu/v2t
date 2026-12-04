@@ -37,16 +37,59 @@ fn resolve_dir(root: &Path) -> Result<std::path::PathBuf, String> {
     }
 }
 
-/// List media files under `root`. Sorted for stable output. Skips symlinks to dirs for safety.
-pub fn scan_media_folder(root: &Path, recursive: bool) -> Result<Vec<String>, String> {
-    scan_counting(root, recursive, &mut 0)
+/// How far a walk goes.
+#[derive(Debug, Clone, Copy)]
+pub struct ScanLimits {
+    /// Files looked at, of any kind, over all folders of one call.
+    pub max_files: usize,
+    /// Levels of folders below the chosen one.
+    pub max_depth: usize,
 }
 
-/// [`scan_media_folder`] that also counts the files it leaves out.
-fn scan_counting(root: &Path, recursive: bool, skipped: &mut usize) -> Result<Vec<String>, String> {
+const LIMITS: ScanLimits = ScanLimits {
+    max_files: 10_000,
+    max_depth: 32,
+};
+
+/// Left-out files named to the person; the rest are only counted.
+const MAX_SKIPPED_NAMES: usize = 100;
+
+/// What a walk looked at and left out.
+#[derive(Default)]
+struct Walked {
+    files: usize,
+    skipped: usize,
+    skipped_names: Vec<String>,
+    folder_links: usize,
+    too_deep: usize,
+    too_many: bool,
+}
+
+/// List media files under `root`. Sorted for stable output. Links to folders are
+/// not followed; more files than the limit is an error.
+pub fn scan_media_folder(root: &Path, recursive: bool) -> Result<Vec<String>, String> {
+    let mut walked = Walked::default();
+    let found = scan_walking(root, recursive, LIMITS, &mut walked)?;
+    if walked.too_many {
+        return Err(format!(
+            "Too many files in the folder (more than {})",
+            LIMITS.max_files
+        ));
+    }
+    Ok(found)
+}
+
+fn scan_walking(
+    root: &Path,
+    recursive: bool,
+    limits: ScanLimits,
+    walked: &mut Walked,
+) -> Result<Vec<String>, String> {
+    // The chosen folder itself may be a link: the person named it.
     let root = resolve_dir(root)?;
     let mut out: Vec<String> = Vec::new();
-    walk(&root, recursive, &mut out, skipped)?;
+    let depth = if recursive { limits.max_depth } else { 0 };
+    walk(&root, recursive, depth, limits, &mut out, walked)?;
     out.sort();
     out.dedup();
     Ok(out)
@@ -55,19 +98,46 @@ fn scan_counting(root: &Path, recursive: bool, skipped: &mut usize) -> Result<Ve
 fn walk(
     current: &Path,
     recursive: bool,
+    depth_left: usize,
+    limits: ScanLimits,
     out: &mut Vec<String>,
-    skipped: &mut usize,
+    walked: &mut Walked,
 ) -> Result<(), String> {
     for entry in fs::read_dir(current).map_err(|e| format!("read_dir: {e}"))? {
+        if walked.too_many {
+            break;
+        }
         let entry = entry.map_err(|e| format!("entry: {e}"))?;
         let p = entry.path();
-        if recursive && p.is_dir() {
-            walk(&p, recursive, out, skipped)?;
+        // The type of the entry itself: a symlink or a junction is not followed here.
+        let kind = entry.file_type().map_err(|e| format!("file type: {e}"))?;
+        if kind.is_symlink() && p.is_dir() {
+            if recursive {
+                walked.folder_links += 1;
+            }
+        } else if kind.is_dir() {
+            if !recursive {
+                continue;
+            }
+            match depth_left.checked_sub(1) {
+                Some(left) => walk(&p, recursive, left, limits, out, walked)?,
+                None => walked.too_deep += 1,
+            }
         } else if p.is_file() {
+            if walked.files >= limits.max_files {
+                walked.too_many = true;
+                break;
+            }
+            walked.files += 1;
             if is_media_file(&p) {
                 push_path(out, &p)?;
             } else {
-                *skipped += 1;
+                walked.skipped += 1;
+                if walked.skipped_names.len() < MAX_SKIPPED_NAMES {
+                    walked
+                        .skipped_names
+                        .push(entry.file_name().to_string_lossy().into_owned());
+                }
             }
         }
     }
@@ -96,15 +166,27 @@ pub struct ExpandMediaPathsResult {
     pub skipped_non_media: Vec<String>,
     /// Files inside the scanned folders that are neither video nor sound.
     pub skipped_in_folders: usize,
+    /// Names of the first of them.
+    pub skipped_names: Vec<String>,
+    /// Links and junctions to folders, which are not opened.
+    pub skipped_folder_links: usize,
+    /// Folders below the depth limit.
+    pub skipped_too_deep: usize,
+    /// The walk stopped at the file limit: only a part was taken.
+    pub too_many_files: bool,
     pub errors: Vec<String>,
 }
 
 pub fn expand_media_paths(paths: &[String], recursive: bool) -> ExpandMediaPathsResult {
+    expand_with(paths, recursive, LIMITS)
+}
+
+fn expand_with(paths: &[String], recursive: bool, limits: ScanLimits) -> ExpandMediaPathsResult {
     let mut files: Vec<String> = Vec::new();
     let mut empty_folders: Vec<String> = Vec::new();
     let mut skipped_non_media: Vec<String> = Vec::new();
     let mut errors: Vec<String> = Vec::new();
-    let mut skipped_in_folders = 0;
+    let mut walked = Walked::default();
 
     for raw in paths {
         let trimmed = raw.trim();
@@ -113,8 +195,11 @@ pub fn expand_media_paths(paths: &[String], recursive: bool) -> ExpandMediaPaths
         }
         let p = std::path::PathBuf::from(trimmed);
         if p.is_dir() {
-            match scan_counting(&p, recursive, &mut skipped_in_folders) {
-                Ok(found) if found.is_empty() => empty_folders.push(trimmed.to_string()),
+            match scan_walking(&p, recursive, limits, &mut walked) {
+                // Cut short by the limit is not the same as empty.
+                Ok(found) if found.is_empty() && !walked.too_many => {
+                    empty_folders.push(trimmed.to_string())
+                }
                 Ok(found) => files.extend(found),
                 Err(e) => errors.push(format!("{trimmed}: {e}")),
             }
@@ -141,7 +226,11 @@ pub fn expand_media_paths(paths: &[String], recursive: bool) -> ExpandMediaPaths
         files,
         empty_folders,
         skipped_non_media,
-        skipped_in_folders,
+        skipped_in_folders: walked.skipped,
+        skipped_names: walked.skipped_names,
+        skipped_folder_links: walked.folder_links,
+        skipped_too_deep: walked.too_deep,
+        too_many_files: walked.too_many,
         errors,
     }
 }

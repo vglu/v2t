@@ -53,23 +53,30 @@ const SERVICES: Array<[RegExp, string]> = [
   [/(^|\.)groq\.com$/, "Groq"],
 ];
 
-/** The name a person knows a service by; an unknown one keeps its address. */
-export function serviceName(address: string): string {
+/** `name` is read first; `host` is where it really goes, when the name hides it. */
+export type ServiceLabel = { name: string; host: string | null };
+
+/** The name a person knows a service by, with its real host and port. */
+export function serviceLabel(address: string): ServiceLabel {
   const text = address.trim();
-  let host = text;
   try {
-    host = new URL(text.includes("://") ? text : `https://${text}`).hostname;
+    const url = new URL(text.includes("://") ? text : `https://${text}`);
+    const known = SERVICES.find(([pattern]) => pattern.test(url.hostname))?.[1];
+    if (known) return { name: known, host: url.host };
+    return { name: url.host || text, host: null };
   } catch {
-    return text;
+    return { name: text, host: null };
   }
-  return SERVICES.find(([pattern]) => pattern.test(host))?.[1] ?? host;
 }
+
+/** Where Gemini lives (`send_consent.rs::GEMINI_HOST`). */
+const GEMINI = "generativelanguage.googleapis.com";
 
 const PICTURES = /\.(jpe?g|png|gif|webp|bmp|tiff?|pdf)$/i;
 
 export type SendLine =
   | { key: "audioStays" | "summaryStays" }
-  | { key: "audioGoes" | "imagesGo" | "summaryGoes"; to: string };
+  | { key: "audioGoes" | "imagesGo" | "summaryGoes"; to: ServiceLabel };
 
 /** What leaves this computer when the button is pressed, and to whom. */
 export function sendLines(
@@ -79,12 +86,12 @@ export function sendLines(
 ): SendLine[] {
   const lines: SendLine[] = [];
   if (settings.transcriptionMode === "httpApi" && !isLocalAddress(settings.apiBaseUrl)) {
-    lines.push({ key: "audioGoes", to: serviceName(settings.apiBaseUrl) });
+    lines.push({ key: "audioGoes", to: serviceLabel(settings.apiBaseUrl) });
   } else {
     lines.push({ key: "audioStays" });
   }
   if (settings.visionMode === "gemini" && sources.some((s) => PICTURES.test(s))) {
-    lines.push({ key: "imagesGo", to: "Google" });
+    lines.push({ key: "imagesGo", to: serviceLabel(GEMINI) });
   }
   if (summary) {
     const own = settings.briefProvider === "openaiCompatible";
@@ -92,7 +99,7 @@ export function sendLines(
     else {
       lines.push({
         key: "summaryGoes",
-        to: own ? serviceName(settings.briefBaseUrl) : "Google",
+        to: serviceLabel(own ? settings.briefBaseUrl : GEMINI),
       });
     }
   }

@@ -3,7 +3,7 @@
   "panel_aria": "Setup checklist",
   "ready": {
     "title": "Ready",
-    "detail": "Recognition: {{mode}}",
+    "detail": "Transcription: {{mode}}",
     "mode": {
       "local": "On this computer",
       "app": "Inside the app",

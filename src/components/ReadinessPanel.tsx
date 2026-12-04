@@ -224,7 +224,7 @@ export function ReadinessPanel({
         </div>
         <button
           type="button"
-          className="readiness-settings-btn"
+          className="readiness-settings-btn link-button"
           data-testid="readiness-open-settings"
           onClick={() => onOpenPreferences(fixTarget())}
         >

@@ -90,6 +90,13 @@ export type ExpandMediaPathsResult = {
   skippedNonMedia: string[];
   /** Files inside the scanned folders that are neither video nor sound. */
   skippedInFolders?: number;
+  /** Names of the first of them. */
+  skippedNames?: string[];
+  /** Links to folders, which are not opened. */
+  skippedFolderLinks?: number;
+  skippedTooDeep?: number;
+  /** Only a part was taken: the walk stopped at the file limit. */
+  tooManyFiles?: boolean;
   errors: string[];
 };
 

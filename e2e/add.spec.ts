@@ -87,6 +87,8 @@ for (const lang of ["en", "ru", "uk"] as const) {
   for (const [screen, selectors] of [
     ["add-summary", [".drop-zone", ".send-line", '[data-testid="start-queue"]']],
     ["add-missing", ['[data-testid="not-ready"]', ".drop-zone"]],
+    // What was just added shows above the pinned row, at least its first file.
+    ["add-files", [".added li >> nth=0", ".send-line", '[data-testid="start-queue"]']],
   ] as const) {
     test(`800×600 ${lang} ${screen}: the form is not cut`, async ({ page }) => {
       await page.setViewportSize({ width: 800, height: 600 });
