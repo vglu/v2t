@@ -1,6 +1,7 @@
 /** Card 97: the record while it is being worked on. */
 import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import i18next from "i18next";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import "../../i18n";
 import type { JobProgressSnapshot, QueueItem, StageStatus } from "../../types/queue";
@@ -234,6 +235,47 @@ describe("a playlist", () => {
     expect(row(5)).toHaveTextContent("made earlier");
   });
 
+  it("marks the video the progress names as in progress, not its neighbours", () => {
+    view(item("done", "running", { subtasks: [sub(1, "pending"), sub(2, "pending"), sub(3, "pending")] }), {
+      progress: progress("transcribe", { subtaskIndex: 2, subtaskTotal: 3 }),
+    });
+    expect(row(2)).toHaveTextContent("in progress");
+    expect(row(1)).toHaveTextContent("waiting");
+    expect(row(3)).toHaveTextContent("waiting");
+  });
+
+  it("keeps the whole title and the link in the hint of a video", () => {
+    view(item("done", "running", { subtasks: [sub(1, "pending")] }));
+    expect(within(row(1)).getByRole("button", { name: "video 1" })).toHaveAttribute(
+      "title",
+      "video 1\nhttps://youtu.be/1",
+    );
+  });
+
+  it.each([
+    [1, "(1 video)"],
+    [4, "(4 videos)"],
+  ])("counts %i in the heading", (count, words) => {
+    view(item("done", "done", { subtasks: Array.from({ length: count }, (_, i) => sub(i + 1, "done")) }));
+    expect(screen.getByTestId("record-title")).toHaveTextContent(words);
+  });
+
+  it.each([
+    ["ru", 1, "(1 видеоролик)"],
+    ["ru", 4, "(4 видеоролика)"],
+    ["ru", 11, "(11 видеороликов)"],
+    ["uk", 3, "(3 відеоролики)"],
+    ["uk", 5, "(5 відеороликів)"],
+  ])("declines the count in %s: %i", async (language, count, words) => {
+    await act(() => i18next.changeLanguage(language));
+    try {
+      view(item("done", "done", { subtasks: Array.from({ length: count }, (_, i) => sub(i + 1, "done")) }));
+      expect(screen.getByTestId("record-title")).toHaveTextContent(words);
+    } finally {
+      await act(() => i18next.changeLanguage("en"));
+    }
+  });
+
   it("calls the unfinished videos of a stopped record stopped, not failed", () => {
     view(item("done", "cancelled", { subtasks: [sub(1, "done"), sub(2, "pending")] }));
     expect(row(2)).toHaveTextContent("stopped");
@@ -246,6 +288,8 @@ describe("what else the record says", () => {
   it("explains what will not be written, without code words", () => {
     view(
       item("done", "done", {
+        kind: "file",
+        source: "D:\\Scan\\page.jpg",
         reasons: [
           { field: "generateBrief", reasonCode: "browserWhisper" },
           { field: "keepMediaInfo", reasonCode: "visionInput" },
@@ -264,6 +308,43 @@ describe("what else the record says", () => {
     view(item("done", "done", { summaryIssue: "summaryFailed", transcriptPath: "C:\\Out\\a.txt" }));
     expect(document.body).toHaveTextContent("The text is ready, but the summary did not work");
     expect(screen.queryByTestId("record-problem")).toBeNull();
+  });
+
+  it("says first that the text is ready, then what was not made", () => {
+    view(
+      item("done", "done", {
+        scenario: "summary",
+        summaryIssue: "summaryFailed",
+        transcriptPath: "C:\\Out\\a.txt",
+        reasons: [{ field: "exportWebVtt", reasonCode: "browserWhisper" }],
+      }),
+    );
+    const ready = screen.getByText(/The text is ready/);
+    const missing = screen.getByTestId("record-not-applied");
+    expect(ready.compareDocumentPosition(missing) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("does not speak of a summary to who asked for the text", () => {
+    view(
+      item("done", "done", {
+        scenario: "text",
+        reasons: [{ field: "generateBrief", reasonCode: "browserWhisper" }],
+      }),
+    );
+    expect(screen.queryByTestId("record-not-applied")).toBeNull();
+  });
+
+  it("speaks of images and documents only where the record is one", () => {
+    view(item("done", "done", { reasons: [{ field: "keepMediaInfo", reasonCode: "visionInput" }] }));
+    expect(screen.queryByTestId("record-not-applied")).toBeNull();
+  });
+
+  it("calls what a stop keeps the part already processed", () => {
+    view(item("done", "running", { artifact: { workDir: "x", bytesOnDisk: 1 } as never }), {
+      inRun: true,
+    });
+    expect(document.body).toHaveTextContent("what is already processed is kept");
+    expect(document.body).not.toHaveTextContent("prepared audio");
   });
 
   const refused = (detail: string): QueueItem => ({
@@ -285,6 +366,23 @@ describe("what else the record says", () => {
       expect(spies.onRetry).not.toHaveBeenCalled();
     },
   );
+
+  it.each([
+    ["HTTP Error 429: Too Many Requests", "none", "Wait about an hour or press “Use Firefox”, then press “Retry”."],
+    ["Sign in to confirm you're not a bot", "none", "Press “Use Firefox”, then press “Retry”."],
+    ["HTTP Error 429: Too Many Requests", "firefox", "Wait about an hour, then press “Retry”."],
+    ["Sign in to confirm you're not a bot", "firefox", "Sign in to YouTube in Firefox, then press “Retry”."],
+  ] as const)("names the one thing to do: %s with %s", (detail, browser, words) => {
+    view(refused(detail), { signIn: { cookiesFromBrowser: browser, cookiesProfile: null } });
+    expect(screen.getByTestId("refused-next")).toHaveTextContent(words);
+  });
+
+  it("says why Firefox, and that waiting is not the person's fault", () => {
+    view(refused("HTTP Error 429: Too Many Requests"));
+    const block = screen.getByTestId("signin-result");
+    expect(block).toHaveTextContent("YouTube asks you to wait (it is not your fault)");
+    expect(block).toHaveTextContent("so YouTube is less likely to take you for a robot");
+  });
 
   it("offers no browser for a refusal of the transcription service", () => {
     view({

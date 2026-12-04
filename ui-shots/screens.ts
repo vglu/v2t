@@ -237,7 +237,27 @@ const videos = (statuses: Array<[string, string?]>): QueueItem["subtasks"] =>
 const link = (extra: Partial<QueueItem> = {}, acquire = "pending", transcribe = "pending") =>
   stored("job", "Как я снимаю неделю роликов за вечер", stage(acquire as "done"), stage(transcribe as "done"), extra);
 
+/** A batch that partly worked: ready, failed and stopped records side by side. */
+const batch: QueueItem[] = [
+  stored("batch-done", "Reel about the morning light", stage("done"), stage("done"), {
+    transcriptPath: "C:\\Users\\demo\\Documents\\v2t\\light.txt",
+  }),
+  stored("batch-error", "Распаковка новой камеры", stage("error", "HTTP Error 404"), stage("pending")),
+  stored("batch-done-2", "Як я монтую ролик за годину", stage("done"), stage("done"), {
+    transcriptPath: "C:\\Users\\demo\\Documents\\v2t\\edit.txt",
+  }),
+  stored("batch-stopped", "Questions from subscribers", stage("cancelled", "Cancelled"), stage("pending")),
+];
+
 const processingScreens: Record<string, Screen> = {
+  "proc-batch": {
+    state: (s) => backend(s, { load_ui_queue_state: { items: batch, disk: {} } }),
+    open: async (page) => {
+      await page.getByTestId("queue-row").first().waitFor({ state: "attached" });
+      await showFeed(page);
+      await page.waitForTimeout(400);
+    },
+  },
   "proc-download": working(link(), "acquire_media_item", { phase: "yt-dlp", subtaskPercent: 40 }),
   "proc-parts": working(link({ artifact }, "done"), "transcribe_artifact", {
     phase: "transcribe",
@@ -257,7 +277,12 @@ const processingScreens: Record<string, Screen> = {
   ),
   "proc-stopped": only(
     link(
-      { artifact, subtasks: videos([["done"], ["pending"], ["error", "HTTP Error 404"]]) },
+      // The same playlist of four as while it was worked on.
+      {
+        artifact,
+        playlistTitle: "Reels of the week",
+        subtasks: videos([["done"], ["pending"], ["error", "HTTP Error 404"], ["skipped", "already done"]]),
+      },
       "done",
       "cancelled",
     ),
@@ -268,7 +293,7 @@ const processingScreens: Record<string, Screen> = {
         transcriptPath: "C:\\Users\\demo\\Documents\\v2t\\reels.txt",
         scenario: "summary",
         summaryIssue: "summaryFailed",
-        reasons: [{ field: "keepMediaInfo", reasonCode: "visionInput" }],
+        reasons: [{ field: "exportWebVtt", reasonCode: "browserWhisper" }],
       },
       "done",
       "done",

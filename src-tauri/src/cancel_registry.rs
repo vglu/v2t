@@ -89,6 +89,19 @@ impl JobCancelRegistry {
 mod tests {
     use super::*;
 
+    /// Card 97: closing the window asks only while something is being worked on.
+    #[test]
+    fn closing_asks_only_while_work_goes_on() {
+        let reg = JobCancelRegistry::default();
+        assert!(!reg.has_work());
+        reg.register_job("j1:acquire");
+        assert!(reg.has_work());
+        reg.finish_job("j1:acquire");
+        assert!(!reg.has_work());
+        reg.register_brief_retry("j1").unwrap();
+        assert!(reg.has_work());
+    }
+
     #[test]
     fn cancel_marks_token() {
         let reg = JobCancelRegistry::default();
