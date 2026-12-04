@@ -278,6 +278,7 @@ async fn a_model_that_takes_no_images_gets_the_text_alone() {
     assert!(!requests[1].body.contains("image_url"));
 
     // The document says it, in the result the user reads.
+    let doc = crate::brief_result::BriefResult::from_doc(&doc, Default::default(), false);
     let md = crate::brief_md::stage_design_markdown(&doc, &[], dir.path(), "call")
         .unwrap()
         .commit()

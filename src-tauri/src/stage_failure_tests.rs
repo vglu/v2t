@@ -53,6 +53,21 @@ async fn brief_step(
     (result, completed)
 }
 
+#[test]
+fn a_track_takes_screenshots_only_from_its_own_video() {
+    let (_work, mut files) = acquired();
+    files.video_for_brief = Some("one.mp4".into());
+    assert_eq!(track_video(&files, 1), Some(PathBuf::from("one.mp4")));
+
+    files.wav_paths = vec!["normalized_1.wav".into(), "normalized_2.wav".into()];
+    files.source_media_files = vec!["one.mp4".into(), "two.mp3".into()];
+    assert_eq!(track_video(&files, 1), Some(PathBuf::from("one.mp4")));
+    assert_eq!(track_video(&files, 2), None);
+
+    files.video_for_brief = None;
+    assert_eq!(track_video(&files, 1), None);
+}
+
 #[tokio::test]
 async fn brief_fail_job_keeps_transcript_path_and_work_dir() {
     let (work, files) = acquired();

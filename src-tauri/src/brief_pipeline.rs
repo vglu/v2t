@@ -17,6 +17,7 @@ use crate::brief_md;
 use crate::brief_openai::OpenAiProvider;
 use crate::brief_pdf;
 use crate::brief_provider::{BriefAnchor, BriefFrame, BriefProvider, GeminiProvider};
+use crate::brief_result::{self, BriefResult, MadeBy};
 use crate::deps;
 use crate::pipeline;
 use crate::progress::{emit_result_file, QueueJobProgressEvent, ResultFileKind, SinkHandle};
@@ -221,29 +222,82 @@ pub(crate) struct TrackBrief {
     pub video: Option<PathBuf>,
 }
 
-type MakeProvider = dyn Fn() -> Result<Box<dyn BriefProvider>, String> + Send + Sync;
+type MakeProvider<'a> = dyn Fn() -> Result<Box<dyn BriefProvider>, String> + Send + Sync + 'a;
 
-/// The summaries of the tracks of one job.
+/// [`run_brief_tracks`] with the service the settings name.
+pub(crate) async fn run_brief_for_tracks(
+    sink: &SinkHandle,
+    job_id: &str,
+    tracks: &[TrackBrief],
+    settings: &AppSettings,
+    cancel: &CancellationToken,
+) -> Result<PathBuf, String> {
+    if cancel.is_cancelled() {
+        return Err(pipeline::JOB_CANCELLED_MSG.to_string());
+    }
+    // A service that cannot be built is said once, before anything starts.
+    build_provider(settings, &OsSecretStore)?;
+    emit_brief_progress(
+        sink,
+        job_id,
+        "brief-start",
+        &format!("Starting {} generation…", settings.brief_doc_mode.label()),
+    );
+    let make = || build_provider(settings, &OsSecretStore).map(|service| service.provider);
+    run_brief_tracks(sink, job_id, tracks, settings, cancel, &make).await
+}
+
+/// One document for every track. A track that fails does not stop the others;
+/// the error then names the tracks left without a summary. Stop stops all.
 pub(crate) async fn run_brief_tracks(
     sink: &SinkHandle,
     job_id: &str,
     tracks: &[TrackBrief],
     settings: &AppSettings,
     cancel: &CancellationToken,
-    make_provider: &MakeProvider,
+    make_provider: &MakeProvider<'_>,
 ) -> Result<PathBuf, String> {
-    let last = tracks.last().ok_or("No transcript written")?;
-    run_pipeline_with_provider(
-        sink,
-        job_id,
-        &last.transcript,
-        None,
-        last.video.as_deref(),
-        settings,
-        cancel,
-        make_provider()?,
-    )
-    .await
+    let mut done = std::collections::HashSet::new();
+    let mut last = None;
+    let mut failures = Vec::new();
+    for track in tracks {
+        // Two tracks of the same audio share one transcript.
+        if !done.insert(&track.transcript) {
+            continue;
+        }
+        if cancel.is_cancelled() {
+            return Err(pipeline::JOB_CANCELLED_MSG.to_string());
+        }
+        let vtt = track.transcript.with_extension("vtt");
+        let outcome = match make_provider() {
+            Ok(provider) => {
+                run_pipeline_with_provider(
+                    sink,
+                    job_id,
+                    &track.transcript,
+                    Some(&vtt),
+                    track.video.as_deref(),
+                    settings,
+                    cancel,
+                    provider,
+                )
+                .await
+            }
+            Err(e) => Err(e),
+        };
+        match outcome {
+            Ok(pdf) => last = Some(pdf),
+            Err(e) if e == pipeline::JOB_CANCELLED_MSG || tracks.len() == 1 => return Err(e),
+            Err(e) => {
+                let name = track.transcript.file_name().unwrap_or_default();
+                failures.push(format!("{}: {e}", name.to_string_lossy()));
+            }
+        }
+    }
+    if !failures.is_empty() {
+        return Err(failures.join("; "));
+    }
+    last.ok_or_else(|| "No transcript written".to_string())
 }
 
 /// Same as run_brief_pipeline but accepts a provider parameter (testable).
@@ -559,6 +613,13 @@ async fn run_on_input(
         return Err(pipeline::JOB_CANCELLED_MSG.to_string());
     }
 
+    // The one source of both documents and of what is saved beside them.
+    let mut result = BriefResult::from_doc(
+        &doc,
+        MadeBy::from_settings(settings),
+        frames_with_captions.is_empty(),
+    );
+
     // Both documents are prepared in temp files and published together, so Stop
     // before publication leaves the previous export untouched.
 
@@ -568,13 +629,12 @@ async fn run_on_input(
         return Err(pipeline::JOB_CANCELLED_MSG.to_string());
     }
     // Rendering and file work block: off the async threads.
-    let doc = std::sync::Arc::new(doc);
     let frames_with_captions = std::sync::Arc::new(frames_with_captions);
     let staged_md = {
-        let (doc, frames) = (doc.clone(), frames_with_captions.clone());
+        let (result, frames) = (result.clone(), frames_with_captions.clone());
         let (out_dir, stem) = (out_dir.to_path_buf(), stem.to_string());
         tokio::task::spawn_blocking(move || {
-            brief_md::stage_design_markdown(&doc, &frames, &out_dir, &stem)
+            brief_md::stage_design_markdown(&result, &frames, &out_dir, &stem)
         })
         .await
         .map_err(|e| format!("Markdown task failed: {e}"))?
@@ -591,8 +651,9 @@ async fn run_on_input(
     let pdf_path = out_dir.join(format!("{stem}.{suffix}.pdf"));
     let staged_pdf = {
         let pdf_path = pdf_path.clone();
+        let result = result.clone();
         tokio::task::spawn_blocking(move || {
-            brief_pdf::render_brief_pdf_bytes(&doc, &frames_with_captions).and_then(|bytes| {
+            brief_pdf::render_brief_pdf_bytes(&result, &frames_with_captions).and_then(|bytes| {
                 settings_file::stage(&pdf_path, &bytes)
                     .map_err(|e| format!("Failed to write PDF: {e}"))
             })
@@ -630,6 +691,7 @@ async fn run_on_input(
                 "brief-md-warn",
                 &format!("Markdown write failed (continuing with PDF): {e}"),
             );
+            result.incomplete.missing_parts.push("markdown".to_string());
             None
         }
     };
@@ -637,6 +699,24 @@ async fn run_on_input(
         .and_then(|staged| staged.commit().map_err(|e| format!("Failed to write PDF: {e}")))
         .map_err(|e| format!("PDF rendering failed: {e}"))?;
     emit_result_file(sink, ResultFileKind::Brief, &pdf_path);
+
+    // For the window only: it is not one of the documents a job reports.
+    let data_path = out_dir.join(brief_result::file_name(stem, settings.brief_doc_mode));
+    let written = serde_json::to_vec_pretty(&result)
+        .map_err(|e| e.to_string())
+        .and_then(|bytes| {
+            settings_file::stage(&data_path, &bytes)
+                .and_then(|staged| staged.commit())
+                .map_err(|e| e.to_string())
+        });
+    if let Err(e) = written {
+        emit_brief_progress(
+            sink,
+            job_id,
+            "brief-data-warn",
+            &format!("The summary could not be saved for showing in the app: {e}"),
+        );
+    }
 
     let saved = md_path
         .as_ref()

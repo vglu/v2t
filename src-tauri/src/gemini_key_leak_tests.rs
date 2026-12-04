@@ -389,7 +389,13 @@ async fn assert_brief_stop_during_export(stop_phase: &'static str, written: bool
 
     assert!(cancel.is_cancelled(), "Stop was not reached: {result:?}");
     let phases = progress.phases.lock().unwrap();
-    assert_eq!(dir_names(dir.path()), names_before, "Stop at {stop_phase} left files behind");
+    let mut expected = names_before;
+    if written {
+        // The saved result appears with the documents.
+        expected.push("recording.fdd.brief.json".to_string());
+        expected.sort();
+    }
+    assert_eq!(dir_names(dir.path()), expected, "Stop at {stop_phase} left files behind");
     if written {
         assert_eq!(
             result,

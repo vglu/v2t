@@ -19,16 +19,54 @@ pub(crate) fn read(
     results: Option<&str>,
     record: Option<&str>,
 ) -> Result<String, String> {
-    let spelled = spelled(path, results)?;
-    let real = allowed(spelled, record).ok_or_else(|| OUTSIDE.to_string())?;
+    let is_text = |path: &Path| {
+        path.extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("txt"))
+    };
+    // The same file, segment for segment: a link put in its way since is not it.
+    let of_record = |real: &Path| {
+        record
+            .and_then(|stored| plain_path(stored).ok())
+            .filter(|stored| !is_network(stored))
+            .is_some_and(|stored| is_inside(real, &stored) && is_inside(&stored, real))
+    };
+    let real = locate(path, results, &is_text, &of_record).map_err(|refusal| {
+        match refusal {
+            Refusal::Outside => OUTSIDE,
+            Refusal::TooLong => "transcript-path-too-long: the path of this file is too long",
+            Refusal::Missing => "transcript-missing: the file of this text is not there",
+        }
+        .to_string()
+    })?;
+    crate::brief_input::read(&real)
+}
+
+/// Why a path named by the window is not read.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Refusal {
+    Outside,
+    TooLong,
+    Missing,
+}
+
+/// The real file behind a path the window names, when it may be read: of the
+/// kind `is_kind` accepts, and in the results folder or `of_record`.
+pub(crate) fn locate(
+    path: &str,
+    results: Option<&str>,
+    is_kind: &dyn Fn(&Path) -> bool,
+    of_record: &dyn Fn(&Path) -> bool,
+) -> Result<PathBuf, Refusal> {
+    let spelled = spelled(path, results, is_kind)?;
+    let real = allowed(spelled, of_record).ok_or(Refusal::Outside)?;
     if !real.is_file() {
-        return Err("transcript-missing: the file of this text is not there".to_string());
+        return Err(Refusal::Missing);
     }
     // A second name of a file may be a door to one that lies elsewhere.
     if !links(&real).is_ok_and(|count| count == 1) {
-        return Err(OUTSIDE.to_string());
+        return Err(Refusal::Outside);
     }
-    crate::brief_input::read(&real)
+    Ok(real)
 }
 
 /// A path judged by its spelling alone, and the results folder to hold it to.
@@ -41,24 +79,24 @@ struct Spelled {
 /// What can be refused without looking at the disk. A network path is judged
 /// here, before it is touched: looking at it would make this computer sign in to
 /// the server. Only the results folder of the user may name one.
-fn spelled(path: &str, results: Option<&str>) -> Result<Spelled, String> {
-    let outside = || OUTSIDE.to_string();
-    let plain = plain_path(path).map_err(|_| outside())?;
-    let is_text = plain
-        .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("txt"));
-    if !is_text || !plain.is_absolute() {
-        return Err(outside());
+fn spelled(
+    path: &str,
+    results: Option<&str>,
+    is_kind: &dyn Fn(&Path) -> bool,
+) -> Result<Spelled, Refusal> {
+    let plain = plain_path(path).map_err(|_| Refusal::Outside)?;
+    if !is_kind(&plain) || !plain.is_absolute() {
+        return Err(Refusal::Outside);
     }
     if too_long(&plain) {
-        return Err("transcript-path-too-long: the path of this file is too long".to_string());
+        return Err(Refusal::TooLong);
     }
     let results = results
         .map(str::trim)
         .filter(|folder| Path::new(folder).is_absolute())
         .and_then(|folder| plain_path(folder).ok());
     if is_network(&plain) && !results.as_deref().is_some_and(|f| is_inside(&plain, f)) {
-        return Err(outside());
+        return Err(Refusal::Outside);
     }
     Ok(Spelled { plain, results })
 }
@@ -104,7 +142,7 @@ fn links(path: &Path) -> std::io::Result<u64> {
 }
 
 /// Where the path really leads, when it may be read.
-fn allowed(spelled: Spelled, record: Option<&str>) -> Option<PathBuf> {
+fn allowed(spelled: Spelled, of_record: &dyn Fn(&Path) -> bool) -> Option<PathBuf> {
     let Spelled { plain, results } = spelled;
     if fs::symlink_metadata(&plain).is_ok_and(|m| m.file_type().is_symlink()) {
         return None;
@@ -113,12 +151,7 @@ fn allowed(spelled: Spelled, record: Option<&str>) -> Option<PathBuf> {
     let in_results = results
         .and_then(|folder| resolve(&folder).ok())
         .is_some_and(|folder| is_inside(&real, &folder));
-    // The same file, segment for segment: a link put in its way since is not it.
-    let of_record = record
-        .and_then(|stored| plain_path(stored).ok())
-        .filter(|stored| !is_network(stored))
-        .is_some_and(|stored| is_inside(&real, &stored) && is_inside(&stored, &real));
-    (in_results || of_record).then_some(real)
+    (in_results || of_record(&real)).then_some(real)
 }
 
 #[cfg(test)]
@@ -256,13 +289,15 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn a_network_path_is_refused_by_its_spelling_alone() {
+        let any = |_: &Path| true;
         for path in [r"\\server\share\a.txt", r"\\?\UNC\server\share\a.txt"] {
-            let refused = spelled(path, Some(r"C:\Out")).expect_err("refused");
-            assert!(refused.starts_with("transcript-outside:"), "{path}");
+            let refused = spelled(path, Some(r"C:\Out"), &any).expect_err("refused");
+            assert_eq!(refused, Refusal::Outside, "{path}");
         }
         // The user's own results folder may be on a server.
-        assert!(spelled(r"\\server\share\out\a.txt", Some(r"\\server\share\out")).is_ok());
-        assert!(spelled(r"\\server\share\a.txt", Some(r"\\server\share\out")).is_err());
+        let results = Some(r"\\server\share\out");
+        assert!(spelled(r"\\server\share\out\a.txt", results, &any).is_ok());
+        assert!(spelled(r"\\server\share\a.txt", results, &any).is_err());
     }
 
     #[test]
