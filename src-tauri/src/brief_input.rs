@@ -49,7 +49,7 @@ fn without_bom(text: String) -> String {
 const MAX_BYTES: u64 = 5 * 1024 * 1024;
 
 /// The refusals begin with a code the window translates.
-fn read(path: &Path) -> Result<String, String> {
+pub(crate) fn read(path: &Path) -> Result<String, String> {
     let unreadable = |e: std::io::Error| format!("Could not read transcript: {e}");
     if std::fs::metadata(path).map_err(unreadable)?.len() > MAX_BYTES {
         return Err(

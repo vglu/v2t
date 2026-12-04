@@ -7,6 +7,7 @@ import { SubtaskList } from "../SubtaskList";
 import { type SignInFields, SignInTrouble } from "../YouTubeSignIn";
 import { keepsWork, processingOf } from "./processing";
 import { ProcessingPanel } from "./ProcessingPanel";
+import { ResultText } from "./ResultText";
 import { StatusMark } from "./StatusMark";
 
 /** Which button of the screen is the main one; the others are secondary. */
@@ -114,6 +115,8 @@ export function RecordView({
     acquire.status === "done" && transcribe.status !== "pending" && transcribe.status !== "running"
       ? item.transcriptPath?.trim()
       : undefined;
+  // The text is ready: it is what the screen shows.
+  const ready = transcribe.status === "done" ? result : undefined;
   const failed = acquire.status === "error" ? acquire : transcribe;
   const error = failed.detail;
   const reason = errorReason(failed);
@@ -188,6 +191,20 @@ export function RecordView({
       ↻ {tQueue("load_error.retry")}
     </button>
   ) : null;
+  const summaryAction = briefRunning ? (
+    <button type="button" onClick={onCancelBrief}>
+      {tQueue("btn.stop_brief")}
+    </button>
+  ) : showBrief && ready ? (
+    <button type="button" onClick={onBrief}>
+      {t("result.summary")}
+    </button>
+  ) : null;
+  const savedAs = result ? (
+    <p className="record-note">
+      {t("record.saved_as")} <span className="record-path">{result}</span>
+    </p>
+  ) : null;
 
   return (
     <article className="record">
@@ -209,10 +226,13 @@ export function RecordView({
       </header>
 
       <div className="record-card">
-        <label className="record-language">
-          <span>{t("record.language")}</span>
-          <LanguageSelect item={item} title={heading} onChange={onLanguageChange} />
-        </label>
+        {/* On a finished record there is nothing left to choose. */}
+        {ready ? null : (
+          <label className="record-language">
+            <span>{t("record.language")}</span>
+            <LanguageSelect item={item} title={heading} onChange={onLanguageChange} />
+          </label>
+        )}
 
         {processing ? <ProcessingPanel processing={processing} /> : null}
         {/* A summary alone has its own "Stop Brief" below. */}
@@ -268,22 +288,32 @@ export function RecordView({
             {t("processing.summary_failed")}
           </p>
         ) : null}
-        {result ? (
-          <p className="record-note">
-            {t("record.saved_as")} <span className="record-path">{result}</span>
-          </p>
+        {ready ? (
+          <>
+            {item.summaryIssue === "summaryNotConfigured" ? (
+              <p className="record-note" role="status">
+                {tQueue("msg.summary_not_configured", { label: heading })}
+              </p>
+            ) : null}
+            <ResultText
+              item={item}
+              path={ready}
+              main={primary === "open"}
+              summary={summaryAction}
+              redoDisabled={retryDisabled}
+              onRedo={onRedo}
+              onOpenFile={onOpenFile}
+              onReveal={onReveal}
+            />
+          </>
         ) : null}
+        {savedAs}
         {notApplied.length > 0 ? (
           <ul className="record-note record-not-applied" data-testid="record-not-applied">
             {notApplied.map((line) => (
               <li key={line}>{line}</li>
             ))}
           </ul>
-        ) : null}
-        {item.summaryIssue === "summaryNotConfigured" && transcribe.status === "done" ? (
-          <p className="record-note" role="status">
-            {tQueue("msg.summary_not_configured", { label: heading })}
-          </p>
         ) : null}
         {item.reused && transcribe.status === "done" ? (
           <div className="record-reused">
@@ -309,7 +339,7 @@ export function RecordView({
           </div>
         ) : null}
 
-        <div className="record-actions">
+        <div className="record-actions" hidden={ready !== undefined && !canRetry}>
           {stopped ? (
             <button
               type="button"
@@ -321,7 +351,7 @@ export function RecordView({
             </button>
           ) : null}
           {stopped || refusal ? null : retry}
-          {result ? (
+          {result && !ready ? (
             <>
               <button type="button" className={button("open")} onClick={() => onOpenFile(result)}>
                 {tQueue("actions.open_file")}
@@ -331,15 +361,7 @@ export function RecordView({
               </button>
             </>
           ) : null}
-          {briefRunning ? (
-            <button type="button" onClick={onCancelBrief}>
-              {tQueue("btn.stop_brief")}
-            </button>
-          ) : showBrief && result && transcribe.status === "done" ? (
-            <button type="button" onClick={onBrief}>
-              {tQueue("format.brief")}
-            </button>
-          ) : null}
+          {ready ? null : summaryAction}
           {/* "Continue" is the way on; starting the step over is out of the way. */}
           {stopped && retry ? (
             <details className="record-more">

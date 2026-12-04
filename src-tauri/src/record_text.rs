@@ -1,15 +1,63 @@
 //! The text of a finished record, for the window to show and copy (card 98).
+//!
+//! The window names a path, so it is not trusted: only a `.txt` that really lies
+//! in the results folder, or is the very file the stored record names (the
+//! folder may have been changed since), is read. The file is only read.
 
+use std::fs;
 use std::path::Path;
+
+use crate::api_folders::{is_inside, is_network, plain_path, resolve};
+
+/// The refusals begin with a code the window translates.
+const OUTSIDE: &str = "transcript-outside: this file is not the text of a record";
 
 /// `path` is what the window names; `results` is the saved results folder and
 /// `record` the transcript of the stored row of that record.
 pub(crate) fn read(
-    _path: &str,
-    _results: Option<&str>,
-    _record: Option<&str>,
+    path: &str,
+    results: Option<&str>,
+    record: Option<&str>,
 ) -> Result<String, String> {
-    Err("not implemented".to_string())
+    let real = allowed(path, results, record).ok_or_else(|| OUTSIDE.to_string())?;
+    if !real.is_file() {
+        return Err("transcript-missing: the file of this text is not there".to_string());
+    }
+    crate::brief_input::read(&real)
+}
+
+/// Where `path` really leads, when it may be read.
+fn allowed(path: &str, results: Option<&str>, record: Option<&str>) -> Option<std::path::PathBuf> {
+    let plain = plain_path(path).ok()?;
+    let is_text = plain
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("txt"));
+    if !is_text || !plain.is_absolute() {
+        return None;
+    }
+    let results = results
+        .map(str::trim)
+        .filter(|folder| Path::new(folder).is_absolute())
+        .and_then(|folder| plain_path(folder).ok());
+    // A network path is judged by its spelling before it is touched: looking at
+    // it would make this computer sign in to the server. Only the results folder
+    // of the user may name one.
+    if is_network(&plain) && !results.as_deref().is_some_and(|f| is_inside(&plain, f)) {
+        return None;
+    }
+    if fs::symlink_metadata(&plain).is_ok_and(|m| m.file_type().is_symlink()) {
+        return None;
+    }
+    let real = resolve(&plain).ok()?;
+    let in_results = results
+        .and_then(|folder| resolve(&folder).ok())
+        .is_some_and(|folder| is_inside(&real, &folder));
+    // The same file, segment for segment: a link put in its way since is not it.
+    let of_record = record
+        .and_then(|stored| plain_path(stored).ok())
+        .filter(|stored| !is_network(stored))
+        .is_some_and(|stored| is_inside(&real, &stored) && is_inside(&stored, &real));
+    (in_results || of_record).then_some(real)
 }
 
 #[cfg(test)]

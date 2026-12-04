@@ -135,11 +135,13 @@ describe("the feed", () => {
     expect(primaries()).toHaveLength(1);
   });
 
-  it("makes opening the file the main action of a finished record", async () => {
+  it("makes copying the text the main action of a finished record", async () => {
     stored.push(record("fourth", "pending", "pending"));
     await open();
     fireEvent.click(feedItem(/first/));
 
+    // This backend has no text to give: the way to the file stays the main one.
+    await settle();
     expect(screen.getByRole("button", { name: "Open file" })).toHaveClass("primary");
     expect(screen.queryByTestId("start-queue")).toBeNull();
 

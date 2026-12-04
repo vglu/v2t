@@ -80,7 +80,9 @@ describe("a finished record", () => {
     const said = screen.getByTestId("copy-status");
     expect(said).toHaveAttribute("aria-live", "polite");
     expect(said).toHaveTextContent("Copied");
-    expect(invoked.slice(before)).toEqual([]);
+    // Copying asks the backend for nothing; the queue saving itself is not copying.
+    const asked = invoked.slice(before).map((c) => c.cmd);
+    expect(asked.filter((cmd) => cmd !== "save_ui_queue")).toEqual([]);
   });
 
   it("says when the clipboard refuses", async () => {
@@ -200,7 +202,7 @@ describe("a text of three hours", () => {
     expect(long.length).toBeGreaterThan(200_000);
     const parts = paragraphs(long);
     expect(Math.max(...parts.map((p) => p.length))).toBeLessThan(1200);
-    expect(parts.join(" ").replace(/\s+/g, " ")).toBe(long.replace(/\s+/g, " "));
+    expect(parts.join(" ")).toBe(long.replace(/\s+/g, " ").trim());
     // One line with no breaks at all is cut at the ends of sentences.
     expect(paragraphs(sentence.repeat(3000)).length).toBeGreaterThan(100);
   });

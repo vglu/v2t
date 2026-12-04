@@ -4,7 +4,7 @@
  */
 import type { AppSettings } from "../../types/settings";
 import type { QueueItem } from "../../types/queue";
-import { briefServiceReady } from "../briefService";
+import { briefServiceReady, isLocalAddress } from "../briefService";
 import type { AcquireResult, Holding, JobRef, QueuePorts, TranscribeResult } from "./types";
 
 export type Run = {
@@ -297,13 +297,28 @@ function startTranscribe(host: Host, run: Run, item: QueueItem) {
       await host.drop(gone, kept ? holding : null);
       return;
     }
-    transcribed(host, run, id, result);
+    transcribed(host, run, id, result, madeBy(jobSettings(run, item), holding));
     if (result.kind === "done" && holding) summarize(host, run, id, !("browser" in holding));
   };
   track(host, run, effect());
 }
 
-function transcribed(host: Host, run: Run, id: string, result: TranscribeResult) {
+/** Whether the speech stays on this computer with these settings. */
+function madeBy(settings: AppSettings, holding: Holding | null): "local" | "cloud" {
+  const online =
+    settings.transcriptionMode === "httpApi" &&
+    !isLocalAddress(settings.apiBaseUrl) &&
+    !(holding && "browser" in holding);
+  return online ? "cloud" : "local";
+}
+
+function transcribed(
+  host: Host,
+  run: Run,
+  id: string,
+  result: TranscribeResult,
+  by: "local" | "cloud",
+) {
   const item = host.find(id);
   if (!item) return;
   const { attempts } = item.transcribe;
@@ -313,6 +328,8 @@ function transcribed(host: Host, run: Run, id: string, result: TranscribeResult)
     host.update(id, ({ artifact: _a, browserPrepared: _b, redo: _r, ...it }) => ({
       ...it,
       transcriptPath: result.transcriptPath,
+      // A result found on disk was made some other time, by who knows what.
+      madeBy: it.reused || result.summary.startsWith("Already done") ? undefined : by,
       briefVideo: result.briefVideo ?? null,
       transcribe: { status: "done", attempts, detail: result.summary },
     }));

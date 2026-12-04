@@ -2680,6 +2680,51 @@ button.feed-item:focus-visible {
   color: var(--muted);
 }
 
+/* A finished record: the way to take the text, then the page itself. */
+.record-actions[hidden] {
+  display: none;
+}
+
+.result {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.result-actions .result-copy {
+  min-height: 48px;
+  padding-inline: var(--space-5);
+  font-size: 16px;
+}
+
+.result-copied {
+  min-height: 1.4em;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ok);
+}
+
+.result-copied:empty {
+  min-height: 0;
+  margin-top: calc(-1 * var(--space-2));
+}
+
+.result-origin {
+  color: var(--muted);
+}
+
+.result-sheet {
+  max-width: 68ch;
+  font: 17px / 1.65 var(--read);
+  overflow-wrap: anywhere;
+}
+
+.result-sheet p {
+  margin: 0 0 0.9em;
+}
+
 .shell .queue-run-row {
   justify-content: flex-start;
   margin-left: 0;

@@ -312,6 +312,7 @@ export function createQueue(ports: QueuePorts): Queue {
     if (find(itemId)?.transcribe.status !== "done") return refused("notAllowed");
     update(itemId, ({ reused: _r, artifact: _a, browserPrepared: _b, summaryIssue: _s, ...it }) => ({
       ...it,
+      madeBy: undefined,
       redo: true,
       transcriptPath: null,
       briefVideo: null,

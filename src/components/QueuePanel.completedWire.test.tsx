@@ -133,7 +133,7 @@ describe("a completed Acquire answer keeps the transcript path", () => {
     );
     await screen.findByText("brief-retry");
     openRecord("brief-retry");
-    await user.click(screen.getByRole("button", { name: "Summary" }));
+    await user.click(screen.getByRole("button", { name: "Make a summary" }));
     await user.click(await screen.findByRole("button", { name: "Stop Brief" }));
     await waitFor(() => {
       expect(argsOf("run_brief_for_item")).toMatchObject({
@@ -145,7 +145,7 @@ describe("a completed Acquire answer keeps the transcript path", () => {
     await user.click(screen.getByRole("button", { name: /^details/i }));
     expect(await screen.findByText(/Brief: cancelled for brief-retry/)).toBeInTheDocument();
     expect(screen.getByTestId(`job-status-${item.id}`)).toHaveTextContent("done");
-    expect(screen.getByRole("button", { name: "Summary" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Make a summary" })).toBeEnabled();
   });
 
   it.each([
@@ -177,7 +177,7 @@ describe("a completed Acquire answer keeps the transcript path", () => {
     );
     await screen.findByText("brief-refused");
     openRecord("brief-refused");
-    await user.click(screen.getByRole("button", { name: "Summary" }));
+    await user.click(screen.getByRole("button", { name: "Make a summary" }));
     await user.click(screen.getByRole("button", { name: /^details/i }));
 
     await waitFor(() => expect(screen.getByTestId("queue-log")).toHaveTextContent(shown), {

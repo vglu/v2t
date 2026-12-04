@@ -66,6 +66,28 @@
       "botCheck": "The site wants to see you are a person. Sign in to the site in Settings and retry."
     }
   },
+  "result": {
+    "label": "Text",
+    "loading": "Opening the text…",
+    "copy": "Copy text",
+    "copied": "Copied",
+    "copy_failed": "Could not copy. Select the text and copy it by hand.",
+    "summary": "Make a summary",
+    "check_again": "Check again",
+    "one_of_many": "This is the text of the last video only. The others are in the folder.",
+    "origin": {
+      "local": "Speech was recognised on this computer: the sound was not sent anywhere.",
+      "cloud": "Speech was recognised by an online service: the sound was sent over the internet.",
+      "subtitles": "These are the video's own subtitles: speech was not recognised."
+    },
+    "problem": {
+      "missing": "The file with this text is gone: it was deleted or moved.",
+      "too_large": "The file is too large to show here. Open it instead.",
+      "not_text": "The file is not readable text. Open it to check.",
+      "outside": "The file is outside the results folder, so it is not shown here. Open it instead.",
+      "failed": "Could not read the text. Open the file instead."
+    }
+  },
   "processing": {
     "stage": {
       "downloading": "Downloading",
