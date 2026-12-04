@@ -37,37 +37,108 @@ fn resolve_dir(root: &Path) -> Result<std::path::PathBuf, String> {
     }
 }
 
-/// List media files under `root`. Sorted for stable output. Skips symlinks to dirs for safety.
+/// How far a walk goes.
+#[derive(Debug, Clone, Copy)]
+pub struct ScanLimits {
+    /// Files looked at, of any kind, over all folders of one call.
+    pub max_files: usize,
+    /// Levels of folders below the chosen one.
+    pub max_depth: usize,
+}
+
+const LIMITS: ScanLimits = ScanLimits {
+    max_files: 10_000,
+    max_depth: 32,
+};
+
+/// Left-out files named to the person; the rest are only counted.
+const MAX_SKIPPED_NAMES: usize = 100;
+
+/// What a walk looked at and left out.
+#[derive(Default)]
+struct Walked {
+    files: usize,
+    skipped: usize,
+    skipped_names: Vec<String>,
+    folder_links: usize,
+    too_deep: usize,
+    too_many: bool,
+}
+
+/// List media files under `root`. Sorted for stable output. Links to folders are
+/// not followed; more files than the limit is an error.
 pub fn scan_media_folder(root: &Path, recursive: bool) -> Result<Vec<String>, String> {
-    let root = resolve_dir(root)?;
-
-    let mut out: Vec<String> = Vec::new();
-
-    if recursive {
-        walk_recursive(&root, &root, &mut out)?;
-    } else {
-        for entry in fs::read_dir(&root).map_err(|e| format!("read_dir: {e}"))? {
-            let entry = entry.map_err(|e| format!("entry: {e}"))?;
-            let p = entry.path();
-            if p.is_file() && is_media_file(&p) {
-                push_path(&mut out, &p)?;
-            }
-        }
+    let mut walked = Walked::default();
+    let found = scan_walking(root, recursive, LIMITS, &mut walked)?;
+    if walked.too_many {
+        return Err(format!(
+            "Too many files in the folder (more than {})",
+            LIMITS.max_files
+        ));
     }
+    Ok(found)
+}
 
+fn scan_walking(
+    root: &Path,
+    recursive: bool,
+    limits: ScanLimits,
+    walked: &mut Walked,
+) -> Result<Vec<String>, String> {
+    // The chosen folder itself may be a link: the person named it.
+    let root = resolve_dir(root)?;
+    let mut out: Vec<String> = Vec::new();
+    let depth = if recursive { limits.max_depth } else { 0 };
+    walk(&root, recursive, depth, limits, &mut out, walked)?;
     out.sort();
     out.dedup();
     Ok(out)
 }
 
-fn walk_recursive(_root: &Path, current: &Path, out: &mut Vec<String>) -> Result<(), String> {
+fn walk(
+    current: &Path,
+    recursive: bool,
+    depth_left: usize,
+    limits: ScanLimits,
+    out: &mut Vec<String>,
+    walked: &mut Walked,
+) -> Result<(), String> {
     for entry in fs::read_dir(current).map_err(|e| format!("read_dir: {e}"))? {
+        if walked.too_many {
+            break;
+        }
         let entry = entry.map_err(|e| format!("entry: {e}"))?;
         let p = entry.path();
-        if p.is_dir() {
-            walk_recursive(_root, &p, out)?;
-        } else if p.is_file() && is_media_file(&p) {
-            push_path(out, &p)?;
+        // The type of the entry itself: a symlink or a junction is not followed here.
+        let kind = entry.file_type().map_err(|e| format!("file type: {e}"))?;
+        if kind.is_symlink() && p.is_dir() {
+            if recursive {
+                walked.folder_links += 1;
+            }
+        } else if kind.is_dir() {
+            if !recursive {
+                continue;
+            }
+            match depth_left.checked_sub(1) {
+                Some(left) => walk(&p, recursive, left, limits, out, walked)?,
+                None => walked.too_deep += 1,
+            }
+        } else if p.is_file() {
+            if walked.files >= limits.max_files {
+                walked.too_many = true;
+                break;
+            }
+            walked.files += 1;
+            if is_media_file(&p) {
+                push_path(out, &p)?;
+            } else {
+                walked.skipped += 1;
+                if walked.skipped_names.len() < MAX_SKIPPED_NAMES {
+                    walked
+                        .skipped_names
+                        .push(entry.file_name().to_string_lossy().into_owned());
+                }
+            }
         }
     }
     Ok(())
@@ -93,14 +164,29 @@ pub struct ExpandMediaPathsResult {
     pub files: Vec<String>,
     pub empty_folders: Vec<String>,
     pub skipped_non_media: Vec<String>,
+    /// Files inside the scanned folders that are neither video nor sound.
+    pub skipped_in_folders: usize,
+    /// Names of the first of them.
+    pub skipped_names: Vec<String>,
+    /// Links and junctions to folders, which are not opened.
+    pub skipped_folder_links: usize,
+    /// Folders below the depth limit.
+    pub skipped_too_deep: usize,
+    /// The walk stopped at the file limit: only a part was taken.
+    pub too_many_files: bool,
     pub errors: Vec<String>,
 }
 
 pub fn expand_media_paths(paths: &[String], recursive: bool) -> ExpandMediaPathsResult {
+    expand_with(paths, recursive, LIMITS)
+}
+
+fn expand_with(paths: &[String], recursive: bool, limits: ScanLimits) -> ExpandMediaPathsResult {
     let mut files: Vec<String> = Vec::new();
     let mut empty_folders: Vec<String> = Vec::new();
     let mut skipped_non_media: Vec<String> = Vec::new();
     let mut errors: Vec<String> = Vec::new();
+    let mut walked = Walked::default();
 
     for raw in paths {
         let trimmed = raw.trim();
@@ -109,8 +195,11 @@ pub fn expand_media_paths(paths: &[String], recursive: bool) -> ExpandMediaPaths
         }
         let p = std::path::PathBuf::from(trimmed);
         if p.is_dir() {
-            match scan_media_folder(&p, recursive) {
-                Ok(found) if found.is_empty() => empty_folders.push(trimmed.to_string()),
+            match scan_walking(&p, recursive, limits, &mut walked) {
+                // Cut short by the limit is not the same as empty.
+                Ok(found) if found.is_empty() && !walked.too_many => {
+                    empty_folders.push(trimmed.to_string())
+                }
                 Ok(found) => files.extend(found),
                 Err(e) => errors.push(format!("{trimmed}: {e}")),
             }
@@ -137,6 +226,11 @@ pub fn expand_media_paths(paths: &[String], recursive: bool) -> ExpandMediaPaths
         files,
         empty_folders,
         skipped_non_media,
+        skipped_in_folders: walked.skipped,
+        skipped_names: walked.skipped_names,
+        skipped_folder_links: walked.folder_links,
+        skipped_too_deep: walked.too_deep,
+        too_many_files: walked.too_many,
         errors,
     }
 }
@@ -205,6 +299,97 @@ mod tests {
         assert!(scan_media_folder(dir.path(), true).unwrap().is_empty());
     }
 
+    /// A link to a folder: a junction on Windows (needs no rights), else a symlink.
+    fn link_dir(target: &Path, link: &Path) {
+        #[cfg(windows)]
+        {
+            let made = std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(link)
+                .arg(target)
+                .output()
+                .unwrap();
+            assert!(made.status.success(), "{made:?}");
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, link).unwrap();
+    }
+
+    fn named(dir: &Path) -> Vec<String> {
+        vec![dir.to_string_lossy().into_owned()]
+    }
+
+    #[test]
+    fn card96_a_link_to_a_folder_is_not_walked_but_counted() {
+        let outside = tempfile::tempdir().unwrap();
+        File::create(outside.path().join("private.mp3")).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        File::create(dir.path().join("a.mp3")).unwrap();
+        // A loop back to the folder itself, and a way out of it.
+        link_dir(dir.path(), &dir.path().join("loop"));
+        link_dir(outside.path(), &dir.path().join("away"));
+
+        let got = expand_media_paths(&named(dir.path()), true);
+
+        assert!(got.errors.is_empty(), "{:?}", got.errors);
+        assert_eq!(got.files.len(), 1, "{:?}", got.files);
+        assert_eq!(got.skipped_folder_links, 2);
+        assert_eq!(scan_media_folder(dir.path(), true).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn card96_left_out_files_are_named() {
+        let dir = tempfile::tempdir().unwrap();
+        File::create(dir.path().join("notes.txt")).unwrap();
+        File::create(dir.path().join("a.mp3")).unwrap();
+
+        let got = expand_media_paths(&named(dir.path()), false);
+
+        assert_eq!(got.skipped_in_folders, 1);
+        assert_eq!(got.skipped_names, ["notes.txt"]);
+        assert!(!got.too_many_files);
+    }
+
+    #[test]
+    fn card96_the_walk_stops_at_the_file_limit_and_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        for i in 0..5 {
+            File::create(dir.path().join(format!("{i}.mp3"))).unwrap();
+        }
+        let limits = ScanLimits {
+            max_files: 3,
+            max_depth: 8,
+        };
+
+        let got = expand_with(&named(dir.path()), true, limits);
+        assert_eq!(got.files.len(), 3);
+        assert!(got.too_many_files);
+
+        let exact = ScanLimits {
+            max_files: 5,
+            max_depth: 8,
+        };
+        assert!(!expand_with(&named(dir.path()), true, exact).too_many_files);
+    }
+
+    #[test]
+    fn card96_folders_below_the_depth_limit_are_counted_not_walked() {
+        let dir = tempfile::tempdir().unwrap();
+        let deep = dir.path().join("one").join("two");
+        fs::create_dir_all(&deep).unwrap();
+        File::create(dir.path().join("one").join("a.mp3")).unwrap();
+        File::create(deep.join("b.mp3")).unwrap();
+        let limits = ScanLimits {
+            max_files: 100,
+            max_depth: 1,
+        };
+
+        let got = expand_with(&named(dir.path()), true, limits);
+
+        assert_eq!(got.files.len(), 1, "{:?}", got.files);
+        assert_eq!(got.skipped_too_deep, 1);
+    }
+
     #[test]
     fn expand_mixes_folder_and_file() {
         let dir = std::env::temp_dir().join("v2t-scan-test-expand");
@@ -231,6 +416,8 @@ mod tests {
         assert_eq!(result.skipped_non_media.len(), 1);
         assert!(result.empty_folders.is_empty());
         assert!(result.errors.is_empty());
+        // The folder's `notes.txt` is counted; the one named directly is listed.
+        assert_eq!(result.skipped_in_folders, 1);
 
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::remove_file(&loose);

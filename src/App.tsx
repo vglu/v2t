@@ -5,6 +5,7 @@ import { OnboardingWizard } from "./components/OnboardingWizard";
 import { HelpSheet } from "./components/HelpSheet";
 import { PreferencesSheet } from "./components/PreferencesSheet";
 import { QueuePanel } from "./components/QueuePanel";
+import type { Blocker, FixTarget } from "./lib/addInput";
 import { ReadinessPanel } from "./components/ReadinessPanel";
 import { CookiesAutoNotice, SettingsLoadError, UnreadSecretsNotice } from "./components/SettingsNotices";
 import { SUPPORTED_LANGUAGES, type SupportedLanguage } from "./i18n";
@@ -291,6 +292,32 @@ export default function App() {
     return deps.whisperCliFound && deps.whisperModelReady;
   }, [deps, settings.outputDir, settings.apiKey, settings.transcriptionMode]);
 
+  /** The first thing `readinessComplete` lacks. */
+  const blocker: Blocker | null = readinessComplete
+    ? null
+    : !deps
+      ? "setup"
+      : !deps.ffmpegFound
+        ? "ffmpeg"
+        : !settings.outputDir?.trim()
+          ? "output"
+          : settings.transcriptionMode === "httpApi"
+            ? "apiKey"
+            : "whisper";
+
+  function fixLack(target: FixTarget) {
+    const places: Record<FixTarget, PrefsTarget> = {
+      ffmpeg: { depth: "advanced", focus: "ffmpeg" },
+      ytdlp: { depth: "advanced", focus: "yt-dlp" },
+      output: { depth: "essentials", focus: "output-dir" },
+      apiKey: { depth: "engine", focus: "api-credentials" },
+      whisper: { depth: "engine", focus: "whisper-model" },
+      setup: { depth: "essentials" },
+      summary: { depth: "essentials" },
+    };
+    openPreferences(places[target]);
+  }
+
   // Bridge `settings.uiLanguage` → i18next. Runs after settings hydrate
   // (so the very first render already uses the persisted language) and on
   // any subsequent change from either switcher.
@@ -443,21 +470,14 @@ export default function App() {
               <span className="app-version-badge__ver" data-testid="app-version">
                 v{appVersion}
               </span>
-              {apiInfo ? (
+              {/* Said only when the server is on: "off" tells a person nothing. */}
+              {apiInfo?.running ? (
                 <span
-                  className={
-                    apiInfo.running
-                      ? "app-version-badge__api app-version-badge__api--on"
-                      : "app-version-badge__api"
-                  }
+                  className="app-version-badge__api app-version-badge__api--on"
                   data-testid="api-status"
-                  title={
-                    apiInfo.running
-                      ? `${apiInfo.baseUrl}/v1/docs`
-                      : "REST API disabled — enable apiServer in settings.json"
-                  }
+                  title={`${apiInfo.baseUrl}/v1/docs`}
                 >
-                  {apiInfo.running ? `API :${apiInfo.port}` : "API off"}
+                  {`API :${apiInfo.port}`}
                 </span>
               ) : null}
             </span>
@@ -547,6 +567,8 @@ export default function App() {
           readinessComplete={readinessComplete}
           settingsReady={settingsHydrated}
           ytDlpAvailable={deps?.ytDlpFound ?? false}
+          blocker={blocker}
+          onFix={fixLack}
           onOpenOutputSettings={() =>
             openPreferences({ depth: "essentials", focus: "output-dir" })
           }

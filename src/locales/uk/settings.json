@@ -83,9 +83,9 @@
     "label_speakers_hint": "Лише англійський tinydiarize (ggml-small.en-tdrz). Примусово розпізнає англійською. Для російської, української чи будь-якої іншої мови скористайтеся блоком «Мовці (pyannote diarize)» нижче.",
     "label_speakers_needs_vtt": "Спочатку увімкніть WebVTT в Основне → Також зберегти…",
     "label_speakers_needs_en": "Мітки мовців потрібні лише при мові відео = English. При Auto, російській чи українській WebVTT, як і раніше, зберігає таймкоди (.vtt поруч із .txt) — не буде лише тегів Person 1/2 (tinydiarize інакше примусово розпізнає англійською і псує текст).",
-    "diarize_intro": "Діаризація після розпізнавання: мова Whisper не змінюється, потім на тих самих таймкодах проставляються Person 1 / Person 2. Рекомендовано Windows + CUDA. Потрібне локальне середовище Python (venv) з pyannote (див. tools/diarize/requirements.txt).",
+    "diarize_intro": "Діаризація після розшифровки: мова Whisper не змінюється, потім на тих самих таймкодах проставляються Person 1 / Person 2. Рекомендовано Windows + CUDA. Потрібне локальне середовище Python (venv) з pyannote (див. tools/diarize/requirements.txt).",
     "diarize_speakers_label": "Розділяти мовців після транскрипції (pyannote)",
-    "diarize_speakers_hint": "Запускає tools/diarize/run_diarize.py після розпізнавання. Коли увімкнено, tinydiarize пропускається, тож мова не змінюється на англійську примусово.",
+    "diarize_speakers_hint": "Запускає tools/diarize/run_diarize.py після розшифровки. Коли увімкнено, tinydiarize пропускається, тож мова не змінюється на англійську примусово.",
     "diarize_needs_vtt": "Спочатку увімкніть WebVTT в Основне → Також зберегти…",
     "diarize_needs_token": "Спочатку додайте токен Hugging Face нижче.",
     "diarize_needs_python": "Перш ніж вмикати діаризацію, вкажіть шлях до Python із venv, де встановлено pyannote.",
@@ -100,7 +100,7 @@
     "diarize_fail_job": "Вважати завдання невдалим"
   },
   "transcription": {
-    "mode_label": "Як розпізнавати мовлення?",
+    "mode_label": "Як розшифровувати мовлення?",
     "mode_aria": "Режим транскрипції",
     "mode_options": {
       "http_api": "Хмара — HTTP API (сумісний з OpenAI)",
@@ -129,7 +129,7 @@
     "friendly_setup_title": "Налаштувати приватну транскрипцію",
     "friendly_setup_hint": "Застосунок може завантажити все потрібне. Зазвичай обирати файли програм чи теки не треба.",
     "custom_location_summary": "Усунення несправностей або власне встановлення",
-    "custom_location_hint": "Використовуйте, лише якщо ви самі встановили рушій розпізнавання або автоматичне налаштування не спрацювало.",
+    "custom_location_hint": "Використовуйте, лише якщо ви самі встановили рушій розшифровки або автоматичне налаштування не спрацювало.",
     "step1_title": "1 · whisper-cli (рушій)",
     "step1_hint": "<strong>Windows:</strong> офіційний <code>whisper-bin-x64.zip</code> з <a>ggml-org/whisper.cpp</a> (MIT) — кнопка нижче завантажує його в дані застосунку (разом із DLL). <strong>macOS:</strong> у цих релізах немає ZIP з CLI; кнопка виконує <code>which whisper-cli</code> / <code>whisper</code> / <code>main</code> і перевіряє шляхи Homebrew, або скористайтеся <strong>Вибрати файл…</strong> після <code>brew install whisper-cpp</code>.",
     "linux_intro": "<strong>Linux:</strong> застосунок тут не завантажує whisper-cli. Встановіть пакет або зберіть із вихідного коду, потім задайте шлях нижче чи скористайтеся <strong>Вибрати файл…</strong>.",

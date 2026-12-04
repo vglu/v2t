@@ -141,11 +141,11 @@ describe("the feed", () => {
     fireEvent.click(feedItem(/first/));
 
     expect(screen.getByRole("button", { name: "Open file" })).toHaveClass("primary");
-    expect(screen.queryByRole("button", { name: "Start batch" })).toBeNull();
+    expect(screen.queryByTestId("start-queue")).toBeNull();
 
-    // A record still waiting keeps the run of the queue.
+    // A record still waiting keeps the main way.
     fireEvent.click(feedItem(/fourth/));
-    expect(screen.getByRole("button", { name: "Start batch" })).toHaveClass("primary");
+    expect(screen.getByTestId("start-queue")).toHaveClass("primary");
   });
 
   it("offers one way on from a stopped record, the rest under More", async () => {
@@ -154,7 +154,7 @@ describe("the feed", () => {
     fireEvent.click(feedItem(/second/));
 
     expect(screen.getByRole("button", { name: "Continue" })).toHaveClass("primary");
-    expect(screen.queryByRole("button", { name: "Start batch" })).toBeNull();
+    expect(screen.queryByTestId("start-queue")).toBeNull();
     const retry = screen.getByRole("button", { name: "Retry this video" });
     expect(retry.closest("details")).not.toBeNull();
     expect(retry.closest("details")).not.toHaveAttribute("open");

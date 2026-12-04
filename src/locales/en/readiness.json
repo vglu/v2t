@@ -3,7 +3,7 @@
   "panel_aria": "Setup checklist",
   "ready": {
     "title": "Ready",
-    "detail": "New batches use: {{mode}}",
+    "detail": "Transcription: {{mode}}",
     "mode": {
       "local": "On this computer",
       "app": "Inside the app",
@@ -12,7 +12,7 @@
   },
   "simple": {
     "title": "One setup step needs attention",
-    "body": "Fix it once, then come back and start your batch.",
+    "body": "Fix it once, then come back and get your text.",
     "local_only_title": "Local files are ready",
     "local_only_body": "Install yt-dlp to process links. Local files can start now.",
     "details": "Show technical details"

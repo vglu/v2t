@@ -2465,6 +2465,215 @@ button.feed-item:focus-visible {
   display: none;
 }
 
+/* The add screen (card 96). */
+.scenario-switch {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.scenario-switch label,
+.playlist-offer label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 44px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--edge);
+  border-radius: var(--r-m);
+  background: var(--panel);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.scenario-switch label:has(input:checked) {
+  border-color: var(--accent);
+  background: var(--tint);
+  font-weight: 600;
+}
+
+.link-problems,
+.not-ready {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--warn);
+  border-radius: var(--r-m);
+  background: var(--warn-bg);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.link-problems p,
+.not-ready p,
+.playlist-offer p,
+.skipped-notice,
+.send-line,
+.add-hint,
+.summary-input p,
+.added h3 {
+  margin: 0;
+}
+
+.not-ready p {
+  flex: 1 1 200px;
+}
+
+.playlist-offer,
+.skipped-notice,
+.send-line,
+.add-hint {
+  margin-top: var(--space-2);
+  font-size: 13px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.playlist-offer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.added {
+  margin-top: var(--space-3);
+}
+
+.added h3 {
+  font-size: 14px;
+  color: var(--ink);
+}
+
+.added ul {
+  max-height: 220px;
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.added li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.added-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.summary-input {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+  overflow-wrap: anywhere;
+}
+
+/* The main button stays in sight while the list above it grows. */
+@media (min-width: 760px) {
+  .add-screen .source-composer-actions.is-pinned {
+    position: sticky;
+    z-index: 4;
+    bottom: 0;
+    padding: var(--space-2) 0;
+    background: var(--sheet);
+  }
+}
+
+/* A row of its own above the language and the button. */
+.source-composer-actions .send-line {
+  flex: 1 1 100%;
+  margin: 0;
+}
+
+.service-host {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.send-line .service-name,
+.consent-send .service-name {
+  font-size: 15px;
+  color: var(--ink);
+}
+
+.skipped-notice p {
+  margin: 0 0 var(--space-1);
+}
+
+.skipped-notice summary {
+  padding: var(--space-1) 0;
+  cursor: pointer;
+  color: var(--ink);
+  text-decoration: underline;
+}
+
+@media (max-width: 759px) {
+  .skipped-notice summary {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+  }
+}
+
+.skipped-notice ul {
+  max-height: 160px;
+  margin: 0;
+  padding-left: var(--space-4);
+  overflow-y: auto;
+}
+
+/* The second way of the setup notice: the add screen holds the main button. */
+.readiness-settings-btn.link-button {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  text-decoration: underline;
+}
+
+.drop-overlay {
+  position: fixed;
+  z-index: 1300;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: var(--space-5);
+  background: var(--scrim);
+}
+
+.drop-overlay p {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-6);
+  border: 2px dashed var(--accent);
+  border-radius: var(--r-l);
+  background: var(--panel);
+  color: var(--ink);
+  text-align: center;
+}
+
+.drop-overlay strong {
+  font-family: var(--display);
+  font-size: 24px;
+}
+
 .shell .broken-links-input {
   flex: 1 1 220px;
 }
@@ -2564,6 +2773,25 @@ button.feed-item:focus-visible {
   }
 
   .record {
+    gap: var(--space-2);
+  }
+
+  /* With something listed, the form above shrinks so the list shows over the pinned row. */
+  .add-screen .source-composer:has(.added) .drop-zone p {
+    display: none;
+  }
+
+  .add-screen .source-composer:has(.added) .url-field textarea {
+    height: 44px;
+  }
+
+  .add-screen .source-composer:has(.added) .added {
+    margin-top: var(--space-2);
+  }
+
+  .add-screen .source-composer:has(.added) .quick-language {
+    flex-direction: row;
+    align-items: center;
     gap: var(--space-2);
   }
 }

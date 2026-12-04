@@ -3,7 +3,7 @@
   "panel_aria": "Queue",
   "load_error": {
     "title": "The saved queue could not be read",
-    "body": "The queue is not being saved, so the stored one stays as it is. You can still add and process items, but they will not be kept after you close the app unless Retry succeeds. The saved items then appear together with the current ones. Retry is unavailable while the queue is running.",
+    "body": "The queue is not being saved, so the stored one stays as it is. You can still add and process recordings, but they will not be kept after you close the app unless Retry succeeds. The saved ones then appear together with the current ones. Retry is unavailable while the queue is running.",
     "retry": "Retry",
     "retrying": "Reading…"
   },
@@ -20,29 +20,29 @@
     },
     "result": {
       "title": "Check the result",
-      "hint": "Files will be saved here when each item is done.",
+      "hint": "Files are saved here when ready.",
       "folder": "Save to",
       "not_set": "Choose a folder",
       "creates": "Creates",
       "change": "Change"
     },
     "start": {
-      "title": "Start the batch",
-      "empty": "Add at least one item above.",
+      "title": "Get the text",
+      "empty": "Add a link or a file above.",
       "count": "{{count}} ready"
     },
     "queue": {
-      "eyebrow": "Batch",
-      "title": "Current batch",
-      "count": "{{count}} item(s)",
-      "empty": "No items yet"
+      "eyebrow": "Records",
+      "title": "Records",
+      "count": "{{count}} total",
+      "empty": "Nothing yet"
     }
   },
   "profile": {
     "title": "Defaults",
-    "applies_to_batch": "Used for every item in this batch",
+    "applies_to_batch": "Used for everything you add",
     "save_to": "Save to",
-    "processing": "Speech recognition",
+    "processing": "Transcription",
     "files": "Files",
     "output": "Output",
     "change": "Change…",
@@ -69,8 +69,8 @@
     }
   },
   "language": {
-    "label": "Language for new items",
-    "applies_to_batch": "Applies to newly added items",
+    "label": "Speech language",
+    "applies_to_batch": "Applies to what is added now",
     "item_aria": "Video language for {{title}}",
     "options": {
       "auto": "Detect automatically",
@@ -105,13 +105,13 @@
   "drop_zone": "Drop files or a folder here — folders are scanned for media.",
   "btn": {
     "stop_brief": "Stop Brief",
-    "add_files": "Choose files",
-    "add_folder": "Choose folder",
-    "add_urls": "Add items",
-    "add_item": "Add item",
-    "add_items": "Add {{count}} items",
-    "start": "Start batch",
-    "stop": "Stop batch",
+    "add_files": "Choose files…",
+    "add_folder": "Choose folder…",
+    "add_urls": "Only add",
+    "add_item": "Add to list",
+    "add_items": "Add to list: {{count}}",
+    "start": "Get text",
+    "stop": "Stop",
     "stop_all": "Stop all",
     "stop_downloads": "Stop downloads",
     "stop_transcription": "Stop transcription",
@@ -124,8 +124,16 @@
     "transcription_title": "Transcription queue"
   },
   "url_field": {
-    "label": "URLs (one per line)",
-    "placeholder": "YouTube / Castbox channel / episode URLs (one per line)"
+    "label": "Links (one per line)",
+    "placeholder": "YouTube, TikTok, Instagram, podcasts… one link per line"
+  },
+  "format": {
+    "txt": "Text",
+    "vtt": "Subtitles",
+    "video": "Video",
+    "audio": "Audio",
+    "info": "Details",
+    "brief": "Summary"
   },
   "table": {
     "label_header": "Label",
@@ -169,7 +177,7 @@
     "log_copied": "Log copied to clipboard",
     "cleared_done": "Cleared finished jobs",
     "cleared_all": "Cleared queue",
-    "queue_restored": "Restored {{count}} item(s) from last session",
+    "queue_restored": "Restored {{count}} record(s) from last session",
     "queue_load_failed": "Saved queue could not be read: {{error}}",
     "summary_not_configured": "No summary for {{label}}: no language model is set up for summaries. The text is ready. Set up the service in Settings, then ask for the summary again.",
     "missing_ytDlpMissing": "{{label}}: yt-dlp is not found, so the link is not downloaded. Install it in Settings.",
@@ -190,7 +198,7 @@
   "not_applied": {
     "generateBrief": "Brief",
     "keepMediaInfo": ".info.json",
-    "browserWhisper": "in-app recognition writes only the transcript",
+    "browserWhisper": "in-app transcription writes only the transcript",
     "visionInput": "text extraction from images and documents writes only the text"
   },
   "broken_links": {
@@ -207,7 +215,7 @@
     "release_failed": "{{title}}: could not delete the old files (they may be open in another program). Close them and retry."
   },
   "refusal": {
-    "busy": "A queue item is still busy. Wait for it to finish and try again.",
+    "busy": "A record is still busy. Wait for it to finish and try again.",
     "not_loaded": "The saved queue is still being read. Try again in a moment."
   },
   "subtask": {

@@ -118,6 +118,8 @@ describe("ReadinessPanel", () => {
       />,
     );
     expect(screen.getByTestId("readiness-tool-hint")).toBeInTheDocument();
+    // A link, not a second button beside the one of the add screen (card 96).
+    expect(screen.getByTestId("readiness-open-settings")).toHaveClass("link-button");
     await user.click(screen.getByTestId("readiness-open-settings"));
     expect(fn).toHaveBeenCalledOnce();
     expect(fn).toHaveBeenCalledWith({
