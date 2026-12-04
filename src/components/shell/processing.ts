@@ -1,5 +1,24 @@
 /** What is known about the work on a record, for the words of the screen (card 97). */
-import type { JobProgressSnapshot, QueueItem } from "../../types/queue";
+import {
+  itemStatus,
+  type JobProgressSnapshot,
+  type QueueItem,
+  type QueueItemStatus,
+} from "../../types/queue";
+
+/** The state of a record as it is told: "done" only when what was asked for is there. */
+export type ShownStatus = QueueItemStatus | "text_only" | "incomplete";
+
+export function shownStatus(item: QueueItem): ShownStatus {
+  const status = itemStatus(item);
+  return status === "done" && item.scenario === "summary" && item.summaryIssue
+    ? "text_only"
+    : status;
+}
+
+/** "Part 2 of 5": parts of a summary are parts of the recording, and are said so. */
+export const partKey = (stage: Stage) =>
+  stage === "summarising" ? "processing.part_of_recording" : "processing.part";
 
 export type Stage = "downloading" | "preparing" | "transcribing" | "summarising" | "waitingTurn";
 
@@ -46,7 +65,10 @@ export function processingOf(
   const raw = progress.subtaskPercent ?? (whisper === undefined ? undefined : Number(whisper));
   const percent = raw === undefined ? undefined : Math.min(100, Math.max(0, Math.round(raw)));
 
-  const track = /\btrack (\d+)\/(\d+)/.exec(text);
+  // A track of the transcription, or a part of a long text being summarised.
+  const track =
+    /\btrack (\d+)\/(\d+)/.exec(text) ??
+    (phase === "brief-part" ? /\bpart (\d+) of (\d+)/i.exec(text) : null);
   const n = progress.subtaskIndex ?? (track ? Number(track[1]) : undefined);
   const total = progress.subtaskTotal ?? (track ? Number(track[2]) : undefined);
   const part = n !== undefined && total !== undefined && total > 1 ? { n, total } : undefined;

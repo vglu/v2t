@@ -5,7 +5,7 @@
   "close": "Close",
   "close_aria": "Close help",
   "nav_aria": "Help sections",
-  "open_preferences": "Open Preferences",
+  "open_preferences": "Open Settings",
   "open_setup": "Open Setup guide",
   "nav": {
     "overview": "Overview",
@@ -25,7 +25,7 @@
     "modes": "Cloud, local, in-app",
     "outputs": "TXT, VTT, media",
     "cookies": "Age gates and cookies",
-    "map": "Preferences map",
+    "map": "Settings map",
     "limits": "What not to expect",
     "brief": "Design document from meeting"
   },
@@ -54,7 +54,7 @@
     "profile_simple": "Simple — links to plain text; captions used when available; advanced speakers / REST / Vision hidden.",
     "profile_quality": "Quality — meeting-grade WebVTT and a strong Whisper model.",
     "profile_power": "Power — Quality plus keep media, folder scan, SRT, cookies/Deno, and the full advanced panel.",
-    "note": "API keys, the online service address and model, the output folder, and tool paths are never overwritten when you switch profiles. Save Preferences before you run — unsaved toggles do not apply to the next job."
+    "note": "API keys, the online service address and model, the output folder, and tool paths are never overwritten when you switch profiles. Save the settings before you run — unsaved toggles do not apply to the next job."
   },
   "cases": {
     "title": "Common cases",
@@ -85,7 +85,7 @@
     "path_a_1": "General → Also save… → Export timed transcript as WebVTT.",
     "path_a_2": "Default video language = English (not Auto). Also set English on the queue row for that item.",
     "path_a_3": "Tools & advanced → Speaker labels → Label speakers (Person 1 / Person 2).",
-    "path_a_4": "Save Preferences. The app uses model ggml-small.en-tdrz (download Whisper models if prompted).",
+    "path_a_4": "Save the settings. The app uses model ggml-small.en-tdrz (download Whisper models if prompted).",
     "path_a_5": "Run the job again. New .vtt cues start with <v Person 1> or <v Person 2>.",
     "path_b_title": "Path B — any language (pyannote after Whisper)",
     "path_b_1": "WebVTT on. Whisper language can stay Russian, Ukrainian, Auto, etc.",
@@ -99,7 +99,7 @@
   },
   "modes": {
     "title": "Transcription modes",
-    "intro": "Choose under Preferences → Transcription.",
+    "intro": "Choose under Settings → Transcription.",
     "cloud_title": "Online service (HTTP API)",
     "cloud_body": "OpenAI-compatible POST …/audio/transcriptions. Key lives in the OS credential store. Typical: api.openai.com/v1 + whisper-1. Large files are split automatically.",
     "local_title": "On this computer (whisper.cpp) — best quality",
@@ -134,7 +134,7 @@
   },
   "map": {
     "title": "Where to click",
-    "intro": "Preferences sections and what lives there. Profile Simple hides Vision, speakers, REST, and recursive folder scan.",
+    "intro": "Settings sections and what lives there. Profile Simple hides Vision, speakers, REST, and recursive folder scan.",
     "where_label": "Capability",
     "section_label": "Where",
     "m1": "Output folder, filename template",
@@ -171,6 +171,6 @@
     "l5": "Chromium cookies on Windows are unreliable for yt-dlp; prefer Firefox.",
     "l6": "Stop batch cancels running and pending jobs and kills child processes.",
     "l7": "Changing Default video language does not change items already in the queue.",
-    "l8": "Unsaved Preferences are not used until you click Save changes."
+    "l8": "Unsaved settings are not used until you click Save changes."
   }
 }

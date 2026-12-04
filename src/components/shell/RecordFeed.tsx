@@ -1,8 +1,9 @@
 import { type KeyboardEvent, memo, type ReactNode, useCallback, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { recordTitle } from "../../lib/queueLifecycle/queue";
-import { itemStatus, type QueueItem } from "../../types/queue";
+import type { QueueItem } from "../../types/queue";
 import { trapTab } from "../Modal";
+import { shownStatus } from "./processing";
 import { StatusMark, Wave } from "./StatusMark";
 
 type ItemProps = {
@@ -16,7 +17,7 @@ type ItemProps = {
 /** One row of the feed. Memoised: typing elsewhere must not redraw 500 of them. */
 const FeedItem = memo(function FeedItem({ item, current, percent, onSelect }: ItemProps) {
   const { t, i18n } = useTranslation("shell");
-  const status = itemStatus(item);
+  const status = shownStatus(item);
   const title = recordTitle(item);
   return (
     <li className="feed-row" data-testid="queue-row">

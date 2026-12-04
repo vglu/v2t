@@ -83,6 +83,9 @@ export type BrowserPreparedPayload = {
   exportWebVtt: boolean;
 };
 
+/** Why a summary failed, in the cases the screen has words for. */
+export type SummaryReason = "consent" | "transcript" | "key" | "limit" | "network" | "other";
+
 /** What the user wants of a record: the text, or the text and its summary. */
 export type Scenario = "text" | "summary";
 
@@ -92,6 +95,8 @@ export type QueueItem = {
   scenario?: Scenario;
   /** Why the finished text of a "summary" record has no summary. */
   summaryIssue?: "summaryNotConfigured" | "summaryFailed";
+  /** Said with `summaryFailed`. */
+  summaryReason?: SummaryReason;
   kind: QueueJobKind;
   /** Path or URL — passed to backend pipeline later */
   source: string;

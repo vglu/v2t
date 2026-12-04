@@ -57,8 +57,8 @@ describe("consent before sending", () => {
 
     const dialog = screen.getByRole("dialog");
     expect(dialog).toHaveTextContent("one.example");
-    expect(dialog).toHaveTextContent(/transcript text/i);
-    expect(dialog).toHaveTextContent(/frames/i);
+    expect(dialog).toHaveTextContent(/text of the recording/i);
+    expect(dialog).toHaveTextContent(/pictures from the video/i);
     expect(called("acquire_media_item")).toHaveLength(0);
 
     await click(screen.getByRole("button", { name: "Cancel" }));

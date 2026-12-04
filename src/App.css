@@ -2292,7 +2292,9 @@ button.feed-item:focus-visible {
   color: var(--ok);
 }
 
-.state--cancelled {
+.state--cancelled,
+.state--text_only,
+.state--incomplete {
   color: var(--warn);
 }
 
@@ -2762,6 +2764,110 @@ button.text-link {
 
 .result-sheet p {
   margin: 0 0 0.9em;
+}
+
+/* The paragraph a time mark of the summary points at. */
+.result-sheet p.result-at {
+  background: var(--mark);
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.result-at-time {
+  display: block;
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Who writes the summary and where the text goes: not small print. */
+.summary-cloud {
+  align-self: stretch;
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+  border-left: 3px solid var(--accent);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.summary-cloud p {
+  margin: 0;
+}
+
+.summary-files button {
+  min-height: 32px;
+  padding: 0 var(--space-3);
+  font-size: 13px;
+}
+
+.summary-result {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  max-width: 68ch;
+  overflow-wrap: anywhere;
+}
+
+.summary-result h3 {
+  margin: 0 0 var(--space-1);
+  font-size: 15px;
+}
+
+.summary-result section p,
+.summary-result ul {
+  margin: 0;
+}
+
+.summary-result ul {
+  padding-left: 1.2em;
+}
+
+.summary-result li + li {
+  margin-top: var(--space-2);
+}
+
+.summary-owner {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--space-3);
+  font-size: 13px;
+}
+
+.summary-time,
+.summary-time-plain {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+button.summary-time {
+  min-height: 28px;
+  padding: 0 var(--space-2);
+}
+
+.summary-repeat {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.summary-fold {
+  align-self: flex-start;
+}
+
+.record-partial p {
+  margin: 0;
+}
+
+@media (max-width: 759px) {
+  button.summary-time {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .summary-files button {
+    min-height: 44px;
+  }
 }
 
 .shell .queue-run-row {

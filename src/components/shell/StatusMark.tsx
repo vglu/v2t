@@ -1,7 +1,12 @@
-import type { QueueItemStatus } from "../../types/queue";
+import type { ShownStatus } from "./processing";
+
+/** A warning triangle: something was asked for and is not all there. */
+const SHORT = "M10 3l7.500 13.500h-15zM10 8.500v3.500M10 14.300h.01";
 
 /** Shapes differ as well as colours: a state never rests on colour alone. */
-const PATHS: Record<QueueItemStatus, string> = {
+const PATHS: Record<ShownStatus, string> = {
+  text_only: SHORT,
+  incomplete: SHORT,
   pending: "M10 3.5a6.5 6.5 0 100 13 6.500 6.500 0 000-13z",
   waiting: "M5 10h.01M10 10h.01M15 10h.01",
   running: "M3 8v4M7.500 4v12M12.500 6v8M17 8.500v3",
@@ -11,7 +16,7 @@ const PATHS: Record<QueueItemStatus, string> = {
   cancelled: "M7 4.500v11M13 4.500v11",
 };
 
-export function StatusMark({ status }: { status: QueueItemStatus }) {
+export function StatusMark({ status }: { status: ShownStatus }) {
   return (
     <svg
       className={`status-mark${status === "waiting" ? " status-mark--dots" : ""}`}

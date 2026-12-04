@@ -1183,6 +1183,8 @@ describe("card 91: the summary on a finished record", () => {
     render(<QueuePanel settings={{ ...settings, geminiApiKey }} readinessComplete={true} />);
     await settle();
     openRecord();
+    // A summary record first asks the disk whether it already has a summary.
+    await settle();
   }
 
   afterEach(async () => {
@@ -1190,9 +1192,9 @@ describe("card 91: the summary on a finished record", () => {
   });
 
   it.each([
-    ["en", "no language model is set up"],
-    ["ru", "не настроена языковая модель"],
-    ["uk", "не налаштовано мовну модель"],
+    ["en", "no summary service is set up"],
+    ["ru", "не настроен сервис итогов"],
+    ["uk", "не налаштовано сервіс підсумків"],
   ])("says why there is no summary (%s)", async (language, text) => {
     await i18n.changeLanguage(language);
     await openFinished({ scenario: "summary", summaryIssue: "summaryNotConfigured" }, "");

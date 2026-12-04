@@ -125,7 +125,7 @@ export type BackendEvent =
       reason?: string | null;
     }
   /** The text is written; the summary made with it is not. */
-  | { type: "summaryFailed"; jobId: string }
+  | { type: "summaryFailed"; jobId: string; detail?: string }
   | {
       type: "settingNotApplied";
       jobId: string;

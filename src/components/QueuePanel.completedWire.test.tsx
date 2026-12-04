@@ -134,7 +134,8 @@ describe("a completed Acquire answer keeps the transcript path", () => {
     await screen.findByText("brief-retry");
     openRecord("brief-retry");
     await user.click(screen.getByRole("button", { name: "Make a summary" }));
-    await user.click(await screen.findByRole("button", { name: "Stop Brief" }));
+    // The record is a "summary" one now, and its screen says it in plain words.
+    await user.click(await screen.findByRole("button", { name: "Stop the summary" }));
     await waitFor(() => {
       expect(argsOf("run_brief_for_item")).toMatchObject({
         jobId: item.id,

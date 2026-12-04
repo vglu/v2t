@@ -1,3 +1,4 @@
+import { type ComponentProps, useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { errorReason, isImageOrDocument } from "../../lib/addInput";
 import { recordTitle } from "../../lib/queueLifecycle/queue";
@@ -6,10 +7,11 @@ import { itemStatus, type JobProgressSnapshot, type QueueItem } from "../../type
 import type { AppSettings } from "../../types/settings";
 import { SubtaskList } from "../SubtaskList";
 import { type SignInFields, SignInTrouble } from "../YouTubeSignIn";
-import { keepsWork, processingOf } from "./processing";
+import { keepsWork, partKey, processingOf, shownStatus } from "./processing";
 import { ProcessingPanel } from "./ProcessingPanel";
 import { ResultText } from "./ResultText";
 import { StatusMark } from "./StatusMark";
+import { type SummaryKept, SummaryView } from "./SummaryView";
 
 /** Which button of the screen is the main one; the others are secondary. */
 export type RecordPrimary = "continue" | "retry" | "open" | null;
@@ -72,6 +74,8 @@ type Props = {
   onReveal: (path: string) => void;
   onBrief: () => void;
   onCancelBrief: () => void;
+  /** Opens the settings of the summary service. */
+  onSetUpSummary?: () => void;
   onLanguageChange: (itemId: string, language: string | null) => void;
   onOpenSubtaskLink: (url: string) => void;
 };
@@ -98,6 +102,7 @@ export function RecordView({
   onReveal,
   onBrief,
   onCancelBrief,
+  onSetUpSummary,
   onLanguageChange,
   onOpenSubtaskLink,
 }: Props) {
@@ -143,17 +148,38 @@ export function RecordView({
       : null;
   // What a stop leaves, by what is stored on the record.
   const after = keepsWork(item) ? "keeps" : item.kind === "url" ? "restarts" : "restarts_file";
+  // A finished "summary" record shows the summary, with the text under it.
+  const summaryScreen = Boolean(ready) && item.scenario === "summary";
+  // What the disk has of the summary, once the summary screen has asked.
+  const [found, setFound] = useState<{ of: string; kept: SummaryKept }>();
+  const onKept = useCallback(
+    (kept: SummaryKept) => setFound({ of: `${item.id}\n${ready}`, kept }),
+    [item.id, ready],
+  );
+  const kept = found?.of === `${item.id}\n${ready}` ? found.kept : undefined;
+  // "Done" only when there is a summary to show.
+  const told = !summaryScreen || status !== "done"
+    ? status
+    : briefRunning
+      ? "running"
+      : kept === "incomplete"
+        ? "incomplete"
+        : kept === "whole"
+          ? "done"
+          : kept === "none"
+            ? "text_only"
+            : shownStatus(item);
   // What the screen reader hears: a new state or stage, and each quarter.
   const quarter = Math.floor((processing?.percent ?? 0) / 25) * 25;
   const announcement = processing
     ? [
         t(`processing.stage.${processing.stage}`),
-        processing.part ? t("processing.part", processing.part) : "",
+        processing.part ? t(partKey(processing.stage), processing.part) : "",
         quarter > 0 ? `${quarter}%` : "",
       ]
         .filter(Boolean)
         .join(", ")
-    : t(`status.${status}`, { defaultValue: t("status.pending") });
+    : t(`status.${told}`, { defaultValue: t("status.pending") });
   // Only what concerns this record: no summary for who asked for the text, no
   // word about images where there are none.
   const reasons = (item.reasons ?? []).filter(
@@ -206,6 +232,22 @@ export function RecordView({
       {t("result.summary")}
     </button>
   ) : null;
+  const text =(more: Partial<ComponentProps<typeof ResultText>> = {}) => (
+    <ResultText
+      item={item}
+      path={ready!}
+      settings={settings}
+      main={primary === "open"}
+      summary={summaryAction}
+      summaryRunning={briefRunning}
+      redoDisabled={retryDisabled}
+      onRedo={onRedo}
+      onOpenFile={onOpenFile}
+      onReveal={onReveal}
+      onSwitchLocal={onSwitchLocal}
+      {...more}
+    />
+  );
   // A finished record says where it is saved next to its text.
   const savedAs = result && !ready ? (
     <p className="record-note">
@@ -216,9 +258,9 @@ export function RecordView({
   return (
     <article className="record">
       <header className="record-head">
-        <p className={`state-label state-badge state--${status}`}>
-          <StatusMark status={status} />
-          <span>{t(`status.${status}`)}</span>
+        <p className={`state-label state-badge state--${told}`}>
+          <StatusMark status={told} />
+          <span>{t(`status.${told}`)}</span>
         </p>
         <p className="sr-only" role="status" aria-live="polite" data-testid="record-announce">
           {announcement}
@@ -290,31 +332,36 @@ export function RecordView({
           </p>
         ) : null}
         {/* What worked comes first, then what was not made. */}
-        {item.summaryIssue === "summaryFailed" && !briefRunning ? (
+        {item.summaryIssue === "summaryFailed" && !briefRunning && !summaryScreen ? (
           <p className="record-note record-partial" role="status">
             {t("processing.summary_failed")}
           </p>
         ) : null}
-        {ready ? (
+        {summaryScreen ? (
+          <SummaryView
+            // Another transcript is another summary.
+            key={ready}
+            item={item}
+            path={ready!}
+            settings={settings}
+            main={primary === "open"}
+            running={briefRunning}
+            onStop={onCancelBrief}
+            onRepeat={onBrief}
+            onSetUp={onSetUpSummary}
+            onOpenFile={onOpenFile}
+            onReveal={onReveal}
+            transcript={(slot) => text({ ...slot, summary: null, summaryRunning: false })}
+            onKept={onKept}
+          />
+        ) : ready ? (
           <>
             {item.summaryIssue === "summaryNotConfigured" ? (
               <p className="record-note" role="status">
                 {tQueue("msg.summary_not_configured", { label: heading })}
               </p>
             ) : null}
-            <ResultText
-              item={item}
-              path={ready}
-              settings={settings}
-              main={primary === "open"}
-              summary={summaryAction}
-              summaryRunning={briefRunning}
-              redoDisabled={retryDisabled}
-              onRedo={onRedo}
-              onOpenFile={onOpenFile}
-              onReveal={onReveal}
-              onSwitchLocal={onSwitchLocal}
-            />
+            {text()}
           </>
         ) : null}
         {savedAs}

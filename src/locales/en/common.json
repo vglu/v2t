@@ -5,13 +5,13 @@
     "settings": "Settings"
   },
   "preferences": {
-    "title": "Preferences",
+    "title": "Settings",
     "eyebrow": "Video to Text",
     "subtitle": "Choose how the app works. Nothing changes until you save.",
-    "open": "Preferences",
+    "open": "Settings",
     "close": "Close",
-    "close_aria": "Close preferences",
-    "depth_aria": "Preference sections",
+    "close_aria": "Close settings",
+    "depth_aria": "Settings sections",
     "depth": {
       "essentials": "General",
       "engine": "Transcription",
@@ -51,7 +51,7 @@
     "mode_local": "Local Whisper",
     "mode_browser": "In-app Whisper",
     "mode_cloud": "Cloud API",
-    "engine_title": "Transcription mode — open Preferences",
+    "engine_title": "Transcription mode — open Settings",
     "output_unset": "Output folder not set",
     "ready": "Ready",
     "not_ready": "Setup needed"
