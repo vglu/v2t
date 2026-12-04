@@ -424,7 +424,7 @@ export function QueuePanel({
           appendLog(`[${p.phase}] ${p.message}`);
           // The text is written and the summary made with it is not.
           if (p.jobId && (p.phase === "brief-warn" || p.phase === "brief-error")) {
-            queue.applyBackendEvent({ type: "summaryFailed", jobId: p.jobId });
+            queue.applyBackendEvent({ type: "summaryFailed", jobId: p.jobId, detail: p.message });
           }
           if (p.jobId) {
             setItemProgress((prev) => ({
@@ -1561,6 +1561,7 @@ export function QueuePanel({
             onReveal={(path) => void revealTranscriptInFolder(path)}
             onBrief={() => makeSummaryForItem(selected)}
             onCancelBrief={() => queue.cancelBrief(selected.id)}
+            onSetUpSummary={onFix ? () => onFix("summary") : undefined}
             onLanguageChange={changeItemLanguage}
             onOpenSubtaskLink={openSubtaskLink}
           />

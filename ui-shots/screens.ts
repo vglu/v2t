@@ -390,7 +390,131 @@ const resultScreens: Record<string, Screen> = {
   "result-missing": finished(null),
 };
 
+/** The summary of a finished record (card 99); a made-up call. */
+const call = [
+  "Всем привет, начинаем созвон по выпуску.",
+  "",
+  "Решили: выпускаем в пятницу, установщик проверяем до четверга.",
+  "",
+  "Анна проверит установщик на чистой машине и напишет, что не так.",
+].join("\n");
+const callTimed = [
+  "WEBVTT",
+  "",
+  "00:00:05.000 --> 00:00:09.000",
+  "Всем привет, начинаем созвон по выпуску.",
+  "",
+  "00:12:30.000 --> 00:12:40.000",
+  "Решили: выпускаем в пятницу, установщик проверяем до четверга.",
+  "",
+  "00:20:00.000 --> 00:20:09.000",
+  "Анна проверит установщик на чистой машине и напишет, что не так.",
+].join("\n");
+const callSummary = (incomplete: Record<string, unknown> = {}) => ({
+  summary: "Команда договорилась о дате выпуска и о том, кто проверяет установщик.",
+  purpose: "",
+  decisions: [{ text: "Выпускаем в пятницу", time: "00:12:34" }],
+  tasks: [
+    {
+      description: "Проверить установщик на чистой машине",
+      assignee: "Анна",
+      deadline: "до четверга",
+      time: "00:20:05",
+    },
+    { description: "Написать заметки о выпуске", assignee: null, deadline: null, time: null },
+  ],
+  openQuestions: [{ text: "Кто сообщит пользователям?", time: null }],
+  madeBy: { provider: "gemini", model: "gemini-3.1-flash-lite", host: "generativelanguage.googleapis.com" },
+  incomplete: { withoutFrames: false, transcriptGaps: false, missingParts: [], ...incomplete },
+});
+
+type SummaryShot = {
+  row?: Partial<QueueItem>;
+  /** Null: nothing is saved for this record. */
+  saved?: Record<string, unknown> | null;
+  key?: string;
+  after?: Screen["open"];
+  hangs?: string[];
+};
+
+const summaryScreen = ({ row = {}, saved = callSummary(), key = "made-up", after, hangs }: SummaryShot): Screen => {
+  const item = link(
+    {
+      transcriptPath: "C:\\Users\\demo\\Documents\\v2t\\release-call.txt",
+      scenario: "summary",
+      madeBy: "local",
+      ...row,
+    },
+    "done",
+    "done",
+  );
+  const screen = only(item, {}, async (page) => {
+    await page.locator(".summary-fold").waitFor();
+    await after?.(page);
+  });
+  const folder = "C:\\Users\\demo\\Documents\\v2t\\";
+  return {
+    ...screen,
+    state: (s) => {
+      const state = screen.state({ ...s, geminiApiKey: key });
+      return {
+        ...state,
+        hangs,
+        replies: {
+          ...state.replies,
+          read_record_text: call,
+          pending_sends: [],
+          find_brief_result: saved && {
+            data: `${folder}release-call.brief.json`,
+            pdf: `${folder}release-call.brief.pdf`,
+            markdown: `${folder}release-call.brief.md`,
+            timed: callTimed,
+          },
+          read_brief_result: saved,
+          brief_result_clipboard: "Release call",
+        },
+      };
+    },
+  };
+};
+
+const summaryScreens: Record<string, Screen> = {
+  "summary-ready": summaryScreen({}),
+  "summary-place": summaryScreen({
+    after: async (page) => {
+      await page.locator("button.summary-time").last().click();
+      await page.locator(".result-at").waitFor();
+    },
+  }),
+  "summary-parts": summaryScreen({
+    saved: null,
+    hangs: ["run_brief_for_item"],
+    after: async (page) => {
+      await page.locator(".summary-repeat button").click();
+      await page.getByTestId("queue-progress-row").waitFor();
+      await page.evaluate(() => {
+        const emit = (window as unknown as { __emit: (e: string, p: unknown) => void }).__emit;
+        emit("queue-job-progress", { jobId: "job", phase: "brief-part", message: "Part 2 of 5…" });
+      });
+      await page.locator(".processing-line span").first().waitFor();
+    },
+  }),
+  "summary-failed": summaryScreen({
+    saved: null,
+    row: { summaryIssue: "summaryFailed", summaryReason: "limit" },
+  }),
+  "summary-not-configured": summaryScreen({
+    saved: null,
+    key: "",
+    row: { summaryIssue: "summaryNotConfigured" },
+  }),
+  "summary-incomplete": summaryScreen({
+    saved: callSummary({ withoutFrames: true, transcriptGaps: true }),
+  }),
+};
+
 export const screens: Record<string, Screen> = {
+  ...summaryScreens,
   ...resultScreens,
   ...processingScreens,
   "signin-off": signIn("none"),

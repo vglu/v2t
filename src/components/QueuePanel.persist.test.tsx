@@ -1183,6 +1183,8 @@ describe("card 91: the summary on a finished record", () => {
     render(<QueuePanel settings={{ ...settings, geminiApiKey }} readinessComplete={true} />);
     await settle();
     openRecord();
+    // A summary record first asks the disk whether it already has a summary.
+    await settle();
   }
 
   afterEach(async () => {

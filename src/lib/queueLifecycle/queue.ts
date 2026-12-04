@@ -1,5 +1,6 @@
 import type { QueueItem, Scenario, StageState, StageStatus } from "../../types/queue";
 import type { AppSettings } from "../../types/settings";
+import { summaryReasonOf } from "../briefResult";
 import { briefServiceReady } from "../briefService";
 import { isUnsupportedMediaUrl } from "../queueUtils";
 import { missingFor } from "./readiness";
@@ -354,7 +355,10 @@ export function createQueue(ports: QueuePorts): Queue {
           ? { kind: "briefCancelled", label }
           : { kind: "briefFailed", label, message: message(e) },
       );
-      if (!brief.cancelled) update(itemId, (it) => ({ ...it, summaryIssue: "summaryFailed" }));
+      if (!brief.cancelled) {
+        const summaryReason = summaryReasonOf(message(e));
+        update(itemId, (it) => ({ ...it, summaryIssue: "summaryFailed", summaryReason }));
+      }
     } finally {
       briefs.delete(itemId);
       emit();
@@ -553,7 +557,8 @@ export function createQueue(ports: QueuePorts): Queue {
 
     applyBackendEvent(event) {
       if (event.type === "summaryFailed") {
-        update(event.jobId, (it) => ({ ...it, summaryIssue: "summaryFailed" }));
+        const summaryReason = summaryReasonOf(event.detail ?? "");
+        update(event.jobId, (it) => ({ ...it, summaryIssue: "summaryFailed", summaryReason }));
         return;
       }
       if (event.type === "playlistResolved") {

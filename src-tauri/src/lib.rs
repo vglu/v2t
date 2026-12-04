@@ -759,8 +759,14 @@ async fn read_brief_result(
     path: String,
 ) -> Result<brief_result::BriefResult, String> {
     let settings = settings::load(&app)?;
-    // An unreadable queue only leaves the results folder to allow the file.
-    let records: Vec<String> = load_ui_queue_state(app)
+    let records = record_transcripts(app);
+    brief_result::read(&path, settings.output_dir.as_deref(), &records)
+}
+
+/// The transcripts of the stored records. An unreadable queue only leaves the
+/// results folder to allow a file.
+fn record_transcripts(app: tauri::AppHandle) -> Vec<String> {
+    load_ui_queue_state(app)
         .map(|state| {
             state
                 .items
@@ -768,8 +774,30 @@ async fn read_brief_result(
                 .filter_map(|item| item["transcriptPath"].as_str().map(str::to_string))
                 .collect()
         })
-        .unwrap_or_default();
-    brief_result::read(&path, settings.output_dir.as_deref(), &records)
+        .unwrap_or_default()
+}
+
+/// A saved summary as plain text, for the clipboard.
+#[tauri::command]
+async fn brief_result_clipboard(app: tauri::AppHandle, path: String) -> Result<String, String> {
+    let settings = settings::load(&app)?;
+    let records = record_transcripts(app);
+    brief_result::clipboard(&path, settings.output_dir.as_deref(), &records)
+}
+
+/// Where the summary of a record is saved; `null` when it has none.
+#[tauri::command]
+async fn find_brief_result(
+    app: tauri::AppHandle,
+    transcript_path: String,
+) -> Result<Option<brief_result::BriefFiles>, String> {
+    let settings = settings::load(&app)?;
+    let records = record_transcripts(app);
+    Ok(brief_result::find(
+        &transcript_path,
+        settings.output_dir.as_deref(),
+        &records,
+    ))
 }
 
 /// Generate a fresh bearer token, persist it, and restart the server if running.
@@ -982,6 +1010,8 @@ pub fn run() {
             run_brief_for_item,
             read_record_text,
             read_brief_result,
+            brief_result_clipboard,
+            find_brief_result,
             pending_sends,
             grant_send_consent,
             revoke_send_consent,

@@ -83,6 +83,7 @@
     "redo_note_cloud": "“Make it again” recognises the recording anew; that takes time and may cost money.",
     "more": "Show more",
     "whole": "The whole text is shown",
+    "place_not_found": "Could not find this place in the transcript.",
     "language_hint": "The text does not look like the language chosen for this recording ({{language}}). Check it: this is only a hint.",
     "one_of_many": "This is the text of the last video only. The others are in the folder.",
     "origin": {
@@ -98,6 +99,44 @@
       "outside": "The file is outside the results folder, so it is not shown here. Open it instead.",
       "path_too_long": "The path of this file is too long for the system. Move the file or shorten the folder names.",
       "failed": "Could not read the text. Open the file instead."
+    }
+  },
+  "summary": {
+    "copy": "Copy summary",
+    "short": "In short",
+    "decisions": "Decisions",
+    "tasks": "Tasks",
+    "questions": "Open questions",
+    "none": "None named.",
+    "who": "Who: {{who}}",
+    "due": "Due: {{due}}",
+    "not_stated": "not stated",
+    "show_at": "Show in the transcript: {{time}}",
+    "open_pdf": "Open PDF",
+    "open_markdown": "Open Markdown",
+    "saved": "Saved: {{files}}. Folder:",
+    "made_by": "Written by: {{who}}",
+    "again": "Make the summary again",
+    "again_note": "Speech is not recognised again.",
+    "again_sends": "This sends the text to {{to}} once more; the service may cost money.",
+    "again_sends_frames": "This sends the text and video frames to {{to}} once more; the service may cost money.",
+    "incomplete": "The summary is incomplete: {{what}}.",
+    "lacks": {
+      "frames": "no video frames, it is made from the text only",
+      "gaps": "the transcript may have gaps, check against the recording",
+      "markdown": "the Markdown file was not saved"
+    },
+    "stop": "Stop the summary",
+    "text_ready": "The transcript is ready below.",
+    "show_transcript": "Show the transcript",
+    "hide_transcript": "Hide the transcript",
+    "reason": {
+      "consent": "Sending was not allowed.",
+      "transcript": "The transcript file could not be read.",
+      "key": "The service did not accept the key. Check it in Settings.",
+      "limit": "The service asks to wait, or its limit is used up. Try later.",
+      "network": "No connection to the service. Check the internet and try again.",
+      "other": "The service could not make it. Try again; the details are in the log."
     }
   },
   "processing": {

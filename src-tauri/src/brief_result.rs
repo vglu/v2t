@@ -2,7 +2,7 @@
 //! the window shows and the text for the clipboard. Saved next to the documents
 //! as `<name>.brief.json`.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -442,4 +442,122 @@ pub(crate) fn read(
         .ok()
         .filter(|result| result.version == VERSION)
         .ok_or_else(unreadable)
+}
+
+/// The text of a saved summary for the clipboard, under the rules of [`read`].
+pub(crate) fn clipboard(
+    path: &str,
+    results: Option<&str>,
+    records: &[String],
+) -> Result<String, String> {
+    read(path, results, records).map(|result| brief_plain_text(&result))
+}
+
+/// The files of the summary of a record, for the window to show and open.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BriefFiles {
+    /// The saved result, for [`read`].
+    pub data: String,
+    pub pdf: Option<String>,
+    pub markdown: Option<String>,
+    /// The VTT pair of the transcript: where in the text a time mark points.
+    pub timed: Option<String>,
+}
+
+/// The newest summary of the record whose transcript is `transcript`. It lies
+/// beside it under its name (see `brief_input::free_stem`), so the window does
+/// not have to guess. Only what [`read`] accepts is taken.
+pub(crate) fn find(
+    transcript: &str,
+    results: Option<&str>,
+    records: &[String],
+) -> Option<BriefFiles> {
+    let stored = plain_path(transcript).ok()?;
+    let results_folder = results.and_then(|folder| plain_path(folder.trim()).ok());
+    // A network path is not even listed unless the user's results folder has it.
+    if !stored.is_absolute()
+        || (is_network(&stored)
+            && !results_folder
+                .as_deref()
+                .is_some_and(|folder| is_inside(&stored, folder)))
+    {
+        return None;
+    }
+    let dir = stored.parent()?;
+    let stem = stored.file_stem()?.to_str()?;
+
+    let mut best: Option<((std::time::SystemTime, u64), PathBuf, BriefResult)> = None;
+    for entry in std::fs::read_dir(dir).ok()?.flatten() {
+        let file = entry.file_name();
+        let Some(name) = file.to_str().and_then(|n| n.strip_suffix(ENDING)) else {
+            continue;
+        };
+        let base = name.strip_suffix(".fdd").unwrap_or(name);
+        let number = if base == stem {
+            1
+        } else {
+            let numbered = base
+                .strip_prefix(stem)
+                .and_then(|rest| rest.strip_prefix(" ("))
+                .and_then(|rest| rest.strip_suffix(')'))
+                .and_then(|n| n.parse::<u64>().ok());
+            match numbered {
+                // `talk (2).txt` is a record of its own, and so are its files.
+                Some(n) if !dir.join(format!("{base}.txt")).is_file() => n,
+                _ => continue,
+            }
+        };
+        let path = entry.path();
+        let Some(path_text) = path.to_str() else {
+            continue;
+        };
+        let Ok(result) = read(path_text, results, records) else {
+            continue;
+        };
+        let written = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .unwrap_or(std::time::UNIX_EPOCH);
+        let order = (written, number);
+        if best.as_ref().is_none_or(|(other, ..)| order > *other) {
+            best = Some((order, path, result));
+        }
+    }
+
+    let (_, data, result) = best?;
+    let name = data.file_name()?.to_str()?.strip_suffix(ENDING)?;
+    let documents = match result.kind {
+        BriefDocMode::Brief => format!("{name}.brief"),
+        // The name of an FDD result already ends in `.fdd`.
+        BriefDocMode::Fdd => name.to_string(),
+    };
+    let document = |ending: &str| {
+        let path = dir.join(format!("{documents}.{ending}"));
+        path.is_file()
+            .then(|| path.to_str().map(str::to_string))
+            .flatten()
+    };
+    Some(BriefFiles {
+        data: data.to_str()?.to_string(),
+        pdf: document("pdf"),
+        markdown: document("md"),
+        timed: timed_pair(transcript, results, records),
+    })
+}
+
+/// The VTT beside a transcript that may be read, when its words are the same.
+fn timed_pair(transcript: &str, results: Option<&str>, records: &[String]) -> Option<String> {
+    let is_text = |path: &Path| {
+        path.extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("txt"))
+    };
+    let of_record = |real: &Path| {
+        records
+            .iter()
+            .filter_map(|stored| plain_path(stored).ok())
+            .any(|stored| is_inside(real, &stored) && is_inside(&stored, real))
+    };
+    let real = record_text::locate(transcript, results, &is_text, &of_record).ok()?;
+    crate::brief_input::read_input(&real).ok()?.vtt
 }

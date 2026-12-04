@@ -2,6 +2,7 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { sendLines, serviceLabel, type ServiceLabel } from "../../lib/addInput";
+import { paragraphAt } from "../../lib/briefResult";
 import { briefServiceReady } from "../../lib/briefService";
 import {
   isOneOfMany,
@@ -22,19 +23,44 @@ const LONG = 2000;
 /** How long the copy button says it has copied. */
 const TICK_MS = 2000;
 
-function Sheet({ text }: { text: string }) {
+/** A time mark of the summary that was pressed; `seq` tells two presses apart. */
+export type Jump = { time: string; timed: string; seq: number };
+
+function Sheet({ text, jump }: { text: string; jump?: Jump }) {
   const { t } = useTranslation("shell");
   const all = useMemo(() => paragraphs(text), [text]);
-  const [count, setCount] = useState(BATCH);
+  const at = useMemo(
+    () => (jump ? paragraphAt(text, jump.timed, jump.time) : -1),
+    [text, jump],
+  );
+  const [more, setCount] = useState(BATCH);
+  // The paragraph asked for is on the page, however far down it is.
+  const count = Math.max(more, at + 1);
+  const marked = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    marked.current?.focus({ preventScroll: true });
+    marked.current?.scrollIntoView?.({ block: "center" });
+  }, [at, jump]);
   return (
     <>
+      {jump && at < 0 ? (
+        <p className="record-note record-partial" role="status">
+          {t("result.place_not_found")}
+        </p>
+      ) : null}
       <section className="result-sheet" data-testid="result-text" aria-label={t("result.label")}>
-        {all.slice(0, count).map((words, i) => (
-          <p key={i}>{words}</p>
-        ))}
+        {all.slice(0, count).map((words, i) =>
+          i === at ? (
+            <p key={i} ref={marked} className="result-at" tabIndex={-1}>
+              {words}
+            </p>
+          ) : (
+            <p key={i}>{words}</p>
+          ),
+        )}
       </section>
       {count < all.length ? (
-        <button type="button" className="result-more" onClick={() => setCount((n) => n + BATCH)}>
+        <button type="button" className="result-more" onClick={() => setCount(count + BATCH)}>
           {t("result.more")}
         </button>
       ) : text.length > LONG ? (
@@ -61,6 +87,8 @@ type Props = {
   onReveal: (path: string) => void;
   /** Opens the choice of who recognises the speech. */
   onSwitchLocal?: () => void;
+  /** Shows and marks the paragraph said at a time. */
+  jump?: Jump;
 };
 
 export function ResultText({
@@ -75,6 +103,7 @@ export function ResultText({
   onOpenFile,
   onReveal,
   onSwitchLocal,
+  jump,
 }: Props) {
   const { t } = useTranslation("shell");
   const { t: tQueue } = useTranslation("queue");
@@ -253,7 +282,7 @@ export function ResultText({
         </p>
       ) : null}
       {text !== undefined ? (
-        <Sheet key={text} text={text} />
+        <Sheet key={text} text={text} jump={jump} />
       ) : problem ? null : (
         <p className="record-note">{t("result.loading")}</p>
       )}

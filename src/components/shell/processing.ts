@@ -46,7 +46,10 @@ export function processingOf(
   const raw = progress.subtaskPercent ?? (whisper === undefined ? undefined : Number(whisper));
   const percent = raw === undefined ? undefined : Math.min(100, Math.max(0, Math.round(raw)));
 
-  const track = /\btrack (\d+)\/(\d+)/.exec(text);
+  // A track of the transcription, or a part of a long text being summarised.
+  const track =
+    /\btrack (\d+)\/(\d+)/.exec(text) ??
+    (phase === "brief-part" ? /\bpart (\d+) of (\d+)/i.exec(text) : null);
   const n = progress.subtaskIndex ?? (track ? Number(track[1]) : undefined);
   const total = progress.subtaskTotal ?? (track ? Number(track[2]) : undefined);
   const part = n !== undefined && total !== undefined && total > 1 ? { n, total } : undefined;
