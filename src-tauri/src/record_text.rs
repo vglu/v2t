@@ -5,7 +5,7 @@
 //! folder may have been changed since), is read. The file is only read.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::api_folders::{is_inside, is_network, plain_path, resolve};
 
@@ -19,32 +19,93 @@ pub(crate) fn read(
     results: Option<&str>,
     record: Option<&str>,
 ) -> Result<String, String> {
-    let real = allowed(path, results, record).ok_or_else(|| OUTSIDE.to_string())?;
+    let spelled = spelled(path, results)?;
+    let real = allowed(spelled, record).ok_or_else(|| OUTSIDE.to_string())?;
     if !real.is_file() {
         return Err("transcript-missing: the file of this text is not there".to_string());
+    }
+    // A second name of a file may be a door to one that lies elsewhere.
+    if !links(&real).is_ok_and(|count| count == 1) {
+        return Err(OUTSIDE.to_string());
     }
     crate::brief_input::read(&real)
 }
 
-/// Where `path` really leads, when it may be read.
-fn allowed(path: &str, results: Option<&str>, record: Option<&str>) -> Option<std::path::PathBuf> {
-    let plain = plain_path(path).ok()?;
+/// A path judged by its spelling alone, and the results folder to hold it to.
+#[derive(Debug)]
+struct Spelled {
+    plain: PathBuf,
+    results: Option<PathBuf>,
+}
+
+/// What can be refused without looking at the disk. A network path is judged
+/// here, before it is touched: looking at it would make this computer sign in to
+/// the server. Only the results folder of the user may name one.
+fn spelled(path: &str, results: Option<&str>) -> Result<Spelled, String> {
+    let outside = || OUTSIDE.to_string();
+    let plain = plain_path(path).map_err(|_| outside())?;
     let is_text = plain
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("txt"));
     if !is_text || !plain.is_absolute() {
-        return None;
+        return Err(outside());
+    }
+    if too_long(&plain) {
+        return Err("transcript-path-too-long: the path of this file is too long".to_string());
     }
     let results = results
         .map(str::trim)
         .filter(|folder| Path::new(folder).is_absolute())
         .and_then(|folder| plain_path(folder).ok());
-    // A network path is judged by its spelling before it is touched: looking at
-    // it would make this computer sign in to the server. Only the results folder
-    // of the user may name one.
     if is_network(&plain) && !results.as_deref().is_some_and(|f| is_inside(&plain, f)) {
-        return None;
+        return Err(outside());
     }
+    Ok(Spelled { plain, results })
+}
+
+/// Longer than the file system takes: Windows counts UTF-16 units, others bytes.
+fn too_long(path: &Path) -> bool {
+    let (name, whole) = if cfg!(windows) {
+        (255, 32_767)
+    } else {
+        (255, 4_096)
+    };
+    let length = |text: &std::ffi::OsStr| {
+        if cfg!(windows) {
+            text.to_string_lossy().encode_utf16().count()
+        } else {
+            text.len()
+        }
+    };
+    length(path.as_os_str()) >= whole || path.iter().any(|part| length(part) > name)
+}
+
+/// How many names the file has on its volume.
+#[cfg(windows)]
+fn links(path: &Path) -> std::io::Result<u64> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+    };
+
+    let file = fs::File::open(path)?;
+    // SAFETY: the structure is plain numbers, and the handle is open.
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle() as _, &mut info) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(u64::from(info.nNumberOfLinks))
+}
+
+#[cfg(unix)]
+fn links(path: &Path) -> std::io::Result<u64> {
+    use std::os::unix::fs::MetadataExt;
+    Ok(fs::metadata(path)?.nlink())
+}
+
+/// Where the path really leads, when it may be read.
+fn allowed(spelled: Spelled, record: Option<&str>) -> Option<PathBuf> {
+    let Spelled { plain, results } = spelled;
     if fs::symlink_metadata(&plain).is_ok_and(|m| m.file_type().is_symlink()) {
         return None;
     }
@@ -63,7 +124,6 @@ fn allowed(path: &str, results: Option<&str>, record: Option<&str>) -> Option<st
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
 
     /// `<temp>/…/out` is the results folder, `<temp>/…/other` is not.
     struct Disk(PathBuf);
@@ -161,6 +221,48 @@ mod tests {
         assert_eq!(code(disk.read(&climbing)), "transcript-outside");
         assert_eq!(code(disk.read("secret.txt")), "transcript-outside");
         assert_eq!(code(read(&secret, None, None)), "transcript-outside");
+    }
+
+    #[test]
+    fn a_stored_row_that_names_a_folder_allows_no_file_in_it() {
+        let disk = Disk::new("row-folder");
+        let path = disk.file("other/a.txt", b"not the record's");
+        let folder = std::fs::canonicalize(disk.path("other")).unwrap();
+        assert_eq!(
+            code(read(&path, Some(&disk.path("out")), folder.to_str())),
+            "transcript-outside"
+        );
+    }
+
+    #[test]
+    fn a_hard_link_in_the_results_folder_to_a_file_outside_is_refused() {
+        let disk = Disk::new("hard");
+        let secret = disk.file("other/secret.txt", b"secret");
+        let door = disk.path("out/door.txt");
+        std::fs::hard_link(&secret, &door).unwrap();
+        assert_eq!(code(disk.read(&door)), "transcript-outside");
+    }
+
+    #[test]
+    fn a_path_too_long_for_the_system_says_so() {
+        let disk = Disk::new("long");
+        let name = disk.path(&format!("out/{}.txt", "a".repeat(300)));
+        assert_eq!(code(disk.read(&name)), "transcript-path-too-long");
+        let deep = disk.path(&format!("out{}/a.txt", "/abcdefghij".repeat(3500)));
+        assert_eq!(code(disk.read(&deep)), "transcript-path-too-long");
+    }
+
+    /// `spelled` does no IO: what it refuses never reaches the disk or a server.
+    #[cfg(windows)]
+    #[test]
+    fn a_network_path_is_refused_by_its_spelling_alone() {
+        for path in [r"\\server\share\a.txt", r"\\?\UNC\server\share\a.txt"] {
+            let refused = spelled(path, Some(r"C:\Out")).expect_err("refused");
+            assert!(refused.starts_with("transcript-outside:"), "{path}");
+        }
+        // The user's own results folder may be on a server.
+        assert!(spelled(r"\\server\share\out\a.txt", Some(r"\\server\share\out")).is_ok());
+        assert!(spelled(r"\\server\share\a.txt", Some(r"\\server\share\out")).is_err());
     }
 
     #[test]
