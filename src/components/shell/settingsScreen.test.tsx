@@ -6,6 +6,8 @@ import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import App from "../../App";
+import enCommon from "../../locales/en/common.json";
+import enReadiness from "../../locales/en/readiness.json";
 import en from "../../locales/en/settings.json";
 import ru from "../../locales/ru/settings.json";
 import uk from "../../locales/uk/settings.json";
@@ -19,6 +21,9 @@ let saved: AppSettings[] = [];
 let failWith: string | null = null;
 
 const words = (en as unknown as { screen: Record<string, string> }).screen;
+const catalog = en.catalog;
+/** The folders the opener was asked to show. */
+let revealed: unknown[] = [];
 
 function mockBackend(patch: Partial<AppSettings> = {}) {
   file = {
@@ -45,6 +50,7 @@ function mockBackend(patch: Partial<AppSettings> = {}) {
     if (cmd === "list_whisper_models") return [];
     if (cmd === "list_send_consents") return [];
     if (cmd === "default_documents_dir") return "C:\\Docs";
+    if (cmd === "plugin:opener|reveal_item_in_dir") revealed.push(args);
     return null;
   });
 }
@@ -85,6 +91,7 @@ const timestamps = () => within(setting("copyWithTimestamps")).getByRole("checkb
 
 beforeEach(() => {
   saved = [];
+  revealed = [];
   failWith = null;
   localStorage.clear();
 });
@@ -195,7 +202,9 @@ describe("a field is saved at once and alone", () => {
     await settle();
 
     const field = () => setting("filenameTemplate");
-    expect(field()).toHaveTextContent(words.save_failed.replace("{{reason}}", "disk is full"));
+    expect(within(field()).getByRole("alert")).toHaveTextContent(
+      words.save_failed.replace("{{name}}", catalog.filenameTemplate.label),
+    );
     expect(input()).toHaveValue("mine.{ext}");
     expect(file.filenameTemplate).toBe(defaultAppSettings.filenameTemplate);
 
@@ -215,6 +224,113 @@ describe("a field is saved at once and alone", () => {
     await click(within(setting("outputDir")).getByRole("button", { name: words.documents }));
     expect(saved.map((s) => s.outputDir)).toEqual(["C:\\Docs"]);
     expect(setting("outputDir")).toHaveTextContent("C:\\Docs");
+  });
+});
+
+describe("two writes at once", () => {
+  it("keeps both changes and the secrets", async () => {
+    await openSettings();
+    await click(advancedButton());
+    // Different fields, and nothing awaited between the two clicks.
+    fireEvent.click(timestamps());
+    fireEvent.click(within(setting("keepDownloadedVideo")).getByRole("checkbox"));
+    await settle();
+
+    expect(saved).toHaveLength(2);
+    expect(file).toMatchObject({
+      copyWithTimestamps: true,
+      keepDownloadedVideo: true,
+      apiKey: "made-up-api-key",
+      geminiApiKey: "made-up-gemini",
+      hfToken: "made-up-hf",
+    });
+  });
+});
+
+describe("what a person sees (QA and personas of card 102)", () => {
+  it("puts the results first, then summaries, look and links", async () => {
+    await openSettings();
+    const titles = [...screen.getByTestId("settings-simple").querySelectorAll("h3")]
+      .filter((h) => h.parentElement?.classList.contains("settings-group"))
+      .map((h) => h.textContent);
+    const group = en.screen.group;
+    expect(titles).toEqual([
+      group.result,
+      group.summary,
+      group.appearance,
+      group.download,
+      group.recognition,
+    ]);
+  });
+
+  it("opens the results folder", async () => {
+    await openSettings();
+    await click(within(setting("outputDir")).getByRole("button", { name: words.open_results }));
+    expect(revealed).toHaveLength(1);
+    expect(JSON.stringify(revealed[0])).toContain("C:\\\\Out");
+  });
+
+  it("says that changes are saved at once, and 'Saved' in the head for a while", async () => {
+    await openSettings();
+    const head = () => screen.getByTestId("settings-head");
+    expect(head()).toHaveTextContent(words.autosave);
+    expect(head()).not.toHaveTextContent(words.saved);
+    await click(timestamps());
+    expect(head()).toHaveTextContent(words.saved);
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 2100));
+    });
+    expect(head()).not.toHaveTextContent(words.saved);
+  });
+
+  it.each([
+    ["Failed to write settings: [diskFull] no space", "save_failed_disk_full"],
+    ["Failed to write settings: [noAccess] Access is denied.", "save_failed_no_access"],
+    ["Failed to write settings: something else", "save_failed"],
+  ])("says why a write failed in words, the answer only in details: %s", async (answer, key) => {
+    await openSettings();
+    failWith = answer;
+    await click(timestamps());
+    const field = setting("copyWithTimestamps");
+    const alert = within(field).getByRole("alert");
+    expect(alert).toHaveTextContent(words[key].replace("{{name}}", catalog.copyWithTimestamps.label));
+    expect(alert).not.toHaveTextContent("Failed to write");
+    expect(field.querySelector("details")).toHaveTextContent(answer);
+  });
+
+  it("keeps one language for the header switcher and the screen", async () => {
+    await openSettings();
+    const header = screen.getByTestId("header-language-switcher") as HTMLSelectElement;
+    expect(header).toHaveAccessibleName("Language");
+    const field = () => within(setting("uiLanguage")).getByRole("combobox");
+    fireEvent.change(field(), { target: { value: "en" } });
+    await settle();
+    expect(header).toHaveValue("en");
+    fireEvent.change(header, { target: { value: "auto" } });
+    await settle();
+    expect(field()).toHaveValue("auto");
+  });
+
+  it("keeps the warning about the account behind 'More'", async () => {
+    await openSettings();
+    const field = setting("cookiesFromBrowser");
+    expect(field.firstElementChild).toHaveTextContent(words.signin_when);
+    const more = within(field).getByText(enCommon.youtube_signin.more).closest("details")!;
+    expect(more).not.toHaveAttribute("open");
+    expect(more).toHaveTextContent(enCommon.youtube_signin.separate_account);
+    expect(more).toHaveTextContent(words.signin_account);
+  });
+
+  it("names the step in the banner of an unfinished setup", async () => {
+    await start({ apiKey: "" });
+    expect(screen.getByTestId("readiness-panel")).toHaveTextContent(enReadiness.simple.step.apiKey);
+  });
+
+  it("does not show the line about the way of recognition on the settings", async () => {
+    await start();
+    expect(screen.getByTestId("readiness-panel")).toHaveTextContent("Transcription:");
+    await click(screen.getByTestId("open-preferences-header"));
+    expect(screen.getByTestId("readiness-panel")).not.toHaveTextContent("Transcription:");
   });
 });
 

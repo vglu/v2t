@@ -1159,6 +1159,19 @@ pub fn describe_load_error(app: &tauri::AppHandle, error: String) -> String {
 mod tests {
     use super::*;
 
+    /// The screen picks its words by the code, not by the text of the system.
+    #[test]
+    fn a_failed_write_carries_a_code() {
+        use std::io::{Error, ErrorKind};
+        let said = |kind| write_error(&Error::from(kind));
+        assert!(said(ErrorKind::StorageFull).starts_with("Failed to write settings: [diskFull] "));
+        assert!(said(ErrorKind::PermissionDenied)
+            .starts_with("Failed to write settings: [noAccess] "));
+        assert!(said(ErrorKind::ReadOnlyFilesystem)
+            .starts_with("Failed to write settings: [noAccess] "));
+        assert!(!said(ErrorKind::Other).contains('['));
+    }
+
     #[test]
     fn load_error_details_name_the_file_and_the_copy() {
         let dir = tempfile::tempdir().unwrap();
