@@ -378,7 +378,7 @@ describe("summaries", () => {
       ["acquire_media_item", "run_brief_for_item", "grant_send_consent"].flatMap(calls);
     expect(sent()).toEqual([]);
 
-    await press(within(dialog).getByRole("button", { name: "Cancel" }));
+    await press(within(dialog).getByRole("button", { name: "Don't send" }));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(sent()).toEqual([]);
   });

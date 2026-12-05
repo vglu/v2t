@@ -152,12 +152,35 @@ pub(crate) struct ServiceCheck {
     pub local: bool,
 }
 
+/// For a check, the Gemini key typed in the window comes before the saved one.
+struct TypedFirst<'a> {
+    gemini: &'a str,
+    saved: &'a dyn SecretStore,
+}
+
+impl SecretStore for TypedFirst<'_> {
+    fn get(&self, slot: SecretSlot) -> Result<Option<String>, String> {
+        if matches!(slot, SecretSlot::GeminiApiKey) && !self.gemini.is_empty() {
+            return Ok(Some(self.gemini.to_string()));
+        }
+        self.saved.get(slot)
+    }
+
+    fn set(&self, slot: SecretSlot, value: &str) -> Result<(), String> {
+        self.saved.set(slot, value)
+    }
+}
+
 /// One small request to the chosen service; no text of the user goes with it.
 pub(crate) fn check_service(
     settings: &AppSettings,
     secrets: &dyn SecretStore,
 ) -> impl std::future::Future<Output = Result<ServiceCheck, String>> + Send {
-    let service = build_provider(settings, secrets);
+    let typed = TypedFirst {
+        gemini: &settings.gemini_api_key,
+        saved: secrets,
+    };
+    let service = build_provider(settings, &typed);
     let local = settings.brief_provider == BriefProviderKind::OpenAiCompatible
         && crate::brief_openai::is_local_address(&settings.brief_base_url);
     async move {
@@ -1165,6 +1188,27 @@ fn parse_vtt_start_time(line: &str) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// "Check" must try the key in the window, not the one saved earlier.
+    #[test]
+    fn card100_the_check_takes_the_typed_gemini_key_first() {
+        struct Saved;
+        impl SecretStore for Saved {
+            fn get(&self, _: SecretSlot) -> Result<Option<String>, String> {
+                Ok(Some("saved".to_string()))
+            }
+            fn set(&self, _: SecretSlot, _: &str) -> Result<(), String> {
+                Err("the check writes nothing".to_string())
+            }
+        }
+        let gemini = |typed: &str| {
+            TypedFirst { gemini: typed, saved: &Saved }
+                .get(SecretSlot::GeminiApiKey)
+                .unwrap()
+        };
+        assert_eq!(gemini("typed").as_deref(), Some("typed"));
+        assert_eq!(gemini("").as_deref(), Some("saved"));
+    }
 
     #[tokio::test]
     async fn card47_stop_during_document_generation_is_cancelled() {

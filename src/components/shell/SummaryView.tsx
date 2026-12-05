@@ -325,7 +325,13 @@ export function SummaryView({
     <div className="result">
       {issue === "summaryFailed" ? (
         <div className="record-note record-partial" data-testid="summary-failed" role="status">
-          <p>{t("processing.summary_failed")}</p>
+          <p>
+            {t(
+              item.summaryReason === "consent"
+                ? "processing.summary_waits"
+                : "processing.summary_failed",
+            )}
+          </p>
           <p>{t(`summary.reason.${item.summaryReason ?? "other"}`)}</p>
         </div>
       ) : null}

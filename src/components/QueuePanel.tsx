@@ -53,7 +53,8 @@ import {
   SkippedNotice,
   type SkipReport,
 } from "./shell/AddScreen";
-import { processingOf } from "./shell/processing";
+import { processingOf, waitsForConsent } from "./shell/processing";
+import { ServiceSetup } from "./ServiceSetup";
 import { RecordFeed } from "./shell/RecordFeed";
 import { type RecordPrimary, RecordView } from "./shell/RecordView";
 import { Wave } from "./shell/StatusMark";
@@ -112,6 +113,15 @@ function queueLogLine(entry: QueueLogEntry, t: TFunction<"queue">): string {
       }
       return `Brief: failed for ${entry.label}: ${entry.message}`;
   }
+}
+
+/** Whether the speech of these rows was, or is going to be, recognised on this
+ * computer. */
+function recognisedHere(rows: readonly QueueItem[], settings: AppSettings): boolean {
+  const here =
+    settings.transcriptionMode !== "httpApi" || isLocalAddress(settings.apiBaseUrl);
+  if (rows.length === 0) return here;
+  return rows.every((it) => (it.transcribe.status === "done" ? it.madeBy === "local" : here));
 }
 
 function hasPendingWork(item: QueueItem): boolean {
@@ -181,7 +191,12 @@ export function QueuePanel({
 }: Props) {
   const { t } = useTranslation("queue");
   const { t: tShell } = useTranslation("shell");
-  const consent = useSendConsent();
+  const consent = useSendConsent(onOpenEngineSettings);
+  /** The window that chooses the summary service; the record it was asked from. */
+  const [setup, setSetup] = useState<{ itemId?: string } | null>(null);
+  /** The settings as they are now, for work that ends long after it began. */
+  const settingsNow = useRef(settings);
+  settingsNow.current = settings;
   const { recursiveFolderScan } = settings;
   const [urlDraft, setUrlDraft] = useState("");
   const [batchLanguage, setBatchLanguage] = useState<string | null>(
@@ -657,7 +672,9 @@ export function QueuePanel({
         filters: [{ name: "TXT, SRT, VTT", extensions: ["txt", "srt", "vtt"] }],
       });
       if (typeof path !== "string") return;
-      if (!(await consent.ensure(settings, [path], { summary: true, only: "summary" }))) return;
+      // Nothing says where this text was recognised: nothing is claimed.
+      const ask = { summary: true, only: "summary" as const, refusal: "text" as const };
+      if (!(await consent.ensure(settings, [path], ask))) return;
       setFileSummary({ state: "running" });
       const label = path.split(/[\\/]/).pop() || path;
       try {
@@ -782,7 +799,8 @@ export function QueuePanel({
     const summary =
       briefServiceReady(settings) && pending.some((it) => it.scenario === "summary");
     const sources = pending.map((it) => it.source);
-    if (!(await consent.ensure(settings, sources, { summary }))) return;
+    const speechStays = recognisedHere(pending, settings);
+    if (!(await consent.ensure(settings, sources, { summary, speechStays }))) return;
     const run = queue.start(settings, {
       canDownloadUrls: ytDlpAvailable,
       only: only ? [only] : undefined,
@@ -798,6 +816,47 @@ export function QueuePanel({
         ? t("msg.queue_idle")
         : t("msg.start_refused", { reason: refusalText(outcome.reason) }),
     );
+    await askForWaiting(new Set(pending.map((it) => it.id)));
+  }
+
+  /** Rows of a run whose summary was refused for want of a permission (the
+   * choice changed while it ran): one question, then their summaries. */
+  async function askForWaiting(ran: ReadonlySet<string>) {
+    const waiting = queue.getSnapshot().items.filter((it) => ran.has(it.id) && waitsForConsent(it));
+    const now = settingsNow.current;
+    if (waiting.length === 0 || !briefServiceReady(now)) return;
+    const sources = waiting.map((it) => it.source);
+    const speechStays = waiting.every((it) => it.madeBy === "local");
+    const ask = { summary: true, only: "summary" as const, speechStays, refusal: "text" as const };
+    if (!(await consent.ensure(now, sources, ask))) return;
+    for (const item of waiting) await queue.makeSummary(item.id, now);
+  }
+
+  /** The summary service is chosen where it is asked for; without a way to save
+   * the choice, in Settings. */
+  const setUpSummary = (itemId?: string) =>
+    onPersistSettings ? setSetup({ itemId }) : onFix?.("summary");
+
+  const fix = (target: FixTarget) => (target === "summary" ? setUpSummary() : onFix?.(target));
+
+  /** The consent is the last step of the setup; the summary asked for follows. */
+  async function finishSetup(next: AppSettings) {
+    const itemId = setup?.itemId;
+    setSetup(null);
+    await onPersistSettings?.(next);
+    const item = queue.getSnapshot().items.find((it) => it.id === itemId);
+    // Without a record, what is listed; with nothing listed, a video: the most
+    // that could go is what is asked about.
+    const sources = item
+      ? [item.source]
+      : listed.length > 0
+        ? listed.map((it) => it.source)
+        : ["video.mp4"];
+    const speechStays = item ? item.madeBy === "local" : recognisedHere(listed, next);
+    const refusal = item ? ("text" as const) : ("later" as const);
+    const ask = { summary: true, only: "summary" as const, speechStays, refusal };
+    if (!(await consent.ensure(next, sources, ask))) return;
+    if (item) await queue.makeSummary(item.id, next);
   }
 
   function continueRecord(itemId: string) {
@@ -921,7 +980,16 @@ export function QueuePanel({
 
   /** "Make the summary" of a finished record, the first time or again. */
   function makeSummaryForItem(item: QueueItem) {
-    const ask = { summary: briefServiceReady(settings), only: "summary" as const };
+    if (!briefServiceReady(settings)) {
+      setUpSummary(item.id);
+      return;
+    }
+    const ask = {
+      summary: true,
+      only: "summary" as const,
+      speechStays: item.madeBy === "local",
+      refusal: "text" as const,
+    };
     void consent.ensure(settings, [item.source], ask).then((allowed) => {
       if (allowed) void queue.makeSummary(item.id, settings);
     });
@@ -1211,6 +1279,13 @@ export function QueuePanel({
       data-queue-running={queueRunning ? "true" : "false"}
     >
       {consent.dialog}
+      {setup ? (
+        <ServiceSetup
+          settings={settings}
+          onDone={(next) => void finishSetup(next)}
+          onClose={() => setSetup(null)}
+        />
+      ) : null}
       {dragging ? <DropOverlay /> : null}
       {confirmingClear ? (
         <Modal
@@ -1324,7 +1399,7 @@ export function QueuePanel({
             {/* What is lacking comes first: it is the one thing to do. */}
             {!selected && notReady ? <NotReady what={notReady} onFix={onFix} /> : null}
             {scenario === "summary" && !briefServiceReady(settings) ? (
-              <NotReady what="summary" onFix={onFix} />
+              <NotReady what="summary" onFix={fix} />
             ) : null}
 
             <label className="field url-field">
@@ -1561,7 +1636,9 @@ export function QueuePanel({
             onReveal={(path) => void revealTranscriptInFolder(path)}
             onBrief={() => makeSummaryForItem(selected)}
             onCancelBrief={() => queue.cancelBrief(selected.id)}
-            onSetUpSummary={onFix ? () => onFix("summary") : undefined}
+            onSetUpSummary={
+              onPersistSettings || onFix ? () => setUpSummary(selected.id) : undefined
+            }
             onLanguageChange={changeItemLanguage}
             onOpenSubtaskLink={openSubtaskLink}
           />

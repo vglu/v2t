@@ -7,6 +7,7 @@ const SHORT = "M10 3l7.500 13.500h-15zM10 8.500v3.500M10 14.300h.01";
 const PATHS: Record<ShownStatus, string> = {
   text_only: SHORT,
   incomplete: SHORT,
+  waits_consent: SHORT,
   pending: "M10 3.5a6.5 6.5 0 100 13 6.500 6.500 0 000-13z",
   waiting: "M5 10h.01M10 10h.01M15 10h.01",
   running: "M3 8v4M7.500 4v12M12.500 6v8M17 8.500v3",

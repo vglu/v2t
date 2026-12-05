@@ -1918,6 +1918,88 @@ button.preferences-depth-tab--active:hover:not(:disabled) {
   border-top: 1px solid var(--line);
 }
 
+.modal-close {
+  float: right;
+  margin: calc(-1 * var(--space-2)) calc(-1 * var(--space-2)) 0 var(--space-2);
+  min-width: 44px;
+  min-height: 44px;
+  font-size: 20px;
+  line-height: 1;
+}
+
+.service-choices {
+  margin: var(--space-3) 0;
+  padding: 0;
+  border: 0;
+}
+
+.service-choices label {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--line);
+  cursor: pointer;
+}
+
+.service-choices label span {
+  min-width: 0;
+}
+
+.service-choices .hint {
+  display: block;
+  margin: 0;
+}
+
+.service-check {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.modal .service-check p {
+  margin: 0;
+  flex: 1 1 200px;
+}
+
+.service-error {
+  font-weight: 600;
+  color: var(--bad);
+}
+
+.service-link {
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--ink);
+  text-align: left;
+  text-decoration: underline;
+}
+
+.modal .modal-outcome {
+  text-align: right;
+}
+
+.send-consents ul {
+  margin: 0 0 var(--space-3);
+  padding: 0;
+  list-style: none;
+}
+
+.send-consents li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
 .consent-send dt {
   color: var(--muted);
 }
@@ -2294,6 +2376,7 @@ button.feed-item:focus-visible {
 
 .state--cancelled,
 .state--text_only,
+.state--waits_consent,
 .state--incomplete {
   color: var(--warn);
 }
@@ -3039,11 +3122,13 @@ button.summary-time {
 
 .service-host {
   font-size: 12px;
+  color: var(--muted);
   overflow-wrap: anywhere;
 }
 
 .send-line .service-name,
-.consent-send .service-name {
+.consent-send .service-name,
+.send-consents .service-name {
   font-size: 15px;
   color: var(--ink);
 }

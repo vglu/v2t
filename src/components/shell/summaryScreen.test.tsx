@@ -301,7 +301,7 @@ describe("a finished summary record", () => {
     expect(screen.getByRole("dialog")).toBeInTheDocument();
     expect(asked()).not.toContain("run_brief_for_item");
 
-    fireEvent.click(button("Allow and continue"));
+    fireEvent.click(button("Allow"));
     await settle();
     expect(asked()).toContain("run_brief_for_item");
     expect(asked()).not.toContain("transcribe_artifact");
@@ -349,11 +349,12 @@ describe("a finished summary record", () => {
     stored = [done({ summaryIssue: "summaryNotConfigured" })];
     await open({ ...base, geminiApiKey: "" });
 
-    expect(screen.getByText(/no summary service is set up/)).toBeInTheDocument();
+    expect(screen.getByText(/Choose a service for summaries/)).toBeInTheDocument();
     expect(headState()).toHaveTextContent("text ready, no summary");
-    fireEvent.click(button("Set up summaries"));
+    // Without a way to save a choice here, Settings is where it is made.
+    fireEvent.click(button("Choose a service"));
     expect(onFix).toHaveBeenCalledWith("summary");
-    expect(mains()).toEqual([button("Set up summaries")]);
+    expect(mains()).toEqual([button("Choose a service")]);
   });
 
   it.each([
