@@ -34,7 +34,13 @@ const FeedItem = memo(function FeedItem({ item, current, percent, onSelect }: It
         </span>
         <span className="feed-title">{title}</span>
         <span className="feed-meta">
-          <span className={`state-label state--${status}`} data-testid={`job-status-${item.id}`}>
+          {/* The open record says "error" in its head: once is enough to see. */}
+          <span
+            className={
+              current && status === "error" ? "sr-only" : `state-label state--${status}`
+            }
+            data-testid={`job-status-${item.id}`}
+          >
             {t(`status.${status}`)}
           </span>
           {percent !== undefined ? <span>{percent}%</span> : null}

@@ -11,6 +11,8 @@ const settings: AppSettings = {
   ...defaultAppSettings,
   outputDir: "C:\\Out",
   transcriptionMode: "localWhisper",
+  // As Rust writes it for a new install.
+  onboardingCompleted: false,
 };
 
 const item = (

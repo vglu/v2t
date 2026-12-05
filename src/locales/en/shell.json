@@ -118,7 +118,10 @@
     },
     "diskFull": {
       "what": "There is no free space left on the disk.",
-      "hint": "Free some space first, then try once more."
+      "hint": "Free some space on {{place}}, then press “Retry”: the work starts from the beginning.",
+      "hint_keeps": "Free some space on {{place}}, then press “Retry”: the work goes on from what is saved, not from the beginning.",
+      "drive": "drive {{letter}}",
+      "folder": "the disk with the results folder {{path}}"
     },
     "noWriteAccess": {
       "what": "The program is not allowed to write into this folder.",
@@ -178,7 +181,7 @@
     },
     "noSpeech": {
       "what": "No speech was found in this recording.",
-      "kept": "The empty result file stays on disk.",
+      "kept": "The recording may hold only music or silence, or the wrong language is chosen.",
       "hint": "The record goes back to the start: choose the speech language, then press “Get text”."
     },
     "noAudio": {
@@ -186,8 +189,16 @@
       "hint": "Add a recording that has sound."
     },
     "badKey": {
-      "what": "The online service did not accept the key, or the service is not set up.",
-      "hint": "Check the key there, then press “Retry” under “More”."
+      "what": "The service {{service}} did not accept the key.",
+      "hint": "Check the key in Settings, then press “Retry”."
+    },
+    "serviceNotSetUp": {
+      "what": "The transcription service is not set up.",
+      "hint": "Check the key in Settings, then press “Retry”."
+    },
+    "summaryNotSetUp": {
+      "what": "The summary service is not set up.",
+      "hint": "Choose the service in Settings, then press “Retry”."
     },
     "serviceQuota": {
       "what": "The online service asks to wait, or its limit is used up.",
@@ -372,7 +383,6 @@
       "wait": "Wait about an hour, then press “Retry”.",
       "signInFirefox": "Sign in to YouTube in Firefox, then press “Retry”."
     },
-    "start_off": "“Get text” is off: nothing is waiting to start. For this record press “Retry”.",
     "video": {
       "pending": "waiting",
       "running": "in progress",
@@ -424,7 +434,19 @@
     "drop_title": "Drop files or a folder here",
     "drop_hint": "Anywhere in the window works.",
     "waiting": "Waiting to start",
-    "scenario": { "label": "What you need", "text": "Get text", "summary": "Summary" },
+    "scenario": {
+      "label": "What you need",
+      "text": "Get text",
+      "summary": "Summary",
+      "text_note": "Only the text of the recording",
+      "summary_note": "Text plus a short summary, decisions and tasks; the text is sent to the service you chose",
+      "summary_note_local": "Text plus a short summary, decisions and tasks; all on this computer"
+    },
+    "title_first": "Paste a link or drop a file",
+    "title_empty": "Nothing here yet. Add your first record",
+    "choose": "Choose files or a folder",
+    "choose_part_files": "Files…",
+    "choose_part_folder": "Folder…",
     "added": "Added",
     "remove": "Remove",
     "remove_named": "Remove {{name}}",
@@ -445,6 +467,7 @@
     "send": {
       "audioStays": "Speech is transcribed on this computer: the recording is not sent anywhere.",
       "audioGoes": "The sound of the recording goes to {{to}}.",
+      "staysTextGoes": "Speech is transcribed here, and for the summary, the text and pictures from the video go to {{to}}.",
       "imagesGo": "Images and pages go to {{to}}.",
       "summaryStays": "The summary is written on this computer.",
       "summaryGoes": "For the summary the text and pictures from the video go to {{to}}."

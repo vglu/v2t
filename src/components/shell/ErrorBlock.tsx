@@ -32,6 +32,7 @@ export function ErrorBlock({
   details,
   more,
   testId,
+  values,
 }: {
   code: ErrorCode;
   kept: KeptFact;
@@ -42,9 +43,11 @@ export function ErrorBlock({
   /** Other buttons that must not compete with the one. */
   more?: ReactNode;
   testId: string;
+  /** What the words of the code name: the service, the disk. */
+  values?: Record<string, string>;
 }) {
   const { t } = useTranslation("shell");
-  const words = useErrorWords()(code, kept);
+  const words = useErrorWords()(code, kept, values);
   const tone = errorEntry(code).tone;
   const hintId = `error-hint-${testId}`;
   return (

@@ -506,19 +506,6 @@ export default function App() {
           >
             {t("header.help_label")}
           </button>
-          <button
-            type="button"
-            className="ghost"
-            data-testid="open-setup-guide"
-            onClick={() => {
-              setHelpOpen(false);
-              setWizardOpen(true);
-            }}
-            title={t("header.setup_guide_title")}
-            aria-label={t("header.setup_guide_aria")}
-          >
-            {t("header.setup_guide_label")}
-          </button>
         </div>
       </header>
 

@@ -12,13 +12,16 @@ for (const lang of ["en", "ru", "uk"] as const) {
     await expect(page.getByTestId("app-version")).toBeVisible();
     await shot.open?.(page);
 
-    const seen = await page.locator(".examples article").first().evaluate((el) => {
-      const box = el.getBoundingClientRect();
-      // Nothing lies over it and nothing cuts it.
-      return [box.top + 3, box.bottom - 3].every((y) =>
-        el.contains(document.elementFromPoint(box.left + box.width / 2, y)),
-      );
-    });
-    expect(seen).toBe(true);
+    // The example, and the way to choose a file: the first run has no other.
+    for (const selector of [".examples article", ".choose-files button"]) {
+      const seen = await page.locator(selector).first().evaluate((el) => {
+        const box = el.getBoundingClientRect();
+        // Nothing lies over it and nothing cuts it.
+        return [box.top + 3, box.bottom - 3].every((y) =>
+          el.contains(document.elementFromPoint(box.left + box.width / 2, y)),
+        );
+      });
+      expect(seen, selector).toBe(true);
+    }
   });
 }

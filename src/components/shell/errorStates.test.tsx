@@ -12,6 +12,8 @@ const settings: AppSettings = {
   ...defaultAppSettings,
   outputDir: "C:\\Out",
   transcriptionMode: "localWhisper",
+  // As Rust writes it for a new install.
+  onboardingCompleted: false,
 };
 
 const item = (
@@ -37,6 +39,7 @@ beforeEach(() => {
   stored = [];
   text = "";
   dialogs = 0;
+  localStorage.clear();
   mockWindows("main");
   mockIPC((cmd) => {
     if (cmd === "load_ui_queue_state") return { items: stored, disk: {} };
@@ -64,15 +67,14 @@ async function open() {
 }
 
 describe("the first run", () => {
-  it("shows the switch, the field and two examples of a result", async () => {
+  it("shows the switch, the field and an example of a result", async () => {
     await open();
 
     expect(screen.getByRole("radio", { name: "Get text" })).toBeChecked();
     expect(screen.getByTestId("url-input")).toBeVisible();
     const examples = screen.getByTestId("examples");
     expect(within(examples).getByRole("heading", { name: "This is what you get" })).toBeVisible();
-    expect(within(examples).getAllByRole("article")).toHaveLength(2);
-    expect(examples).toHaveTextContent("Tasks");
+    expect(within(examples).getAllByRole("article")).toHaveLength(1);
     // Pictures of a result, not controls.
     expect(within(examples).queryByRole("button")).toBeNull();
   });
@@ -162,7 +164,6 @@ describe("an error of a record", () => {
     ["Failed to write: There is not enough space on the disk. (os error 112)", "Retry", "onRetry"],
     ["ffmpeg not found (settings or folder next to app)", "Install", "onFix"],
     ["Choose output folder in Settings", "Choose the folder", "onChooseFolder"],
-    ["API key is empty (Settings)", "Open settings", "onSwitchLocal"],
     ["File not found: D:\\a.mp4", "Add the file again", "onAddAgain"],
   ] as const)("%s: the one button is %s", (detail, label, spy) => {
     const spies = view(failed(detail));
@@ -232,8 +233,8 @@ describe("an empty transcript", () => {
     expect(again).toHaveClass("primary");
     fireEvent.click(again);
     expect(spies.onRedo).toHaveBeenCalledOnce();
-    fireEvent.click(screen.getByRole("button", { name: "Open file" }));
-    expect(spies.onOpenFile).toHaveBeenCalledWith("C:\\Out\\a.txt");
+    // The empty file is not offered.
+    expect(screen.queryByRole("button", { name: "Open file" })).toBeNull();
   });
 
   it("is not a green mark in the feed", async () => {

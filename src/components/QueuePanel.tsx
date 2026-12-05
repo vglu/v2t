@@ -80,6 +80,8 @@ type Props = {
 };
 
 const MAX_LOG = 200;
+/** Kept by the window: there has been a record here. */
+const HAD_RECORDS = "v2t.hadRecords";
 
 function queueLogLine(entry: QueueLogEntry, t: TFunction<"queue">): string {
   switch (entry.kind) {
@@ -1241,6 +1243,21 @@ export function QueuePanel({
     if (id === "new") setDroppedBehind(0);
   };
 
+  // The greeting is for whoever never had a record; an emptied feed is not that.
+  const [hadRecords, setHadRecords] = useState(
+    () => localStorage.getItem(HAD_RECORDS) === "1",
+  );
+  useEffect(() => {
+    if (items.length === 0 || hadRecords) return;
+    localStorage.setItem(HAD_RECORDS, "1");
+    setHadRecords(true);
+  }, [hadRecords, items.length]);
+  const used = hadRecords || settings.onboardingCompleted === true;
+  const title =
+    items.length > 0 || queueLoad.status !== "ready"
+      ? t("workspace.title")
+      : tShell(used ? "add.title_empty" : "add.title_first");
+
   // Without a summary service only the text is made, and the button says so.
   const makesSummary =
     (selected?.scenario ?? scenario) === "summary" && briefServiceReady(settings);
@@ -1259,8 +1276,12 @@ export function QueuePanel({
     </button>
   );
 
-  // A record the run holds has "Stop" on itself: no dead Start under it.
-  const barButton = !selected || ownWayOn || runItemIds.has(selected.id) ? null : mainButton;
+  // A record the run holds has "Stop" on itself: no dead Start under it. And
+  // no pale Start with nothing to start; what is lacking is still said.
+  const barButton =
+    !selected || ownWayOn || runItemIds.has(selected.id) || (!notReady && !somethingToTake)
+      ? null
+      : mainButton;
 
   const feedFooter =
     items.length > 0 ? (
@@ -1390,7 +1411,7 @@ export function QueuePanel({
         <div className="add-screen" hidden={selected !== undefined}>
           <header className="queue-intro">
             {items.length === 0 ? <Wave /> : null}
-            <h2>{t("workspace.title")}</h2>
+            <h2>{title}</h2>
             <p>{tShell("add.tagline")}</p>
           </header>
 
@@ -1406,7 +1427,14 @@ export function QueuePanel({
             </div>
           ))}
 
-          <ScenarioSwitch value={scenario} onChange={chooseScenario} />
+          <ScenarioSwitch
+            value={scenario}
+            onChange={chooseScenario}
+            summaryStays={
+              settings.briefProvider === "openaiCompatible" &&
+              isLocalAddress(settings.briefBaseUrl)
+            }
+          />
 
           <section className="source-composer">
             {/* What is lacking comes first: it is the one thing to do. */}
@@ -1425,6 +1453,9 @@ export function QueuePanel({
                 placeholder={t("url_field.placeholder")}
               />
             </label>
+            {!used && items.length === 0 && queueLoad.status === "ready" ? (
+              <ExampleCards scenario={scenario} />
+            ) : null}
 
             {draft.notLinks.length > 0 || draft.unsupported.length > 0 ? (
               <div className="link-problems" role="status" data-testid="link-problems">
@@ -1465,12 +1496,22 @@ export function QueuePanel({
                 <strong>{tShell("add.drop_title")}</strong>
                 {tShell("add.drop_hint")}
               </p>
-              <div className="queue-toolbar">
-                <button type="button" onClick={() => void addFilesViaDialog()}>
-                  {t("btn.add_files")}
+              {/* One control of two parts: the system has no dialog for both. */}
+              <div className="queue-toolbar choose-files" role="group" aria-labelledby="choose-files">
+                <span id="choose-files">{tShell("add.choose")}</span>
+                <button
+                  type="button"
+                  aria-label={t("btn.add_files")}
+                  onClick={() => void addFilesViaDialog()}
+                >
+                  {tShell("add.choose_part_files")}
                 </button>
-                <button type="button" onClick={() => void addFolder()}>
-                  {t("btn.add_folder")}
+                <button
+                  type="button"
+                  aria-label={t("btn.add_folder")}
+                  onClick={() => void addFolder()}
+                >
+                  {tShell("add.choose_part_folder")}
                 </button>
               </div>
             </div>
@@ -1535,8 +1576,6 @@ export function QueuePanel({
               </div>
             ) : null}
           </section>
-
-          {items.length === 0 && queueLoad.status === "ready" ? <ExampleCards /> : null}
 
           <div className="batch-profile-bar" data-testid="batch-profile-bar">
             <strong className="batch-profile-label">{t("profile.title")}</strong>
@@ -1658,6 +1697,9 @@ export function QueuePanel({
             onOpenSubtaskLink={openSubtaskLink}
             gpuFallback={gpuFellBack.has(selected.id)}
             onFix={onFix}
+            onSetUpService={
+              onPersistSettings || onFix ? () => setUpSummary(selected.id) : undefined
+            }
             onChooseFolder={onOpenOutputSettings}
             onAddAgain={() => choose("new")}
             onNoSpeech={() => queue.applyBackendEvent({ type: "noSpeech", jobId: selected.id })}
@@ -1695,14 +1737,9 @@ export function QueuePanel({
               ? "queue-run-row batch-bar batch-bar--pinned"
               : "queue-run-row batch-bar"
           }
-          hidden={!queueRunning && (!selected || ownWayOn)}
+          hidden={!queueRunning && !barButton}
         >
           {barButton}
-          {barButton && startDisabled && selectedStatus === "error" && !queueRunning && !notReady ? (
-            <p className="start-off" data-testid="start-off">
-              {tShell("processing.start_off")}
-            </p>
-          ) : null}
 
           {queueRunning ? (
             <details className="stop-more">

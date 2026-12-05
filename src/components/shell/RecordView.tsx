@@ -8,6 +8,7 @@ import {
   errorEntry,
   redactSecrets,
 } from "../../lib/errorCatalog";
+import { serviceLabel } from "../../lib/addInput";
 import { recordTitle } from "../../lib/queueLifecycle/queue";
 import { SPEECH_LANGUAGE_OPTIONS } from "../../lib/speechLanguages";
 import { itemStatus, type JobProgressSnapshot, type QueueItem } from "../../types/queue";
@@ -90,6 +91,8 @@ type Props = {
   gpuFallback?: boolean;
   /** Opens the place where a part of the program is installed. */
   onFix?: (target: Component) => void;
+  /** Opens the choice of the summary service. */
+  onSetUpService?: () => void;
   onChooseFolder?: () => void;
   /** Goes to the add screen. */
   onAddAgain?: () => void;
@@ -124,6 +127,7 @@ export function RecordView({
   onOpenSubtaskLink,
   gpuFallback,
   onFix,
+  onSetUpService,
   onChooseFolder,
   onAddAgain,
   onNoSpeech,
@@ -270,8 +274,11 @@ export function RecordView({
         : "file";
   // The one thing to do about the failure, when it is not to repeat.
   const part = failure?.part;
+  // The summary is made after the text, so its failures say so first.
+  const ofSummary =
+    failure?.code === "summaryNotSetUp" || /^Brief generation failed/.test(error ?? "");
   const way: Partial<Record<ErrorAction, () => void>> = {
-    settings: onSwitchLocal,
+    settings: (ofSummary && onSetUpService) || onSwitchLocal,
     install: onFix && part ? () => onFix(part) : undefined,
     chooseFolder: onChooseFolder,
     addAgain: onAddAgain,
@@ -279,6 +286,23 @@ export function RecordView({
     anotherLanguage: onRedo,
   };
   const instead = failure ? way[errorEntry(failure.code).action] : undefined;
+  const retryBeside = Boolean(failure && instead && errorEntry(failure.code).retryBeside);
+  const service = ofSummary
+    ? settings.briefProvider === "openaiCompatible"
+      ? serviceLabel(settings.briefBaseUrl).name
+      : "Gemini"
+    : /Gemini error/.test(error ?? "")
+      ? "Gemini"
+      : serviceLabel(settings.apiBaseUrl).name;
+  const drive = /^[A-Za-z]:/.exec(settings.outputDir ?? "")?.[0];
+  const errorValues: Record<string, string> = {
+    service,
+    place: drive
+      ? t("errors.diskFull.drive", { letter: drive })
+      : t("errors.diskFull.folder", { path: settings.outputDir ?? "" }),
+    // "Retry" goes on from what is kept only where there is something kept.
+    ...(failure?.code === "diskFull" && keepsWork(item) && { context: "keeps" }),
+  };
   const summaryAction = briefRunning ? (
     <button type="button" onClick={onCancelBrief}>
       {tQueue("btn.stop_brief")}
@@ -305,8 +329,9 @@ export function RecordView({
       {...more}
     />
   );
-  // A finished record says where it is saved next to its text.
-  const savedAs = result && !ready ? (
+  // A finished record says where it is saved next to its text. An empty file
+  // is not offered.
+  const savedAs = result && !ready && !silent ? (
     <p className="record-note">
       {t("record.saved_as")} <span className="record-path">{result}</span>
     </p>
@@ -372,16 +397,20 @@ export function RecordView({
             kept={saved}
             testId="record-problem"
             details={error}
+            values={errorValues}
             button={(label, describedBy) =>
               instead ? (
-                <button
-                  type="button"
-                  className={button("retry")}
-                  aria-describedby={describedBy}
-                  onClick={instead}
-                >
-                  {label}
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className={button("retry")}
+                    aria-describedby={describedBy}
+                    onClick={instead}
+                  >
+                    {label}
+                  </button>
+                  {retryBeside ? retryButton(describedBy) : null}
+                </>
               ) : (
                 retryButton(describedBy, button("retry"))
               )
@@ -393,6 +422,7 @@ export function RecordView({
             code="noSpeech"
             kept="text"
             testId="record-nospeech"
+            details={transcribe.detail}
             button={(label, describedBy) => (
               <button
                 type="button"
@@ -506,11 +536,11 @@ export function RecordView({
             </button>
           ) : null}
           {stopped || refusal || failure ? null : retry}
-          {result && !ready ? (
+          {result && !ready && !silent ? (
             <>
               <button
                 type="button"
-                className={silent ? undefined : button("open")}
+                className={button("open")}
                 onClick={() => onOpenFile(result)}
               >
                 {tQueue("actions.open_file")}
@@ -522,7 +552,7 @@ export function RecordView({
           ) : null}
           {ready || silent ? null : summaryAction}
           {/* With another way on, starting the step over is out of the way. */}
-          {(stopped || instead) && retry ? (
+          {(stopped || instead) && !retryBeside && retry ? (
             <details className="record-more">
               <summary>{t("record.more")}</summary>
               {retry}

@@ -590,6 +590,14 @@ const errorScreens: Record<string, Screen> = Object.fromEntries(
   }),
 );
 
+/** Made-up secrets of each shape, for the screen with open details. */
+const LEAKED = [
+  "sk-made-up-123456789",
+  "madeUpBearer.value",
+  "madeUpQueryToken",
+  "AIzaMadeUp0123456789abc",
+];
+
 /** The screens for which the settings cannot say the language and the look. */
 const asRemembered: Screen["before"] = (page, settings) =>
   page.addInitScript(
@@ -611,7 +619,7 @@ const stateScreens: Record<string, Screen> = {
   "feed-empty": {
     state: (s) => backend(s),
     open: async (page) => {
-      await page.getByTestId("examples").waitFor();
+      await page.locator(".queue-intro h2").waitFor();
       await showFeed(page);
       await page.waitForTimeout(400);
     },
@@ -625,14 +633,35 @@ const stateScreens: Record<string, Screen> = {
   },
   "error-no-speech": {
     ...only(
-      link(
-        { noSpeech: true, transcriptPath: "C:\\Users\\demo\\Documents\\v2t\\reels.txt" },
-        "done",
-        "done",
-      ),
+      link({
+        noSpeech: true,
+        transcriptPath: "C:\\Users\\demo\\Documents\\v2t\\reels.txt",
+        acquire: stage("done"),
+        transcribe: stage("done", "Saved: C:\\Users\\demo\\Documents\\v2t\\reels.txt"),
+      }),
     ),
     skins: ["paper"],
   },
+  // The details opened, over the whole matrix. The keys are made up and must
+  // not be on the picture.
+  "error-details": only(
+    link({
+      artifact,
+      acquire: stage("done"),
+      transcribe: stage(
+        "error",
+        `Transcription API error 401: Incorrect API key provided: ${LEAKED[0]}; ` +
+          `Authorization: Bearer ${LEAKED[1]}; https://example.com/v1?token=${LEAKED[2]} ${LEAKED[3]}`,
+      ),
+    }),
+    {},
+    async (page) => {
+      await page.locator(".record-problem details summary").click();
+      const html = await page.content();
+      const seen = LEAKED.filter((secret) => html.includes(secret));
+      if (seen.length > 0) throw new Error(`Keys on the screen: ${seen.join(", ")}`);
+    },
+  ),
   "error-result-unreadable": {
     ...only(
       link({ transcriptPath: "C:\\Users\\demo\\Documents\\v2t\\reels.txt" }, "done", "done"),
@@ -843,13 +872,9 @@ export const screens: Record<string, Screen> = {
   wizard: {
     state: (s) => backend({ ...s, onboardingCompleted: false }),
     open: async (page) => {
-      // A narrow header has no button of its own: the guide is reached through Help.
-      const direct = page.getByTestId("open-setup-guide");
-      if (await direct.isVisible()) await direct.click();
-      else {
-        await page.getByTestId("open-help").click();
-        await page.getByTestId("help-open-setup").click();
-      }
+      // The header has one button of help: the guide is reached through it.
+      await page.getByTestId("open-help").click();
+      await page.getByTestId("help-open-setup").click();
       await page.getByTestId("onboarding-wizard").waitFor();
     },
   },

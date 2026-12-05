@@ -68,10 +68,11 @@ const button = (name: string | RegExp) => screen.getByRole("button", { name });
 const wizard = () => screen.getByTestId("onboarding-wizard");
 const wizardButton = (name: string | RegExp) =>
   within(wizard()).getByRole("button", { name });
-/** The guide no longer opens by itself (card 101): the header button opens it. */
+/** The guide no longer opens by itself (card 101): it is opened from Help. */
 async function openGuide() {
   await settle();
-  await click(screen.getByTestId("open-setup-guide"));
+  await click(screen.getByTestId("open-help"));
+  await click(screen.getByTestId("help-open-setup"));
 }
 
 async function switchLanguage(value: string) {
@@ -205,9 +206,7 @@ describe("settings that were not read are never written", () => {
   it("does not save from the setup guide, including Skip", async () => {
     mockBackend(failingLoad);
     render(<App />);
-    await settle();
-
-    await click(screen.getByTestId("open-setup-guide"));
+    await openGuide();
     await click(wizardButton("Next")); // welcome
     await click(wizardButton("Next")); // profile
     await click(wizardButton("Finish later"));

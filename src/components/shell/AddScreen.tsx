@@ -10,31 +10,45 @@ import { ServiceName } from "../ServiceName";
 export function ScenarioSwitch({
   value,
   onChange,
+  summaryStays,
 }: {
   value: Scenario;
   onChange: (next: Scenario) => void;
+  /** The summary service is on this computer. */
+  summaryStays: boolean;
 }) {
   const { t } = useTranslation("shell");
   return (
     <fieldset className="scenario-switch">
       <legend className="sr-only">{t("add.scenario.label")}</legend>
       {(["text", "summary"] as const).map((name) => (
-        <label key={name}>
-          <input
-            type="radio"
-            name="scenario"
-            checked={value === name}
-            onChange={() => onChange(name)}
-          />
-          <span>{t(`add.scenario.${name}`)}</span>
-        </label>
+        <div className="scenario-way" key={name}>
+          <label>
+            <input
+              type="radio"
+              name="scenario"
+              checked={value === name}
+              aria-labelledby={`scenario-${name}`}
+              aria-describedby={`scenario-${name}-note`}
+              onChange={() => onChange(name)}
+            />
+            <span id={`scenario-${name}`}>{t(`add.scenario.${name}`)}</span>
+          </label>
+          <p id={`scenario-${name}-note`}>
+            {t(
+              name === "summary" && summaryStays
+                ? "add.scenario.summary_note_local"
+                : `add.scenario.${name}_note`,
+            )}
+          </p>
+        </div>
       ))}
     </fieldset>
   );
 }
 
-/** What the two ways give, shown while there is no record. Made-up, not the user's. */
-export function ExampleCards() {
+/** What the chosen way gives, shown on the first run. Made-up, not the user's. */
+export function ExampleCards({ scenario }: { scenario: Scenario }) {
   const { t } = useTranslation("shell");
   return (
     <section className="examples" data-testid="examples" aria-labelledby="examples-title">
@@ -44,17 +58,19 @@ export function ExampleCards() {
         <h4>{t("examples.text_title")}</h4>
         <p>{t("examples.text_sample")}</p>
       </article>
-      <article>
-        <h4>{t("examples.summary_title")}</h4>
-        <p>{t("examples.summary_sample")}</p>
-        <p>
-          <strong>{t("examples.tasks_title")}</strong>
-        </p>
-        <ul>
-          <li>{t("examples.task_one")}</li>
-          <li>{t("examples.task_two")}</li>
-        </ul>
-      </article>
+      {scenario === "summary" ? (
+        <article>
+          <h4>{t("examples.summary_title")}</h4>
+          <p>{t("examples.summary_sample")}</p>
+          <p>
+            <strong>{t("examples.tasks_title")}</strong>
+          </p>
+          <ul>
+            <li>{t("examples.task_one")}</li>
+            <li>{t("examples.task_two")}</li>
+          </ul>
+        </article>
+      ) : null}
     </section>
   );
 }
@@ -100,10 +116,16 @@ const HERE = "\u0000";
 
 export function SendLines({ lines }: { lines: SendLine[] }) {
   const { t } = useTranslation("shell");
+  // "The recording is not sent" next to a service that gets the text reads as
+  // a contradiction: one sentence says both.
+  const stays = lines.some((line) => line.key === "audioStays");
+  const textGoes = stays && lines.some((line) => line.key === "summaryGoes");
+  const told = textGoes ? lines.filter((line) => line.key !== "audioStays") : lines;
   return (
     <p className="send-line" data-testid="send-line">
-      {lines.map((line) => {
-        const [before, after] = t(`add.send.${line.key}`, { to: HERE }).split(HERE);
+      {told.map((line) => {
+        const key = textGoes && line.key === "summaryGoes" ? "staysTextGoes" : line.key;
+        const [before, after] = t(`add.send.${key}`, { to: HERE }).split(HERE);
         return (
           <Fragment key={line.key}>
             {before}

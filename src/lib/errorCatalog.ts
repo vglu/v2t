@@ -19,6 +19,8 @@ export type ErrorAction =
 type Entry = {
   action: ErrorAction;
   tone?: "warning" | "notice";
+  /** "Retry" stands next to the button: it is the second half of the way out. */
+  retryBeside?: boolean;
   /** Texts that already exist elsewhere and say the same. */
   keys?: Partial<ErrorTextKeys>;
 };
@@ -46,7 +48,9 @@ export const ERROR_CATALOG = {
     keys: { kept: "shell:errors.noSpeech.kept" },
   },
   noAudio: { action: "addAgain" },
-  badKey: { action: "settings" },
+  badKey: { action: "settings", retryBeside: true },
+  serviceNotSetUp: { action: "settings", retryBeside: true },
+  summaryNotSetUp: { action: "settings", retryBeside: true },
   serviceQuota: { action: "retry" },
   serviceDown: { action: "retry" },
   fileMissing: { action: "addAgain" },
@@ -175,7 +179,9 @@ const BY_TEXT: Array<[RegExp, ErrorCode]> = [
   [/File not found:|No such file|os error 2\b/i, "fileMissing"],
   [/no audio track|empty codec name/i, "noAudio"],
   [/Missing acquired artifact/i, "workFilesGone"],
-  [/API (key|base URL) is empty|(Transcription API|Gemini) error (401|403)|API[ _]key not valid|invalid[ _]api[ _]key|Incorrect API key/i, "badKey"],
+  [/Choose the service for Brief|requires a Gemini API key/i, "summaryNotSetUp"],
+  [/API (key|base URL) is empty/i, "serviceNotSetUp"],
+  [/(Transcription API|Gemini) error (401|403)|API[ _]key not valid|invalid[ _]api[ _]key|Incorrect API key/i, "badKey"],
   [/(Transcription API|Gemini) error (402|429)|insufficient_quota|RESOURCE_EXHAUSTED|\bquota\b/i, "serviceQuota"],
   [/(Transcription API|Gemini) error 5\d\d/i, "serviceDown"],
   // Our own time limit for a program on this computer is not the network's fault.
