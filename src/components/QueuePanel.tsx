@@ -673,7 +673,8 @@ export function QueuePanel({
       });
       if (typeof path !== "string") return;
       // Nothing says where this text was recognised: nothing is claimed.
-      if (!(await consent.ensure(settings, [path], { summary: true, only: "summary" }))) return;
+      const ask = { summary: true, only: "summary" as const, refusal: "text" as const };
+      if (!(await consent.ensure(settings, [path], ask))) return;
       setFileSummary({ state: "running" });
       const label = path.split(/[\\/]/).pop() || path;
       try {
@@ -826,7 +827,7 @@ export function QueuePanel({
     if (waiting.length === 0 || !briefServiceReady(now)) return;
     const sources = waiting.map((it) => it.source);
     const speechStays = waiting.every((it) => it.madeBy === "local");
-    const ask = { summary: true, only: "summary" as const, speechStays };
+    const ask = { summary: true, only: "summary" as const, speechStays, refusal: "text" as const };
     if (!(await consent.ensure(now, sources, ask))) return;
     for (const item of waiting) await queue.makeSummary(item.id, now);
   }
@@ -852,7 +853,8 @@ export function QueuePanel({
         ? listed.map((it) => it.source)
         : ["video.mp4"];
     const speechStays = item ? item.madeBy === "local" : recognisedHere(listed, next);
-    const ask = { summary: true, only: "summary" as const, speechStays };
+    const refusal = item ? ("text" as const) : ("later" as const);
+    const ask = { summary: true, only: "summary" as const, speechStays, refusal };
     if (!(await consent.ensure(next, sources, ask))) return;
     if (item) await queue.makeSummary(item.id, next);
   }
@@ -986,6 +988,7 @@ export function QueuePanel({
       summary: true,
       only: "summary" as const,
       speechStays: item.madeBy === "local",
+      refusal: "text" as const,
     };
     void consent.ensure(settings, [item.source], ask).then((allowed) => {
       if (allowed) void queue.makeSummary(item.id, settings);

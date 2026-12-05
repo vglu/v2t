@@ -2042,6 +2042,9 @@ export function SettingsPanel({
       </div>
         </>
       ) : null}
+      {/* Taking a consent back is not a power feature: the consent window
+          points here whatever the profile. */}
+      {simpleSurface ? <SendConsents /> : null}
         </>
       ) : null}
 

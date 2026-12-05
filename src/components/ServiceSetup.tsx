@@ -3,13 +3,19 @@
 import { useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { summaryReasonOf } from "../lib/briefResult";
-import { briefServiceReady, isLocalAddress, OLLAMA_ADDRESS } from "../lib/briefService";
+import {
+  briefServiceReady,
+  isLocalAddress,
+  isPlainHttpExternal,
+  OLLAMA_ADDRESS,
+} from "../lib/briefService";
 import type { AppSettings } from "../types/settings";
 import type { SummaryReason } from "../types/queue";
 import { Dialog } from "./Modal";
 
 type Choice = "local" | "gemini" | "own";
 const CHOICES: Choice[] = ["local", "gemini", "own"];
+const GEMINI_KEY_PAGE = "https://aistudio.google.com/apikey";
 
 /** The choice already made; none until the service is really set up. */
 function chosenOf(settings: AppSettings): Choice | null {
@@ -31,6 +37,7 @@ export function ServiceSetup({
 }) {
   const { t } = useTranslation("shell");
   const about = useId();
+  const errorId = useId();
   const [choice, setChoice] = useState<Choice | null>(() => chosenOf(settings));
   const [address, setAddress] = useState(settings.briefBaseUrl);
   const [name, setName] = useState(settings.briefOpenaiModel);
@@ -41,6 +48,8 @@ export function ServiceSetup({
   const [check, setCheck] = useState<Check>("idle");
   /** The answer of a check for something since edited is dropped. */
   const asked = useRef(0);
+  /** The key page did not open: its address is shown instead. */
+  const [pageFailed, setPageFailed] = useState(false);
 
   const edited = () => {
     asked.current += 1;
@@ -73,8 +82,30 @@ export function ServiceSetup({
     };
   }
 
+  async function openKeyPage() {
+    try {
+      const { openUrl } = await import("@tauri-apps/plugin-opener");
+      await openUrl(GEMINI_KEY_PAGE);
+    } catch {
+      setPageFailed(true);
+    }
+  }
+
   const wrongPlace = choice === "local" && address.trim() !== "" && !isLocalAddress(address);
   const complete = choice !== null && !wrongPlace && briefServiceReady(draft());
+
+  const hasSaved =
+    choice === "gemini" ? Boolean(settings.geminiApiKey) : Boolean(settings.briefApiKey);
+  /** A saved key that stays, going where it already went: nothing to check. */
+  const kept =
+    hasSaved &&
+    !key.current &&
+    (choice === "gemini" ||
+      (choice === "own" &&
+        settings.briefProvider === "openaiCompatible" &&
+        address.trim() === settings.briefBaseUrl.trim() &&
+        name.trim() === settings.briefOpenaiModel.trim()));
+  const mayContinue = complete && (check === "ok" || kept);
 
   async function run() {
     const turn = ++asked.current;
@@ -90,8 +121,16 @@ export function ServiceSetup({
     if (turn === asked.current) setCheck(result);
   }
 
-  const hasSaved =
-    choice === "gemini" ? Boolean(settings.geminiApiKey) : Boolean(settings.briefApiKey);
+  const failure =
+    check === "idle" || check === "busy" || check === "ok"
+      ? null
+      : t(
+          check === "key"
+            ? "service.check_key"
+            : check === "limit" || check === "network"
+              ? `summary.reason.${check}`
+              : "service.check_failed",
+        );
 
   return (
     <Dialog
@@ -135,6 +174,11 @@ export function ServiceSetup({
             />
           </label>
           {wrongPlace ? <p className="record-note record-partial">{t("service.not_local")}</p> : null}
+          {choice === "own" && isPlainHttpExternal(address) ? (
+            <p className="record-note record-partial" role="alert">
+              {t("service.plain_http")}
+            </p>
+          ) : null}
           <label className="field">
             <span>{t("service.name")}</span>
             <input
@@ -149,21 +193,35 @@ export function ServiceSetup({
         </>
       ) : null}
       {choice === "gemini" || choice === "own" ? (
-        <label className="field">
-          <span>{t("service.key")}</span>
-          {/* Uncontrolled: a controlled field would put the key into an attribute. */}
-          <input
-            key={choice}
-            type="password"
-            autoComplete="off"
-            placeholder={hasSaved ? t("service.key_saved") : undefined}
-            onChange={(e) => {
-              edited();
-              key.current = e.target.value.trim();
-              setTyped(key.current !== "");
-            }}
-          />
-        </label>
+        <>
+          <label className="field">
+            <span>{t("service.key")}</span>
+            {/* Uncontrolled: a controlled field would put the key into an attribute. */}
+            <input
+              key={choice}
+              type="password"
+              autoComplete="off"
+              placeholder={hasSaved ? t("service.key_saved") : undefined}
+              aria-invalid={check === "key" || undefined}
+              aria-describedby={check === "key" ? errorId : undefined}
+              onChange={(e) => {
+                edited();
+                key.current = e.target.value.trim();
+                setTyped(key.current !== "");
+              }}
+            />
+          </label>
+          {choice === "own" ? (
+            <p className="hint">{t("service.key_own")}</p>
+          ) : (
+            <p className="hint">
+              <button type="button" className="service-link" onClick={() => void openKeyPage()}>
+                {t("service.key_get")}
+              </button>
+              {pageFailed ? ` ${GEMINI_KEY_PAGE}` : null}
+            </p>
+          )}
+        </>
       ) : null}
 
       {choice ? (
@@ -172,30 +230,30 @@ export function ServiceSetup({
             {t("service.check")}
           </button>
           <p role="status">
-            {check === "idle"
-              ? ""
-              : check === "busy"
-                ? t("service.checking")
-                : check === "ok"
-                  ? t("service.check_ok")
-                  : t(
-                      check === "key"
-                        ? "service.check_key"
-                        : check === "limit" || check === "network"
-                          ? `summary.reason.${check}`
-                          : "service.check_failed",
-                    )}
+            {check === "busy" ? t("service.checking") : check === "ok" ? t("service.check_ok") : ""}
           </p>
         </div>
       ) : null}
-      {choice && !complete ? <p className="hint">{t("service.fill")}</p> : null}
-      <p className="modal-note">{t("service.again")}</p>
+      {failure ? (
+        <p className="service-error" id={errorId} role="alert">
+          {failure}
+        </p>
+      ) : null}
+      {choice && !mayContinue ? (
+        <p className="hint">{t(complete ? "service.check_first" : "service.fill")}</p>
+      ) : null}
+      {choice ? <p className="modal-note">{t("service.again")}</p> : null}
 
       <div className="modal-actions">
         <button type="button" onClick={onClose}>
           {t("service.cancel")}
         </button>
-        <button type="button" className="primary" disabled={!complete} onClick={() => onDone(draft())}>
+        <button
+          type="button"
+          className="primary"
+          disabled={!mayContinue}
+          onClick={() => onDone(draft())}
+        >
           {t("service.continue")}
         </button>
       </div>

@@ -103,7 +103,7 @@ async function openRecord(settings: AppSettings) {
 async function toGeminiStep() {
   await openRecord(noService);
   await press(button("Choose a service"));
-  await press(within(dialog()).getByRole("radio", { name: /Gemini/ }));
+  await press(within(dialog()).getByRole("radio", { name: /^Gemini/ }));
   type("Key", KEY);
 }
 
@@ -133,12 +133,12 @@ describe("choosing the summary service", () => {
     const radios = within(dialog()).getAllByRole("radio");
     expect(radios).toHaveLength(3);
     for (const radio of radios) expect(radio).not.toBeChecked();
-    for (const name of [/On this computer/, /Gemini/, /My own address/]) {
+    for (const name of [/On this computer/, /^Gemini/, /My own address/]) {
       expect(within(dialog()).getByRole("radio", { name })).toBeInTheDocument();
     }
     expect(next()).toBeDisabled();
     expect(dialog()).not.toHaveTextContent("For another service you will be asked again.");
-    await pick(/Gemini/);
+    await pick(/^Gemini/);
     expect(dialog()).toHaveTextContent("For another service you will be asked again.");
   });
 
@@ -162,11 +162,14 @@ describe("choosing the summary service", () => {
 
   it("says where to get a Gemini key and opens the page", async () => {
     await openSetup();
-    await pick(/Gemini/);
+    await pick(/^Gemini/);
     await press(inDialog("Get a key in Google AI Studio"));
-    expect(calls("plugin:opener|open_url")[0]).toMatchObject({
-      url: "https://aistudio.google.com/apikey",
-    });
+    // The opener is loaded on first use, which may take longer than `settle`.
+    await vi.waitFor(() =>
+      expect(calls("plugin:opener|open_url")[0]).toMatchObject({
+        url: "https://aistudio.google.com/apikey",
+      }),
+    );
 
     await pick(/My own address/);
     expect(dialog()).toHaveTextContent(
@@ -188,7 +191,7 @@ describe("choosing the summary service", () => {
   });
 
   it.each([
-    ["Gemini", /Gemini/, () => type("Key", KEY)],
+    ["Gemini", /^Gemini/, () => type("Key", KEY)],
     [
       "an own address",
       /My own address/,
@@ -219,7 +222,7 @@ describe("choosing the summary service", () => {
 
   it("goes on with a saved key that is not being changed", async () => {
     await openSetup({ ...noService, geminiApiKey: "made-up" });
-    await pick(/Gemini/);
+    await pick(/^Gemini/);
     expect(next()).toBeEnabled();
     type("Key", KEY);
     expect(next()).toBeDisabled();
@@ -578,7 +581,7 @@ describe("where the text goes", () => {
 
   it("is within reach in the simple profile too", async () => {
     replies.list_send_consents = () => [];
-    const nothing = async () => {};
+    const nothing = () => new Promise<never>(() => {});
     render(
       <SettingsPanel
         settings={base}

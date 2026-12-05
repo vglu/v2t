@@ -667,7 +667,7 @@ export const screens: Record<string, Screen> = {
       await page.locator(".service-choices input").nth(1).check();
       await page.locator('.modal input[type="password"]').fill("made-up-key");
       await page.locator(".service-check button").click();
-      await page.locator(".service-check p:not(:empty)").waitFor();
+      await page.locator(".service-error").waitFor();
     }),
     state: (s) => ({ ...backend(s), failures: { check_brief_service: "401 Unauthorized" } }),
   },
@@ -692,6 +692,20 @@ export const screens: Record<string, Screen> = {
     open: async (page) => {
       await page.getByTestId("open-preferences-header").click();
       await page.getByTestId("prefs-depth-engine").click();
+    },
+  },
+  "send-consents": {
+    state: (s) =>
+      backend(s, {
+        list_send_consents: [
+          { kind: "summary", host: "generativelanguage.googleapis.com" },
+          { kind: "recognition", host: "api.openai.com" },
+        ],
+      }),
+    open: async (page) => {
+      await page.getByTestId("open-preferences-header").click();
+      await page.getByTestId("prefs-depth-advanced").click();
+      await page.getByTestId("send-consents").locator("li").nth(1).scrollIntoViewIfNeeded();
     },
   },
   help: {
