@@ -4,6 +4,9 @@ import { describe, expect, it, vi } from "vitest";
 import en from "../locales/en/help.json";
 import ru from "../locales/ru/help.json";
 import uk from "../locales/uk/help.json";
+import enShell from "../locales/en/shell.json";
+import ruShell from "../locales/ru/shell.json";
+import ukShell from "../locales/uk/shell.json";
 import { HELP_LINKS, HELP_SECTION_IDS } from "../lib/helpContent";
 import {
   REMOVED_CONTROLS,
@@ -70,6 +73,100 @@ describe("help words", () => {
     const keys = (words: unknown) => strings(words).map(([key]) => key).sort();
     expect(keys(ru)).toEqual(keys(en));
     expect(keys(uk)).toEqual(keys(en));
+  });
+});
+
+describe("help statements", () => {
+  const shell = { en: enShell, ru: ruShell, uk: ukShell };
+  const cases = (["en", "ru", "uk"] as const).map((lang) => [lang, LANGUAGES[lang]] as const);
+
+  it.each(cases)("names the FDD files as the code does: %s", (_, words) => {
+    // brief_result::file_name and brief_input::free_stem
+    for (const name of [".fdd.md", ".fdd.pdf", ".fdd.brief.json"]) {
+      expect(words.brief.output).toContain(name);
+    }
+    expect(words.brief.output).not.toMatch(/(instead of|вместо|замість) \.brief/i);
+  });
+
+  it.each(cases)("says the webhook may also point at this computer: %s", (_, words) => {
+    expect(words.guide.internet.item7).toMatch(
+      /this computer|этот компьютер|цей комп/i,
+    );
+  });
+
+  it.each(cases)("lists both subtitle files in one line: %s", (_, words) => {
+    expect(words.guide.files.item2).toMatch(/\.srt\/\.vtt/);
+  });
+
+  it.each(cases)("starts the internet section with the default case: %s", (_, words) => {
+    // The default recognition is the online service (`transcriptionMode: "httpApi"`).
+    expect(defaultAppSettings.transcriptionMode).toBe("httpApi");
+    expect(words.guide.internet.intro).toMatch(/by default|изначально|спочатку/i);
+    expect(words.guide.internet.intro).toMatch(/online service|онлайн-сервис/i);
+    expect(words.guide.internet.item1).not.toMatch(
+      /passed to the site|передаётся сайту|передається сайту/i,
+    );
+  });
+
+  it.each(cases)("explains cookies once: %s", (_, words) => {
+    const said = strings(words).filter(([, text]) => /cookies/i.test(text));
+    expect(said.map(([key]) => key)).toEqual(["guide.youtube.reads"]);
+  });
+
+  it.each(cases)("repeats a summary with the button of the screen: %s", (lang, words) => {
+    expect(words.guide.summary.wrong).toContain(shell[lang].summary.again);
+  });
+
+  it.each([
+    ["en", "Step-by-step setup"],
+    ["ru", "Пошаговая настройка"],
+    ["uk", "Покрокове налаштування"],
+  ] as const)("calls the button of the guide: %s", (lang, label) => {
+    expect(LANGUAGES[lang].open_setup).toBe(label);
+  });
+});
+
+describe("help layout", () => {
+  const paragraphs = (id: string) =>
+    [...document.querySelectorAll(`#help-${id} p`)].map((p) => p.textContent);
+
+  it("opens the first section with the simple way", () => {
+    render(<HelpSheet open onClose={vi.fn()} />);
+    expect(paragraphs("text")[0]).toBe(en.guide.text.simple);
+  });
+
+  it("says whom the summary is for and leads to what is sent", async () => {
+    const user = userEvent.setup();
+    render(<HelpSheet open onClose={vi.fn()} />);
+    expect(paragraphs("summary")[0]).toBe(en.guide.summary.audience);
+
+    await user.click(screen.getByRole("link", { name: en.guide.summary.to_internet }));
+
+    expect(document.activeElement).toBe(
+      screen.getByRole("heading", { level: 3, name: en.guide.internet.title }),
+    );
+  });
+
+  it("splits what goes online into the usual and the switched on", () => {
+    render(<HelpSheet open onClose={vi.fn()} />);
+    const lists = [...document.querySelectorAll("#help-internet ul")];
+    expect(lists.map((list) => list.children.length)).toEqual([3, 4]);
+  });
+
+  it("puts the closed videos first and keeps two groups of limits and failures", () => {
+    render(<HelpSheet open onClose={vi.fn()} />);
+    expect(document.querySelector("#help-limits li")?.textContent).toBe(en.guide.limits.item6);
+    const heads = (id: string) =>
+      [...document.querySelectorAll(`#help-${id} h4`)].map((h) => h.textContent);
+    expect(heads("limits").slice(0, 2)).toEqual([
+      en.guide.limits.everyone_title,
+      en.guide.limits.more_title,
+    ]);
+    expect(heads("trouble")).toEqual([
+      en.guide.trouble.everyone_title,
+      en.guide.trouble.more_title,
+    ]);
+    expect(document.querySelectorAll("#help-trouble h5")).toHaveLength(5);
   });
 });
 
