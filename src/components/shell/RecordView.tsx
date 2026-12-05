@@ -10,6 +10,7 @@ import {
 } from "../../lib/errorCatalog";
 import { serviceLabel } from "../../lib/addInput";
 import { recordTitle } from "../../lib/queueLifecycle/queue";
+import { fieldForError, type SettingKey } from "../../lib/settingsFocus";
 import { SPEECH_LANGUAGE_OPTIONS } from "../../lib/speechLanguages";
 import { itemStatus, type JobProgressSnapshot, type QueueItem } from "../../types/queue";
 import type { AppSettings } from "../../types/settings";
@@ -73,6 +74,8 @@ type Props = {
   /** Who recognises the speech and who writes summaries, for a finished record. */
   settings: AppSettings;
   onSwitchLocal?: () => void;
+  /** Opens the settings on the field that solves a failure. */
+  onOpenSetting?: (key: SettingKey) => void;
   onStop: () => void;
   onUseFirefox: (fields: SignInFields) => void;
   onContinue: () => void;
@@ -112,6 +115,7 @@ export function RecordView({
   signIn,
   settings,
   onSwitchLocal,
+  onOpenSetting,
   onStop,
   onUseFirefox,
   onContinue,
@@ -277,8 +281,12 @@ export function RecordView({
   // The summary is made after the text, so its failures say so first.
   const ofSummary =
     failure?.code === "summaryNotSetUp" || /^Brief generation failed/.test(error ?? "");
+  const field = failure && fieldForError(failure.code, ofSummary, settings, error);
   const way: Partial<Record<ErrorAction, () => void>> = {
-    settings: (ofSummary && onSetUpService) || onSwitchLocal,
+    settings:
+      field && onOpenSetting
+        ? () => onOpenSetting(field)
+        : (ofSummary && onSetUpService) || onSwitchLocal,
     install: onFix && part ? () => onFix(part) : undefined,
     chooseFolder: onChooseFolder,
     addAgain: onAddAgain,

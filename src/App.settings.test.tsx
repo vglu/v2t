@@ -9,6 +9,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 import { storedState } from "./lib/queueLifecycle/testPorts";
+import { openOldSettings } from "./test/oldSettings";
 import { applyPreset } from "./lib/profiles";
 import { defaultAppSettings, type AppSettings } from "./types/settings";
 
@@ -182,7 +183,7 @@ describe("settings that were not read are never written", () => {
     render(<App />);
     await settle();
 
-    await click(screen.getByTestId("open-preferences-header"));
+    await openOldSettings();
     fireEvent.change(screen.getByLabelText("Filename template"), {
       target: { value: "{title}-x" },
     });
@@ -280,7 +281,7 @@ describe("keys the credential store could not read", () => {
     expect(notice).toHaveTextContent("Hugging Face token");
     expect(notice).not.toHaveTextContent("Gemini");
 
-    await click(screen.getByTestId("open-preferences-header"));
+    await openOldSettings();
     expect(
       within(screen.getByTestId("preferences-sheet")).getByTestId("unread-secrets-notice"),
     ).toBeInTheDocument();
@@ -333,7 +334,7 @@ describe("the setup guide applies only its own fields to fresh settings", () => 
   /** While a download runs, the user closes the guide and types an API key. */
   async function typeKeyInPreferences(save: boolean) {
     await click(within(wizard()).getByRole("button", { name: /close/i }));
-    await click(screen.getByTestId("open-preferences-header"));
+    await openOldSettings();
     await click(
       document.querySelector<HTMLInputElement>(
         'input[name="transcription-mode"][value="httpApi"]',
@@ -588,7 +589,7 @@ describe("Preferences operations apply only their own fields to fresh settings",
     });
     render(<App />);
     await settle();
-    await click(screen.getByTestId("open-preferences-header"));
+    await openOldSettings();
     call.hold();
     await operation.start();
     expect(calls).toContain(operation.command);
@@ -679,7 +680,7 @@ describe("REST token synchronization", () => {
   }
 
   async function openAdvanced() {
-    await click(screen.getByTestId("open-preferences-header"));
+    await openOldSettings();
     await showDepth("advanced");
   }
 
@@ -818,7 +819,7 @@ describe("REST token synchronization", () => {
     backend(false, "");
     render(<App />);
     await settle();
-    await click(screen.getByTestId("open-preferences-header"));
+    await openOldSettings();
     await typeApiKey("sk-draft-only");
     await showDepth("advanced");
     await click(screen.getByTestId("api-server-toggle"));
@@ -895,7 +896,7 @@ describe("nothing built on unread settings is ever saved", () => {
     render(<App />);
     const alert = await screen.findByTestId("settings-load-error");
     await click(within(alert).getByRole("button", { name: "Retry" }));
-    await click(screen.getByTestId("open-preferences-header"));
+    await openOldSettings();
     call.hold();
     await operation.start();
     expect(calls).toContain(operation.command);
@@ -947,7 +948,7 @@ describe("changes made while a Preferences save is in flight", () => {
     });
     render(<App />);
     await settle();
-    await click(screen.getByTestId("open-preferences-header"));
+    await openOldSettings();
     return {
       press: async () => {
         await typeApiKey("sk-in-flight");
@@ -1019,7 +1020,7 @@ describe("changes made while a Preferences save is in flight", () => {
     });
     render(<App />);
     await settle();
-    await click(screen.getByTestId("open-preferences-header"));
+    await openOldSettings();
     await typeApiKey("sk-rejected");
     await click(button("Save changes"));
 
@@ -1044,7 +1045,7 @@ describe("a deprecated Gemini model replaced at startup", () => {
     });
     render(<App />);
     await settle();
-    await click(screen.getByTestId("open-preferences-header"));
+    await openOldSettings();
     expect(calls).toContain("validate_gemini_model");
 
     check.resolve({ isValid: false, suggestedReplacement: "gemini-2.5-flash" });
@@ -1115,7 +1116,7 @@ describe("a profile keeps the online service address, model and key", () => {
       });
       render(<App />);
       await settle();
-      await click(screen.getByTestId("open-preferences-header"));
+      await openOldSettings();
 
       await click(screen.getByTestId(`prefs-profile-${profile}`));
       await click(screen.getByTestId("prefs-profile-apply-confirm"));
@@ -1180,7 +1181,7 @@ describe("a profile keeps the online service address, model and key", () => {
     });
     render(<App />);
     await settle();
-    await click(screen.getByTestId("open-preferences-header"));
+    await openOldSettings();
   }
 
   for (const [label, value, field] of [
@@ -1220,7 +1221,7 @@ describe("the yt-dlp settings files option", () => {
     screen.getByRole<HTMLInputElement>("checkbox", { name: /yt-dlp settings files/i });
 
   async function openAdvancedPreferences() {
-    await click(screen.getByTestId("open-preferences-header"));
+    await openOldSettings();
     await showDepth("advanced");
   }
 
@@ -1283,7 +1284,7 @@ describe("the yt-dlp settings files option", () => {
     });
     render(<App />);
     await settle();
-    await click(screen.getByTestId("open-preferences-header"));
+    await openOldSettings();
     await mediaTools.start();
 
     await click(ignoreConfigBox());
@@ -1310,7 +1311,7 @@ describe("the unread mark ends once the key is saved again", () => {
     });
     render(<App />);
     await settle();
-    await click(screen.getByTestId("open-preferences-header"));
+    await openOldSettings();
     await showDepth("engine");
   }
 

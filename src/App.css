@@ -3795,3 +3795,136 @@ button.summary-time {
     width: calc(100% - 24px);
   }
 }
+
+/* ───────── settings screen (card 102) ───────── */
+
+/* The queue stays mounted behind it; its windows (a question, a drop) still show. */
+.main-workspace[data-view="settings"] > .queue-panel {
+  display: contents;
+}
+
+.main-workspace[data-view="settings"] > .queue-panel > :not(.modal-scrim):not(.drop-overlay) {
+  display: none;
+}
+
+.settings-screen {
+  width: 100%;
+  min-width: 0;
+  padding: 0 6px var(--space-5) 2px;
+  overflow-wrap: anywhere;
+}
+
+@media (min-width: 760px) {
+  .settings-screen {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+  }
+}
+
+.settings-screen > * {
+  max-width: 720px;
+  margin-inline: auto;
+}
+
+.settings-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.settings-head h2 {
+  margin: 0;
+  font: 700 24px/1.2 var(--display);
+  letter-spacing: var(--track);
+}
+
+.settings-group {
+  margin: var(--space-4) 0 0;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+  background: var(--panel);
+}
+
+.settings-group h3 {
+  margin: 0 0 var(--space-2);
+  font: 700 17px/1.3 var(--display);
+}
+
+.setting {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  padding: var(--space-2);
+  border: 2px solid transparent;
+  border-radius: var(--r-s);
+}
+
+.setting > select,
+.setting > textarea,
+.setting > div,
+.setting .setting-row {
+  align-self: stretch;
+}
+
+.setting--found {
+  border-color: var(--accent);
+  background: var(--tint);
+}
+
+.setting-label {
+  margin: 0;
+  font-weight: 600;
+}
+
+.setting-path {
+  margin: 0;
+  color: var(--ink);
+}
+
+.setting-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.setting-row input {
+  flex: 1 1 200px;
+  width: auto;
+}
+
+.setting .hint {
+  margin: 0;
+}
+
+.setting-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.setting-state p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ok);
+}
+
+.setting-state--failed p {
+  color: var(--bad);
+  font-size: 13px;
+}
+
+.settings-fact {
+  margin: var(--space-2) 0 0;
+  padding-inline: var(--space-2);
+  color: var(--muted);
+}
+
+button.settings-more {
+  display: block;
+  margin-block: var(--space-4) 0;
+}

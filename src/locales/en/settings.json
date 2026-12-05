@@ -370,6 +370,41 @@
     "briefApiKey": { "label": "Summary service key", "hint": "Only if the service needs one." },
     "briefPartChars": { "label": "Transcript part size", "hint": "Characters per request. Empty = the service default." }
   },
+  "screen": {
+    "back": "Back",
+    "advanced_show": "Show advanced settings",
+    "advanced_hide": "Hide advanced settings",
+    "saved": "Saved ✓",
+    "saving": "Saving…",
+    "save_failed": "Could not save: {{reason}}",
+    "not_saved": "Not saved yet",
+    "retry": "Try again",
+    "txt_always": "The text is always saved as a .txt file.",
+    "temp_deleted": "Temporary files are deleted automatically.",
+    "choose": "Choose…",
+    "documents": "Documents",
+    "folder_none": "No folder chosen yet",
+    "key_saved": "A key is saved. Type to replace it.",
+    "key_delete": "Delete the key",
+    "auto_language": "Same as system",
+    "service_none": "Not set up",
+    "service_local": "On this computer",
+    "service_gemini": "Google Gemini",
+    "service_own": "Your service: {{name}}",
+    "service_choose": "Choose a service…",
+    "old_settings": "Old settings window",
+    "old_settings_hint": "Downloading programs and speech models, and the buttons of the REST server, are still there.",
+    "group": {
+      "result": "Results",
+      "recognition": "Speech recognition",
+      "summary": "Summaries",
+      "download": "Links and YouTube",
+      "speakers": "Speakers",
+      "images": "Pictures and documents",
+      "developer": "For developers",
+      "appearance": "Look and language"
+    }
+  },
   "btn_save": "Save settings",
   "btn_saving": "Saving…"
 }

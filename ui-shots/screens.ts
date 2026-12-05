@@ -155,7 +155,53 @@ const emitDrag = (page: Page, event: string) =>
     emit(name, { paths: ["D:\\a\\one.mp4"], position: { x: 1, y: 1 } });
   }, event);
 
-/** The YouTube sign-in block (card 81), in its temporary place in the settings. */
+const openSettings = (page: Page) => page.getByTestId("open-preferences-header").click();
+
+/** The old window, behind the advanced part of the settings screen. */
+async function openOldSettings(page: Page) {
+  await openSettings(page);
+  await page.getByTestId("settings-advanced-toggle").click();
+  await page.getByTestId("settings-open-old").click();
+  await page.getByTestId("preferences-sheet").waitFor();
+}
+
+/** The settings screen (card 102). */
+const settingsScreens: Record<string, Screen> = {
+  "settings-simple": {
+    state: (s) => backend(s),
+    open: async (page) => {
+      await openSettings(page);
+      await page.getByTestId("settings-simple").waitFor();
+    },
+  },
+  "settings-advanced": {
+    state: (s) => backend(s),
+    open: async (page) => {
+      await openSettings(page);
+      await page.getByTestId("settings-advanced-toggle").click();
+      await page.getByTestId("settings-advanced").evaluate((el) => el.scrollIntoView());
+    },
+  },
+  "settings-save-failed": {
+    state: (s) => ({ ...backend(s), failures: { save_settings: "Failed to write settings: disk is full" } }),
+    open: async (page) => {
+      await openSettings(page);
+      const field = page.locator('[data-setting="copyWithTimestamps"]');
+      await field.locator("input").click();
+      await field.locator(".setting-state button").waitFor();
+      await field.evaluate((el) => el.scrollIntoView({ block: "center" }));
+    },
+  },
+  "settings-found": {
+    state: (s) => backend({ ...s, transcriptionMode: "httpApi", apiKey: "" }),
+    open: async (page) => {
+      await page.getByTestId("not-ready").first().locator("button").click();
+      await page.locator(".setting--found").waitFor();
+    },
+  },
+};
+
+/** The YouTube sign-in block (card 81) on the settings screen. */
 const signIn = (
   browser: AppSettings["cookiesFromBrowser"],
   more: { found?: boolean; answer?: string } = {},
@@ -174,10 +220,8 @@ const signIn = (
     return more.answer === "hang" ? { ...state, hangs: ["check_youtube_signin"] } : state;
   },
   open: async (page) => {
-    await page.getByTestId("open-preferences-header").click();
-    await page.getByTestId("prefs-depth-advanced").click();
+    await openSettings(page);
     const block = page.getByTestId("youtube-signin");
-    await page.locator("details.help-details", { has: block }).locator("> summary").click();
     if (browser !== "none") {
       await page.getByTestId("signin-found").filter({ hasText: /Firefox|Chrome/ }).waitFor();
     }
@@ -835,17 +879,18 @@ export const screens: Record<string, Screen> = {
       await page.locator(".setup-notice-details summary").click();
     },
   },
+  ...settingsScreens,
   prefs: {
     state: (s) => backend(s),
     open: async (page) => {
-      await page.getByTestId("open-preferences-header").click();
+      await openOldSettings(page);
       await page.getByTestId("settings-theme").scrollIntoViewIfNeeded();
     },
   },
   "prefs-engine": {
     state: (s) => backend(s),
     open: async (page) => {
-      await page.getByTestId("open-preferences-header").click();
+      await openOldSettings(page);
       await page.getByTestId("prefs-depth-engine").click();
     },
   },
@@ -858,8 +903,7 @@ export const screens: Record<string, Screen> = {
         ],
       }),
     open: async (page) => {
-      await page.getByTestId("open-preferences-header").click();
-      await page.getByTestId("prefs-depth-advanced").click();
+      await openSettings(page);
       await page.getByTestId("send-consents").locator("li").nth(1).scrollIntoViewIfNeeded();
     },
   },

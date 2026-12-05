@@ -7,6 +7,7 @@ import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
+import { openOldSettings } from "./test/oldSettings";
 import { defaultAppSettings } from "./types/settings";
 
 const drag = vi.hoisted(() => ({ handler: null as null | ((e: { payload: unknown }) => void) }));
@@ -76,7 +77,7 @@ describe("a drop over what is open", () => {
   it("adds the file and keeps the settings open", async () => {
     render(<App />);
     await settle();
-    await press(screen.getByTestId("open-preferences-header"));
+    await openOldSettings();
     expect(screen.getByTestId("preferences-sheet")).toBeVisible();
 
     await drop();
@@ -89,7 +90,7 @@ describe("a drop over what is open", () => {
     render(<App />);
     await settle();
     await press(screen.getByRole("button", { name: /Old talk/ }));
-    await press(screen.getByTestId("open-preferences-header"));
+    await openOldSettings();
 
     await drop();
 
