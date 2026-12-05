@@ -245,7 +245,59 @@ pub(crate) struct TrackBrief {
     pub video: Option<PathBuf>,
 }
 
-type MakeProvider<'a> = dyn Fn() -> Result<Box<dyn BriefProvider>, String> + Send + Sync + 'a;
+/// Marks a recognizer writes where nothing was said (`isNoSpeech` in
+/// `errorCatalog.ts`).
+const SILENCE_MARKS: [&str; 8] = [
+    "blank_audio",
+    "silence",
+    "music",
+    "noise",
+    "inaudible",
+    "музыка",
+    "музика",
+    "тишина",
+];
+
+fn is_silence_mark(inside: &str) -> bool {
+    let inside = inside.trim().to_lowercase();
+    inside == "тиша" || SILENCE_MARKS.contains(&inside.as_str())
+}
+
+/// Whether a text holds words: something besides punctuation and silence marks.
+fn has_speech(text: &str) -> bool {
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        if c == '[' || c == '(' {
+            if let Some(end) = rest.find([']', ')']) {
+                if is_silence_mark(&rest[1..end]) {
+                    rest = &rest[end + 1..];
+                    continue;
+                }
+            }
+        }
+        if c.is_alphanumeric() {
+            return true;
+        }
+        rest = &rest[c.len_utf8()..];
+    }
+    false
+}
+
+/// The tracks the transcribe stage summarizes: none when it was not asked, and
+/// none with no speech in them (card 101). A file that cannot be read stays, so
+/// that the summary reports it.
+pub(crate) fn tracks_to_summarize(
+    asked: bool,
+    mut tracks: Vec<TrackBrief>,
+) -> Option<Vec<TrackBrief>> {
+    tracks.retain(|track| {
+        asked
+            && std::fs::read_to_string(&track.transcript).map_or(true, |text| has_speech(&text))
+    });
+    (!tracks.is_empty()).then_some(tracks)
+}
+
+type MakeProvider<'a> =dyn Fn() -> Result<Box<dyn BriefProvider>, String> + Send + Sync + 'a;
 
 /// [`run_brief_tracks`] with the service the settings name.
 pub(crate) async fn run_brief_for_tracks(

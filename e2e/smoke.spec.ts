@@ -6,7 +6,8 @@ test("home shows app heading and queue workspace", async ({ page }) => {
     page.getByRole("heading", { level: 1, name: "Video to Text" }),
   ).toBeVisible();
   await expect(
-    page.getByRole("heading", { name: "Transcribe media" }),
+    // No settings outside Tauri: the defaults are not those of a new install.
+    page.getByRole("heading", { name: "Nothing here yet. Add your first record" }),
   ).toBeVisible();
   await expect(page.getByTestId("drop-zone")).toBeVisible();
   await expect(page.getByTestId("stop-queue")).toHaveCount(0);

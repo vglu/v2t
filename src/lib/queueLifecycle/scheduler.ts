@@ -155,6 +155,9 @@ function startAcquire(host: Host, run: Run, item: QueueItem) {
     } catch (e) {
       result = { kind: "failed", message: message(e) };
     }
+    // Subtitles and text recognition end here: the same rule for an empty text.
+    const silent =
+      result.kind === "completed" && (await heardNothing(host, id, result));
     run.acquiring.delete(id);
     host.setBusy(id, false);
     const gone = host.removed(id);
@@ -168,7 +171,7 @@ function startAcquire(host: Host, run: Run, item: QueueItem) {
       await host.drop(gone, holding);
       return;
     }
-    acquired(host, run, id, result);
+    acquired(host, run, id, result, silent);
   };
   track(host, run, effect());
 }
@@ -189,8 +192,22 @@ function summarize(host: Host, run: Run, id: string, madeByStage = false) {
   track(host, run, host.brief(id, run.settings).then(() => {}));
 }
 
+/** Whether the finished text has no words. One file of several says nothing
+ * about the rest; a text that cannot be read is not called silent. */
+async function heardNothing(
+  host: Host,
+  id: string,
+  result: { transcriptPath: string; summary: string },
+): Promise<boolean> {
+  const several =
+    (host.find(id)?.subtasks?.length ?? 0) > 1 ||
+    /^Saved \d+ transcript file/.test(result.summary);
+  if (several || !host.ports.stages.noSpeech) return false;
+  return host.ports.stages.noSpeech(id, result.transcriptPath).catch(() => false);
+}
+
 /** A successful result is accepted even if Stop was pressed meanwhile (I4). */
-function acquired(host: Host, run: Run, id: string, result: AcquireResult) {
+function acquired(host: Host, run: Run, id: string, result: AcquireResult, silent: boolean) {
   const item = host.find(id);
   if (!item) return;
   const finish = (change: Partial<QueueItem>) =>
@@ -225,8 +242,10 @@ function acquired(host: Host, run: Run, id: string, result: AcquireResult) {
       redo: undefined,
       transcriptPath: result.transcriptPath,
       transcribe: { ...item.transcribe, status: "done", detail: result.summary },
+      ...(silent && { noSpeech: true }),
     });
-    summarize(host, run, id);
+    // Nothing to make a summary of.
+    if (!silent) summarize(host, run, id);
     return;
   }
 
@@ -289,6 +308,7 @@ function startTranscribe(host: Host, run: Run, item: QueueItem) {
     } catch (e) {
       result = { kind: "failed", message: message(e), holding: "kept" };
     }
+    const silent = result.kind === "done" && (await heardNothing(host, id, result));
     run.transcribing.delete(id);
     host.setBusy(id, false);
     const gone = host.removed(id);
@@ -299,7 +319,11 @@ function startTranscribe(host: Host, run: Run, item: QueueItem) {
       return;
     }
     transcribed(host, run, id, result, madeBy(jobSettings(run, item), holding));
-    if (result.kind === "done" && holding) summarize(host, run, id, !("browser" in holding));
+    if (silent) host.update(id, (it) => ({ ...it, noSpeech: true }));
+    // Nothing to make a summary of.
+    else if (result.kind === "done" && holding) {
+      summarize(host, run, id, !("browser" in holding));
+    }
   };
   track(host, run, effect());
 }

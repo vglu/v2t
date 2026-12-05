@@ -110,7 +110,7 @@ export function loaded(
   };
 }
 
-export function harness() {
+export function harness(ports: Pick<StagePort, "noSpeech"> = {}) {
   const acquire = calls<{ job: JobRef; language: string | null }, AcquireResult>();
   const transcribe = calls<
     { job: JobRef; holding: Holding; language: string | null; stopped: () => boolean },
@@ -130,7 +130,8 @@ export function harness() {
   const transcribeSettings: AppSettings[] = [];
 
   const stages: StagePort = {
-    acquire: (job, s) => {
+    ...ports,
+    acquire:(job, s) => {
       acquireSettings.push(s);
       return acquire.next({ job, language: s.language });
     },

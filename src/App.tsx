@@ -234,13 +234,6 @@ export default function App() {
     await reconcileApiServer();
   }
 
-  useEffect(() => {
-    if (!settingsHydrated) return;
-    if (!settings.onboardingCompleted) {
-      setWizardOpen(true);
-    }
-  }, [settingsHydrated, settings.onboardingCompleted]);
-
   // Gemini model validation at startup
   useEffect(() => {
     if (!settingsHydrated) return;
@@ -512,19 +505,6 @@ export default function App() {
             aria-label={t("header.help_aria")}
           >
             {t("header.help_label")}
-          </button>
-          <button
-            type="button"
-            className="ghost"
-            data-testid="open-setup-guide"
-            onClick={() => {
-              setHelpOpen(false);
-              setWizardOpen(true);
-            }}
-            title={t("header.setup_guide_title")}
-            aria-label={t("header.setup_guide_aria")}
-          >
-            {t("header.setup_guide_label")}
           </button>
         </div>
       </header>

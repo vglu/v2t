@@ -2376,6 +2376,7 @@ button.feed-item:focus-visible {
 
 .state--cancelled,
 .state--text_only,
+.state--no_speech,
 .state--waits_consent,
 .state--incomplete {
   color: var(--warn);
@@ -2735,6 +2736,116 @@ button.feed-item:focus-visible {
 
 .record-problem strong {
   color: var(--bad);
+}
+
+/* Yellow: nothing failed outright. */
+.record-problem--warn {
+  border-color: var(--warn);
+  background: var(--warn-bg);
+}
+
+.record-problem--warn strong {
+  color: var(--warn);
+}
+
+.record-problem-action {
+  margin-top: var(--space-2);
+}
+
+.record-problem .record-problem-hint {
+  font-size: 13px;
+}
+
+.record-problem details summary {
+  min-height: 44px;
+  align-content: center;
+  cursor: pointer;
+}
+
+/* Pictures of a result on the first run: nothing to press. Compact, so that
+ * the first one is in sight under the field at 800×600. */
+.examples {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--space-1) var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.examples h3 {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 14px;
+}
+
+.examples h3 + p {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.examples article {
+  padding: var(--space-1) var(--space-2);
+  border: 1px dashed var(--line);
+  border-radius: var(--r-s);
+  overflow-wrap: anywhere;
+}
+
+.examples article h4 {
+  margin: 0;
+  font-size: 13px;
+}
+
+/* The two ways, each with what it gives under it. */
+.scenario-way {
+  flex: 1 1 200px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.scenario-way p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+/* One control to choose, in two parts. */
+.choose-files {
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.queue-toolbar.choose-files button {
+  margin: 0;
+}
+
+.record-problem-action {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+/* With the feed beside the screen, the screen has the one choice of a file. */
+@media (min-width: 760px) {
+  .feed-empty button {
+    display: none;
+  }
+}
+
+.examples article p,
+.examples article ul {
+  margin: var(--space-1) 0 0;
+  font-size: 13px;
+}
+
+.examples article ul {
+  padding-left: 18px;
+}
+
+.feed-empty button {
+  min-height: 44px;
 }
 
 .record-problem p,
@@ -3267,9 +3378,52 @@ button.summary-time {
     display: none;
   }
 
-  /* The empty screen keeps its wave; with records there is none to hide. */
+  /* No room for the wave: the two ways, the field and the example come first. */
   .add-screen .queue-intro .wave {
-    height: 44px;
+    display: none;
+  }
+
+  .scenario-way p {
+    font-size: 12px;
+    line-height: 1.25;
+  }
+
+  /* On the first run the heading already says to drop a file: the choice of
+   * one comes up from under the pinned row. */
+  .add-screen .source-composer:has(.examples) .drop-zone p {
+    display: none;
+  }
+
+  /* With files listed the way is chosen: the list needs the room. */
+  .add-screen:has(.added) .scenario-way p {
+    display: none;
+  }
+
+  /* The title of the example and its note share a line. */
+  .examples {
+    margin-top: var(--space-1);
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: baseline;
+  }
+
+  .examples h3,
+  .examples h3 + p {
+    grid-column: auto;
+  }
+
+  .examples article {
+    grid-column: 1 / -1;
+  }
+
+  .examples article p {
+    margin-top: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .examples article ul {
+    margin-top: 0;
   }
 
   .add-screen .queue-intro h2 {
@@ -3448,11 +3602,6 @@ button.summary-time {
 
   .app-header-actions button.ghost {
     flex: 1 1 auto;
-  }
-
-  /* The setup guide is reached through Help: the header stays two lines. */
-  .app-header-actions button[data-testid="open-setup-guide"] {
-    display: none;
   }
 
   /* The feed becomes a sheet from the bottom. */

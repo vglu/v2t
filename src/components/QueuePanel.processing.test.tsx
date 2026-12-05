@@ -143,11 +143,11 @@ describe("'Use Firefox' on a refused record", () => {
     expect(screen.getByTestId("queue-log")).not.toHaveTextContent(/retry/i);
   });
 
-  it("says why the grey 'Get text' cannot be pressed", async () => {
+  it("shows no pale 'Get text' on a failed record", async () => {
     await panel([row("a", { acquire: { status: "error", attempts: 1, detail: "HTTP 403" } })]);
     openRecord("record-a");
-    expect(screen.getByTestId("start-queue")).toBeDisabled();
-    expect(screen.getByTestId("start-off")).toHaveTextContent("press “Retry”");
+    // Nothing to start: no pale button and no words about it (card 101).
+    expect(screen.queryByTestId("start-queue")).toBeNull();
   });
 });
 

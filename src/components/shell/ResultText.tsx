@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { sendLines, serviceLabel, type ServiceLabel } from "../../lib/addInput";
 import { paragraphAt } from "../../lib/briefResult";
 import { briefServiceReady } from "../../lib/briefService";
+import { isNoSpeech } from "../../lib/errorCatalog";
 import {
   isOneOfMany,
   languageMismatch,
@@ -90,6 +91,8 @@ type Props = {
   onSwitchLocal?: () => void;
   /** Shows and marks the paragraph said at a time. */
   jump?: Jump;
+  /** Told when the file read has no words in it. */
+  onNoSpeech?: () => void;
 };
 
 export function ResultText({
@@ -105,6 +108,7 @@ export function ResultText({
   onReveal,
   onSwitchLocal,
   jump,
+  onNoSpeech,
 }: Props) {
   const { t } = useTranslation("shell");
   const { t: tQueue } = useTranslation("queue");
@@ -136,6 +140,11 @@ export function ResultText({
   }, [copied]);
 
   const { text, problem } = read;
+  // The file of a playlist is one video of it: its silence says nothing of the rest.
+  const silent = text !== undefined && isNoSpeech(text) && !isOneOfMany(item);
+  useEffect(() => {
+    if (silent) onNoSpeech?.();
+  }, [silent, onNoSpeech]);
   const gone = problem === "missing";
   const origin = originOf(item);
   const ticked = copied === "copied";

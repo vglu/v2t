@@ -10,6 +10,7 @@ import {
   readLinks,
   sendLines,
 } from "../lib/addInput";
+import { GPU_FALLBACK_MARK, redactSecrets } from "../lib/errorCatalog";
 import {
   briefFromTranscript,
   estimateOcrBatch,
@@ -46,6 +47,7 @@ import { useSendConsent } from "./SendConsent";
 import {
   AddedList,
   DropOverlay,
+  ExampleCards,
   NotReady,
   ScenarioSwitch,
   SendLines,
@@ -78,6 +80,8 @@ type Props = {
 };
 
 const MAX_LOG = 200;
+/** Kept by the window: there has been a record here. */
+const HAD_RECORDS = "v2t.hadRecords";
 
 function queueLogLine(entry: QueueLogEntry, t: TFunction<"queue">): string {
   switch (entry.kind) {
@@ -206,6 +210,8 @@ export function QueuePanel({
   const [itemProgress, setItemProgress] = useState<
     Record<string, JobProgressSnapshot>
   >({});
+  /** Records whose graphics card was given up on in this session. */
+  const [gpuFellBack, setGpuFellBack] = useState<ReadonlySet<string>>(new Set());
   /** The row whose Retry could not delete its old files. */
   const [retryError, setRetryError] = useState<QueueItem | null>(null);
   const [logVisible, setLogVisible] = useState(false);
@@ -281,7 +287,9 @@ export function QueuePanel({
     estimateOcrBatch(ocrSources).then((est) => setOcrEstimate(est ?? null));
   }, [items, settings.visionMode]);
 
-  const appendLog = useCallback((line: string) => {
+  const appendLog = useCallback((words: string) => {
+    // The log is a detail too: keys and tokens stay out of it and of its file.
+    const line = redactSecrets(words);
     const ts = new Date().toISOString().slice(11, 19);
     const formatted = `[${ts}] ${line}`;
     setLogLines((prev) => {
@@ -437,6 +445,9 @@ export function QueuePanel({
           if (ac.signal.aborted) return;
           const p = ev.payload;
           appendLog(`[${p.phase}] ${p.message}`);
+          if (p.jobId && p.message?.includes(GPU_FALLBACK_MARK)) {
+            setGpuFellBack((ids) => new Set(ids).add(p.jobId));
+          }
           // The text is written and the summary made with it is not.
           if (p.jobId && (p.phase === "brief-warn" || p.phase === "brief-error")) {
             queue.applyBackendEvent({ type: "summaryFailed", jobId: p.jobId, detail: p.message });
@@ -683,7 +694,7 @@ export function QueuePanel({
         appendLog(queueLogLine({ kind: "briefSaved", label, path: pdf }, t));
       } catch (e) {
         const message = e instanceof Error ? e.message : String(e);
-        const text = queueLogLine({ kind: "briefFailed", label, message }, t);
+        const text = redactSecrets(queueLogLine({ kind: "briefFailed", label, message }, t));
         setFileSummary({ state: "failed", text });
         appendLog(text);
       }
@@ -1232,6 +1243,21 @@ export function QueuePanel({
     if (id === "new") setDroppedBehind(0);
   };
 
+  // The greeting is for whoever never had a record; an emptied feed is not that.
+  const [hadRecords, setHadRecords] = useState(
+    () => localStorage.getItem(HAD_RECORDS) === "1",
+  );
+  useEffect(() => {
+    if (items.length === 0 || hadRecords) return;
+    localStorage.setItem(HAD_RECORDS, "1");
+    setHadRecords(true);
+  }, [hadRecords, items.length]);
+  const used = hadRecords || settings.onboardingCompleted === true;
+  const title =
+    items.length > 0 || queueLoad.status !== "ready"
+      ? t("workspace.title")
+      : tShell(used ? "add.title_empty" : "add.title_first");
+
   // Without a summary service only the text is made, and the button says so.
   const makesSummary =
     (selected?.scenario ?? scenario) === "summary" && briefServiceReady(settings);
@@ -1250,8 +1276,12 @@ export function QueuePanel({
     </button>
   );
 
-  // A record the run holds has "Stop" on itself: no dead Start under it.
-  const barButton = !selected || ownWayOn || runItemIds.has(selected.id) ? null : mainButton;
+  // A record the run holds has "Stop" on itself: no dead Start under it. And
+  // no pale Start with nothing to start; what is lacking is still said.
+  const barButton =
+    !selected || ownWayOn || runItemIds.has(selected.id) || (!notReady && !somethingToTake)
+      ? null
+      : mainButton;
 
   const feedFooter =
     items.length > 0 ? (
@@ -1333,6 +1363,10 @@ export function QueuePanel({
         percents={percents}
         onSelect={choose}
         onNew={() => choose("new")}
+        onChooseFile={() => {
+          choose("new");
+          void addFilesViaDialog();
+        }}
         open={sheetOpen}
         onClose={() => setSheetOpen(false)}
         footer={feedFooter}
@@ -1377,7 +1411,7 @@ export function QueuePanel({
         <div className="add-screen" hidden={selected !== undefined}>
           <header className="queue-intro">
             {items.length === 0 ? <Wave /> : null}
-            <h2>{t("workspace.title")}</h2>
+            <h2>{title}</h2>
             <p>{tShell("add.tagline")}</p>
           </header>
 
@@ -1393,7 +1427,14 @@ export function QueuePanel({
             </div>
           ))}
 
-          <ScenarioSwitch value={scenario} onChange={chooseScenario} />
+          <ScenarioSwitch
+            value={scenario}
+            onChange={chooseScenario}
+            summaryStays={
+              settings.briefProvider === "openaiCompatible" &&
+              isLocalAddress(settings.briefBaseUrl)
+            }
+          />
 
           <section className="source-composer">
             {/* What is lacking comes first: it is the one thing to do. */}
@@ -1412,6 +1453,9 @@ export function QueuePanel({
                 placeholder={t("url_field.placeholder")}
               />
             </label>
+            {!used && items.length === 0 && queueLoad.status === "ready" ? (
+              <ExampleCards scenario={scenario} />
+            ) : null}
 
             {draft.notLinks.length > 0 || draft.unsupported.length > 0 ? (
               <div className="link-problems" role="status" data-testid="link-problems">
@@ -1452,12 +1496,22 @@ export function QueuePanel({
                 <strong>{tShell("add.drop_title")}</strong>
                 {tShell("add.drop_hint")}
               </p>
-              <div className="queue-toolbar">
-                <button type="button" onClick={() => void addFilesViaDialog()}>
-                  {t("btn.add_files")}
+              {/* One control of two parts: the system has no dialog for both. */}
+              <div className="queue-toolbar choose-files" role="group" aria-labelledby="choose-files">
+                <span id="choose-files">{tShell("add.choose")}</span>
+                <button
+                  type="button"
+                  aria-label={t("btn.add_files")}
+                  onClick={() => void addFilesViaDialog()}
+                >
+                  {tShell("add.choose_part_files")}
                 </button>
-                <button type="button" onClick={() => void addFolder()}>
-                  {t("btn.add_folder")}
+                <button
+                  type="button"
+                  aria-label={t("btn.add_folder")}
+                  onClick={() => void addFolder()}
+                >
+                  {tShell("add.choose_part_folder")}
                 </button>
               </div>
             </div>
@@ -1641,6 +1695,14 @@ export function QueuePanel({
             }
             onLanguageChange={changeItemLanguage}
             onOpenSubtaskLink={openSubtaskLink}
+            gpuFallback={gpuFellBack.has(selected.id)}
+            onFix={onFix}
+            onSetUpService={
+              onPersistSettings || onFix ? () => setUpSummary(selected.id) : undefined
+            }
+            onChooseFolder={onOpenOutputSettings}
+            onAddAgain={() => choose("new")}
+            onNoSpeech={() => queue.applyBackendEvent({ type: "noSpeech", jobId: selected.id })}
           />
         ) : null}
 
@@ -1675,14 +1737,9 @@ export function QueuePanel({
               ? "queue-run-row batch-bar batch-bar--pinned"
               : "queue-run-row batch-bar"
           }
-          hidden={!queueRunning && (!selected || ownWayOn)}
+          hidden={!queueRunning && !barButton}
         >
           {barButton}
-          {barButton && startDisabled && selectedStatus === "error" && !queueRunning && !notReady ? (
-            <p className="start-off" data-testid="start-off">
-              {tShell("processing.start_off")}
-            </p>
-          ) : null}
 
           {queueRunning ? (
             <details className="stop-more">

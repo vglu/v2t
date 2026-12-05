@@ -14,6 +14,8 @@ import {
   transcribeArtifact,
   uiQueueUnreadRows,
 } from "../invokeSafe";
+import { isNoSpeech } from "../errorCatalog";
+import { readRecordText } from "../transcriptText";
 import { transcribeInBrowser } from "./browserTranscribe";
 import type { StagePort, StorePort } from "./types";
 
@@ -78,6 +80,11 @@ export const tauriStages: StagePort = {
   cancel: (itemId, scope) => cancelQueueJob(scope === "item" ? itemId : `${itemId}:${scope}`),
 
   releaseSlot: releaseQueueJobSlot,
+
+  async noSpeech(itemId, transcriptPath) {
+    const read = await readRecordText(itemId, transcriptPath);
+    return "text" in read && isNoSpeech(read.text);
+  },
 
   release: (_itemId, holding) =>
     "browser" in holding

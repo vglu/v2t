@@ -1,12 +1,21 @@
 import { type ComponentProps, useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { errorReason, isImageOrDocument } from "../../lib/addInput";
+import {
+  classifyError,
+  type Component,
+  type ErrorAction,
+  errorEntry,
+  redactSecrets,
+} from "../../lib/errorCatalog";
+import { serviceLabel } from "../../lib/addInput";
 import { recordTitle } from "../../lib/queueLifecycle/queue";
 import { SPEECH_LANGUAGE_OPTIONS } from "../../lib/speechLanguages";
 import { itemStatus, type JobProgressSnapshot, type QueueItem } from "../../types/queue";
 import type { AppSettings } from "../../types/settings";
 import { SubtaskList } from "../SubtaskList";
 import { type SignInFields, SignInTrouble } from "../YouTubeSignIn";
+import { ErrorBlock } from "./ErrorBlock";
 import { keepsWork, partKey, processingOf, shownStatus, waitsForConsent } from "./processing";
 import { ProcessingPanel } from "./ProcessingPanel";
 import { ResultText } from "./ResultText";
@@ -78,6 +87,17 @@ type Props = {
   onSetUpSummary?: () => void;
   onLanguageChange: (itemId: string, language: string | null) => void;
   onOpenSubtaskLink: (url: string) => void;
+  /** The graphics card was given up on while this record was worked on. */
+  gpuFallback?: boolean;
+  /** Opens the place where a part of the program is installed. */
+  onFix?: (target: Component) => void;
+  /** Opens the choice of the summary service. */
+  onSetUpService?: () => void;
+  onChooseFolder?: () => void;
+  /** Goes to the add screen. */
+  onAddAgain?: () => void;
+  /** The text of the record turned out to have no words. */
+  onNoSpeech?: () => void;
 };
 
 export function RecordView({
@@ -105,6 +125,12 @@ export function RecordView({
   onSetUpSummary,
   onLanguageChange,
   onOpenSubtaskLink,
+  gpuFallback,
+  onFix,
+  onSetUpService,
+  onChooseFolder,
+  onAddAgain,
+  onNoSpeech,
 }: Props) {
   const { t, i18n } = useTranslation("shell");
   const { t: tQueue } = useTranslation("queue");
@@ -126,8 +152,10 @@ export function RecordView({
     acquire.status === "done" && transcribe.status !== "pending" && transcribe.status !== "running"
       ? item.transcriptPath?.trim()
       : undefined;
+  // A finished run that heard no words is not a success.
+  const silent = status === "done" && Boolean(item.noSpeech);
   // The text is ready: it is what the screen shows.
-  const ready = transcribe.status === "done" ? result : undefined;
+  const ready = transcribe.status === "done" && !silent ? result : undefined;
   const failed = acquire.status === "error" ? acquire : transcribe;
   const error = failed.detail;
   const reason = errorReason(failed);
@@ -158,7 +186,9 @@ export function RecordView({
   );
   const kept = found?.of === `${item.id}\n${ready}` ? found.kept : undefined;
   // "Done" only when there is a summary to show.
-  const told = !summaryScreen || status !== "done"
+  const told = silent
+    ? "no_speech"
+    : !summaryScreen || status !== "done"
     ? status
     : briefRunning
       ? "running"
@@ -211,18 +241,68 @@ export function RecordView({
         ? "firefox"
         : "waitOrFirefox";
   const button = (name: RecordPrimary) => (primary === name ? "primary" : undefined);
-  const retry = canRetry ? (
-    <button
-      type="button"
-      className={button("retry")}
-      title={tQueue("subtask.retry_title")}
-      aria-label={tQueue("subtask.retry_aria")}
-      disabled={retryDisabled}
-      onClick={onRetry}
-    >
-      ↻ {tQueue("load_error.retry")}
-    </button>
-  ) : null;
+  const retryButton = (describedBy?: string, className?: string) =>
+    canRetry ? (
+      <button
+        type="button"
+        className={className}
+        title={tQueue("subtask.retry_title")}
+        aria-label={tQueue("subtask.retry_aria")}
+        aria-describedby={describedBy}
+        disabled={retryDisabled}
+        onClick={onRetry}
+      >
+        ↻ {tQueue("load_error.retry")}
+      </button>
+    ) : null;
+  const retry = retryButton(undefined, button("retry"));
+  const failure =
+    status === "error" && !refusal
+      ? classifyError({
+          detail: error,
+          stage: failed === acquire ? "acquire" : "transcribe",
+          kind: item.kind,
+          failureKind: failed.failureKind,
+        })
+      : null;
+  const saved = item.transcriptPath?.trim()
+    ? "text"
+    : keepsWork(item)
+      ? "work"
+      : item.kind === "url"
+        ? "link"
+        : "file";
+  // The one thing to do about the failure, when it is not to repeat.
+  const part = failure?.part;
+  // The summary is made after the text, so its failures say so first.
+  const ofSummary =
+    failure?.code === "summaryNotSetUp" || /^Brief generation failed/.test(error ?? "");
+  const way: Partial<Record<ErrorAction, () => void>> = {
+    settings: (ofSummary && onSetUpService) || onSwitchLocal,
+    install: onFix && part ? () => onFix(part) : undefined,
+    chooseFolder: onChooseFolder,
+    addAgain: onAddAgain,
+    openLink: item.kind === "url" ? () => onOpenSubtaskLink(item.source) : undefined,
+    anotherLanguage: onRedo,
+  };
+  const instead = failure ? way[errorEntry(failure.code).action] : undefined;
+  const retryBeside = Boolean(failure && instead && errorEntry(failure.code).retryBeside);
+  const service = ofSummary
+    ? settings.briefProvider === "openaiCompatible"
+      ? serviceLabel(settings.briefBaseUrl).name
+      : "Gemini"
+    : /Gemini error/.test(error ?? "")
+      ? "Gemini"
+      : serviceLabel(settings.apiBaseUrl).name;
+  const drive = /^[A-Za-z]:/.exec(settings.outputDir ?? "")?.[0];
+  const errorValues: Record<string, string> = {
+    service,
+    place: drive
+      ? t("errors.diskFull.drive", { letter: drive })
+      : t("errors.diskFull.folder", { path: settings.outputDir ?? "" }),
+    // "Retry" goes on from what is kept only where there is something kept.
+    ...(failure?.code === "diskFull" && keepsWork(item) && { context: "keeps" }),
+  };
   const summaryAction = briefRunning ? (
     <button type="button" onClick={onCancelBrief}>
       {tQueue("btn.stop_brief")}
@@ -245,11 +325,13 @@ export function RecordView({
       onOpenFile={onOpenFile}
       onReveal={onReveal}
       onSwitchLocal={onSwitchLocal}
+      onNoSpeech={onNoSpeech}
       {...more}
     />
   );
-  // A finished record says where it is saved next to its text.
-  const savedAs = result && !ready ? (
+  // A finished record says where it is saved next to its text. An empty file
+  // is not offered.
+  const savedAs = result && !ready && !silent ? (
     <p className="record-note">
       {t("record.saved_as")} <span className="record-path">{result}</span>
     </p>
@@ -276,7 +358,7 @@ export function RecordView({
 
       <div className="record-card">
         {/* On a finished record there is nothing left to choose. */}
-        {ready ? null : (
+        {ready || silent ? null : (
           <label className="record-language">
             <span>{t("record.language")}</span>
             <LanguageSelect item={item} title={heading} onChange={onLanguageChange} />
@@ -306,24 +388,70 @@ export function RecordView({
               reason={refusal}
               settings={signIn}
               onUseFirefox={onUseFirefox}
-              details={error}
+              details={error && redactSecrets(error)}
             />
           </div>
-        ) : status === "error" ? (
-          <div className="record-problem" data-testid="record-problem">
-            <strong>{t("record.error_title")}</strong>
-            {reason ? (
-              <>
-                <p>{t(`record.reason.${reason}`)}</p>
-                <details>
-                  <summary>{t("record.details")}</summary>
-                  <p>{error}</p>
-                </details>
-              </>
-            ) : error ? (
-              <p>{error}</p>
-            ) : null}
-          </div>
+        ) : failure ? (
+          <ErrorBlock
+            code={failure.code}
+            kept={saved}
+            testId="record-problem"
+            details={error}
+            values={errorValues}
+            button={(label, describedBy) =>
+              instead ? (
+                <>
+                  <button
+                    type="button"
+                    className={button("retry")}
+                    aria-describedby={describedBy}
+                    onClick={instead}
+                  >
+                    {label}
+                  </button>
+                  {retryBeside ? retryButton(describedBy) : null}
+                </>
+              ) : (
+                retryButton(describedBy, button("retry"))
+              )
+            }
+          />
+        ) : null}
+        {silent ? (
+          <ErrorBlock
+            code="noSpeech"
+            kept="text"
+            testId="record-nospeech"
+            details={transcribe.detail}
+            button={(label, describedBy) => (
+              <button
+                type="button"
+                className={button("open")}
+                aria-describedby={describedBy}
+                disabled={retryDisabled}
+                onClick={onRedo}
+              >
+                {label}
+              </button>
+            )}
+          />
+        ) : null}
+        {gpuFallback && status !== "error" ? (
+          <ErrorBlock
+            code="gpuFallback"
+            kept="work"
+            testId="record-gpu"
+            button={(label, describedBy) => (
+              <button
+                type="button"
+                aria-describedby={describedBy}
+                disabled={!onSwitchLocal}
+                onClick={onSwitchLocal}
+              >
+                {label}
+              </button>
+            )}
+          />
         ) : null}
         {stopped ? (
           <p className="record-note">
@@ -332,7 +460,7 @@ export function RecordView({
           </p>
         ) : null}
         {/* What worked comes first, then what was not made. */}
-        {item.summaryIssue === "summaryFailed" && !briefRunning && !summaryScreen ? (
+        {item.summaryIssue === "summaryFailed" && !briefRunning && !summaryScreen && !silent ? (
           <p className="record-note record-partial" role="status">
             {t(waitsForConsent(item) ? "processing.summary_waits" : "processing.summary_failed")}
           </p>
@@ -407,10 +535,14 @@ export function RecordView({
               {t("record.continue")}
             </button>
           ) : null}
-          {stopped || refusal ? null : retry}
-          {result && !ready ? (
+          {stopped || refusal || failure ? null : retry}
+          {result && !ready && !silent ? (
             <>
-              <button type="button" className={button("open")} onClick={() => onOpenFile(result)}>
+              <button
+                type="button"
+                className={button("open")}
+                onClick={() => onOpenFile(result)}
+              >
                 {tQueue("actions.open_file")}
               </button>
               <button type="button" onClick={() => onReveal(result)}>
@@ -418,9 +550,9 @@ export function RecordView({
               </button>
             </>
           ) : null}
-          {ready ? null : summaryAction}
-          {/* "Continue" is the way on; starting the step over is out of the way. */}
-          {stopped && retry ? (
+          {ready || silent ? null : summaryAction}
+          {/* With another way on, starting the step over is out of the way. */}
+          {(stopped || instead) && !retryBeside && retry ? (
             <details className="record-more">
               <summary>{t("record.more")}</summary>
               {retry}

@@ -34,7 +34,13 @@ const FeedItem = memo(function FeedItem({ item, current, percent, onSelect }: It
         </span>
         <span className="feed-title">{title}</span>
         <span className="feed-meta">
-          <span className={`state-label state--${status}`} data-testid={`job-status-${item.id}`}>
+          {/* The open record says "error" in its head: once is enough to see. */}
+          <span
+            className={
+              current && status === "error" ? "sr-only" : `state-label state--${status}`
+            }
+            data-testid={`job-status-${item.id}`}
+          >
             {t(`status.${status}`)}
           </span>
           {percent !== undefined ? <span>{percent}%</span> : null}
@@ -53,6 +59,8 @@ type Props = {
   percents: Record<string, number | undefined>;
   onSelect: (id: string) => void;
   onNew: () => void;
+  /** The one thing to do while there is no record. */
+  onChooseFile: () => void;
   /** Below 760px the feed is a sheet over the screen. */
   open: boolean;
   onClose: () => void;
@@ -65,6 +73,7 @@ export function RecordFeed({
   percents,
   onSelect,
   onNew,
+  onChooseFile,
   open,
   onClose,
   footer,
@@ -117,10 +126,12 @@ export function RecordFeed({
         onKeyDown={onKeyDown}
       >
         <div className="feed-top">
-          <button ref={newButton} type="button" className="feed-new" onClick={onNew}>
-            <span aria-hidden="true">+ </span>
-            {t("feed.new")}
-          </button>
+          {items.length === 0 ? null : (
+            <button ref={newButton} type="button" className="feed-new" onClick={onNew}>
+              <span aria-hidden="true">+ </span>
+              {t("feed.new")}
+            </button>
+          )}
           <button type="button" className="feed-close" onClick={onClose}>
             {t("feed.close")}
           </button>
@@ -129,6 +140,10 @@ export function RecordFeed({
           <div className="feed-empty">
             <Wave />
             <p>{t("feed.empty")}</p>
+            <p>{t("feed.empty_next")}</p>
+            <button ref={newButton} type="button" onClick={onChooseFile}>
+              {t("feed.choose_file")}
+            </button>
           </div>
         ) : (
           <ul className="feed-list">

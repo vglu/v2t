@@ -107,6 +107,8 @@ export type QueueItem = {
   madeBy?: "local" | "cloud";
   /** The host of the online service that heard it, when `madeBy` is "cloud". */
   madeByHost?: string;
+  /** The finished text has no words in it: nothing to call a success. */
+  noSpeech?: boolean;
   /** The last run found a finished result on disk and wrote nothing. */
   reused?: boolean;
   /** Asked to make the result again: the next run does not reuse a finished one. */

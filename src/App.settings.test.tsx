@@ -68,6 +68,12 @@ const button = (name: string | RegExp) => screen.getByRole("button", { name });
 const wizard = () => screen.getByTestId("onboarding-wizard");
 const wizardButton = (name: string | RegExp) =>
   within(wizard()).getByRole("button", { name });
+/** The guide no longer opens by itself (card 101): it is opened from Help. */
+async function openGuide() {
+  await settle();
+  await click(screen.getByTestId("open-help"));
+  await click(screen.getByTestId("help-open-setup"));
+}
 
 async function switchLanguage(value: string) {
   fireEvent.change(screen.getByTestId("header-language-switcher"), {
@@ -200,9 +206,7 @@ describe("settings that were not read are never written", () => {
   it("does not save from the setup guide, including Skip", async () => {
     mockBackend(failingLoad);
     render(<App />);
-    await settle();
-
-    await click(screen.getByTestId("open-setup-guide"));
+    await openGuide();
     await click(wizardButton("Next")); // welcome
     await click(wizardButton("Next")); // profile
     await click(wizardButton("Finish later"));
@@ -306,7 +310,7 @@ describe("the setup guide applies only its own fields to fresh settings", () => 
 
   /** welcome → profile (Power) → output → tools */
   async function openToolsStep() {
-    await screen.findByTestId("onboarding-wizard");
+    await openGuide();
     // The guide resets to its first step in an effect after it appears.
     await settle();
     await click(wizardButton("Next"));
@@ -1088,7 +1092,7 @@ describe("a profile keeps the online service address, model and key", () => {
           }),
       });
       render(<App />);
-      await screen.findByTestId("onboarding-wizard");
+      await openGuide();
       // The guide resets to its first step in an effect after it appears.
       await settle();
 
@@ -1135,7 +1139,7 @@ describe("a profile keeps the online service address, model and key", () => {
           settingsWith({ onboardingCompleted: false, apiKey: "" }),
       });
       render(<App />);
-      await screen.findByTestId("onboarding-wizard");
+      await openGuide();
       await settle();
 
       await click(wizardButton("Next")); // welcome

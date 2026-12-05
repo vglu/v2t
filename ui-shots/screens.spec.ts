@@ -22,7 +22,7 @@ for (const line of skipped) {
 for (const name of names) {
   for (const language of matrix.languages) {
     for (const theme of matrix.themes) {
-      for (const skin of matrix.skins) {
+      for (const skin of screens[name].skins ?? matrix.skins) {
         for (const size of matrix.sizes) {
           const shot = `${name}--${language}--${theme}-${skin}--${size.width}x${size.height}`;
           test(shot, async ({ page }) => {
@@ -35,6 +35,7 @@ for (const name of names) {
             await page.setViewportSize(size);
             await page.emulateMedia({ reducedMotion: "reduce", colorScheme: theme });
             await installTauriMock(page, screen.state(settings));
+            await screen.before?.(page, settings);
             const crashes: string[] = [];
             page.on("pageerror", (error) => crashes.push(`crash: ${error.message}`));
 

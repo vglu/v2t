@@ -8,6 +8,7 @@ const PATHS: Record<ShownStatus, string> = {
   text_only: SHORT,
   incomplete: SHORT,
   waits_consent: SHORT,
+  no_speech: SHORT,
   pending: "M10 3.5a6.5 6.5 0 100 13 6.500 6.500 0 000-13z",
   waiting: "M5 10h.01M10 10h.01M15 10h.01",
   running: "M3 8v4M7.500 4v12M12.500 6v8M17 8.500v3",

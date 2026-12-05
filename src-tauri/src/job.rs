@@ -1541,15 +1541,15 @@ pub async fn run_transcribe_stage(
         .to_string();
 
     // ── Brief post-step (soft fail) ───────────────────────────────────────────
-    if settings.generate_brief {
-        let tracks: Vec<brief_pipeline::TrackBrief> = transcripts
-            .iter()
-            .map(|(track, path)| brief_pipeline::TrackBrief {
-                transcript: path.canonicalize().unwrap_or_else(|_| path.clone()),
-                video: track_video(&artifact, *track),
-            })
-            .collect();
-
+    let written: Vec<brief_pipeline::TrackBrief> = transcripts
+        .iter()
+        .map(|(track, path)| brief_pipeline::TrackBrief {
+            transcript: path.canonicalize().unwrap_or_else(|_| path.clone()),
+            video: track_video(&artifact, *track),
+        })
+        .collect();
+    // A silent text gets no summary.
+    if let Some(tracks) = brief_pipeline::tracks_to_summarize(settings.generate_brief, written) {
         finish_brief(
             &sink,
             &job_id,
