@@ -14,6 +14,9 @@ draft and "Save" button until card 110 removes it.
   is closed). Nothing is saved silently.
 - A saved secret is never put on the screen. An empty secret field changes nothing; a key is deleted
   only by its own button.
+- One exception: the REST access token (card 104). Other programs need its value, so it is shown
+  when the person presses "Show" and right after a new one is made. Until then its value is not in
+  the page; a failed copy does not show it.
 
 ## Considered
 

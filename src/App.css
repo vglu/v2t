@@ -297,25 +297,6 @@ progress {
   padding-inline: 8px;
 }
 
-.app-version-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-right: auto;
-  font: 12px var(--mono);
-  color: var(--muted);
-}
-
-.app-version-badge__api {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 1px 8px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-}
-
-.app-version-badge__api::before,
 .api-server-pip {
   content: "";
   width: 7px;
@@ -325,18 +306,14 @@ progress {
   background: var(--edge);
 }
 
-.app-version-badge__api--on {
-  color: var(--ok);
-  background: var(--ok-bg);
-}
-
-.app-version-badge__api--on::before,
 .api-server-pip--on {
   background: var(--ok);
 }
 
+/* The first of the actions: they stand at the end of the header row. */
 select.app-lang-select {
   width: 84px;
+  margin-left: auto;
 }
 
 /* ───────── notices ───────── */
@@ -827,7 +804,7 @@ button.format-plaque:disabled {
   min-width: 136px;
 }
 
-/* With the field for broken links the actions need a line of their own. */
+/* With the block for broken links the actions need a line of their own. */
 .queue-run-row:has(.broken-links-save) {
   flex: 1 1 100%;
   justify-content: flex-start;
@@ -844,12 +821,6 @@ button.format-plaque:disabled {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
-}
-
-.broken-links-input,
-input[type="text"].broken-links-input {
-  width: 240px;
-  max-width: 100%;
 }
 
 .queue-lane h4 {
@@ -3307,10 +3278,6 @@ button.summary-time {
   font-size: 24px;
 }
 
-.shell .broken-links-input {
-  flex: 1 1 220px;
-}
-
 /* From 760px the window does not scroll: the feed and the screen scroll by
  * themselves, so that the feed ends where the window ends. */
 @media (min-width: 760px) {
@@ -3590,10 +3557,6 @@ button.summary-time {
 
   .onboarding-radio {
     align-items: center;
-  }
-
-  .app-version-badge {
-    margin: 0 0 0 auto;
   }
 
   select.app-lang-select {
@@ -3924,6 +3887,18 @@ button.summary-time {
   font-weight: 600;
 }
 
+.setting input[aria-invalid="true"] {
+  border-color: var(--bad);
+}
+
+.setting-example {
+  align-self: stretch;
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+
 .setting-path {
   margin: 0;
   color: var(--ink);
@@ -3938,6 +3913,21 @@ button.summary-time {
 .setting-row input {
   flex: 1 1 200px;
   width: auto;
+}
+
+.setting-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.setting-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  overflow-wrap: anywhere;
 }
 
 .setting .hint {

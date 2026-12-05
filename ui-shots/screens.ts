@@ -181,6 +181,32 @@ const settingsGroup = (field: string, over: Partial<AppSettings> = {}): Screen =
   },
 });
 
+/** The REST block with the server on, running or stopped by a taken port. */
+const rest = (running: boolean): Screen => {
+  const apiServer = {
+    enabled: true,
+    port: 8788,
+    bearerToken: "made-up-token",
+    webhookAllowedHosts: ["hooks.example.com"],
+    allowedFolders: ["D:\\Recordings"],
+  };
+  const info = { ...apiServer, running, baseUrl: "http://127.0.0.1:8788" };
+  const block = settingsGroup("apiServer", { apiServer });
+  return {
+    ...block,
+    state: (s) => {
+      const state = block.state(s);
+      return {
+        ...state,
+        replies: { ...state.replies, get_api_server_info: info, api_server_apply: info },
+        failures: running
+          ? undefined
+          : { api_server_apply: "bind 127.0.0.1:8788: os error 10048 (is the port already in use?)" },
+      };
+    },
+  };
+};
+
 /** The settings screen (card 102). */
 const settingsScreens: Record<string, Screen> = {
   "settings-group-recognition": settingsGroup("transcriptionMode", {
@@ -196,6 +222,18 @@ const settingsScreens: Record<string, Screen> = {
     generateBrief: true,
   }),
   "settings-group-speakers": settingsGroup("diarizeSpeakers", { language: "ru" }),
+  "settings-group-images": settingsGroup("visionMode", { visionMode: "gemini", geminiApiKey: "" }),
+  "settings-rest-off": settingsGroup("apiServer"),
+  "settings-rest-on": rest(true),
+  "settings-rest-port-taken": rest(false),
+  "settings-log": {
+    state: (s) => backend(s),
+    open: async (page) => {
+      await openSettings(page);
+      await page.getByTestId("settings-advanced-toggle").click();
+      await page.getByTestId("settings-log").evaluate((el) => el.scrollIntoView({ block: "center" }));
+    },
+  },
   "settings-simple": {
     state: (s) => backend(s),
     open: async (page) => {

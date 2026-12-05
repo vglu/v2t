@@ -56,6 +56,7 @@ const SOLVED_IN: Partial<Record<Reason, SettingKey>> = {
   needsSubtitles: "useSubtitlesWhenAvailable",
   summaryNeedsService: "briefProvider",
   summaryNeedsKey: "geminiApiKey",
+  visionNeedsKey: "geminiApiKey",
   summaryNeedsAddress: "briefBaseUrl",
 };
 
@@ -135,6 +136,11 @@ export function settingNotes(s: AppSettings, key: SettingKey): Note[] {
       break;
     case "generateBrief":
       notes.push(...summaryService(s), ...summarySends(s));
+      break;
+    case "visionMode":
+      if (s.visionMode !== "gemini") break;
+      if (missing(s, "geminiApiKey")) notes.push(reason("visionNeedsKey"));
+      notes.push({ key: "screen.paid.images" });
       break;
     case "briefDocMode":
       if (

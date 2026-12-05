@@ -194,7 +194,7 @@
     "error_no_label": "Ошибка: {{detail}}",
     "retry_enqueued": "Повторить в очереди: {{title}}",
     "broken_links_saving": "Сохраняем битые ссылки → {{file}}",
-    "broken_links_saved": "Битые ссылки обновлены: оставлено {{count}} записей → {{file}}",
+    "broken_links_saved": "Битые ссылки сохранены: записей в файле {{count}} → {{file}}",
     "session_log_unavailable": "Не удалось открыть файл журнала сессии (запустите внутри приложения или журнал недоступен)",
     "setting_not_applied": "Не будет создано: {{what}} — {{why}}"
   },
@@ -205,8 +205,10 @@
     "visionInput": "из изображений и документов извлекается только текст"
   },
   "broken_links": {
-    "path_label": "Файл со ссылками",
-    "path_placeholder": "например C:\\\\temp\\\\err_link.txt"
+    "where": "Файл broken_links.txt попадает в папку результатов.",
+    "saved": "Сохранено: {{file}}",
+    "failed": "Не удалось сохранить: {{file}}",
+    "show_in_folder": "Показать в папке"
   },
   "error": {
     "open_folder": "Не удалось открыть папку: {{message}}",

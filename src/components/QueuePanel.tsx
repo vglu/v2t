@@ -75,6 +75,8 @@ type Props = {
   onOpenSetting?: (key: keyof AppSettings) => void;
   /** Persist quick Defaults toggles (VTT / video / audio) immediately. */
   onPersistSettings?: (next: AppSettings) => void | Promise<void>;
+  /** Kept equal to the log, for the copy button of the settings screen. */
+  logLinesRef?: { current: string[] };
   /** Why `readinessComplete` is false. */
   blocker?: Blocker | null;
   /** Open the place where the named lack is fixed. */
@@ -195,6 +197,7 @@ export function QueuePanel({
   onPersistSettings,
   blocker,
   onFix,
+  logLinesRef,
 }: Props) {
   const { t } = useTranslation("queue");
   const { t: tShell } = useTranslation("shell");
@@ -220,7 +223,13 @@ export function QueuePanel({
   const [logVisible, setLogVisible] = useState(false);
   const [showDownloadPercents, setShowDownloadPercents] = useState(false);
   const [ocrEstimate, setOcrEstimate] = useState<CostEstimate | null>(null);
-  const [brokenLinksPath, setBrokenLinksPath] = useState("");
+  useEffect(() => {
+    if (logLinesRef) logLinesRef.current = logLines;
+  }, [logLines, logLinesRef]);
+  /** What the last "Save broken links" did. */
+  const [brokenSaved, setBrokenSaved] = useState<{ file: string; count: number | null } | null>(
+    null,
+  );
   /** The chosen record, "new" for the add screen; null until the user chooses. */
   const [choice, setChoice] = useState<string | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -1053,8 +1062,10 @@ export function QueuePanel({
     const failedUrls = failedUrlItems.map((j) => j.source);
     const unsupportedUrls = unsupportedUrlItems.map((j) => j.source);
 
-    const defaultLinksFile = joinPaths(outDir, "broken_links.txt");
-    const linksFilePath = brokenLinksPath.trim() || defaultLinksFile;
+    // A path of macOS or Linux has no backslash to join with.
+    const linksFilePath = outDir.startsWith("/")
+      ? `${outDir.replace(/\/+$/, "")}/broken_links.txt`
+      : joinPaths(outDir, "broken_links.txt");
 
     appendLog(t("msg.broken_links_saving", { file: linksFilePath }));
     const savedCount = await saveFailedLinks({
@@ -1065,9 +1076,9 @@ export function QueuePanel({
     });
     const n = typeof savedCount === "number" ? savedCount : 0;
     appendLog(t("msg.broken_links_saved", { count: n, file: linksFilePath }));
+    setBrokenSaved({ file: linksFilePath, count: savedCount });
   }, [
     appendLog,
-    brokenLinksPath,
     failedUrlItems,
     settings.outputDir,
     t,
@@ -1713,15 +1724,7 @@ export function QueuePanel({
         {failedUrlCount > 0 ? (
           <details className="broken-links-save" hidden={selected !== undefined}>
             <summary>{tShell("add.advanced")}</summary>
-            <input
-              className="broken-links-input"
-              type="text"
-              value={brokenLinksPath}
-              // The catalogs escape the backslash twice.
-              placeholder={t("broken_links.path_placeholder").replace(/\\\\/g, "\\")}
-              onChange={(e) => setBrokenLinksPath(e.target.value)}
-              aria-label={t("broken_links.path_label")}
-            />
+            <p className="hint">{t("broken_links.where")}</p>
             <button
               type="button"
               data-testid="save-broken-links"
@@ -1729,6 +1732,23 @@ export function QueuePanel({
             >
               {t("btn.save_broken_links")}
             </button>
+            {brokenSaved ? (
+              <div data-testid="broken-links-result">
+                <p className="hint" role="status">
+                  {brokenSaved.count === null
+                    ? t("broken_links.failed", { file: brokenSaved.file })
+                    : t("broken_links.saved", { file: brokenSaved.file })}
+                </p>
+                {brokenSaved.count === null ? null : (
+                  <button
+                    type="button"
+                    onClick={() => void revealTranscriptInFolder(brokenSaved.file)}
+                  >
+                    {t("broken_links.show_in_folder")}
+                  </button>
+                )}
+              </div>
+            ) : null}
           </details>
         ) : null}
 
