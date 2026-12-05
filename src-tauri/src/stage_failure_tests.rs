@@ -128,6 +128,43 @@ fn the_wire_form_is_what_typescript_reads() {
     assert_eq!(serde_json::to_value(failure).unwrap(), recorded);
 }
 
+/// Card 101: the stage writes no summary of a text with no speech in it.
+#[test]
+fn a_silent_transcript_is_not_summarized() {
+    let dir = tempfile::tempdir().unwrap();
+    let track = |name: &str, text: &str| {
+        let transcript = dir.path().join(name);
+        fs::write(&transcript, text).unwrap();
+        brief_pipeline::TrackBrief {
+            transcript,
+            video: None,
+        }
+    };
+    let silent = || {
+        vec![
+            track("empty.txt", " \r\n"),
+            track("marks.txt", "[BLANK_AUDIO]\n( Music ) [ тиша ]\n... "),
+        ]
+    };
+
+    assert!(brief_pipeline::tracks_to_summarize(true, silent()).is_none());
+
+    let mut mixed = silent();
+    mixed.push(track("spoken.txt", "[music] Hello"));
+    let left = brief_pipeline::tracks_to_summarize(true, mixed).unwrap();
+    assert_eq!(left.len(), 1);
+    assert!(left[0].transcript.ends_with("spoken.txt"));
+
+    // Not asked for: nothing, whatever was said.
+    assert!(brief_pipeline::tracks_to_summarize(false, vec![track("a.txt", "Hello")]).is_none());
+    // A file that cannot be read is left for the summary to report.
+    let gone = brief_pipeline::TrackBrief {
+        transcript: dir.path().join("gone.txt"),
+        video: None,
+    };
+    assert!(brief_pipeline::tracks_to_summarize(true, vec![gone]).is_some());
+}
+
 #[tokio::test]
 async fn keep_transcript_policy_succeeds_and_releases() {
     let (work, _) = acquired();
