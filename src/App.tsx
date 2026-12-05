@@ -605,6 +605,7 @@ export default function App() {
           whisperCliPath: settings.whisperCliPath,
         }}
         onOpenPreferences={openSettingsAt}
+        onGoToField={view === "settings" ? focusSetting : undefined}
         hideWhenReady={view === "settings"}
       />
 
@@ -626,6 +627,7 @@ export default function App() {
             documentsPath={documentsPath}
             onBack={() => setView("queue")}
             onOpenOld={() => openPreferences()}
+            onGo={focusSetting}
           />
         ) : null}
         <QueuePanel

@@ -25,7 +25,9 @@ export type Control = {
   hasSecret?: boolean;
   placeholder?: string;
   /** Why it cannot work, what it costs: said under the control. */
-  notes?: Array<{ text: string; warn?: boolean }>;
+  notes?: Array<{ text: string; warn?: boolean; go?: () => void }>;
+  /** A long explanation, behind "More". */
+  more?: string;
 };
 
 export const catalogWords = (
@@ -190,9 +192,16 @@ export function SettingControlView({ control, saves }: { control: Control; saves
       {notes.length > 0 ? (
         <div id={noteId} className="setting-notes">
           {notes.map((note) => (
-            <p key={note.text} className={note.warn ? "setting-note setting-note--warn" : "setting-note"}>
-              {note.text}
-            </p>
+            <div key={note.text} className="setting-note-row">
+              <p className={note.warn ? "setting-note setting-note--warn" : "setting-note"}>
+                {note.text}
+              </p>
+              {note.go ? (
+                <button type="button" className="link-button" onClick={note.go}>
+                  {t("screen.go_to_field")}
+                </button>
+              ) : null}
+            </div>
           ))}
         </div>
       ) : null}
@@ -205,6 +214,12 @@ export function SettingControlView({ control, saves }: { control: Control; saves
       <p className="hint" id={hintId}>
         {control.hint}
       </p>
+      {control.more ? (
+        <details className="setting-more">
+          <summary>{t("screen.more")}</summary>
+          <p className="hint">{control.more}</p>
+        </details>
+      ) : null}
     </>
   );
 }

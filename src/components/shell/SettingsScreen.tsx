@@ -46,6 +46,8 @@ type Props = {
   onBack: () => void;
   /** Downloads of components and models and the REST buttons live there still. */
   onOpenOld: () => void;
+  /** Shows another field, from the reason beside this one. */
+  onGo: (key: SettingKey) => void;
 };
 
 const UI_LANGUAGES: Option[] = [
@@ -198,6 +200,7 @@ export function SettingsScreen({
   documentsPath,
   onBack,
   onOpenOld,
+  onGo,
 }: Props) {
   const { t } = useTranslation("settings");
   const { t: tQueue } = useTranslation("queue");
@@ -252,8 +255,14 @@ export function SettingsScreen({
     arrived.current = focus.turn;
     const folded = box.closest("details");
     if (folded) folded.open = true;
-    // From the top, with the margin of the style: the heading of the block stays in sight.
-    box.scrollIntoView?.({ block: "start" });
+    // The whole block from its top where the field then still fits, so no field
+    // above it is cut in half under the sticky heading. The margins are in the style.
+    const block = box.closest<HTMLElement>(".settings-group");
+    const room = Math.min(root.current!.clientHeight, window.innerHeight) - 54;
+    const fits =
+      block !== null &&
+      box.getBoundingClientRect().bottom - block.getBoundingClientRect().top <= room;
+    (fits ? block : box).scrollIntoView?.({ block: "start" });
     box.querySelector<HTMLElement>("input, select, textarea, button")?.focus({ preventScroll: true });
   }, [focus, target, advanced]);
 
@@ -337,8 +346,8 @@ export function SettingsScreen({
         ].map((m) => ({ value: m, label: m }));
       case "briefDocMode":
         return of([
-          ["brief", t("brief.mode_brief")],
-          ["fdd", t("brief.mode_fdd")],
+          ["brief", t("screen.doc_mode.brief")],
+          ["fdd", t("screen.doc_mode.fdd")],
         ]);
       case "briefFailPolicy":
         return of([
@@ -353,6 +362,17 @@ export function SettingsScreen({
       default:
         return undefined;
     }
+  };
+
+  /** A hint about the chosen value, where the list of all values says too much. */
+  const chosenHint = (key: SettingKey): string | undefined => {
+    if (key === "briefDocMode") return t(`screen.doc_hint.${settings.briefDocMode}`);
+    if (key !== "transcriptionMode") return undefined;
+    if (settings.transcriptionMode === "localWhisper") return t("screen.mode_hint.local");
+    if (settings.transcriptionMode === "browserWhisper") return t("screen.mode_hint.app");
+    return isLocalAddress(settings.apiBaseUrl)
+      ? t("screen.mode_hint.service_here")
+      : t("screen.paid.recognition");
   };
 
   /** The control of a field that is one value, as the catalogue describes it. */
@@ -371,10 +391,13 @@ export function SettingsScreen({
       else if (NULLABLE.has(key) && !String(entered).trim()) next = null;
       return () => ({ [key]: next }) as Partial<AppSettings>;
     };
+    const words = catalogWords(t, entry);
     return {
       id: key,
       kind: entry.control,
-      ...catalogWords(t, entry),
+      ...words,
+      hint: chosenHint(key) ?? words.hint,
+      more: key === "diarizeSpeakers" ? t("catalog.diarizeSpeakers.more") : undefined,
       stored:
         entry.control === "toggle"
           ? Boolean(value)
@@ -387,7 +410,12 @@ export function SettingsScreen({
                 : key === "whisperModel" && settings.transcriptionMode === "browserWhisper"
                   ? clampBrowserWhisperModel(settings.whisperModel)
                   : String(value ?? ""),
-      notes: settingNotes(settings, key).map((n) => ({ text: t(n.key), warn: n.warn })),
+      notes: settingNotes(settings, key).map(({ key: words, warn, go, name }) => ({
+        text: t(words, { name }),
+        warn,
+        // Not to the field the line already stands beside.
+        go: go && go !== key ? () => onGo(go) : undefined,
+      })),
       change,
       options: options(key),
       pick: entry.control === "path" ? () => pickPath(FOLDERS.has(key)) : undefined,
@@ -609,6 +637,7 @@ export function SettingsScreen({
             title={title}
             startOpen={group === "recognition" || own.some((e) => e.key in saves.drafts)}
           >
+            {group === "result" ? <p className="hint">{t("screen.result_blog")}</p> : null}
             {own.sort((a, b) => place(a.key) - place(b.key)).map(field)}
           </FoldingGroup>
         );

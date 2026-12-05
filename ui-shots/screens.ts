@@ -174,8 +174,9 @@ const settingsGroup = (field: string, over: Partial<AppSettings> = {}): Screen =
     const group = page
       .getByTestId("settings-advanced")
       .locator("section.settings-group", { has: page.locator(`[data-setting="${field}"]`) });
-    const folded = group.locator("details");
-    if ((await folded.getAttribute("open")) === null) await folded.locator("summary").click();
+    // The block itself, not a "More" inside one of its fields.
+    const folded = group.locator(":scope > details");
+    if ((await folded.getAttribute("open")) === null) await folded.locator(":scope > summary").click();
     await group.evaluate((el) => el.scrollIntoView());
   },
 });

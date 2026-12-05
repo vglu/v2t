@@ -3999,7 +3999,7 @@ button.settings-more {
 
 /* Folding blocks of the advanced level (card 103). A block brought into sight
  * stays below the head of the screen. */
-.settings-group:has(> details) {
+.settings-group {
   scroll-margin-top: 54px;
 }
 
@@ -4029,6 +4029,22 @@ button.settings-more {
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
+}
+
+.setting-note-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-2);
+}
+
+.setting-note-row .link-button {
+  font-size: 13px;
+}
+
+.setting-more summary {
+  cursor: pointer;
+  font-size: 12px;
 }
 
 .setting-note {

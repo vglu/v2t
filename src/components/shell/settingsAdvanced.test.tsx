@@ -489,7 +489,7 @@ describe("why ready subtitles are not taken", () => {
   });
 
   it.each([
-    ["there is no service", { generateBrief: true }],
+    ["there is no service", { generateBrief: true, briefProvider: "none" }],
     [
       "recognition inside the app makes none",
       { ...gemini, generateBrief: true, transcriptionMode: "browserWhisper" },
