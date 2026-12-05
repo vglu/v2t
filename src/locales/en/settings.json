@@ -392,6 +392,8 @@
     "service_gemini": "Google Gemini",
     "service_own": "Your service: {{name}}",
     "service_choose": "Choose a service…",
+    "signin_when": "If your links already download fine, leave this off.",
+    "signin_account": "A separate account takes a few minutes: sign up on youtube.com with a new email address, sign in to it in Firefox, then switch this on.",
     "old_settings": "Old settings window",
     "old_settings_hint": "Downloading programs and speech models, and the buttons of the REST server, are still there.",
     "group": {

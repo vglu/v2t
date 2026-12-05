@@ -340,7 +340,10 @@ export function SettingsScreen({
     return box(
       "cookiesFromBrowser",
       <>
+        {/* When it is needed and how to get a separate account (persona of card 81). */}
+        <p className="hint">{t("screen.signin_when")}</p>
         <YouTubeSignIn settings={shown} onChange={take} onUseFirefox={take} />
+        <p className="hint">{t("screen.signin_account")}</p>
         <SaveState
           status={saves.status.cookiesFromBrowser}
           unsaved={draft !== undefined}
