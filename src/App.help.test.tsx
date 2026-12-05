@@ -40,7 +40,7 @@ describe("help in the app", () => {
     render(<App />);
     await settle();
 
-    const header = within(screen.getByRole("banner"));
+    const header = within(document.querySelector<HTMLElement>(".app-header")!);
     expect(header.getAllByRole("button", { name: /help|guide/i })).toHaveLength(1);
     await click(screen.getByTestId("open-help"));
     expect(screen.getByTestId("help-open-setup")).toBeVisible();

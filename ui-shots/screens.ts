@@ -809,7 +809,22 @@ const stateScreens: Record<string, Screen> = {
   },
 };
 
+/** One section of the help (card 105), chosen in its contents. */
+const helpSection = (id: string): Screen => ({
+  state: (s) => backend(s),
+  open: async (page) => {
+    await page.getByTestId("open-help").click();
+    await page.getByTestId(`help-nav-${id}`).click();
+  },
+});
+
 export const screens: Record<string, Screen> = {
+  ...Object.fromEntries(
+    ["summary", "files", "internet", "youtube", "limits", "trouble"].map((id) => [
+      `help-${id}`,
+      helpSection(id),
+    ]),
+  ),
   ...stateScreens,
   ...errorScreens,
   ...summaryScreens,
