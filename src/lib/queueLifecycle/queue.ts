@@ -313,6 +313,7 @@ export function createQueue(ports: QueuePorts): Queue {
     if (find(itemId)?.transcribe.status !== "done") return refused("notAllowed");
     update(itemId, ({ reused: _r, artifact: _a, browserPrepared: _b, summaryIssue: _s, ...it }) => ({
       ...it,
+      noSpeech: undefined,
       madeBy: undefined,
       madeByHost: undefined,
       redo: true,
@@ -556,6 +557,12 @@ export function createQueue(ports: QueuePorts): Queue {
     },
 
     applyBackendEvent(event) {
+      if (event.type === "noSpeech") {
+        update(event.jobId, (it) =>
+          it.transcribe.status === "done" ? { ...it, noSpeech: true } : it,
+        );
+        return;
+      }
       if (event.type === "summaryFailed") {
         const summaryReason = summaryReasonOf(event.detail ?? "");
         update(event.jobId, (it) => ({ ...it, summaryIssue: "summaryFailed", summaryReason }));

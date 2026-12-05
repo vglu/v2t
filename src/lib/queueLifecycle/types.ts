@@ -58,6 +58,8 @@ export interface StagePort {
     settings: AppSettings,
   ): Promise<string>;
   cancel(itemId: string, scope: CancelScope): Promise<void>;
+  /** Whether the written text has no words in it; false when it cannot be read. */
+  noSpeech?(itemId: string, transcriptPath: string): Promise<boolean>;
   /** Frees the cancel slot and the reserved names; the files stay. */
   releaseSlot(itemId: string): Promise<void>;
   /** Release (GLOSSARY): deletes the files. Rejects when it cannot. */
@@ -126,6 +128,8 @@ export type BackendEvent =
     }
   /** The text is written; the summary made with it is not. */
   | { type: "summaryFailed"; jobId: string; detail?: string }
+  /** The finished text of a record turned out to have no words. */
+  | { type: "noSpeech"; jobId: string }
   | {
       type: "settingNotApplied";
       jobId: string;

@@ -234,13 +234,6 @@ export default function App() {
     await reconcileApiServer();
   }
 
-  useEffect(() => {
-    if (!settingsHydrated) return;
-    if (!settings.onboardingCompleted) {
-      setWizardOpen(true);
-    }
-  }, [settingsHydrated, settings.onboardingCompleted]);
-
   // Gemini model validation at startup
   useEffect(() => {
     if (!settingsHydrated) return;

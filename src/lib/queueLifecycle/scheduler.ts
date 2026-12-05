@@ -289,6 +289,14 @@ function startTranscribe(host: Host, run: Run, item: QueueItem) {
     } catch (e) {
       result = { kind: "failed", message: message(e), holding: "kept" };
     }
+    // One file of several says nothing about the rest.
+    const several = () =>
+      (host.find(id)?.subtasks?.length ?? 0) > 1 ||
+      (result.kind === "done" && /^Saved \d+ transcript file/.test(result.summary));
+    let silent = false;
+    if (result.kind === "done" && host.ports.stages.noSpeech && !several()) {
+      silent = await host.ports.stages.noSpeech(id, result.transcriptPath).catch(() => false);
+    }
     run.transcribing.delete(id);
     host.setBusy(id, false);
     const gone = host.removed(id);
@@ -299,7 +307,11 @@ function startTranscribe(host: Host, run: Run, item: QueueItem) {
       return;
     }
     transcribed(host, run, id, result, madeBy(jobSettings(run, item), holding));
-    if (result.kind === "done" && holding) summarize(host, run, id, !("browser" in holding));
+    if (silent) host.update(id, (it) => ({ ...it, noSpeech: true }));
+    // Nothing to make a summary of.
+    else if (result.kind === "done" && holding) {
+      summarize(host, run, id, !("browser" in holding));
+    }
   };
   track(host, run, effect());
 }

@@ -8,6 +8,10 @@ export type Screen = {
   state: (settings: AppSettings) => MockState;
   /** Brings the loaded page to the state to be photographed. */
   open?: (page: Page) => Promise<void>;
+  /** Run before the page loads, for a state in which the settings are not read. */
+  before?: (page: Page, settings: AppSettings) => Promise<void>;
+  /** Only these skins; the whole matrix when absent. */
+  skins?: ReadonlyArray<"paper" | "studio">;
 };
 
 const readyDeps: DependencyReport = {
@@ -542,7 +546,129 @@ function serviceSetup(after?: (page: Page) => Promise<void>): Screen {
   };
 }
 
+/** A failed record for every kind of error (card 101): [name, the stage, what the backend said]. */
+const failures: Array<[string, "acquire" | "transcribe", string]> = [
+  ["network", "acquire", "yt-dlp failed (exit 1) [other]: ERROR: getaddrinfo failed"],
+  ["disk-full", "transcribe", "Failed to write transcript pair: not enough space (os error 112)"],
+  ["no-write", "transcribe", "Failed to write transcript pair: Access is denied. (os error 5)"],
+  ["no-folder", "acquire", "Choose output folder in Settings"],
+  ["component-missing", "acquire", "ffmpeg not found (settings or folder next to app)"],
+  ["component-broken", "transcribe", "Failed to spawn whisper-cli: not a valid Win32 application (os error 193)"],
+  ["downloader-outdated", "acquire", "yt-dlp failed (exit 1) [extractorStale]: ERROR: unable to extract"],
+  ["link-closed", "acquire", "yt-dlp failed (exit 1) [unavailable]: ERROR: This video is private"],
+  ["link-unsupported", "acquire", "yt-dlp failed (exit 1) [unsupported]: ERROR: Unsupported URL"],
+  ["site-refused", "acquire", "HTTP Error 403: Forbidden"],
+  ["site-down", "acquire", "HTTP Error 503: Service Unavailable"],
+  ["ip-blocked", "acquire", "yt-dlp failed (exit 1) [ipBlocked]: ERROR: IP address is blocked"],
+  ["botcheck", "acquire", "Sign in to confirm you're not a bot"],
+  ["browser-signin", "acquire", "yt-dlp failed (exit 1) [cookieStore]: could not copy cookie database"],
+  ["no-audio", "transcribe", "Downloaded media has no audio track."],
+  ["bad-key", "transcribe", "Transcription API error 401: Incorrect API key provided: sk-made-up-0000"],
+  ["quota", "transcribe", "Transcription API error 429: insufficient_quota"],
+  ["service-down", "transcribe", "Transcription API error 503: overloaded"],
+  ["file-missing", "acquire", "File not found: D:\\Video\\recipe.mp4"],
+  ["work-files", "transcribe", "Missing acquired artifact / browserPrepared payload"],
+  ["unknown", "transcribe", "worker stopped: https://example.com/v1?key=made-up-secret"],
+];
+
+const errorScreens: Record<string, Screen> = Object.fromEntries(
+  failures.map(([name, stageName, detail]) => {
+    const failed = { status: "error" as const, attempts: 1, detail };
+    const row =
+      stageName === "acquire"
+        ? link({ acquire: failed })
+        : link({ artifact, acquire: stage("done"), transcribe: failed });
+    return [
+      `error-${name}`,
+      {
+        ...only(row, {}, async (page) => {
+          await page.locator(".record-problem, .record-refused").first().waitFor();
+        }),
+        skins: ["paper"],
+      } satisfies Screen,
+    ];
+  }),
+);
+
+/** The screens for which the settings cannot say the language and the look. */
+const asRemembered: Screen["before"] = (page, settings) =>
+  page.addInitScript(
+    ({ language, theme, skin }) => {
+      Object.defineProperty(navigator, "language", { get: () => language });
+      Object.defineProperty(navigator, "languages", { get: () => [language] });
+      localStorage.setItem("v2t.appearance", JSON.stringify({ theme, skin }));
+    },
+    { language: settings.uiLanguage, theme: settings.uiTheme, skin: settings.uiSkin },
+  );
+
+const stateScreens: Record<string, Screen> = {
+  "first-run": {
+    state: (s) => backend({ ...s, onboardingCompleted: false }),
+    open: async (page) => {
+      await page.getByTestId("examples").waitFor();
+    },
+  },
+  "feed-empty": {
+    state: (s) => backend(s),
+    open: async (page) => {
+      await page.getByTestId("examples").waitFor();
+      await showFeed(page);
+      await page.waitForTimeout(400);
+    },
+  },
+  "error-gpu": {
+    ...working(link({ artifact }, "done"), "transcribe_artifact", {
+      phase: "whisper",
+      message: "[whisper] GPU init failed (driver/SDK mismatch?), falling back to CPU build",
+    }),
+    skins: ["paper"],
+  },
+  "error-no-speech": {
+    ...only(
+      link(
+        { noSpeech: true, transcriptPath: "C:\\Users\\demo\\Documents\\v2t\\reels.txt" },
+        "done",
+        "done",
+      ),
+    ),
+    skins: ["paper"],
+  },
+  "error-result-unreadable": {
+    ...only(
+      link({ transcriptPath: "C:\\Users\\demo\\Documents\\v2t\\reels.txt" }, "done", "done"),
+      { failures: { read_record_text: "transcript-too-large: over 5 MB" } },
+      async (page) => {
+        await page.getByTestId("text-problem").waitFor();
+      },
+    ),
+    skins: ["paper"],
+  },
+  "error-settings-unread": {
+    before: asRemembered,
+    state: (s) => ({
+      ...backend(s),
+      failures: { load_settings: "settings.json: invalid type at line 3" },
+    }),
+    open: async (page) => {
+      await page.getByTestId("settings-load-error").waitFor();
+    },
+    skins: ["paper"],
+  },
+  "error-queue-unread": {
+    state: (s) => ({
+      ...backend(s),
+      failures: { load_ui_queue_state: "open queue db: file is not a database" },
+    }),
+    open: async (page) => {
+      await page.getByTestId("queue-load-error").waitFor();
+    },
+    skins: ["paper"],
+  },
+};
+
 export const screens: Record<string, Screen> = {
+  ...stateScreens,
+  ...errorScreens,
   ...summaryScreens,
   ...resultScreens,
   ...processingScreens,
@@ -717,7 +843,14 @@ export const screens: Record<string, Screen> = {
   wizard: {
     state: (s) => backend({ ...s, onboardingCompleted: false }),
     open: async (page) => {
-      await page.getByRole("dialog").waitFor();
+      // A narrow header has no button of its own: the guide is reached through Help.
+      const direct = page.getByTestId("open-setup-guide");
+      if (await direct.isVisible()) await direct.click();
+      else {
+        await page.getByTestId("open-help").click();
+        await page.getByTestId("help-open-setup").click();
+      }
+      await page.getByTestId("onboarding-wizard").waitFor();
     },
   },
 };

@@ -68,6 +68,11 @@ const button = (name: string | RegExp) => screen.getByRole("button", { name });
 const wizard = () => screen.getByTestId("onboarding-wizard");
 const wizardButton = (name: string | RegExp) =>
   within(wizard()).getByRole("button", { name });
+/** The guide no longer opens by itself (card 101): the header button opens it. */
+async function openGuide() {
+  await settle();
+  await click(screen.getByTestId("open-setup-guide"));
+}
 
 async function switchLanguage(value: string) {
   fireEvent.change(screen.getByTestId("header-language-switcher"), {
@@ -306,7 +311,7 @@ describe("the setup guide applies only its own fields to fresh settings", () => 
 
   /** welcome → profile (Power) → output → tools */
   async function openToolsStep() {
-    await screen.findByTestId("onboarding-wizard");
+    await openGuide();
     // The guide resets to its first step in an effect after it appears.
     await settle();
     await click(wizardButton("Next"));
@@ -1088,7 +1093,7 @@ describe("a profile keeps the online service address, model and key", () => {
           }),
       });
       render(<App />);
-      await screen.findByTestId("onboarding-wizard");
+      await openGuide();
       // The guide resets to its first step in an effect after it appears.
       await settle();
 
@@ -1135,7 +1140,7 @@ describe("a profile keeps the online service address, model and key", () => {
           settingsWith({ onboardingCompleted: false, apiKey: "" }),
       });
       render(<App />);
-      await screen.findByTestId("onboarding-wizard");
+      await openGuide();
       await settle();
 
       await click(wizardButton("Next")); // welcome

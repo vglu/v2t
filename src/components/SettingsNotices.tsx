@@ -1,5 +1,7 @@
 import { useTranslation } from "react-i18next";
+import { redactSecrets } from "../lib/errorCatalog";
 import type { SecretSlot } from "../types/settings";
+import { useErrorWords } from "./shell/ErrorBlock";
 
 /** Stored settings were not read: say so, and that nothing will be written. */
 export function SettingsLoadError({
@@ -13,14 +15,22 @@ export function SettingsLoadError({
   onRetry: () => void;
 }) {
   const { t } = useTranslation("common");
+  const words = useErrorWords()("settingsUnread");
   return (
     <div className="settings-alert settings-alert--error" role="alert" data-testid="settings-load-error">
-      <strong>{t("settings_load.error_title")}</strong>
-      <p>{t("settings_load.error_body")}</p>
-      <pre className="settings-alert-details">{details}</pre>
-      <button type="button" className="primary" disabled={retrying} onClick={onRetry}>
-        {retrying ? t("settings_load.retrying") : t("settings_load.retry")}
+      <strong>{words.what}</strong>
+      <p>{words.kept}</p>
+      <pre className="settings-alert-details">{redactSecrets(details)}</pre>
+      <button
+        type="button"
+        className="primary"
+        aria-describedby="settings-load-hint"
+        disabled={retrying}
+        onClick={onRetry}
+      >
+        {retrying ? t("settings_load.retrying") : words.button}
       </button>
+      <p id="settings-load-hint">{words.hint}</p>
     </div>
   );
 }

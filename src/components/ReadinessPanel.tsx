@@ -216,7 +216,6 @@ export function ReadinessPanel({
         <span className="setup-notice-mark" aria-hidden>!</span>
         <div>
           <h2>{t(localOnly ? "simple.local_only_title" : "simple.title")}</h2>
-          <p>{t(localOnly ? "simple.local_only_body" : "simple.body")}</p>
         </div>
         <button
           type="button"
@@ -229,6 +228,8 @@ export function ReadinessPanel({
       </div>
       <details className="setup-notice-details">
         <summary>{t("simple.details")}</summary>
+        {/* Behind "details": the notice must not push the main action away. */}
+        <p>{t(localOnly ? "simple.local_only_body" : "simple.body")}</p>
         {toolsUnknown ? (
           <p className="readiness-tools-unknown" data-testid="deps-unknown">
             {t("tools_unknown")}

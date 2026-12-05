@@ -78,6 +78,8 @@
     "close": "Close",
     "new": "New record",
     "empty": "Nothing yet. Your records and finished texts appear here.",
+    "empty_next": "To start, paste a link on the screen or choose a file.",
+    "choose_file": "Choose a file",
     "hint": "Drop files and folders anywhere in the window."
   },
   "status": {
@@ -90,7 +92,148 @@
     "cancelled": "stopped",
     "text_only": "text ready, no summary",
     "waits_consent": "text ready, summary waits for permission",
-    "incomplete": "summary incomplete"
+    "incomplete": "summary incomplete",
+    "no_speech": "no speech found"
+  },
+  "errors": {
+    "kept": {
+      "text": "The text already saved stays on disk.",
+      "work": "What is already processed is kept.",
+      "link": "The link stays in the list; nothing was saved yet.",
+      "file": "Your file is untouched; nothing was saved yet."
+    },
+    "button": {
+      "retry": "Retry",
+      "settings": "Open settings",
+      "install": "Install",
+      "chooseFolder": "Choose the folder",
+      "addAgain": "Add the file again",
+      "openLink": "Open the link",
+      "anotherLanguage": "Try another language",
+      "reload": "Retry"
+    },
+    "network": {
+      "what": "No connection: the internet or the site did not answer.",
+      "hint": "Check the internet and try once more."
+    },
+    "diskFull": {
+      "what": "There is no free space left on the disk.",
+      "hint": "Free some space first, then try once more."
+    },
+    "noWriteAccess": {
+      "what": "The program is not allowed to write into this folder.",
+      "hint": "Choose a folder of your own, for example in Documents, then press “Retry” under “More”."
+    },
+    "noOutputFolder": {
+      "what": "No folder is chosen for the results.",
+      "hint": "Choose the folder, then press “Retry” under “More”."
+    },
+    "componentMissing": {
+      "what": "A part of the program needed for this is not installed.",
+      "hint": "Opens the place where it is installed. Then press “Retry” under “More”."
+    },
+    "componentBroken": {
+      "what": "A part of the program is damaged and does not start.",
+      "hint": "Opens the place where it is installed again. Then press “Retry” under “More”."
+    },
+    "downloaderOutdated": {
+      "what": "The part that downloads from sites is out of date for this one.",
+      "hint": "It is updated in the settings. Then press “Retry” under “More”."
+    },
+    "gpuFallback": {
+      "what": "The graphics card could not be used; this computer’s processor does the work.",
+      "hint": "Nothing to do: it only takes longer. The settings let you change this."
+    },
+    "linkUnavailable": {
+      "what": "The video is private or removed.",
+      "hint": "See in your browser whether it still opens."
+    },
+    "linkUnsupported": {
+      "what": "Nothing can be downloaded from this link.",
+      "hint": "Save the recording yourself and add it as a file."
+    },
+    "siteRefused": {
+      "what": "The site refused to give the file.",
+      "hint": "Wait a few minutes, then try once more."
+    },
+    "siteDown": {
+      "what": "The site is not answering now.",
+      "hint": "Try again later."
+    },
+    "ipBlocked": {
+      "what": "The site has closed this video to your internet address.",
+      "hint": "Try later or from another network."
+    },
+    "rateLimited": {
+      "what": "The site asks to slow down.",
+      "hint": "Wait about an hour, then try once more."
+    },
+    "botCheck": {
+      "what": "The site wants to see you are a person.",
+      "hint": "Sign in to the site in the settings, then try once more."
+    },
+    "browserSignIn": {
+      "what": "The sign-in could not be taken from your browser.",
+      "hint": "Choose Firefox or turn the sign-in off in the settings, then press “Retry” under “More”."
+    },
+    "noSpeech": {
+      "what": "No speech was found in this recording.",
+      "kept": "The empty result file stays on disk.",
+      "hint": "The record goes back to the start: choose the speech language, then press “Get text”."
+    },
+    "noAudio": {
+      "what": "There is no sound in this recording.",
+      "hint": "Add a recording that has sound."
+    },
+    "badKey": {
+      "what": "The online service did not accept the key, or the service is not set up.",
+      "hint": "Check the key there, then press “Retry” under “More”."
+    },
+    "serviceQuota": {
+      "what": "The online service asks to wait, or its limit is used up.",
+      "hint": "Try later, or check your account with the service."
+    },
+    "serviceDown": {
+      "what": "The online service is not working right now.",
+      "hint": "Try again later."
+    },
+    "fileMissing": {
+      "what": "The file was moved, renamed or deleted.",
+      "hint": "Choose it again where it is now."
+    },
+    "fileGone": {
+      "hint": "The recording is processed once more and a new file is written."
+    },
+    "resultUnreadable": {
+      "hint": "Try once more, or open the file itself."
+    },
+    "workFilesGone": {
+      "what": "The temporary files of this record are gone.",
+      "hint": "The work starts from the beginning."
+    },
+    "releaseFailed": {
+      "hint": "Close whatever holds the files, then try once more."
+    },
+    "settingsUnread": {
+      "hint": "Reads the settings file once more."
+    },
+    "queueUnread": {
+      "hint": "Reads the saved list once more."
+    },
+    "unknown": {
+      "hint": "Try once more. The text under “Details” helps when asking for help."
+    }
+  },
+  "examples": {
+    "title": "This is what you get",
+    "note": "An example, not your data.",
+    "text_title": "Text from a video",
+    "text_sample": "Hi all! Today I will show how I film a week of reels in one evening. First I write a list of topics: seven lines, one a day…",
+    "summary_title": "Summary of a call",
+    "summary_sample": "The team agreed to release on Friday.",
+    "tasks_title": "Tasks",
+    "task_one": "Anna: check the installer, by Thursday",
+    "task_two": "Andriy: write the release notes"
   },
   "kind": {
     "url": "link",

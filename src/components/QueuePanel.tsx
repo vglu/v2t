@@ -10,6 +10,7 @@ import {
   readLinks,
   sendLines,
 } from "../lib/addInput";
+import { GPU_FALLBACK_MARK, redactSecrets } from "../lib/errorCatalog";
 import {
   briefFromTranscript,
   estimateOcrBatch,
@@ -46,6 +47,7 @@ import { useSendConsent } from "./SendConsent";
 import {
   AddedList,
   DropOverlay,
+  ExampleCards,
   NotReady,
   ScenarioSwitch,
   SendLines,
@@ -206,6 +208,8 @@ export function QueuePanel({
   const [itemProgress, setItemProgress] = useState<
     Record<string, JobProgressSnapshot>
   >({});
+  /** Records whose graphics card was given up on in this session. */
+  const [gpuFellBack, setGpuFellBack] = useState<ReadonlySet<string>>(new Set());
   /** The row whose Retry could not delete its old files. */
   const [retryError, setRetryError] = useState<QueueItem | null>(null);
   const [logVisible, setLogVisible] = useState(false);
@@ -281,7 +285,9 @@ export function QueuePanel({
     estimateOcrBatch(ocrSources).then((est) => setOcrEstimate(est ?? null));
   }, [items, settings.visionMode]);
 
-  const appendLog = useCallback((line: string) => {
+  const appendLog = useCallback((words: string) => {
+    // The log is a detail too: keys and tokens stay out of it and of its file.
+    const line = redactSecrets(words);
     const ts = new Date().toISOString().slice(11, 19);
     const formatted = `[${ts}] ${line}`;
     setLogLines((prev) => {
@@ -437,6 +443,9 @@ export function QueuePanel({
           if (ac.signal.aborted) return;
           const p = ev.payload;
           appendLog(`[${p.phase}] ${p.message}`);
+          if (p.jobId && p.message?.includes(GPU_FALLBACK_MARK)) {
+            setGpuFellBack((ids) => new Set(ids).add(p.jobId));
+          }
           // The text is written and the summary made with it is not.
           if (p.jobId && (p.phase === "brief-warn" || p.phase === "brief-error")) {
             queue.applyBackendEvent({ type: "summaryFailed", jobId: p.jobId, detail: p.message });
@@ -683,7 +692,7 @@ export function QueuePanel({
         appendLog(queueLogLine({ kind: "briefSaved", label, path: pdf }, t));
       } catch (e) {
         const message = e instanceof Error ? e.message : String(e);
-        const text = queueLogLine({ kind: "briefFailed", label, message }, t);
+        const text = redactSecrets(queueLogLine({ kind: "briefFailed", label, message }, t));
         setFileSummary({ state: "failed", text });
         appendLog(text);
       }
@@ -1333,6 +1342,10 @@ export function QueuePanel({
         percents={percents}
         onSelect={choose}
         onNew={() => choose("new")}
+        onChooseFile={() => {
+          choose("new");
+          void addFilesViaDialog();
+        }}
         open={sheetOpen}
         onClose={() => setSheetOpen(false)}
         footer={feedFooter}
@@ -1523,6 +1536,8 @@ export function QueuePanel({
             ) : null}
           </section>
 
+          {items.length === 0 && queueLoad.status === "ready" ? <ExampleCards /> : null}
+
           <div className="batch-profile-bar" data-testid="batch-profile-bar">
             <strong className="batch-profile-label">{t("profile.title")}</strong>
             <div className="batch-profile-facts">
@@ -1641,6 +1656,11 @@ export function QueuePanel({
             }
             onLanguageChange={changeItemLanguage}
             onOpenSubtaskLink={openSubtaskLink}
+            gpuFallback={gpuFellBack.has(selected.id)}
+            onFix={onFix}
+            onChooseFolder={onOpenOutputSettings}
+            onAddAgain={() => choose("new")}
+            onNoSpeech={() => queue.applyBackendEvent({ type: "noSpeech", jobId: selected.id })}
           />
         ) : null}
 

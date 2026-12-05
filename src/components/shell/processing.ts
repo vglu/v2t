@@ -7,7 +7,12 @@ import {
 } from "../../types/queue";
 
 /** The state of a record as it is told: "done" only when what was asked for is there. */
-export type ShownStatus = QueueItemStatus | "text_only" | "incomplete" | "waits_consent";
+export type ShownStatus =
+  | QueueItemStatus
+  | "text_only"
+  | "incomplete"
+  | "waits_consent"
+  | "no_speech";
 
 /** The summary was refused only for want of a permission to send. */
 export const waitsForConsent = (item: QueueItem) =>
@@ -15,6 +20,7 @@ export const waitsForConsent = (item: QueueItem) =>
 
 export function shownStatus(item: QueueItem): ShownStatus {
   const status = itemStatus(item);
+  if (status === "done" && item.noSpeech) return "no_speech";
   if (status !== "done" || item.scenario !== "summary" || !item.summaryIssue) return status;
   return waitsForConsent(item) ? "waits_consent" : "text_only";
 }

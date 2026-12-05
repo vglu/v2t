@@ -33,6 +33,32 @@ export function ScenarioSwitch({
   );
 }
 
+/** What the two ways give, shown while there is no record. Made-up, not the user's. */
+export function ExampleCards() {
+  const { t } = useTranslation("shell");
+  return (
+    <section className="examples" data-testid="examples" aria-labelledby="examples-title">
+      <h3 id="examples-title">{t("examples.title")}</h3>
+      <p>{t("examples.note")}</p>
+      <article>
+        <h4>{t("examples.text_title")}</h4>
+        <p>{t("examples.text_sample")}</p>
+      </article>
+      <article>
+        <h4>{t("examples.summary_title")}</h4>
+        <p>{t("examples.summary_sample")}</p>
+        <p>
+          <strong>{t("examples.tasks_title")}</strong>
+        </p>
+        <ul>
+          <li>{t("examples.task_one")}</li>
+          <li>{t("examples.task_two")}</li>
+        </ul>
+      </article>
+    </section>
+  );
+}
+
 /** A file by its name, a link as it is. */
 const addedName = (item: QueueItem) =>
   item.kind === "url" ? item.source : item.source.split(/[\\/]/).pop() || item.source;

@@ -2376,6 +2376,7 @@ button.feed-item:focus-visible {
 
 .state--cancelled,
 .state--text_only,
+.state--no_speech,
 .state--waits_consent,
 .state--incomplete {
   color: var(--warn);
@@ -2735,6 +2736,74 @@ button.feed-item:focus-visible {
 
 .record-problem strong {
   color: var(--bad);
+}
+
+/* Yellow: nothing failed outright. */
+.record-problem--warn {
+  border-color: var(--warn);
+  background: var(--warn-bg);
+}
+
+.record-problem--warn strong {
+  color: var(--warn);
+}
+
+.record-problem-action {
+  margin-top: var(--space-2);
+}
+
+.record-problem .record-problem-hint {
+  font-size: 13px;
+}
+
+.record-problem details summary {
+  min-height: 44px;
+  align-content: center;
+  cursor: pointer;
+}
+
+/* Pictures of a result on the first run: nothing to press. */
+.examples {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--space-3);
+}
+
+.examples h3 {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+.examples h3 + p {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.examples article {
+  padding: var(--space-3);
+  border: 1px dashed var(--line);
+  border-radius: var(--r-s);
+  overflow-wrap: anywhere;
+}
+
+.examples article h4 {
+  margin: 0 0 var(--space-2);
+}
+
+.examples article p,
+.examples article ul {
+  margin: var(--space-1) 0 0;
+  font-size: 13px;
+}
+
+.examples article ul {
+  padding-left: 18px;
+}
+
+.feed-empty button {
+  min-height: 44px;
 }
 
 .record-problem p,
