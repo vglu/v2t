@@ -3996,3 +3996,68 @@ button.settings-more {
   display: block;
   margin-block: var(--space-4) 0;
 }
+
+/* Folding blocks of the advanced level (card 103). A block brought into sight
+ * stays below the head of the screen. */
+.settings-group {
+  scroll-margin-top: 54px;
+}
+
+.settings-group summary {
+  cursor: pointer;
+}
+
+.settings-group summary h3 {
+  display: inline;
+}
+
+.settings-group details[open] > summary {
+  margin-bottom: var(--space-2);
+}
+
+@media (min-width: 760px) {
+  .settings-group summary {
+    position: sticky;
+    top: 46px;
+    z-index: 1;
+    background: var(--panel);
+    padding-block: var(--space-1);
+  }
+}
+
+.setting-notes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.setting-note-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-2);
+}
+
+.setting-note-row .link-button {
+  font-size: 13px;
+}
+
+.setting-more summary {
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.setting-note {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.setting-note--warn {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.setting-note--warn::before {
+  content: "⚠ " / "";
+}

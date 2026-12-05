@@ -13,6 +13,8 @@ type Props = {
   onOpenPreferences: (target?: PrefsTarget) => void;
   /** Say nothing when the setup is complete (the settings screen). */
   hideWhenReady?: boolean;
+  /** Given on the settings screen: the button leads to the field itself. */
+  onGoToField?: (key: "outputDir" | "apiKey") => void;
 };
 
 function StatusDot({ ok }: { ok: boolean }) {
@@ -34,8 +36,10 @@ export function ReadinessPanel({
   settings,
   onOpenPreferences,
   hideWhenReady,
+  onGoToField,
 }: Props) {
   const { t } = useTranslation("readiness");
+  const { t: tSettings } = useTranslation("settings");
   const toolsUnknown = report === null;
   const ffmpegOk = report?.ffmpegFound ?? false;
   const ytDlpOk = report?.ytDlpFound ?? false;
@@ -205,6 +209,14 @@ export function ReadinessPanel({
               ? "apiKey"
               : null;
 
+  // Programs and models are downloaded in the old window, not typed into a field.
+  const field = step === "output" ? "outputDir" : step === "apiKey" ? "apiKey" : null;
+  const action = !onGoToField
+    ? { label: t("open_settings_btn"), run: () => onOpenPreferences(fixTarget()) }
+    : field
+      ? { label: tSettings("screen.go_to_field"), run: () => onGoToField(field) }
+      : { label: tSettings("screen.old_settings"), run: () => onOpenPreferences(fixTarget()) };
+
   if (allOk && hideWhenReady) {
     return (
       <div className="sr-only" data-testid="readiness-panel">
@@ -250,9 +262,9 @@ export function ReadinessPanel({
           type="button"
           className="readiness-settings-btn link-button"
           data-testid="readiness-open-settings"
-          onClick={() => onOpenPreferences(fixTarget())}
+          onClick={action.run}
         >
-          {t("open_settings_btn")}
+          {action.label}
         </button>
       </div>
       <details className="setup-notice-details">

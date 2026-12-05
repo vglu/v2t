@@ -24,6 +24,10 @@ export type Control = {
   /** A secret that is saved; it is never put on the screen. */
   hasSecret?: boolean;
   placeholder?: string;
+  /** Why it cannot work, what it costs: said under the control. */
+  notes?: Array<{ text: string; warn?: boolean; go?: () => void }>;
+  /** A long explanation, behind "More". */
+  more?: string;
 };
 
 export const catalogWords = (
@@ -102,7 +106,9 @@ export function SettingControlView({ control, saves }: { control: Control; saves
   const { t } = useTranslation("settings");
   const inputId = useId();
   const hintId = useId();
-  const { id, kind, stored, change } = control;
+  const noteId = useId();
+  const { id, kind, stored, change, notes = [] } = control;
+  const describedBy = notes.length > 0 ? `${noteId} ${hintId}` : hintId;
   const draft = saves.drafts[id] as string | boolean | undefined;
   const shown = draft ?? (kind === "secret" ? "" : stored);
   const status = saves.status[id];
@@ -116,7 +122,7 @@ export function SettingControlView({ control, saves }: { control: Control; saves
   };
   const typed = {
     id: inputId,
-    "aria-describedby": hintId,
+    "aria-describedby": describedBy,
     value: String(shown),
     placeholder: control.placeholder,
     onChange: (e: { target: { value: string } }) => saves.edit(id, e.target.value),
@@ -132,7 +138,7 @@ export function SettingControlView({ control, saves }: { control: Control; saves
         <label className="field checkbox">
           <input
             type="checkbox"
-            aria-describedby={hintId}
+            aria-describedby={describedBy}
             checked={Boolean(shown)}
             onChange={(e) => save(e.target.checked)}
           />
@@ -146,7 +152,7 @@ export function SettingControlView({ control, saves }: { control: Control; saves
       {kind === "select" ? (
         <select
           id={inputId}
-          aria-describedby={hintId}
+          aria-describedby={describedBy}
           value={String(shown)}
           onChange={(e) => save(e.target.value)}
         >
@@ -183,6 +189,22 @@ export function SettingControlView({ control, saves }: { control: Control; saves
           ) : null}
         </div>
       )}
+      {notes.length > 0 ? (
+        <div id={noteId} className="setting-notes">
+          {notes.map((note) => (
+            <div key={note.text} className="setting-note-row">
+              <p className={note.warn ? "setting-note setting-note--warn" : "setting-note"}>
+                {note.text}
+              </p>
+              {note.go ? (
+                <button type="button" className="link-button" onClick={note.go}>
+                  {t("screen.go_to_field")}
+                </button>
+              ) : null}
+            </div>
+          ))}
+        </div>
+      ) : null}
       <SaveState
         name={control.label}
         status={status}
@@ -192,6 +214,12 @@ export function SettingControlView({ control, saves }: { control: Control; saves
       <p className="hint" id={hintId}>
         {control.hint}
       </p>
+      {control.more ? (
+        <details className="setting-more">
+          <summary>{t("screen.more")}</summary>
+          <p className="hint">{control.more}</p>
+        </details>
+      ) : null}
     </>
   );
 }

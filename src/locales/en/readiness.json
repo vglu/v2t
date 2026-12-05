@@ -14,7 +14,7 @@
     "body": "Fix it once, then come back and get your text.",
     "local_only_title": "Local files are ready",
     "local_only_body": "Install yt-dlp to process links. Local files can start now.",
-    "details": "Show technical details",
+    "details": "Details",
     "step": {
       "output": "Choose the results folder.",
       "ffmpeg": "Install ffmpeg.",
