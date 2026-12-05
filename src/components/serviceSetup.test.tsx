@@ -168,6 +168,19 @@ describe("choosing the summary service", () => {
     expect(persisted).toHaveLength(0);
   });
 
+  it.each([
+    ["404 no such name", "The check did not pass"],
+    ["401 Unauthorized", "Check that the key is copied whole"],
+  ])("speaks of the check, not of a summary or Settings (%s)", async (error, words) => {
+    replies.check_brief_service = () => {
+      throw error;
+    };
+    await toGeminiStep();
+    await press(within(dialog()).getByRole("button", { name: "Check" }));
+    expect(dialog()).toHaveTextContent(words);
+    expect(dialog()).not.toHaveTextContent(/in Settings|in the log|could not make it/);
+  });
+
   it("says when the check passed", async () => {
     replies.check_brief_service = () => ({ local: false });
     await toGeminiStep();
