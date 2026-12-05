@@ -14,7 +14,14 @@
     "body": "Fix it once, then come back and get your text.",
     "local_only_title": "Local files are ready",
     "local_only_body": "Install yt-dlp to process links. Local files can start now.",
-    "details": "Show technical details"
+    "details": "Show technical details",
+    "step": {
+      "output": "Choose the results folder.",
+      "ffmpeg": "Install ffmpeg.",
+      "ytdlp": "Install yt-dlp.",
+      "whisper": "Set up recognition on this computer: the engine and a model.",
+      "apiKey": "Enter the key of the online recognition service."
+    }
   },
   "sub": {
     "all_ok": "All set — add files or URLs below and press Start queue.",

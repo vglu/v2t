@@ -4,7 +4,7 @@
  * until that choice is made. The backend is card 80 (`youtube_signin.rs`).
  */
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { AppSettings, CookiesFromBrowser } from "../types/settings";
 
@@ -118,9 +118,13 @@ type Props = {
   settings: SignInFields;
   onChange: (fields: SignInFields) => void;
   onUseFirefox: (fields: SignInFields) => void;
+  /** Shown right under the switch, e.g. whether it was saved. */
+  notice?: ReactNode;
+  /** More to read, behind "More". */
+  more?: ReactNode;
 };
 
-export function YouTubeSignIn({ settings, onChange, onUseFirefox }: Props) {
+export function YouTubeSignIn({ settings, onChange, onUseFirefox, notice, more }: Props) {
   const { t } = useTranslation("common");
   const titleId = useId();
   const browser = BROWSERS.find((b) => b === settings.cookiesFromBrowser);
@@ -189,7 +193,6 @@ export function YouTubeSignIn({ settings, onChange, onUseFirefox }: Props) {
   return (
     <section className="signin" aria-labelledby={titleId} data-testid="youtube-signin">
       <h3 id={titleId}>{t("youtube_signin.title")}</h3>
-      <p>{t("youtube_signin.intro")}</p>
       <label className="field checkbox">
         <input
           type="checkbox"
@@ -201,8 +204,14 @@ export function YouTubeSignIn({ settings, onChange, onUseFirefox }: Props) {
         />
         <span>{t("youtube_signin.toggle")}</span>
       </label>
+      {notice}
       <p className="hint">{t("youtube_signin.reads")}</p>
-      <p className="signin-account">{t("youtube_signin.separate_account")}</p>
+      <details className="signin-details">
+        <summary>{t("youtube_signin.more")}</summary>
+        <p>{t("youtube_signin.intro")}</p>
+        <p className="signin-account">{t("youtube_signin.separate_account")}</p>
+        {more}
+      </details>
 
       {browser ? (
         <>

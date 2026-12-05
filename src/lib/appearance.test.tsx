@@ -7,6 +7,7 @@ import en from "../locales/en/settings.json";
 import indexHtml from "../../index.html?raw";
 import { defaultAppSettings, type AppSettings, type UiSkin, type UiTheme } from "../types/settings";
 import { applyAppearance, resolveAppearance } from "./appearance";
+import { openOldSettings } from "../test/oldSettings";
 
 /** An OS colour scheme the test can switch. */
 function fakeSystem(dark: boolean) {
@@ -126,7 +127,7 @@ describe("the application", () => {
     await settle();
     expect(look()).toBe("paper/dark");
 
-    fireEvent.click(screen.getByTestId("open-preferences-header"));
+    await openOldSettings();
     fireEvent.change(screen.getByLabelText(en.appearance.theme), { target: { value: "light" } });
     fireEvent.change(screen.getByLabelText(en.appearance.skin), { target: { value: "studio" } });
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));

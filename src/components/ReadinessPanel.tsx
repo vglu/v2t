@@ -11,6 +11,8 @@ type Props = {
     "outputDir" | "apiKey" | "transcriptionMode" | "whisperCliPath"
   >;
   onOpenPreferences: (target?: PrefsTarget) => void;
+  /** Say nothing when the setup is complete (the settings screen). */
+  hideWhenReady?: boolean;
 };
 
 function StatusDot({ ok }: { ok: boolean }) {
@@ -31,6 +33,7 @@ export function ReadinessPanel({
   documentsPath,
   settings,
   onOpenPreferences,
+  hideWhenReady,
 }: Props) {
   const { t } = useTranslation("readiness");
   const toolsUnknown = report === null;
@@ -185,6 +188,31 @@ export function ReadinessPanel({
       ? t("ready.mode.app", { defaultValue: "Inside the app" })
       : t("ready.mode.online", { defaultValue: "Online service" });
 
+  /** The one thing to do now, in the order of `fixTarget`. */
+  const step = !outputOk
+    ? "output"
+    : toolsUnknown
+      ? null
+      : !ffmpegOk
+        ? "ffmpeg"
+        : !ytDlpOk
+          ? localOnly
+            ? null
+            : "ytdlp"
+          : useLocal && (!whisperCliOk || !modelOk)
+            ? "whisper"
+            : !transcriptionReady
+              ? "apiKey"
+              : null;
+
+  if (allOk && hideWhenReady) {
+    return (
+      <div className="sr-only" data-testid="readiness-panel">
+        {statusSpans}
+      </div>
+    );
+  }
+
   // All set → one neutral line naming the way of transcription. The 5-row
   // checklist is onboarding reassurance; once everything's set it shouldn't eat
   // half the window. No "Ready": it read as the state of the open record.
@@ -216,6 +244,7 @@ export function ReadinessPanel({
         <span className="setup-notice-mark" aria-hidden>!</span>
         <div>
           <h2>{t(localOnly ? "simple.local_only_title" : "simple.title")}</h2>
+          {step ? <p className="setup-notice-step">{t(`simple.step.${step}`)}</p> : null}
         </div>
         <button
           type="button"

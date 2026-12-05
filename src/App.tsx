@@ -5,7 +5,10 @@ import { OnboardingWizard } from "./components/OnboardingWizard";
 import { HelpSheet } from "./components/HelpSheet";
 import { PreferencesSheet } from "./components/PreferencesSheet";
 import { QueuePanel } from "./components/QueuePanel";
+import { SettingsScreen, type SettingFocus } from "./components/shell/SettingsScreen";
 import type { Blocker, FixTarget } from "./lib/addInput";
+import { useFieldSaves, type SettingsChange } from "./lib/fieldSaves";
+import type { SettingKey } from "./lib/settingsFocus";
 import { ReadinessPanel } from "./components/ReadinessPanel";
 import { CookiesAutoNotice, SettingsLoadError, UnreadSecretsNotice } from "./components/SettingsNotices";
 import { SUPPORTED_LANGUAGES, type SupportedLanguage } from "./i18n";
@@ -161,6 +164,46 @@ export default function App() {
     },
     [applySettings, runSettingsOperation],
   );
+  /** One change of the settings screen: the file is read now and only the named
+   * fields are replaced in it (ADR 0002). Throws with the reason. */
+  const saveChange = useCallback(
+    async (change: SettingsChange) => {
+      if (!canSaveRef.current) throw new Error(i18next.t("settings_load.save_blocked", { ns: "common" }));
+      const written = await runSettingsOperation(async () => {
+        const { invoke } = await import("@tauri-apps/api/core");
+        const fresh: AppSettings = {
+          ...defaultAppSettings,
+          ...(await invoke<AppSettings>("load_settings")),
+        };
+        const patch = change(fresh);
+        const next: AppSettings = {
+          ...fresh,
+          ...patch,
+          // A secret named by the change is meant, even if it was not read.
+          unreadSecrets: fresh.unreadSecrets?.filter((slot) => !(slot in patch)),
+        };
+        await invoke("save_settings", { settings: next });
+        const current = settingsRef.current;
+        const shown = forgetUnreadMarks({ ...current, ...patch }, next);
+        applySettings(shown, next.apiServer.bearerToken);
+        // Unsaved edits of the old window stay; the changed fields follow.
+        setPrefsDraft((draft) =>
+          forgetUnreadMarks(
+            withApiToken({ ...draft, ...patch }, next.apiServer.bearerToken),
+            next,
+          ),
+        );
+        return { shown, patch };
+      });
+      void refreshDeps(written.shown);
+      if (written.patch.apiServer) void reconcileApiServer();
+    },
+    // `reconcileApiServer` and the refs it uses stay the same between renders.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [applySettings, runSettingsOperation],
+  );
+  const fieldSaves = useFieldSaves(saveChange);
+
   /** A Preferences Save is being written; the draft is not confirmed yet. */
   const [savingDraft, setSavingDraft] = useState(false);
   const prefsDirty = useMemo(
@@ -299,16 +342,25 @@ export default function App() {
             : "whisper";
 
   function fixLack(target: FixTarget) {
-    const places: Record<FixTarget, PrefsTarget> = {
+    if (target === "output") return focusSetting("outputDir");
+    if (target === "apiKey") return focusSetting("apiKey");
+    if (target === "summary") return focusSetting("briefProvider");
+    // Components and models are still downloaded in the old window.
+    const places: Record<"ffmpeg" | "ytdlp" | "whisper" | "setup", PrefsTarget> = {
       ffmpeg: { depth: "advanced", focus: "ffmpeg" },
       ytdlp: { depth: "advanced", focus: "yt-dlp" },
-      output: { depth: "essentials", focus: "output-dir" },
-      apiKey: { depth: "engine", focus: "api-credentials" },
       whisper: { depth: "engine", focus: "whisper-model" },
       setup: { depth: "essentials" },
-      summary: { depth: "essentials" },
     };
     openPreferences(places[target]);
+  }
+
+  /** From a notice or the help: the new screen where it has the field. */
+  function openSettingsAt(target?: PrefsTarget) {
+    if (!target) return openSettings();
+    if (target.focus === "output-dir") return focusSetting("outputDir");
+    if (target.focus === "api-credentials") return focusSetting("apiKey");
+    openPreferences(target);
   }
 
   // Bridge `settings.uiLanguage` → i18next. Runs after settings hydrate
@@ -437,6 +489,26 @@ export default function App() {
     setHelpOpen(false);
   }, []);
 
+  const [view, setView] = useState<"queue" | "settings">("queue");
+  const [settingFocus, setSettingFocus] = useState<SettingFocus | null>(null);
+  const focusTurn = useRef(0);
+
+  /** The settings screen, with nothing in the way of it. */
+  function openSettings() {
+    setView("settings");
+    setSettingFocus(null);
+    setPrefsOpen(false);
+    setWizardOpen(false);
+    setHelpOpen(false);
+  }
+
+  /** Open the settings on one field: shown, highlighted and focused. */
+  function focusSetting(key: SettingKey) {
+    openSettings();
+    focusTurn.current += 1;
+    setSettingFocus({ key, turn: focusTurn.current });
+  }
+
   const openHelp = useCallback(() => {
     setHelpOpen(true);
     setPrefsOpen(false);
@@ -479,6 +551,7 @@ export default function App() {
             className="app-lang-select"
             data-testid="header-language-switcher"
             aria-label={t("header.lang_aria")}
+            title={t("header.lang_aria")}
             value={settings.uiLanguage}
             onChange={(e) => void handleLanguageChange(e.target.value as UiLanguage)}
           >
@@ -492,7 +565,8 @@ export default function App() {
             type="button"
             className="ghost"
             data-testid="open-preferences-header"
-            onClick={() => openPreferences()}
+            aria-current={view === "settings" ? "page" : undefined}
+            onClick={() => openSettings()}
           >
             {t("preferences.open")}
           </button>
@@ -530,7 +604,8 @@ export default function App() {
           transcriptionMode: settings.transcriptionMode,
           whisperCliPath: settings.whisperCliPath,
         }}
-        onOpenPreferences={openPreferences}
+        onOpenPreferences={openSettingsAt}
+        hideWhenReady={view === "settings"}
       />
 
       {toast ? (
@@ -541,7 +616,18 @@ export default function App() {
 
       {/* QueuePanel stays mounted under the Preferences sheet so jobs, log,
           and Tauri listeners survive opening Preferences. */}
-      <main className="main-workspace">
+      <main className="main-workspace" data-view={view}>
+        {/* Not under the old window: two sets of the same fields would be one too many. */}
+        {view === "settings" && !prefsOpen ? (
+          <SettingsScreen
+            settings={settings}
+            saves={fieldSaves}
+            focus={settingFocus}
+            documentsPath={documentsPath}
+            onBack={() => setView("queue")}
+            onOpenOld={() => openPreferences()}
+          />
+        ) : null}
         <QueuePanel
           settings={settings}
           readinessComplete={readinessComplete}
@@ -549,9 +635,8 @@ export default function App() {
           ytDlpAvailable={deps?.ytDlpFound ?? false}
           blocker={blocker}
           onFix={fixLack}
-          onOpenOutputSettings={() =>
-            openPreferences({ depth: "essentials", focus: "output-dir" })
-          }
+          onOpenOutputSettings={() => focusSetting("outputDir")}
+          onOpenSetting={focusSetting}
           onOpenEngineSettings={() => openPreferences({ depth: "engine" })}
           onPersistSettings={(next) => {
             setPrefsDraft(withApiToken(next, settingsRef.current.apiServer.bearerToken));
@@ -588,7 +673,7 @@ export default function App() {
       <HelpSheet
         open={helpOpen}
         onClose={() => setHelpOpen(false)}
-        onOpenPreferences={(target) => openPreferences(target)}
+        onOpenPreferences={openSettingsAt}
         onOpenSetup={() => {
           setHelpOpen(false);
           setWizardOpen(true);
