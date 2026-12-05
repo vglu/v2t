@@ -25,6 +25,8 @@ export type FieldSaves = {
   /** Drop what was typed without writing it. */
   forget: (id: string) => void;
   save: (id: string, value: unknown, change: SettingsChange) => Promise<void>;
+  /** How many writes have succeeded; the head of the screen watches it. */
+  written: number;
 };
 
 const without = <T,>(map: Record<string, T>, id: string): Record<string, T> => {
@@ -37,6 +39,7 @@ const without = <T,>(map: Record<string, T>, id: string): Record<string, T> => {
 export function useFieldSaves(saveChange: SaveChange): FieldSaves {
   const [drafts, setDrafts] = useState<Record<string, unknown>>({});
   const [status, setStatus] = useState<Record<string, FieldStatus>>({});
+  const [written, setWritten] = useState(0);
   /** The latest write of each control: only its answer counts. */
   const turns = useRef<Record<string, number>>({});
 
@@ -59,6 +62,7 @@ export function useFieldSaves(saveChange: SaveChange): FieldSaves {
       let failed: string | null = null;
       try {
         await saveChange(change);
+        setWritten((n) => n + 1);
       } catch (e) {
         failed = redactSecrets(e instanceof Error ? e.message : String(e));
       }
@@ -72,5 +76,5 @@ export function useFieldSaves(saveChange: SaveChange): FieldSaves {
     [saveChange],
   );
 
-  return { drafts, status, edit, forget, save };
+  return { drafts, status, edit, forget, save, written };
 }

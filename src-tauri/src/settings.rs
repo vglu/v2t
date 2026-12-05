@@ -902,8 +902,19 @@ fn to_file_bytes<T: Serialize>(value: &T) -> Result<Vec<u8>, String> {
     serde_json::to_vec_pretty(value).map_err(|e| format!("Failed to serialize settings: {e}"))
 }
 
+/// The code in brackets is what the screen chooses its words by.
+fn write_error(e: &std::io::Error) -> String {
+    use std::io::ErrorKind;
+    let code = match e.kind() {
+        ErrorKind::StorageFull => "[diskFull] ",
+        ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem => "[noAccess] ",
+        _ => "",
+    };
+    format!("Failed to write settings: {code}{e}")
+}
+
 fn write_settings_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    settings_file::write_atomic(path, bytes).map_err(|e| format!("Failed to write settings: {e}"))
+    settings_file::write_atomic(path, bytes).map_err(|e| write_error(&e))
 }
 
 /// Remove secrets from an existing copy so that it never outlives them in plaintext.

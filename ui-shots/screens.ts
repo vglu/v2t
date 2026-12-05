@@ -183,7 +183,10 @@ const settingsScreens: Record<string, Screen> = {
     },
   },
   "settings-save-failed": {
-    state: (s) => ({ ...backend(s), failures: { save_settings: "Failed to write settings: disk is full" } }),
+    state: (s) => ({
+      ...backend(s),
+      failures: { save_settings: "Failed to write settings: [diskFull] no space left on device" },
+    }),
     open: async (page) => {
       await openSettings(page);
       const field = page.locator('[data-setting="copyWithTimestamps"]');

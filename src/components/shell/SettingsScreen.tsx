@@ -72,10 +72,14 @@ const NULLABLE: ReadonlySet<SettingKey> = new Set([
 ]);
 const FOLDERS: ReadonlySet<SettingKey> = new Set(["whisperModelsDir"]);
 
+const FIRST_GROUPS: SettingsGroup[] = ["result", "summary", "appearance", "download"];
 const GROUP_ORDER: SettingsGroup[] = [
-  "appearance",
-  ...SETTINGS_GROUPS.filter((g) => g !== "appearance"),
+  ...FIRST_GROUPS,
+  ...SETTINGS_GROUPS.filter((g) => !FIRST_GROUPS.includes(g)),
 ];
+
+/** How long the head of the screen says "Saved". */
+const SAVED_SHOWN_MS = 2000;
 
 /** The field a request lands on: the sign-in block holds the profile too. */
 const landing = (key: SettingKey): SettingKey =>
@@ -102,13 +106,38 @@ export function SettingsScreen({
   onOpenOld,
 }: Props) {
   const { t } = useTranslation("settings");
-  const target = focus ? landing(focus.key) : null;
+  const { t: tQueue } = useTranslation("queue");
+  const target =focus ? landing(focus.key) : null;
   const targetAdvanced = target !== null && SETTINGS_CATALOG[target].level === "advanced";
   const [advanced, setAdvanced] = useState(targetAdvanced);
   const [setup, setSetup] = useState(false);
   /** Redraws the list of consents after the service changed. */
   const [serviceTurn, setServiceTurn] = useState(0);
   const [models, setModels] = useState<string[]>([]);
+  const [openError, setOpenError] = useState<string | null>(null);
+
+  // Writes made before the screen was opened are not announced.
+  const announced = useRef(saves.written);
+  const [justSaved, setJustSaved] = useState(false);
+  useEffect(() => {
+    if (saves.written === announced.current) return;
+    announced.current = saves.written;
+    setJustSaved(true);
+    const timer = setTimeout(() => setJustSaved(false), SAVED_SHOWN_MS);
+    return () => clearTimeout(timer);
+  }, [saves.written]);
+
+  /** The results folder, shown the way a finished text is shown in its folder. */
+  async function openResults(path: string) {
+    setOpenError(null);
+    try {
+      const { revealItemInDir } = await import("@tauri-apps/plugin-opener");
+      await revealItemInDir(path);
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      setOpenError(tQueue("error.open_folder", { message }));
+    }
+  }
   const root = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
 
@@ -127,7 +156,8 @@ export function SettingsScreen({
     const box = root.current?.querySelector<HTMLElement>(`[data-setting="${target}"]`);
     if (!box) return;
     arrived.current = focus.turn;
-    box.scrollIntoView?.({ block: "center" });
+    // From the top, with the margin of the style: the heading of the block stays in sight.
+    box.scrollIntoView?.({ block: "start" });
     box.querySelector<HTMLElement>("input, select, textarea, button")?.focus({ preventScroll: true });
   }, [focus, target, advanced]);
 
@@ -307,6 +337,12 @@ export function SettingsScreen({
       <div role="group" aria-label={words.label}>
         <p className="setting-label">{words.label}</p>
         <p className="setting-path">{path || t("screen.folder_none")}</p>
+        <SaveState
+          name={words.label}
+          status={saves.status.outputDir}
+          unsaved={draft !== undefined}
+          onRetry={() => draft !== undefined && take(draft)}
+        />
         <div className="setting-row">
           <button
             type="button"
@@ -321,13 +357,20 @@ export function SettingsScreen({
           >
             {t("screen.documents")}
           </button>
+          <button
+            type="button"
+            disabled={!settings.outputDir}
+            onClick={() => settings.outputDir && void openResults(settings.outputDir)}
+          >
+            {t("screen.open_results")}
+          </button>
         </div>
+        {openError ? (
+          <p className="setting-error" role="alert">
+            {openError}
+          </p>
+        ) : null}
         <p className="hint">{words.hint}</p>
-        <SaveState
-          status={saves.status.outputDir}
-          unsaved={draft !== undefined}
-          onRetry={() => draft !== undefined && take(draft)}
-        />
       </div>,
     );
   };
@@ -340,14 +383,21 @@ export function SettingsScreen({
     return box(
       "cookiesFromBrowser",
       <>
-        {/* When it is needed and how to get a separate account (persona of card 81). */}
+        {/* First, when it is needed (persona of card 81). */}
         <p className="hint">{t("screen.signin_when")}</p>
-        <YouTubeSignIn settings={shown} onChange={take} onUseFirefox={take} />
-        <p className="hint">{t("screen.signin_account")}</p>
-        <SaveState
-          status={saves.status.cookiesFromBrowser}
-          unsaved={draft !== undefined}
-          onRetry={() => draft && take(draft)}
+        <YouTubeSignIn
+          settings={shown}
+          onChange={take}
+          onUseFirefox={take}
+          more={<p>{t("screen.signin_account")}</p>}
+          notice={
+            <SaveState
+              name={t("catalog.cookiesFromBrowser.label")}
+              status={saves.status.cookiesFromBrowser}
+              unsaved={draft !== undefined}
+              onRetry={() => draft && take(draft)}
+            />
+          }
         />
       </>,
     );
@@ -375,12 +425,13 @@ export function SettingsScreen({
         <button type="button" onClick={() => setSetup(true)}>
           {t("screen.service_choose")}
         </button>
-        <p className="hint">{words.hint}</p>
         <SaveState
+          name={words.label}
           status={saves.status.briefProvider}
           unsaved={draft !== undefined}
           onRetry={() => draft && take(draft)}
         />
+        <p className="hint">{words.hint}</p>
         <SendConsents key={serviceTurn} />
         {setup ? (
           <ServiceSetup
@@ -444,8 +495,12 @@ export function SettingsScreen({
           {own.map(field)}
           {level === "simple" && group === "result" ? (
             <>
-              <p className="settings-fact">{t("screen.txt_always")}</p>
-              <p className="settings-fact">{t("screen.temp_deleted")}</p>
+              {[t("screen.txt_always"), t("screen.temp_deleted")].map((fact) => (
+                <p className="settings-fact" key={fact}>
+                  <span aria-hidden="true">ℹ</span>
+                  <span>{fact}</span>
+                </p>
+              ))}
             </>
           ) : null}
         </section>
@@ -455,7 +510,7 @@ export function SettingsScreen({
 
   return (
     <div className="settings-screen" data-testid="settings-screen" ref={root}>
-      <header className="settings-head">
+      <header className="settings-head" data-testid="settings-head">
         <button type="button" data-testid="settings-back" onClick={onBack}>
           <span aria-hidden="true">← </span>
           {t("screen.back")}
@@ -463,6 +518,9 @@ export function SettingsScreen({
         <h2 ref={heading} tabIndex={-1}>
           {t("title")}
         </h2>
+        <p className="settings-autosave">{t("screen.autosave")}</p>
+        {/* Not a live region: the field itself already says it. */}
+        <p className="settings-head-saved">{justSaved ? t("screen.saved") : ""}</p>
       </header>
       <div data-testid="settings-simple">{groups("simple")}</div>
       <button

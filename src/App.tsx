@@ -551,6 +551,7 @@ export default function App() {
             className="app-lang-select"
             data-testid="header-language-switcher"
             aria-label={t("header.lang_aria")}
+            title={t("header.lang_aria")}
             value={settings.uiLanguage}
             onChange={(e) => void handleLanguageChange(e.target.value as UiLanguage)}
           >
@@ -604,6 +605,7 @@ export default function App() {
           whisperCliPath: settings.whisperCliPath,
         }}
         onOpenPreferences={openSettingsAt}
+        hideWhenReady={view === "settings"}
       />
 
       {toast ? (

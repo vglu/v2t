@@ -31,12 +31,23 @@ export const catalogWords = (
   entry: CatalogText,
 ) => ({ label: t(entry.labelKey!), hint: t(entry.hintKey!) });
 
+/** The words for a failed write, by the code of `save_settings`. */
+const failureKey = (reason: string) =>
+  reason.includes("[diskFull]")
+    ? "screen.save_failed_disk_full"
+    : reason.includes("[noAccess]")
+      ? "screen.save_failed_no_access"
+      : "screen.save_failed";
+
 /** The quiet word under a field: nothing, "Saved", or why it is not saved. */
 export function SaveState({
+  name,
   status,
   unsaved,
   onRetry,
 }: {
+  /** The label of the field, named in the error. */
+  name: string;
   status: FieldStatus | undefined;
   unsaved: boolean;
   onRetry: () => void;
@@ -50,16 +61,21 @@ export function SaveState({
           ? t("screen.saved")
           : status?.state === "saving"
             ? t("screen.saving")
-            : failed
-              ? t("screen.save_failed", { reason: status.reason })
-              : unsaved
-                ? t("screen.not_saved")
-                : ""}
+            : !failed && unsaved
+              ? t("screen.not_saved")
+              : ""}
       </p>
       {failed ? (
-        <button type="button" onClick={onRetry}>
-          {t("screen.retry")}
-        </button>
+        <>
+          <p role="alert">{t(failureKey(status.reason), { name })}</p>
+          <button type="button" onClick={onRetry}>
+            {t("screen.retry")}
+          </button>
+          <details>
+            <summary>{t("screen.save_details")}</summary>
+            <pre>{status.reason}</pre>
+          </details>
+        </>
       ) : null}
     </div>
   );
@@ -167,14 +183,15 @@ export function SettingControlView({ control, saves }: { control: Control; saves
           ) : null}
         </div>
       )}
-      <p className="hint" id={hintId}>
-        {control.hint}
-      </p>
       <SaveState
+        name={control.label}
         status={status}
         unsaved={draft !== undefined}
         onRetry={() => draft !== undefined && save(draft)}
       />
+      <p className="hint" id={hintId}>
+        {control.hint}
+      </p>
     </>
   );
 }

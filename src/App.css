@@ -3840,6 +3840,50 @@ button.summary-time {
   letter-spacing: var(--track);
 }
 
+@media (min-width: 760px) {
+  .settings-head {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    box-sizing: border-box;
+    min-height: 46px;
+    background: var(--bg);
+    padding-block: var(--space-1);
+  }
+
+  /* The heading of the block stays under the head while its fields are read. */
+  .settings-group > h3 {
+    position: sticky;
+    top: 46px;
+    z-index: 1;
+    background: var(--panel);
+    padding-block: var(--space-1);
+  }
+}
+
+/* An empty state takes no gap between a control and its hint. */
+.setting-state:not(.setting-state--failed):has(> p:empty) {
+  position: absolute;
+}
+
+.settings-autosave,
+.settings-head-saved {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.settings-head-saved {
+  margin-left: auto;
+  color: var(--ok);
+  font-weight: 700;
+}
+
+/* A field asked for is brought below the head and the heading of its block. */
+.setting {
+  scroll-margin-top: 110px;
+}
+
 .settings-group {
   margin: var(--space-4) 0 0;
   padding: var(--space-3) var(--space-4);
@@ -3913,15 +3957,39 @@ button.summary-time {
   color: var(--ok);
 }
 
-.setting-state--failed p {
+/* The empty "status" line takes no room beside an error. */
+.setting-state p:empty {
+  position: absolute;
+}
+
+.setting-state--failed p,
+.setting-error {
+  margin: 0;
   color: var(--bad);
   font-size: 13px;
 }
 
-.settings-fact {
-  margin: var(--space-2) 0 0;
-  padding-inline: var(--space-2);
+.setting-state--failed details {
+  flex-basis: 100%;
+  font-size: 12px;
   color: var(--muted);
+}
+
+.setting-state--failed pre {
+  white-space: pre-wrap;
+}
+
+/* A calm explanation, not a field; indented like the fields. */
+.settings-fact {
+  display: flex;
+  gap: var(--space-2);
+  margin: var(--space-1) 0 0;
+  padding: var(--space-1) var(--space-2);
+  margin-inline: 2px;
+  border-radius: var(--r-s);
+  background: var(--tint);
+  color: var(--muted);
+  font-size: 13px;
 }
 
 button.settings-more {

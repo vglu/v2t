@@ -57,7 +57,7 @@
     "not_ready": "Setup needed"
   },
   "header": {
-    "lang_aria": "UI language",
+    "lang_aria": "Language",
     "help_label": "Help",
     "help_title": "How to use Video to Text",
     "help_aria": "Open help",
@@ -73,8 +73,9 @@
     "title": "YouTube sign-in",
     "intro": "YouTube often refuses to give videos to a downloader that is not signed in. v2t can use the sign-in your browser already has.",
     "toggle": "Use the sign-in from my browser",
-    "reads": "What is read: the cookies of the browser you choose, which are the passes that keep you signed in to sites. Passwords are not read. The downloader reads them on this computer when it downloads from a link, and gives each site only its own. v2t does not save or copy them. While this is off, v2t reads nothing from your browser.",
-    "separate_account": "Use a separate account: the site may restrict an account that downloads a lot. Do not use the account of your blog.",
+    "reads": "Only the browser's sign-in data (cookies) is read, not passwords. v2t does not save it; while this is off, nothing is read.",
+    "more": "More",
+    "separate_account": "A separate account is better: the site may restrict one that downloads a lot. Do not use the account of your blog.",
     "browser": "Browser",
     "profile": "Browser profile",
     "profile_default": "The one the browser opens by default",
