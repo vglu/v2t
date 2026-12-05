@@ -105,7 +105,8 @@ export function ServiceSetup({
         settings.briefProvider === "openaiCompatible" &&
         address.trim() === settings.briefBaseUrl.trim() &&
         name.trim() === settings.briefOpenaiModel.trim()));
-  const mayContinue = complete && (check === "ok" || kept);
+  // A check that was run outranks the saved key: a failed one holds.
+  const mayContinue = complete && (check === "ok" || (kept && check === "idle"));
 
   async function run() {
     const turn = ++asked.current;
