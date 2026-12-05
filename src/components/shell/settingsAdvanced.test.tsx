@@ -202,7 +202,10 @@ describe("every advanced field of the five groups", () => {
         const box = setting(key);
         expect(screen.getByTestId("settings-advanced")).toContainElement(box);
         expect(box).toHaveTextContent(catalog[key].label);
-        expect(box).toHaveTextContent(catalog[key].hint);
+        // These two say what the chosen value means (see below).
+        if (key !== "transcriptionMode" && key !== "briefDocMode") {
+          expect(box).toHaveTextContent(catalog[key].hint);
+        }
         const control = box.querySelector<HTMLInputElement>("input, select")!;
         if (entry.control === "toggle") {
           expect(control.type).toBe("checkbox");
@@ -286,10 +289,15 @@ describe("why a switch cannot work is said next to it", () => {
       "useSubtitlesWhenAvailable",
       "briefNeedsAudio",
     ],
-    ["no Google key", { ...gemini, geminiApiKey: "" }, "generateBrief", "summaryNeedsKey"],
+    [
+      "no Google key",
+      { ...gemini, geminiApiKey: "", generateBrief: true },
+      "generateBrief",
+      "summaryNeedsKey",
+    ],
     [
       "no address of the service",
-      { briefProvider: "openaiCompatible" },
+      { briefProvider: "openaiCompatible", generateBrief: true },
       "generateBrief",
       "summaryNeedsAddress",
     ],
@@ -328,8 +336,20 @@ describe("what is paid or leaves the computer", () => {
   it("is said next to online recognition and summaries", async () => {
     await openAdvanced(gemini);
     expect(setting("transcriptionMode")).toHaveTextContent(words.paid.recognition);
-    expect(setting("generateBrief")).toHaveTextContent(words.paid.summary);
-    expect(words.paid.recognition + words.paid.summary).not.toMatch(/[$€₴]|\d/);
+    expect(setting("generateBrief")).toHaveTextContent(
+      words.paid.summary.replace("{{name}}", "Google Gemini"),
+    );
+  });
+
+  // Q2: no price is promised in any of the languages the card writes.
+  it.each([
+    ["en", en],
+    ["ru", ru],
+    ["uk", uk],
+  ])("names no figure and no currency (%s)", (_lang, texts) => {
+    const paid = Object.values((texts.screen as unknown as { paid: Words }).paid);
+    expect(paid.length).toBeGreaterThan(0);
+    expect(paid.join(" ")).not.toMatch(/[$€₴₽]|\d|грн|руб|\bUSD\b/i);
   });
 
   it("is not said for services on this computer", async () => {
@@ -391,10 +411,189 @@ describe("the groups", () => {
   });
 });
 
+// ── Notes of QA and of two personas ─────────────────────────────────────────
+
+const more = en.screen as unknown as {
+  go_to_field: string;
+  result_blog: string;
+  mode_hint: Words;
+  doc_mode: Words;
+  doc_hint: Words;
+  later: Words;
+};
+
+const goButton = (key: string) =>
+  within(setting(key)).getByRole("button", { name: more.go_to_field });
+
+describe("pauses are stored in milliseconds and shown in seconds", () => {
+  it.each([
+    ["downloadMinIntervalMs", 30000, 30],
+    ["downloadJitterMs", 7000, 7],
+  ] as const)("%s", async (key, stored, seconds) => {
+    await openAdvanced({ [key]: stored });
+    expect(setting(key).querySelector("input")).toHaveValue(seconds);
+  });
+});
+
+describe("a field asked for", () => {
+  it("is shown with the top of its block when both fit", async () => {
+    const scrolled: Element[] = [];
+    Element.prototype.scrollIntoView = function () {
+      scrolled.push(this);
+    };
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (
+      this: Element,
+    ) {
+      const field = this.getAttribute("data-setting") === "apiKey";
+      return { top: field ? 150 : 0, bottom: field ? 250 : 40 } as DOMRect;
+    });
+    mockBackend({ apiKey: "", transcriptionMode: "httpApi" });
+    render(<App />);
+    await settle();
+    await click(within(screen.getAllByTestId("not-ready")[0]).getByRole("button"));
+    expect(scrolled[scrolled.length - 1]).toBe(setting("apiKey").closest(".settings-group"));
+    delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+  });
+});
+
+describe("the hint of the way of recognition is about the chosen one", () => {
+  it.each([
+    ["localWhisper", {}, () => more.mode_hint.local],
+    ["browserWhisper", {}, () => more.mode_hint.app],
+    ["httpApi", {}, () => words.paid.recognition],
+    ["httpApi", { apiBaseUrl: "http://localhost:9000/v1" }, () => more.mode_hint.service_here],
+  ] as const)("%s %o", async (transcriptionMode, patch, line) => {
+    await openAdvanced({ transcriptionMode, ...patch });
+    const box = setting("transcriptionMode");
+    expect(box.querySelector(".hint")).toHaveTextContent(line());
+    expect(box).not.toHaveTextContent(catalog.transcriptionMode.hint);
+    // Said once.
+    expect(box.textContent!.split(line())).toHaveLength(2);
+  });
+});
+
+describe("why ready subtitles are not taken", () => {
+  const key = "useSubtitlesWhenAvailable";
+
+  it("is the summary only while summaries are made", async () => {
+    await openAdvanced({ ...gemini, generateBrief: true });
+    expect(setting(key)).toHaveTextContent(words.reason.briefNeedsAudio);
+  });
+
+  it("says nothing while summaries are off", async () => {
+    await openAdvanced({ ...gemini, generateBrief: false });
+    for (const reason of [words.reason.briefNeedsAudio, words.reason.briefSavedOn]) {
+      expect(setting(key)).not.toHaveTextContent(reason);
+    }
+  });
+
+  it.each([
+    ["there is no service", { generateBrief: true }],
+    [
+      "recognition inside the app makes none",
+      { ...gemini, generateBrief: true, transcriptionMode: "browserWhisper" },
+    ],
+  ] as const)("names the switch left on when %s", async (_name, patch) => {
+    await openAdvanced(patch);
+    expect(words.reason.briefSavedOn).toBeTruthy();
+    expect(setting(key)).toHaveTextContent(words.reason.briefSavedOn);
+    expect(setting(key)).not.toHaveTextContent(words.reason.briefNeedsAudio);
+  });
+});
+
+describe("a reason leads to the field that solves it", () => {
+  it.each([
+    ["WebVTT off", { ...local, language: "en" }, "labelSpeakers", "exportWebVtt"],
+    ["no token", { ...diarize, hfToken: "" }, "diarizeSpeakers", "hfToken"],
+    ["no Python", { exportWebVtt: true }, "diarizeSpeakers", "diarizePythonPath"],
+    [
+      "summaries on",
+      { ...gemini, generateBrief: true },
+      "useSubtitlesWhenAvailable",
+      "generateBrief",
+    ],
+  ] as const)("%s", async (_name, patch, from, to) => {
+    await openAdvanced(patch);
+    await click(goButton(from));
+    expect(setting(to)).toHaveClass("setting--found");
+    expect(setting(to).closest("details")).toHaveAttribute("open");
+    expect(setting(to)).toContainElement(document.activeElement as HTMLElement);
+    expect(saved).toHaveLength(0);
+  });
+});
+
+describe("a missing summary key while summaries are off", () => {
+  it("is a calm line, not a warning", async () => {
+    await openAdvanced({ ...gemini, geminiApiKey: "" });
+    const box = setting("generateBrief");
+    expect(box).not.toHaveTextContent(words.reason.summaryNeedsKey);
+    expect(box).toHaveTextContent(more.later.summaryKey);
+    expect(box.querySelector(".setting-note--warn")).toBeNull();
+  });
+});
+
+describe("the setup notice on the settings screen", () => {
+  it("leads to the field and keeps the details short", async () => {
+    mockBackend({ apiKey: "", transcriptionMode: "httpApi" });
+    render(<App />);
+    await settle();
+    await click(screen.getByTestId("open-preferences-header"));
+    const button = screen.getByTestId("readiness-open-settings");
+    expect(button).toHaveTextContent(more.go_to_field);
+    expect(screen.getByTestId("readiness-panel").querySelector("summary")).toHaveTextContent(
+      /^Details$/,
+    );
+    await click(button);
+    expect(setting("apiKey")).toHaveClass("setting--found");
+  });
+});
+
+describe("plain words", () => {
+  it("names the kinds of document and explains the chosen one", async () => {
+    await openAdvanced(gemini);
+    const list = within(setting("briefDocMode")).getByRole("combobox") as HTMLSelectElement;
+    expect([...list.options].map((o) => o.text)).toEqual([more.doc_mode.brief, more.doc_mode.fdd]);
+    expect(setting("briefDocMode").querySelector(".hint")).toHaveTextContent(more.doc_hint.brief);
+    fireEvent.change(list, { target: { value: "fdd" } });
+    await settle();
+    expect(setting("briefDocMode").querySelector(".hint")).toHaveTextContent(more.doc_hint.fdd);
+  });
+
+  it("keeps the long explanation of speaker separation behind More", async () => {
+    await openAdvanced(diarize);
+    const details = setting("diarizeSpeakers").querySelector("details")!;
+    expect(details).not.toHaveAttribute("open");
+    for (const word of ["pyannote", "Hugging Face", "huggingface.co"]) {
+      expect(details).toHaveTextContent(word);
+      expect(catalog.diarizeSpeakers.hint).not.toContain(word);
+    }
+  });
+
+  it("says what leaves the computer for summaries, and to whom", async () => {
+    await openAdvanced({
+      ...own,
+      briefBaseUrl: "https://summaries.example.test/v1",
+      transcriptionMode: "httpApi",
+      apiBaseUrl: "https://speech.example.test/v1",
+    });
+    const box = setting("generateBrief");
+    expect(box).toHaveTextContent("summaries.example.test");
+    expect(box).toHaveTextContent("file name");
+    expect(box).toHaveTextContent("speech.example.test");
+  });
+
+  it("tells a blogger that the text is usually enough", async () => {
+    await openAdvanced();
+    const group = setting("exportWebVtt").closest(".settings-group")!;
+    expect(group).toHaveTextContent(more.result_blog);
+  });
+});
+
 describe("the words", () => {
   it("of reasons and prices are there in en, ru and uk", () => {
-    for (const part of ["reason", "paid"] as const) {
-      const keys = Object.keys(words[part] ?? {}).sort();
+    for (const part of ["reason", "paid", "later", "mode_hint", "doc_mode", "doc_hint"]) {
+      const keys = Object.keys((en.screen as unknown as Record<string, Words>)[part] ?? {}).sort();
       expect(keys.length).toBeGreaterThan(0);
       for (const other of [ru, uk]) {
         expect(
