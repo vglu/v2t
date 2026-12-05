@@ -3997,7 +3997,12 @@ button.settings-more {
   margin-block: var(--space-4) 0;
 }
 
-/* Folding blocks of the advanced level (card 103). */
+/* Folding blocks of the advanced level (card 103). A block brought into sight
+ * stays below the head of the screen. */
+.settings-group:has(> details) {
+  scroll-margin-top: 54px;
+}
+
 .settings-group summary {
   cursor: pointer;
 }
