@@ -255,6 +255,77 @@ mod tests {
         let _ = fs::remove_dir_all(&tmp);
     }
 
+    fn lines(path: &Path) -> Vec<String> {
+        fs::read_to_string(path)
+            .unwrap()
+            .lines()
+            .map(str::to_string)
+            .collect()
+    }
+
+    fn urls(list: &[&str]) -> Vec<String> {
+        list.iter().map(|u| u.to_string()).collect()
+    }
+
+    #[test]
+    fn adds_new_links_and_keeps_the_saved_ones() {
+        let tmp = tempfile::tempdir().unwrap();
+        let broken = tmp.path().join("broken_links.txt");
+        // No line break at the end, as a hand-edited file may have.
+        fs::write(&broken, "https://example.com/a\nhttps://youtu.be/b?list=PL1").unwrap();
+
+        let failed = urls(&[
+            "https://example.com/c",
+            "https://youtu.be/b",
+            "https://example.com/c",
+        ]);
+        let saved = save_failed_links_sidecar(&broken, &failed, &[], Some(tmp.path())).unwrap();
+
+        assert_eq!(saved, 3);
+        assert_eq!(
+            lines(&broken),
+            urls(&[
+                "https://example.com/a",
+                "https://youtu.be/b?list=PL1",
+                "https://example.com/c",
+            ])
+        );
+    }
+
+    #[test]
+    fn a_copy_elsewhere_keeps_its_own_lines() {
+        let tmp = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let copy = other.path().join("broken_links.txt");
+        fs::write(&copy, "https://example.com/old\n").unwrap();
+
+        let broken = tmp.path().join("broken_links.txt");
+        let failed = urls(&["https://example.com/c"]);
+        save_failed_links_sidecar(&broken, &failed, &[], Some(other.path())).unwrap();
+
+        assert_eq!(
+            lines(&copy),
+            urls(&["https://example.com/old", "https://example.com/c"])
+        );
+    }
+
+    #[test]
+    fn adds_new_unsupported_links_and_keeps_the_saved_ones() {
+        let tmp = tempfile::tempdir().unwrap();
+        let broken = tmp.path().join("broken_links.txt");
+        let sidecar = tmp.path().join("broken_links.unsupported.txt");
+        fs::write(&sidecar, "https://tiktok.com/photo/1\n").unwrap();
+
+        let failed = urls(&["https://example.com/c"]);
+        let unsupported = urls(&["https://tiktok.com/photo/2", "https://tiktok.com/photo/1"]);
+        save_failed_links_sidecar(&broken, &failed, &unsupported, None).unwrap();
+
+        assert_eq!(
+            lines(&sidecar),
+            urls(&["https://tiktok.com/photo/1", "https://tiktok.com/photo/2"])
+        );
+    }
+
     #[test]
     fn writes_unsupported_sidecar_when_main_file_is_new() {
         let tmp = std::env::temp_dir().join(format!(

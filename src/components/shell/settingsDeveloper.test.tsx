@@ -81,6 +81,10 @@ function mockBackend(patch: Partial<AppSettings>) {
   });
 }
 
+/** A refused start as Rust words it: the question at the end is always there. */
+const refusal = (port: number, reason: string) =>
+  `bind 127.0.0.1:${port}: ${reason} (is the port already in use?)`;
+
 async function settle() {
   await act(async () => {
     await new Promise((r) => setTimeout(r, 30));
@@ -162,10 +166,22 @@ describe("REST: the token", () => {
     expect(screen.queryByDisplayValue("made-up-token")).toBeNull();
   });
 
-  it("is shown after a new one is made", async () => {
+  it("stays hidden when it could not be copied", async () => {
+    const writeText = vi.fn().mockRejectedValue(new Error("denied"));
+    Object.assign(navigator, { clipboard: { writeText } });
     await openAdvanced(server());
+    await click(button("Copy"));
+    expect(setting("apiServer")).toHaveTextContent("Could not copy");
+    expect(screen.queryByDisplayValue("made-up-token")).toBeNull();
+  });
+
+  it("is shown after a new one is made, with what that means", async () => {
+    await openAdvanced(server());
+    expect(setting("apiServer")).not.toHaveTextContent("The old token no longer works");
     await click(button("New token"));
     expect(screen.getByTestId("rest-token")).toHaveValue("rotated-token");
+    expect(setting("apiServer")).toHaveTextContent("shown on screen once; copy it");
+    expect(setting("apiServer")).toHaveTextContent("The old token no longer works");
     expect(saved).toHaveLength(0);
   });
 
@@ -228,7 +244,7 @@ describe("REST: the state", () => {
   it("shows why a taken port stopped it, after a field is saved", async () => {
     running = true;
     await openAdvanced(server());
-    bindError = "bind 127.0.0.1:9000: in use (is the port already in use?)";
+    bindError = refusal(9000, "os error 10048");
     const port = within(setting("apiServer")).getByRole("spinbutton");
     fireEvent.change(port, { target: { value: "9000" } });
     fireEvent.blur(port);
@@ -238,8 +254,80 @@ describe("REST: the state", () => {
     expect(status).toHaveTextContent("bind 127.0.0.1:9000");
   });
 
+  it.each([
+    ["Windows", "Only one usage of each socket address is permitted. (os error 10048)"],
+    ["Linux", "Address already in use (os error 98)"],
+    ["macOS", "Address already in use (os error 48)"],
+  ])("calls the port taken: %s", async (_name, reason) => {
+    bindError = refusal(8788, reason);
+    await openAdvanced(server());
+    expect(screen.getByTestId("rest-status")).toHaveTextContent("The port is taken");
+  });
+
+  it.each([
+    ["An attempt was made to access a socket in a forbidden way. (os error 10013)", "denied"],
+    ["Permission denied (os error 13)", "denied"],
+    ["The requested address is not valid in its context. (os error 10049)", "under “Details”"],
+  ])("does not call the port taken: %s", async (reason, words) => {
+    bindError = refusal(8788, reason);
+    await openAdvanced(server());
+    const status = screen.getByTestId("rest-status");
+    expect(status).toHaveTextContent(words);
+    expect(status).not.toHaveTextContent("is taken");
+    expect(status).not.toHaveTextContent("for example 8789");
+  });
+
+  it("says the server is not running, what to do, and marks the port", async () => {
+    bindError = refusal(8788, "os error 10048");
+    await openAdvanced(server());
+    const box = within(setting("apiServer"));
+    expect(box.getByRole("checkbox")).toBeChecked();
+    const status = screen.getByTestId("rest-status");
+    expect(status).toHaveTextContent("The server is not running");
+    expect(status).toHaveTextContent("for example 8789, and press “Restart server”");
+    expect(box.getByRole("spinbutton")).toHaveAttribute("aria-invalid", "true");
+    const details = status.querySelector("details")!;
+    expect(details.open).toBe(false);
+    expect(details).toHaveTextContent("os error 10048");
+    expect(setting("apiServer")).not.toHaveTextContent("Off by default");
+  });
+
+  it("says it is off by default only while it is off", async () => {
+    await openAdvanced();
+    expect(setting("apiServer")).toHaveTextContent("Off by default");
+    expect(setting("apiServer")).toHaveTextContent("description opens when REST is on");
+  });
+
+  it("starts with who needs it, then the version, the state and the switch", async () => {
+    await openAdvanced();
+    const text = setting("apiServer").textContent!;
+    expect(text.indexOf("only if you connect another program")).toBe(0);
+    const at = [
+      screen.getByTestId("rest-version"),
+      screen.getByTestId("rest-status"),
+      within(setting("apiServer")).getByRole("checkbox"),
+    ];
+    for (const [i, next] of at.slice(1).entries()) {
+      expect(at[i].compareDocumentPosition(next)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    }
+    expect(setting("apiServer")).toHaveTextContent("About");
+  });
+
+  it("gives the address and an example call without the real token", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+    running = true;
+    await openAdvanced(server());
+    expect(screen.getByTestId("rest-address")).toHaveTextContent("http://127.0.0.1:8788");
+    await click(button("Copy address"));
+    expect(writeText).toHaveBeenCalledWith("http://127.0.0.1:8788");
+    expect(screen.getByTestId("rest-example").textContent).toBe(
+      'curl.exe -H "Authorization: Bearer <your token>" http://127.0.0.1:8788/v1/health',
+    );
+  });
+
   it("finds out why a server that did not start at launch is not running", async () => {
-    bindError = "bind 127.0.0.1:8788: in use (is the port already in use?)";
+    bindError = refusal(8788, "os error 10048");
     await openAdvanced(server());
     expect(screen.getByTestId("rest-status")).toHaveTextContent("bind 127.0.0.1:8788");
     bindError = null;
@@ -312,6 +400,39 @@ describe.each([
     expect(list(key).getByRole("alert")).not.toBeEmptyDOMElement();
     expect(list(key).getByRole("textbox")).toHaveValue(entry);
     expect(saved).toHaveLength(0);
+  });
+});
+
+describe("webhook addresses inside the network", () => {
+  it.each(["10.0.0.5", "192.168.1.5", "169.254.169.254", "127.0.0.2", "172.16.0.1", "localhost"])(
+    "warns about %s",
+    async (host) => {
+      await openAdvanced(server({ webhookAllowedHosts: [host] }));
+      expect(list("webhookAllowedHosts").getByTestId("inside-network")).toHaveTextContent(host);
+    },
+  );
+
+  it("says nothing about outside ones, and shows the example as an example", async () => {
+    await openAdvanced(server({ webhookAllowedHosts: ["hooks.example.com", "172.32.0.1"] }));
+    expect(screen.queryByTestId("inside-network")).toBeNull();
+    expect(list("webhookAllowedHosts").getByRole("textbox")).toHaveAttribute(
+      "placeholder",
+      "e.g. hooks.example.com",
+    );
+  });
+});
+
+describe("the words for a person", () => {
+  it("names the token and the webhook list without jargon, and where the token is", () => {
+    expect(ru.catalog.apiServerToken.label).toBe("Токен доступа");
+    expect(ru.catalog.apiServerToken.hint).toContain("Хранится на этом компьютере");
+    expect(ru.catalog.apiServerWebhookHosts.label).toBe(
+      "Адреса, куда v2t может отправлять уведомления (webhook)",
+    );
+    expect(ru.catalog.apiServerPort.hint).toBe("Номер порта (если занят — выберите другой).");
+    expect(ru.catalog.apiServerAllowedFolders.label).toBe(
+      "Из каких папок REST читает файлы и куда пишет результат",
+    );
   });
 });
 

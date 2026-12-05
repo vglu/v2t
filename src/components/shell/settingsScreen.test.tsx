@@ -3,7 +3,7 @@
  * transport is replaced, so a save goes through the same chain as in the app.
  */
 import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import App from "../../App";
 import enCommon from "../../locales/en/common.json";
@@ -266,7 +266,7 @@ describe("what a person sees (QA and personas of card 102)", () => {
   it("opens the results folder", async () => {
     await openSettings();
     await click(within(setting("outputDir")).getByRole("button", { name: words.open_results }));
-    expect(revealed).toHaveLength(1);
+    await waitFor(() => expect(revealed).toHaveLength(1));
     expect(JSON.stringify(revealed[0])).toContain("C:\\\\Out");
   });
 
