@@ -79,6 +79,7 @@ async function panel(settings: AppSettings) {
     <QueuePanel
       settings={settings}
       readinessComplete={true}
+      onOpenEngineSettings={() => {}}
       onPersistSettings={async (next) => {
         persisted.push(next);
         view.rerender(<QueuePanel settings={next} readinessComplete={true} />);
@@ -187,7 +188,7 @@ describe("choosing the summary service", () => {
     await toGeminiStep();
     await press(within(dialog()).getByRole("button", { name: "Continue" }));
 
-    expect(persisted.at(-1)).toMatchObject({ briefProvider: "gemini", geminiApiKey: KEY });
+    expect(persisted[persisted.length - 1]).toMatchObject({ briefProvider: "gemini", geminiApiKey: KEY });
     expect(calls("pending_sends")[0]).toMatchObject({
       sources: ["https://example.com/talk"],
       summary: true,
@@ -231,7 +232,7 @@ describe("the consent window", () => {
     expect(box).toHaveFocus();
     expect(box).toHaveAttribute("aria-modal", "true");
     expect(box).toHaveAccessibleName("Before anything is sent");
-    expect(box).toHaveAccessibleDescription(/asked once/);
+    expect(box).toHaveAccessibleDescription(/ask once/);
 
     const buttons = within(box).getAllByRole("button");
     const [first, last] = [buttons[0], buttons[buttons.length - 1]];

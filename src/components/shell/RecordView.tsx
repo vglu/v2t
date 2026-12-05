@@ -7,7 +7,7 @@ import { itemStatus, type JobProgressSnapshot, type QueueItem } from "../../type
 import type { AppSettings } from "../../types/settings";
 import { SubtaskList } from "../SubtaskList";
 import { type SignInFields, SignInTrouble } from "../YouTubeSignIn";
-import { keepsWork, partKey, processingOf, shownStatus } from "./processing";
+import { keepsWork, partKey, processingOf, shownStatus, waitsForConsent } from "./processing";
 import { ProcessingPanel } from "./ProcessingPanel";
 import { ResultText } from "./ResultText";
 import { StatusMark } from "./StatusMark";
@@ -166,7 +166,7 @@ export function RecordView({
         ? "incomplete"
         : kept === "whole"
           ? "done"
-          : kept === "none"
+          : kept === "none" && !waitsForConsent(item)
             ? "text_only"
             : shownStatus(item);
   // What the screen reader hears: a new state or stage, and each quarter.
@@ -334,7 +334,7 @@ export function RecordView({
         {/* What worked comes first, then what was not made. */}
         {item.summaryIssue === "summaryFailed" && !briefRunning && !summaryScreen ? (
           <p className="record-note record-partial" role="status">
-            {t("processing.summary_failed")}
+            {t(waitsForConsent(item) ? "processing.summary_waits" : "processing.summary_failed")}
           </p>
         ) : null}
         {summaryScreen ? (

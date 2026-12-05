@@ -513,6 +513,35 @@ const summaryScreens: Record<string, Screen> = {
   }),
 };
 
+/** The consent window before a start, for one kind of sending (card 100). */
+function consentFor(kind: string, host: string, parts: string[]): Screen {
+  return {
+    state: (s) =>
+      backend(s, {
+        load_ui_queue_state: { items: six, disk: {} },
+        pending_sends: [{ kind, host, local: false, parts }],
+      }),
+    open: async (page) => {
+      await page.getByTestId("queue-row").first().waitFor({ state: "attached" });
+      await page.getByTestId("start-queue").click();
+      await page.getByRole("dialog").waitFor();
+    },
+  };
+}
+
+/** The choice of the summary service, opened from the add screen (card 100). */
+function serviceSetup(after?: (page: Page) => Promise<void>): Screen {
+  return {
+    state: (s) => backend(s),
+    open: async (page) => {
+      await page.locator(".scenario-switch label").nth(1).click();
+      await page.getByTestId("not-ready").locator("button").click();
+      await page.getByRole("dialog").waitFor();
+      await after?.(page);
+    },
+  };
+}
+
 export const screens: Record<string, Screen> = {
   ...summaryScreens,
   ...resultScreens,
@@ -625,19 +654,22 @@ export const screens: Record<string, Screen> = {
       await page.locator(".feed-footer button").last().click();
     },
   },
-  consent: {
-    state: (s) =>
-      backend(s, {
-        load_ui_queue_state: { items: six, disk: {} },
-        pending_sends: [
-          { kind: "summary", host: "generativelanguage.googleapis.com", local: false, parts: ["text", "frames"] },
-        ],
-      }),
-    open: async (page) => {
-      await page.getByTestId("queue-row").first().waitFor({ state: "attached" });
-      await page.getByTestId("start-queue").click();
-      await page.getByRole("dialog").waitFor();
-    },
+  consent: consentFor("summary", "generativelanguage.googleapis.com", ["text", "frames", "title"]),
+  "consent-recognition": consentFor("recognition", "api.openai.com", ["audio"]),
+  "consent-images": consentFor("images", "generativelanguage.googleapis.com", ["images"]),
+  "service-choice": serviceSetup(),
+  "service-key": serviceSetup(async (page) => {
+    await page.locator(".service-choices input").nth(1).check();
+    await page.locator('.modal input[type="password"]').fill("made-up-key");
+  }),
+  "service-failed": {
+    ...serviceSetup(async (page) => {
+      await page.locator(".service-choices input").nth(1).check();
+      await page.locator('.modal input[type="password"]').fill("made-up-key");
+      await page.locator(".service-check button").click();
+      await page.locator(".service-check p:not(:empty)").waitFor();
+    }),
+    state: (s) => ({ ...backend(s), failures: { check_brief_service: "401 Unauthorized" } }),
   },
   setup: {
     state: (s) =>

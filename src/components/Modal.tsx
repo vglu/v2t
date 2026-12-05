@@ -16,18 +16,19 @@ export function trapTab(event: KeyboardEvent | React.KeyboardEvent, root: HTMLEl
   }
 }
 
-type Props = {
+type DialogProps = {
   title: string;
-  children?: ReactNode;
-  /** The one main action. */
-  confirm: string;
-  cancel: string;
-  onConfirm: () => void;
-  onCancel: () => void;
+  children: ReactNode;
+  /** Escape, the cross and a click outside. */
+  onClose: () => void;
+  /** Name of the cross; without it there is no cross. */
+  close?: string;
+  /** Id of the text that says what the window is about. */
+  describedBy?: string;
 };
 
-/** A question over the window: Escape cancels, focus stays inside and returns. */
-export function Modal({ title, children, confirm, cancel, onConfirm, onCancel }: Props) {
+/** A window over the window: focus starts on it, stays inside and returns. */
+export function Dialog({ title, children, onClose, close, describedBy }: DialogProps) {
   const titleId = useId();
   const box = useRef<HTMLDivElement>(null);
 
@@ -38,33 +39,58 @@ export function Modal({ title, children, confirm, cancel, onConfirm, onCancel }:
   }, []);
 
   return (
-    <div className="modal-scrim" onClick={onCancel}>
+    <div className="modal-scrim" onClick={onClose}>
       <div
         ref={box}
         className="modal"
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
+        aria-describedby={describedBy}
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
           if (e.key === "Escape") {
             e.stopPropagation();
-            onCancel();
+            onClose();
           } else if (box.current) trapTab(e, box.current);
         }}
       >
+        {close ? (
+          <button type="button" className="modal-close" aria-label={close} onClick={onClose}>
+            <span aria-hidden="true">×</span>
+          </button>
+        ) : null}
         <h2 id={titleId}>{title}</h2>
         {children}
-        <div className="modal-actions">
-          <button type="button" onClick={onCancel}>
-            {cancel}
-          </button>
-          <button type="button" className="primary" onClick={onConfirm}>
-            {confirm}
-          </button>
-        </div>
       </div>
     </div>
+  );
+}
+
+type Props = {
+  title: string;
+  children?: ReactNode;
+  /** The one main action. */
+  confirm: string;
+  cancel: string;
+  onConfirm: () => void;
+  onCancel: () => void;
+};
+
+/** A question over the window: Escape cancels. */
+export function Modal({ title, children, confirm, cancel, onConfirm, onCancel }: Props) {
+  return (
+    <Dialog title={title} onClose={onCancel}>
+      {children}
+      <div className="modal-actions">
+        <button type="button" onClick={onCancel}>
+          {cancel}
+        </button>
+        <button type="button" className="primary" onClick={onConfirm}>
+          {confirm}
+        </button>
+      </div>
+    </Dialog>
   );
 }

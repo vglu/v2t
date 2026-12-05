@@ -5,7 +5,11 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { defaultAppSettings } from "../types/settings";
 import { QueuePanel } from "./QueuePanel";
 
-const settings = { ...defaultAppSettings, outputDir: "C:\\Out" };
+const settings = {
+  ...defaultAppSettings,
+  outputDir: "C:\\Out",
+  transcriptionMode: "localWhisper" as const,
+};
 const withFrames = {
   kind: "summary",
   host: "one.example",
@@ -61,7 +65,7 @@ describe("consent before sending", () => {
     expect(dialog).toHaveTextContent(/pictures from the video/i);
     expect(called("acquire_media_item")).toHaveLength(0);
 
-    await click(screen.getByRole("button", { name: "Cancel" }));
+    await click(screen.getByRole("button", { name: "Don't send" }));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(called("grant_send_consent")).toHaveLength(0);
     expect(called("acquire_media_item")).toHaveLength(0);
@@ -72,20 +76,20 @@ describe("consent before sending", () => {
 
     const dialog = await screen.findByRole("dialog");
     expect(dialog).toHaveTextContent("the file name, as the title of the document");
-    expect(dialog).not.toHaveTextContent("The recording itself stays");
+    expect(dialog).not.toHaveTextContent("The recording itself is not sent");
   });
 
   it("says the recording stays when only text goes", async () => {
     send = { ...withFrames, parts: ["text", "title"] };
     await startOneUrl();
 
-    expect(await screen.findByRole("dialog")).toHaveTextContent("The recording itself stays");
+    expect(await screen.findByRole("dialog")).toHaveTextContent("The recording itself is not sent");
   });
 
   it("records the consent and then starts", async () => {
     await startOneUrl();
 
-    fireEvent.click(await screen.findByRole("button", { name: "Allow and continue" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Allow" }));
 
     // The grant and the runners' first import take no fixed time: wait for them.
     await waitFor(() => expect(called("acquire_media_item")).toHaveLength(1), { timeout: 5000 });

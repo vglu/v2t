@@ -32,3 +32,20 @@ export async function grantSendConsent(kind: PendingSend["kind"], host: string):
   const { invoke } = await import("@tauri-apps/api/core");
   await invoke("grant_send_consent", { kind, host });
 }
+
+export type SendConsent = Pick<PendingSend, "kind" | "host">;
+
+export async function listSendConsents(): Promise<SendConsent[]> {
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const list = await invoke<SendConsent[] | null>("list_send_consents");
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function revokeSendConsent(kind: PendingSend["kind"], host: string): Promise<void> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  await invoke("revoke_send_consent", { kind, host });
+}

@@ -15,6 +15,7 @@ import {
 } from "../lib/invokeSafe";
 import { SPEECH_LANGUAGE_OPTIONS } from "../lib/speechLanguages";
 import { BriefServiceFields } from "./BriefServiceFields";
+import { SendConsents } from "./SendConsents";
 import { YouTubeSignIn } from "./YouTubeSignIn";
 import { diarizeBlock, speakersAllowedForLanguage } from "../lib/effectiveSettings";
 import {
@@ -1848,6 +1849,8 @@ export function SettingsPanel({
           <p className="hint">{t("brief.privacy_note")}</p>
         </>
       ) : null}
+
+      <SendConsents />
 
       <p className="settings-section-title">{t("section.other")}</p>
       <label className="field checkbox">

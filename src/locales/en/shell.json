@@ -16,11 +16,44 @@
       "images": "the images and scanned pages",
       "title": "the file name, as the title of the document"
     },
-    "recording_stays": "The recording itself stays on this computer.",
-    "once": "You are asked once, until the service changes.",
-    "summary_why": "A summary is a short retelling with decisions and tasks; an AI model writes it from the text.",
-    "send": "Allow and continue",
-    "cancel": "Cancel"
+    "recording_stays": "The recording itself is not sent: speech is recognised here.",
+    "once": "I will ask once, until you change the service.",
+    "paid": "The service may be paid: check its terms.",
+    "summary_why": "A summary is a short retelling with decisions and tasks; a neural network writes it from the text.",
+    "allow": "Allow",
+    "refuse": "Don't send",
+    "refuse_local": "Don't send, recognise here",
+    "close": "Close"
+  },
+  "service": {
+    "title": "Who writes the summaries",
+    "intro": "Choose a service. Nothing is chosen for you, and nothing is sent before you allow it.",
+    "local": "On this computer",
+    "local_hint": "Ollama or another program of yours. The text stays here.",
+    "gemini": "Gemini",
+    "gemini_hint": "A Google service. Needs your key.",
+    "own": "My own address",
+    "own_hint": "A service that works the same way as OpenAI.",
+    "address": "Address",
+    "not_local": "This address is not on this computer. Choose “My own address” for it.",
+    "name": "Name of the language program, as the service lists it",
+    "key": "Key",
+    "key_saved": "A key is saved; leave empty to keep it",
+    "check": "Check",
+    "checking": "Checking…",
+    "check_ok": "The service answers.",
+    "fill": "Fill in the fields above to continue.",
+    "again": "For another service you will be asked again.",
+    "cancel": "Cancel",
+    "continue": "Continue"
+  },
+  "consents": {
+    "title": "Where your text goes",
+    "hint": "What you allowed to send. For another service you will be asked again.",
+    "none": "Nothing is allowed yet.",
+    "revoke": "Revoke",
+    "revoke_named": "Revoke: {{what}}, {{to}}",
+    "failed": "Could not revoke. Try again."
   },
   "feed": {
     "label": "Records",
@@ -38,6 +71,7 @@
     "unsupported": "unsupported",
     "cancelled": "stopped",
     "text_only": "text ready, no summary",
+    "waits_consent": "text ready, summary waits for permission",
     "incomplete": "summary incomplete"
   },
   "kind": {
@@ -139,7 +173,7 @@
     "show_transcript": "Show the text",
     "hide_transcript": "Hide the text",
     "reason": {
-      "consent": "Sending was not allowed.",
+      "consent": "Nothing was sent: allow sending to make it.",
       "transcript": "The text file could not be read.",
       "key": "The service did not accept the key. Check it in Settings.",
       "limit": "The service asks to wait, or its limit is used up. Try later.",
@@ -170,6 +204,7 @@
     "details_show": "Details ▾",
     "details_hide": "Hide details ▴",
     "summary_failed": "The text is ready, but the summary did not work. You can ask for it again.",
+    "summary_waits": "The text is ready. The summary waits for your permission to send.",
     "refused_next": {
       "waitOrFirefox": "Wait about an hour or press “Use Firefox”, then press “Retry”.",
       "firefox": "Press “Use Firefox”, then press “Retry”.",
@@ -270,7 +305,7 @@
       "apiKey": "The online transcription service has no key.",
       "whisper": "Transcription on this computer is not installed yet.",
       "setup": "The setup is not finished.",
-      "summary": "No service is set up for summaries; only the text will be made."
+      "summary": "Choose a service for summaries. Without it only the text will be made."
     },
     "fix": {
       "ffmpeg": "Install",
@@ -279,7 +314,7 @@
       "apiKey": "Enter the key",
       "whisper": "Install transcription",
       "setup": "Open settings",
-      "summary": "Set up summaries"
+      "summary": "Choose a service"
     }
   }
 }
