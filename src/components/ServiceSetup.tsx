@@ -178,7 +178,13 @@ export function ServiceSetup({
                 ? t("service.checking")
                 : check === "ok"
                   ? t("service.check_ok")
-                  : t(`summary.reason.${check}`)}
+                  : t(
+                      check === "key"
+                        ? "service.check_key"
+                        : check === "limit" || check === "network"
+                          ? `summary.reason.${check}`
+                          : "service.check_failed",
+                    )}
           </p>
         </div>
       ) : null}

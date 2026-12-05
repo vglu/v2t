@@ -42,6 +42,8 @@
     "check": "Check",
     "checking": "Checking…",
     "check_ok": "The service answers.",
+    "check_key": "The service did not accept the key. Check that the key is copied whole.",
+    "check_failed": "The check did not pass. Check the fields above and try again.",
     "fill": "Fill in the fields above to continue.",
     "again": "For another service you will be asked again.",
     "cancel": "Cancel",

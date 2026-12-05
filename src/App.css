@@ -1921,8 +1921,8 @@ button.preferences-depth-tab--active:hover:not(:disabled) {
 .modal-close {
   float: right;
   margin: calc(-1 * var(--space-2)) calc(-1 * var(--space-2)) 0 var(--space-2);
-  min-width: 36px;
-  min-height: 36px;
+  min-width: 44px;
+  min-height: 44px;
   font-size: 20px;
   line-height: 1;
 }
