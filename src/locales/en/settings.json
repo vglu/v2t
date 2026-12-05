@@ -414,12 +414,45 @@
       "accurateOnlyForFdd": "Accurate quality is used only for FDD; this type is made with fast quality.",
       "summaryNeedsService": "A summary service is needed: choose it above, under Summaries.",
       "summaryNeedsKey": "A Google API key is needed.",
-      "summaryNeedsAddress": "The summary service address and model are needed."
+      "summaryNeedsAddress": "The summary service address and model are needed.",
+      "visionNeedsKey": "A Google API key is needed to read pictures."
+    },
+    "rest": {
+      "off": "Off",
+      "running": "Running on port {{port}}",
+      "stopped": "Not running",
+      "failed": "The server did not start",
+      "port_taken": "The port is taken by another program. Choose another port.",
+      "restart": "Restart server",
+      "docs": "REST description (Swagger)",
+      "version": "v2t version {{version}}",
+      "show": "Show",
+      "hide": "Hide",
+      "copy": "Copy",
+      "copied": "Copied ✓",
+      "new_token": "New token",
+      "token_later": "A token is made when the server starts.",
+      "add": "Add",
+      "remove": "Remove",
+      "remove_entry": "Remove {{entry}}",
+      "invalid_host": "Enter only a computer name or address, without http://, port or path.",
+      "invalid_folder": "Enter the full path of a folder.",
+      "invalid_duplicate": "It is already in the list."
+    },
+    "log": {
+      "title": "Log",
+      "open": "Open log file",
+      "copy": "Copy log",
+      "copied": "Log copied ✓",
+      "empty": "The log is empty.",
+      "unavailable": "The log is not available.",
+      "hint": "For support. The latest lines are also under “Show details” on the main screen."
     },
     "paid": {
       "recognition": "The sound is sent to the online service. Your service sets the price.",
       "summary": "Sent to the summary service ({{name}}): the transcript text, screenshots from the video and the file name. The sound is not sent to it. For its price and how it keeps data, see its rules.",
-      "summary_audio": "The sound is sent to the recognition service ({{name}})."
+      "summary_audio": "The sound is sent to the recognition service ({{name}}).",
+      "images": "Pictures and document pages are sent to Google Gemini. Google sets the price."
     },
     "later": {
       "summaryKey": "A Google API key will be needed if you switch summaries on.",
@@ -443,7 +476,7 @@
     },
     "result_blog": "For a blog the text is usually enough; the rest is as you wish.",
     "old_settings": "Old settings window",
-    "old_settings_hint": "Downloading programs and speech models, and the buttons of the REST server, are still there.",
+    "old_settings_hint": "Downloading programs and speech models is still there.",
     "group": {
       "result": "Results",
       "recognition": "Speech recognition",

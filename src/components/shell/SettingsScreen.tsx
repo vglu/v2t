@@ -1,8 +1,8 @@
 /**
  * The settings screen (card 102), built from the catalogue of card 82: the
  * simple fields, and the advanced ones behind one button. Every field is saved
- * at once (ADR 0002). The advanced groups fold (card 103); pictures and the
- * developer group are card 104.
+ * at once (ADR 0002). The advanced groups fold (card 103); the REST server and
+ * the log have blocks of their own (card 104).
  */
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { useEffect, useRef, useState } from "react";
@@ -21,7 +21,9 @@ import {
 } from "../../lib/settingsCatalog";
 import type { SettingKey } from "../../lib/settingsFocus";
 import { SPEECH_LANGUAGE_OPTIONS } from "../../lib/speechLanguages";
-import type { ApiServerSettings, AppSettings, WhisperModelMeta } from "../../types/settings";
+import type { AppSettings, WhisperModelMeta } from "../../types/settings";
+import { LogSettings } from "./LogSettings";
+import { RestSettings, type RestServer } from "./RestSettings";
 import { SendConsents } from "../SendConsents";
 import { ServiceSetup } from "../ServiceSetup";
 import { YouTubeSignIn, type SignInFields } from "../YouTubeSignIn";
@@ -44,8 +46,11 @@ type Props = {
   focus: SettingFocus | null;
   documentsPath: string | null;
   onBack: () => void;
-  /** Downloads of components and models and the REST buttons live there still. */
+  /** Downloads of components and models live there still. */
   onOpenOld: () => void;
+  rest: RestServer;
+  /** The lines of the log of the main screen. */
+  logLines: () => string[];
   /** Shows another field, from the reason beside this one. */
   onGo: (key: SettingKey) => void;
 };
@@ -201,6 +206,8 @@ export function SettingsScreen({
   onBack,
   onOpenOld,
   onGo,
+  rest,
+  logLines,
 }: Props) {
   const { t } = useTranslation("settings");
   const { t: tQueue } = useTranslation("queue");
@@ -423,42 +430,6 @@ export function SettingsScreen({
     };
   };
 
-  /** The parts of the REST server: each is written into the object as it is now. */
-  const restControls = (): Control[] => {
-    const api = settings.apiServer;
-    return Object.entries(SETTINGS_CATALOG.apiServer.parts!)
-      .filter(([, part]) => part.visible(settings))
-      .map(([name, part]) => {
-        const key = name as keyof ApiServerSettings;
-        const value = api[key];
-        const lines = Array.isArray(value) || key === "allowedFolders" || key === "webhookAllowedHosts";
-        const secret = part.control === "secret";
-        return {
-          id: `apiServer.${key}`,
-          kind: part.control,
-          ...catalogWords(t, part),
-          stored:
-            part.control === "toggle"
-              ? Boolean(value)
-              : Array.isArray(value)
-                ? value.join("\n")
-                : String(value ?? ""),
-          lines,
-          hasSecret: secret && Boolean(value),
-          change: (entered) => (fresh) => ({
-            apiServer: {
-              ...fresh.apiServer,
-              [key]: lines
-                ? asList(entered, /\n/)
-                : part.control === "number"
-                  ? Math.min(65535, asNumber(entered))
-                  : entered,
-            },
-          }),
-        };
-      });
-  };
-
   const box = (key: SettingKey, children: React.ReactNode) => (
     <SettingBox key={key} name={key} found={target === key}>
       {children}
@@ -602,12 +573,7 @@ export function SettingsScreen({
       case "briefProvider":
         return service();
       case "apiServer":
-        return box(
-          "apiServer",
-          restControls().map((control) => (
-            <SettingControlView key={control.id} control={control} saves={saves} />
-          )),
-        );
+        return box("apiServer", <RestSettings settings={settings} saves={saves} server={rest} />);
       default:
         return box(entry.key, <SettingControlView control={generic(entry)} saves={saves} />);
     }
@@ -635,7 +601,11 @@ export function SettingsScreen({
           <FoldingGroup
             key={group}
             title={title}
-            startOpen={group === "recognition" || own.some((e) => e.key in saves.drafts)}
+            startOpen={
+              group === "recognition" ||
+              // The parts of the REST server are drafted as "apiServer.port".
+              own.some((e) => Object.keys(saves.drafts).some((id) => id.split(".")[0] === e.key))
+            }
           >
             {group === "result" ? <p className="hint">{t("screen.result_blog")}</p> : null}
             {own.sort((a, b) => place(a.key) - place(b.key)).map(field)}
@@ -688,6 +658,7 @@ export function SettingsScreen({
       {advanced ? (
         <div data-testid="settings-advanced">
           {groups("advanced")}
+          <LogSettings lines={logLines} />
           <section className="settings-group">
             <button type="button" data-testid="settings-open-old" onClick={onOpenOld}>
               {t("screen.old_settings")}

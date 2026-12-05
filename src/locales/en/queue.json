@@ -205,8 +205,10 @@
     "visionInput": "text extraction from images and documents writes only the text"
   },
   "broken_links": {
-    "path_label": "Links file path",
-    "path_placeholder": "e.g. C:\\\\temp\\\\err_link.txt"
+    "where": "The file broken_links.txt goes to the results folder.",
+    "saved": "Saved: {{file}}",
+    "failed": "Could not save: {{file}}",
+    "show_in_folder": "Show in folder"
   },
   "error": {
     "open_folder": "Could not open folder: {{message}}",

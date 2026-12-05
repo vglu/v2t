@@ -205,8 +205,10 @@
     "visionInput": "із зображень і документів видобувається лише текст"
   },
   "broken_links": {
-    "path_label": "Шлях до файлу з посиланнями",
-    "path_placeholder": "напр. C:\\\\temp\\\\err_link.txt"
+    "where": "Файл broken_links.txt потрапляє в теку результатів.",
+    "saved": "Збережено: {{file}}",
+    "failed": "Не вдалося зберегти: {{file}}",
+    "show_in_folder": "Показати в теці"
   },
   "error": {
     "open_folder": "Не вдалося відкрити теку: {{message}}",

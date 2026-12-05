@@ -205,8 +205,10 @@
     "visionInput": "из изображений и документов извлекается только текст"
   },
   "broken_links": {
-    "path_label": "Файл со ссылками",
-    "path_placeholder": "например C:\\\\temp\\\\err_link.txt"
+    "where": "Файл broken_links.txt попадает в папку результатов.",
+    "saved": "Сохранено: {{file}}",
+    "failed": "Не удалось сохранить: {{file}}",
+    "show_in_folder": "Показать в папке"
   },
   "error": {
     "open_folder": "Не удалось открыть папку: {{message}}",

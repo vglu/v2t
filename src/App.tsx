@@ -93,6 +93,9 @@ export default function App() {
   const [documentsPath, setDocumentsPath] = useState<string | null>(null);
   const [appVersion, setAppVersion] = useState<string | null>(null);
   const [apiInfo, setApiInfo] = useState<ApiServerInfo | null>(null);
+  /** Why the REST server did not start the last time. */
+  const [apiError, setApiError] = useState<string | null>(null);
+  const logLinesRef = useRef<string[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [retryingLoad, setRetryingLoad] = useState(false);
   /** Latest settings, also for callbacks that outlive the render that made them.
@@ -133,8 +136,10 @@ export default function App() {
       try {
         const info = await operation();
         syncApiInfo(info);
+        setApiError(null);
         return info;
       } catch (error) {
+        setApiError(error instanceof Error ? error.message : String(error));
         // The token may already be persisted even if the server failed to bind.
         const info = await getApiServerInfo();
         if (info) syncApiInfo(info);
@@ -305,7 +310,7 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settingsHydrated]);
 
-  // App version (from the bundle) + REST API status for the header badge.
+  // App version (from the bundle) for the header; REST status for the settings.
   // Both are best-effort: outside the Tauri runtime they stay null/hidden.
   useEffect(() => {
     void getAppVersion().then(setAppVersion);
@@ -535,16 +540,6 @@ export default function App() {
               <span className="app-version-badge__ver" data-testid="app-version">
                 v{appVersion}
               </span>
-              {/* Said only when the server is on: "off" tells a person nothing. */}
-              {apiInfo?.running ? (
-                <span
-                  className="app-version-badge__api app-version-badge__api--on"
-                  data-testid="api-status"
-                  title={`${apiInfo.baseUrl}/v1/docs`}
-                >
-                  {`API :${apiInfo.port}`}
-                </span>
-              ) : null}
             </span>
           ) : null}
           <select
@@ -628,9 +623,18 @@ export default function App() {
             onBack={() => setView("queue")}
             onOpenOld={() => openPreferences()}
             onGo={focusSetting}
+            rest={{
+              info: apiInfo,
+              error: apiError,
+              appVersion,
+              onRestart: () => runApiOperation(apiServerApply),
+              onRegenerate: regenerateApiToken,
+            }}
+            logLines={() => logLinesRef.current}
           />
         ) : null}
         <QueuePanel
+          logLinesRef={logLinesRef}
           settings={settings}
           readinessComplete={readinessComplete}
           settingsReady={settingsHydrated}
