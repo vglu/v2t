@@ -194,7 +194,7 @@
     "error_no_label": "Error: {{detail}}",
     "retry_enqueued": "Retry enqueued: {{title}}",
     "broken_links_saving": "Saving broken links → {{file}}",
-    "broken_links_saved": "Broken links updated: {{count}} entries kept → {{file}}",
+    "broken_links_saved": "Broken links saved: {{count}} entries in the file → {{file}}",
     "session_log_unavailable": "Could not open session log file (run inside the app or log unavailable)",
     "setting_not_applied": "Will not be created: {{what}} — {{why}}"
   },

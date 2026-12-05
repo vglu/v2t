@@ -24,6 +24,8 @@ export type Control = {
   /** A secret that is saved; it is never put on the screen. */
   hasSecret?: boolean;
   placeholder?: string;
+  /** What was saved does not work: the field is marked. */
+  invalid?: boolean;
   /** Why it cannot work, what it costs: said under the control. */
   notes?: Array<{ text: string; warn?: boolean; go?: () => void }>;
   /** A long explanation, behind "More". */
@@ -170,6 +172,7 @@ export function SettingControlView({ control, saves }: { control: Control; saves
             {...typed}
             type={kind === "secret" ? "password" : kind === "number" ? "number" : "text"}
             min={kind === "number" ? 0 : undefined}
+            aria-invalid={control.invalid || undefined}
             autoComplete="off"
             placeholder={control.hasSecret ? t("screen.key_saved") : control.placeholder}
           />

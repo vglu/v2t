@@ -36,6 +36,29 @@ export function isWebhookHost(entry: string): boolean {
   }
 }
 
+/** A webhook sent there stays on this computer or in the local network. */
+export function isInsideAddress(entry: string): boolean {
+  const bare = entry.replace(/^\[(.*)\]$/, "$1");
+  let host: string;
+  try {
+    host = new URL(`http://${bare.includes(":") ? `[${bare}]` : bare}/`).hostname;
+  } catch {
+    return false;
+  }
+  host = host.replace(/\.$/, "");
+  if (host === "localhost" || /^\[(::1\]|f[cd]|fe[89ab])/.test(host)) return true;
+  return /^(10|127|192\.168|169\.254|172\.(1[6-9]|2\d|3[01]))(\.\d+){2,3}$/.test(host);
+}
+
+/** Why the server did not start. Rust ends every such line with the question
+ * "is the port already in use?", so only the system's own words are read. */
+export function startFailure(error: string): "port_taken" | "port_denied" | "failed" {
+  const reason = error.replace("(is the port already in use?)", "");
+  if (/address already in use|os error (10048|98|48)\b/i.test(reason)) return "port_taken";
+  if (/permission denied|os error (10013|13)\b/i.test(reason)) return "port_denied";
+  return "failed";
+}
+
 /** REST takes full paths only. */
 export function isFullPath(entry: string): boolean {
   return isProbablyWindows() ? /^([a-z]:[\\/]|\\\\)/i.test(entry) : entry.startsWith("/");
@@ -63,6 +86,9 @@ function ListEditor({
   const id = `apiServer.${name}`;
   const draft = saves.drafts[id] as string[] | undefined;
   const shown = (draft ?? stored).filter((entry) => entry.trim());
+  const inside = folders
+    ? []
+    : [...new Set([...shown, entered.trim()])].filter((e) => e && isInsideAddress(e));
 
   const add = (value: string) => {
     const entry = value.trim();
@@ -107,7 +133,7 @@ function ListEditor({
           autoComplete="off"
           aria-describedby={hintId}
           aria-invalid={problem !== null}
-          placeholder={folders ? "D:\\Recordings" : "hooks.example.com"}
+          placeholder={t(folders ? "screen.rest.example_folder" : "screen.rest.example_host")}
           value={entered}
           onChange={(e) => {
             setEntered(e.target.value);
@@ -147,6 +173,11 @@ function ListEditor({
       <p className="hint" id={hintId}>
         {words.hint}
       </p>
+      {inside.length > 0 ? (
+        <p className="setting-note setting-note--warn" data-testid="inside-network">
+          {t("screen.rest.inside_network", { entry: inside.join(", ") })}
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -165,8 +196,26 @@ export function RestSettings({
   const api = settings.apiServer;
   const { info, error } = server;
   const [tokenShown, setTokenShown] = useState(false);
-  const [copied, setCopied] = useState(false);
+  /** What the last press of a "Copy" button did. */
+  const [copied, setCopied] = useState<{ what: "token" | "address"; ok: boolean } | null>(null);
+  /** A new token was made while the block was open. */
+  const [replaced, setReplaced] = useState(false);
   const [busy, setBusy] = useState(false);
+
+  const copy = (what: "token" | "address", text: string) =>
+    void Promise.resolve()
+      .then(() => navigator.clipboard.writeText(text))
+      .then(
+        () => setCopied({ what, ok: true }),
+        () => setCopied({ what, ok: false }),
+      );
+  const copyResult = (what: "token" | "address") => (
+    <p role="status" className="hint">
+      {copied?.what !== what
+        ? ""
+        : t(copied.ok ? "screen.rest.copied" : "screen.rest.copy_failed")}
+    </p>
+  );
 
   /** The reason of a failure is already in `server.error`. */
   const run = async (operation: () => Promise<unknown>, done?: () => void) => {
@@ -194,45 +243,77 @@ export function RestSettings({
   const write = <K extends keyof ApiServerSettings>(key: K, value: ApiServerSettings[K]) =>
     (fresh: AppSettings) => ({ apiServer: { ...fresh.apiServer, [key]: value } });
 
-  const control = (key: "enabled" | "port"): Control => ({
-    id: `apiServer.${key}`,
-    kind: parts[key].control,
-    ...catalogWords(t, parts[key]),
-    stored: key === "enabled" ? api.enabled : String(api.port),
-    change: (entered) =>
-      key === "enabled"
-        ? write("enabled", Boolean(entered))
-        : write("port", Math.min(65535, Math.max(0, Math.floor(Number(entered) || 0)))),
-  });
+  const failure = api.enabled && error !== null ? startFailure(error) : null;
 
-  const failed = api.enabled && error !== null;
+  const control = (key: "enabled" | "port"): Control => {
+    const words = catalogWords(t, parts[key]);
+    return {
+      id: `apiServer.${key}`,
+      kind: parts[key].control,
+      ...words,
+      hint:
+        key === "enabled" && !api.enabled
+          ? `${words.hint} ${t("screen.rest.off_by_default")}`
+          : words.hint,
+      invalid: key === "port" && (failure === "port_taken" || failure === "port_denied"),
+      stored: key === "enabled" ? api.enabled : String(api.port),
+      change: (entered) =>
+        key === "enabled"
+          ? write("enabled", Boolean(entered))
+          : write("port", Math.min(65535, Math.max(0, Math.floor(Number(entered) || 0)))),
+    };
+  };
+
   const status = !api.enabled
     ? t("screen.rest.off")
-    : failed
-      ? t(error.includes("already in use") ? "screen.rest.port_taken" : "screen.rest.failed")
+    : failure
+      ? t("screen.rest.not_running")
       : info?.running
         ? t("screen.rest.running", { port: info.port })
         : t("screen.rest.stopped");
+  const address = `http://127.0.0.1:${api.port}`;
+  // `curl` alone is another command in Windows PowerShell.
+  const example = `${isProbablyWindows() ? "curl.exe" : "curl"} -H "Authorization: Bearer ${t("screen.rest.your_token")}" ${address}/v1/health`;
   const token = api.bearerToken;
   const tokenWords = catalogWords(t, parts.bearerToken);
 
   return (
     <>
+      <p className="hint">{t("screen.rest.intro")}</p>
+      {server.appVersion ? (
+        <div>
+          <p className="setting-label">{t("screen.rest.about")}</p>
+          <p className="hint" data-testid="rest-version">
+            {t("screen.rest.version", { version: server.appVersion })}
+          </p>
+        </div>
+      ) : null}
       <div data-testid="rest-status">
         <p
-          className={failed ? "setting-error" : "setting-path"}
-          role={failed ? "alert" : "status"}
+          className={failure ? "setting-error" : "setting-path"}
+          role={failure ? "alert" : "status"}
         >
           {status}
         </p>
-        {failed ? <p className="setting-path">{error}</p> : null}
+        {failure ? (
+          <>
+            <p className="setting-path">{t(`screen.rest.${failure}`)}</p>
+            {failure === "port_taken" ? (
+              <p className="hint">
+                {t("screen.rest.try_port", {
+                  port: api.port < 65535 ? api.port + 1 : api.port - 1,
+                })}
+              </p>
+            ) : null}
+            <details>
+              <summary>{t("screen.rest.details")}</summary>
+              <pre>{error}</pre>
+            </details>
+          </>
+        ) : null}
       </div>
-      {server.appVersion ? (
-        <p className="hint" data-testid="rest-version">
-          {t("screen.rest.version", { version: server.appVersion })}
-        </p>
-      ) : null}
       <SettingControlView control={control("enabled")} saves={saves} />
+      {!api.enabled ? <p className="hint">{t("screen.rest.docs_later")}</p> : null}
       {parts.port.visible(settings) ? (
         <>
           <div className="setting-row">
@@ -246,6 +327,26 @@ export function RestSettings({
             ) : null}
           </div>
           <SettingControlView control={control("port")} saves={saves} />
+          <div role="group" aria-label={t("screen.rest.address")}>
+            <p className="setting-label">{t("screen.rest.address")}</p>
+            <div className="setting-row">
+              <code className="setting-path" data-testid="rest-address">
+                {address}
+              </code>
+              <button
+                type="button"
+                aria-label={t("screen.rest.copy_address")}
+                onClick={() => copy("address", address)}
+              >
+                {t("screen.rest.copy")}
+              </button>
+            </div>
+            {copyResult("address")}
+            <p className="hint">{t("screen.rest.example")}</p>
+            <pre className="setting-example" data-testid="rest-example">
+              {example}
+            </pre>
+          </div>
           <div role="group" aria-label={tokenWords.label}>
             <p className="setting-label">{tokenWords.label}</p>
             <div className="setting-row">
@@ -262,15 +363,7 @@ export function RestSettings({
                   <button type="button" onClick={() => setTokenShown((was) => !was)}>
                     {tokenShown ? t("screen.rest.hide") : t("screen.rest.show")}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void navigator.clipboard.writeText(token).then(
-                        () => setCopied(true),
-                        () => setTokenShown(true),
-                      )
-                    }
-                  >
+                  <button type="button" onClick={() => copy("token", token)}>
                     {t("screen.rest.copy")}
                   </button>
                 </>
@@ -282,17 +375,22 @@ export function RestSettings({
                 disabled={busy}
                 onClick={() =>
                   void run(server.onRegenerate, () => {
-                    setCopied(false);
+                    setCopied(null);
                     setTokenShown(true);
+                    setReplaced(true);
                   })
                 }
               >
                 {t("screen.rest.new_token")}
               </button>
             </div>
-            <p role="status" className="hint">
-              {copied ? t("screen.rest.copied") : ""}
-            </p>
+            {copyResult("token")}
+            {replaced ? (
+              <>
+                <p className="setting-note setting-note--warn">{t("screen.rest.shown_once")}</p>
+                <p className="setting-note setting-note--warn">{t("screen.rest.old_stopped")}</p>
+              </>
+            ) : null}
             <p className="hint">{tokenWords.hint}</p>
           </div>
           {(["webhookAllowedHosts", "allowedFolders"] as const).map((key) => (

@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 fn normalize_url_for_retry(url: &str) -> String {
     let trimmed = url.trim();
@@ -50,13 +50,49 @@ fn normalize_url_for_retry(url: &str) -> String {
     out
 }
 
-/// Keep only failed URLs from an existing links file.
+/// Adds to a links file the `urls` it does not hold yet, compared after
+/// `normalize_url_for_retry`. The lines already there stay as they are, except
+/// those named in `moved`. Returns how many lines the file then holds.
+fn add_links(path: &Path, urls: &[String], moved: &HashSet<String>) -> Result<u32, String> {
+    let raw = match fs::read_to_string(path) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        // A file that cannot be read must not be written over.
+        Err(e) => return Err(format!("Read links file failed: {e}")),
+    };
+
+    let mut lines: Vec<&str> = Vec::new();
+    let mut seen = HashSet::new();
+    for line in raw.lines() {
+        let t = line.trim_start_matches('\u{feff}').trim();
+        if t.is_empty() {
+            continue;
+        }
+        let norm = normalize_url_for_retry(t);
+        if !moved.contains(&norm) {
+            seen.insert(norm);
+            lines.push(line);
+        }
+    }
+    for url in urls {
+        let norm = normalize_url_for_retry(url);
+        if !moved.contains(&norm) && seen.insert(norm) {
+            lines.push(url);
+        }
+    }
+
+    let body: String = lines.iter().map(|l| format!("{l}\n")).collect();
+    fs::write(path, body).map_err(|e| format!("Write links file failed: {e}"))?;
+    Ok(lines.len() as u32)
+}
+
+/// Add the failed URLs to a links file, which is created when it is missing.
+/// Nothing saved earlier is dropped: the app does not know which of those links
+/// have been downloaded since. A link that turned out to be unsupported moves to
+/// `<name>.unsupported.txt` next to the file.
 ///
-/// If `links_file_path` doesn't exist, the file is created with `failed_urls`
-/// (de-duplicated, preserving input order).
-///
-/// If `copy_to_dir` is provided, we also write a copy into that directory
-/// using the same basename as `links_file_path`.
+/// If `copy_to_dir` is provided, the same links are also added to a file of the
+/// same name there.
 pub fn save_failed_links_sidecar(
     links_file_path: &Path,
     failed_urls: &[String],
@@ -72,11 +108,6 @@ pub fn save_failed_links_sidecar(
 
     if failed_urls_trimmed.is_empty() {
         return Ok(0);
-    }
-
-    let mut failed_norm = HashSet::new();
-    for u in &failed_urls_trimmed {
-        failed_norm.insert(normalize_url_for_retry(u));
     }
 
     let unsupported_urls_trimmed: Vec<String> = unsupported_urls
@@ -107,91 +138,25 @@ pub fn save_failed_links_sidecar(
         parent.join(format!("{stem}.unsupported.txt"))
     };
 
-    let mut kept_lines: Vec<String> = Vec::new();
-    if links_file_path.is_file() {
-        let raw = fs::read_to_string(links_file_path)
-            .map_err(|e| format!("Read links file failed: {e}"))?;
-        for line in raw.lines() {
-            let t = line.trim();
-            if t.is_empty() {
-                continue;
-            }
-            let norm = normalize_url_for_retry(t);
-            if failed_norm.contains(&norm) && !unsupported_norm.contains(&norm) {
-                kept_lines.push(t.to_string());
-            }
-        }
-    } else {
-        // Create new file with failed URLs (de-dup, preserve order).
-        let mut seen = HashSet::new();
-        for u in failed_urls_trimmed {
-            let norm = normalize_url_for_retry(&u);
-            if seen.insert(norm.clone()) && !unsupported_norm.contains(&norm) {
-                kept_lines.push(u);
-            }
-        }
-    }
-
     // Ensure parent dir exists.
     if let Some(parent) = links_file_path.parent() {
         fs::create_dir_all(parent)
             .map_err(|e| format!("Create links file parent failed: {e}"))?;
     }
 
-    let body = if kept_lines.is_empty() {
-        String::new()
-    } else {
-        kept_lines.join("\n") + "\n"
-    };
-    fs::write(links_file_path, body).map_err(|e| format!("Write links file failed: {e}"))?;
+    // The unsupported file first: a link must be there before it leaves the other.
+    if !unsupported_urls_trimmed.is_empty() {
+        add_links(&unsupported_file_path, &unsupported_urls_trimmed, &HashSet::new())?;
+    }
+
+    let count = add_links(links_file_path, &failed_urls_trimmed, &unsupported_norm)?;
 
     if let Some(copy_dir) = copy_to_dir {
-        let copy_path: PathBuf = copy_dir.join(basename);
-        if let Some(parent) = copy_path.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        fs::write(&copy_path, fs::read_to_string(links_file_path).unwrap_or_default())
-            .map_err(|e| format!("Write copy links file failed: {e}"))?;
+        let _ = fs::create_dir_all(copy_dir);
+        add_links(&copy_dir.join(basename), &failed_urls_trimmed, &unsupported_norm)?;
     }
 
-    // Write unsupported URLs sidecar file next to broken links file.
-    if !unsupported_urls_trimmed.is_empty() {
-        // Mirror existing file update behavior: only keep lines that still
-        // belong to current unsupported set.
-        let mut kept_unsupported: Vec<String> = Vec::new();
-        if unsupported_file_path.is_file() {
-            let raw = fs::read_to_string(&unsupported_file_path)
-                .map_err(|e| format!("Read unsupported links file failed: {e}"))?;
-            for line in raw.lines() {
-                let t = line.trim();
-                if t.is_empty() {
-                    continue;
-                }
-                let norm = normalize_url_for_retry(t);
-                if unsupported_norm.contains(&norm) {
-                    kept_unsupported.push(t.to_string());
-                }
-            }
-        } else {
-            let mut seen = HashSet::new();
-            for u in unsupported_urls_trimmed {
-                let norm = normalize_url_for_retry(&u);
-                if seen.insert(norm) {
-                    kept_unsupported.push(u);
-                }
-            }
-        }
-
-        let body = if kept_unsupported.is_empty() {
-            String::new()
-        } else {
-            kept_unsupported.join("\n") + "\n"
-        };
-        fs::write(&unsupported_file_path, body)
-            .map_err(|e| format!("Write unsupported links file failed: {e}"))?;
-    }
-
-    Ok(kept_lines.len() as u32)
+    Ok(count)
 }
 
 #[cfg(test)]

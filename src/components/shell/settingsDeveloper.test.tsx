@@ -301,7 +301,7 @@ describe("REST: the state", () => {
   it("starts with who needs it, then the version, the state and the switch", async () => {
     await openAdvanced();
     const text = setting("apiServer").textContent!;
-    expect(text.indexOf("only if you connect another program")).toBe(0);
+    expect(text.startsWith("Needed only if you connect another program")).toBe(true);
     const at = [
       screen.getByTestId("rest-version"),
       screen.getByTestId("rest-status"),

@@ -804,7 +804,7 @@ button.format-plaque:disabled {
   min-width: 136px;
 }
 
-/* With the field for broken links the actions need a line of their own. */
+/* With the block for broken links the actions need a line of their own. */
 .queue-run-row:has(.broken-links-save) {
   flex: 1 1 100%;
   justify-content: flex-start;
@@ -821,12 +821,6 @@ button.format-plaque:disabled {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
-}
-
-.broken-links-input,
-input[type="text"].broken-links-input {
-  width: 240px;
-  max-width: 100%;
 }
 
 .queue-lane h4 {
@@ -3284,10 +3278,6 @@ button.summary-time {
   font-size: 24px;
 }
 
-.shell .broken-links-input {
-  flex: 1 1 220px;
-}
-
 /* From 760px the window does not scroll: the feed and the screen scroll by
  * themselves, so that the feed ends where the window ends. */
 @media (min-width: 760px) {
@@ -3895,6 +3885,18 @@ button.summary-time {
 .setting-label {
   margin: 0;
   font-weight: 600;
+}
+
+.setting input[aria-invalid="true"] {
+  border-color: var(--bad);
+}
+
+.setting-example {
+  align-self: stretch;
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 12px;
 }
 
 .setting-path {
