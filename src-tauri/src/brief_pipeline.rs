@@ -1166,6 +1166,27 @@ fn parse_vtt_start_time(line: &str) -> Option<f64> {
 mod tests {
     use super::*;
 
+    /// "Check" must try the key in the window, not the one saved earlier.
+    #[test]
+    fn card100_the_check_takes_the_typed_gemini_key_first() {
+        struct Saved;
+        impl SecretStore for Saved {
+            fn get(&self, _: SecretSlot) -> Result<Option<String>, String> {
+                Ok(Some("saved".to_string()))
+            }
+            fn set(&self, _: SecretSlot, _: &str) -> Result<(), String> {
+                Err("the check writes nothing".to_string())
+            }
+        }
+        let gemini = |typed: &str| {
+            TypedFirst { gemini: typed, saved: &Saved }
+                .get(SecretSlot::GeminiApiKey)
+                .unwrap()
+        };
+        assert_eq!(gemini("typed").as_deref(), Some("typed"));
+        assert_eq!(gemini("").as_deref(), Some("saved"));
+    }
+
     #[tokio::test]
     async fn card47_stop_during_document_generation_is_cancelled() {
         struct NullSink;
