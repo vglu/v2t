@@ -45,6 +45,10 @@ function mockBackend(patch: Partial<AppSettings>) {
   });
   const apply = () => {
     running = false;
+    // As Rust does: the first token is written before the port is taken.
+    if (file.apiServer.enabled && !file.apiServer.bearerToken) {
+      file = { ...file, apiServer: { ...file.apiServer, bearerToken: "first-token" } };
+    }
     if (file.apiServer.enabled && bindError) throw bindError;
     running = file.apiServer.enabled;
     return info();
@@ -164,14 +168,48 @@ describe("REST: the token", () => {
     expect(screen.getByTestId("rest-token")).toHaveValue("rotated-token");
     expect(saved).toHaveLength(0);
   });
+
+  /** Writes made after the token appeared: the next field, then the header. */
+  async function saveOtherThings() {
+    const port = within(setting("apiServer")).getByRole("spinbutton");
+    fireEvent.change(port, { target: { value: "9999" } });
+    fireEvent.blur(port);
+    await settle();
+    expect(saved.at(-1)?.apiServer.port).toBe(9999);
+    const byField = saved.at(-1)?.apiServer.bearerToken;
+    fireEvent.change(screen.getByTestId("header-language-switcher"), { target: { value: "de" } });
+    await settle();
+    expect(saved.at(-1)?.uiLanguage).toBe("de");
+    return [byField, saved.at(-1)?.apiServer.bearerToken];
+  }
+
+  it.each([
+    ["the first one, made by turning the server on", null],
+    ["the first one, when the server then fails to start", "bind failed"],
+  ])("is kept on later saves: %s", async (_name, error) => {
+    await openAdvanced(server({ enabled: false, bearerToken: "" }));
+    bindError = error;
+    await click(within(setting("apiServer")).getByRole("checkbox"));
+    expect(await saveOtherThings()).toEqual(["first-token", "first-token"]);
+  });
+
+  it("is kept on later saves when the restart after a new one fails", async () => {
+    running = true;
+    await openAdvanced(server());
+    bindError = "bind failed";
+    await click(button("New token"));
+    expect(screen.getByTestId("rest-status")).toHaveTextContent("bind failed");
+    expect(await saveOtherThings()).toEqual(["rotated-token", "rotated-token"]);
+  });
 });
 
 describe("REST: the state", () => {
-  it("says off, with the version, and nothing about the API in the header", async () => {
+  it("says off, with the version, and neither is in the header", async () => {
     await openAdvanced();
     expect(screen.getByTestId("rest-status")).toHaveTextContent("Off");
     expect(screen.getByTestId("rest-version")).toHaveTextContent("3.0.0");
     expect(screen.queryByTestId("api-status")).toBeNull();
+    expect(document.querySelector(".app-header")).not.toHaveTextContent("3.0.0");
     expect(calls.map((c) => c.cmd)).not.toContain("api_server_apply");
   });
 
