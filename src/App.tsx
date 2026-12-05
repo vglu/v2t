@@ -310,7 +310,7 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settingsHydrated]);
 
-  // App version (from the bundle) for the header; REST status for the settings.
+  // App version (from the bundle) and REST status, both for the settings.
   // Both are best-effort: outside the Tauri runtime they stay null/hidden.
   useEffect(() => {
     void getAppVersion().then(setAppVersion);
@@ -535,13 +535,6 @@ export default function App() {
           <h1>Video to Text</h1>
         </div>
         <div className="app-header-actions">
-          {appVersion ? (
-            <span className="app-version-badge" data-testid="app-version-badge">
-              <span className="app-version-badge__ver" data-testid="app-version">
-                v{appVersion}
-              </span>
-            </span>
-          ) : null}
           <select
             className="app-lang-select"
             data-testid="header-language-switcher"

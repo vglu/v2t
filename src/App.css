@@ -297,25 +297,6 @@ progress {
   padding-inline: 8px;
 }
 
-.app-version-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-right: auto;
-  font: 12px var(--mono);
-  color: var(--muted);
-}
-
-.app-version-badge__api {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 1px 8px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-}
-
-.app-version-badge__api::before,
 .api-server-pip {
   content: "";
   width: 7px;
@@ -325,18 +306,14 @@ progress {
   background: var(--edge);
 }
 
-.app-version-badge__api--on {
-  color: var(--ok);
-  background: var(--ok-bg);
-}
-
-.app-version-badge__api--on::before,
 .api-server-pip--on {
   background: var(--ok);
 }
 
+/* The first of the actions: they stand at the end of the header row. */
 select.app-lang-select {
   width: 84px;
+  margin-left: auto;
 }
 
 /* ───────── notices ───────── */
@@ -3590,10 +3567,6 @@ button.summary-time {
 
   .onboarding-radio {
     align-items: center;
-  }
-
-  .app-version-badge {
-    margin: 0 0 0 auto;
   }
 
   select.app-lang-select {

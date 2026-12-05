@@ -175,12 +175,13 @@ describe("REST: the token", () => {
     fireEvent.change(port, { target: { value: "9999" } });
     fireEvent.blur(port);
     await settle();
-    expect(saved.at(-1)?.apiServer.port).toBe(9999);
-    const byField = saved.at(-1)?.apiServer.bearerToken;
+    const last = () => saved[saved.length - 1];
+    expect(last().apiServer.port).toBe(9999);
+    const byField = last().apiServer.bearerToken;
     fireEvent.change(screen.getByTestId("header-language-switcher"), { target: { value: "de" } });
     await settle();
-    expect(saved.at(-1)?.uiLanguage).toBe("de");
-    return [byField, saved.at(-1)?.apiServer.bearerToken];
+    expect(last().uiLanguage).toBe("de");
+    return [byField, last().apiServer.bearerToken];
   }
 
   it.each([

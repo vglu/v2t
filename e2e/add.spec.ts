@@ -17,7 +17,7 @@ async function start(page: Page, replies: Record<string, unknown> = {}) {
   Object.assign(state.replies, replies);
   await installTauriMock(page, state);
   await page.goto("/");
-  await expect(page.getByTestId("app-version")).toBeVisible();
+  await expect(page.getByTestId("open-preferences-header")).toBeVisible();
 }
 
 /** Counts what the person does: one click, paste, choice in a dialog or drop each. */
@@ -98,7 +98,7 @@ for (const lang of ["en", "ru", "uk"] as const) {
         shot.state(baseSettings({ uiLanguage: lang, geminiApiKey: "made-up" })),
       );
       await page.goto("/");
-      await expect(page.getByTestId("app-version")).toBeVisible();
+      await expect(page.getByTestId("open-preferences-header")).toBeVisible();
       await shot.open?.(page);
 
       for (const selector of selectors) {

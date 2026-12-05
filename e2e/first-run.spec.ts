@@ -9,7 +9,7 @@ for (const lang of ["en", "ru", "uk"] as const) {
     const shot = screens["first-run"];
     await installTauriMock(page, shot.state(baseSettings({ uiLanguage: lang })));
     await page.goto("/");
-    await expect(page.getByTestId("app-version")).toBeVisible();
+    await expect(page.getByTestId("open-preferences-header")).toBeVisible();
     await shot.open?.(page);
 
     // The example, and the way to choose a file: the first run has no other.

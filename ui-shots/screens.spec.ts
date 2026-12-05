@@ -40,7 +40,6 @@ for (const name of names) {
             page.on("pageerror", (error) => crashes.push(`crash: ${error.message}`));
 
             await page.goto("/");
-            await expect(page.getByTestId("app-version")).toBeVisible();
             // The saved language is applied after the settings are read.
             const words = JSON.parse(readFileSync(`src/locales/${language}/common.json`, "utf8"));
             await expect(page.getByTestId("open-preferences-header")).toHaveText(words.preferences.open);

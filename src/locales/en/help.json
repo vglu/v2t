@@ -74,7 +74,7 @@
     "c6_want": "A folder of recordings",
     "c6_do": "Use Files & folders. Power (or Custom) can scan subfolders recursively.",
     "c7_want": "Another program on this PC should submit jobs",
-    "c7_do": "Tools & advanced → REST API (127.0.0.1 only). Open Swagger at http://127.0.0.1:8788/v1/docs when the API badge shows on.",
+    "c7_do": "Settings → Show advanced settings → For developers → REST API (127.0.0.1 only). When it says it is running, open “REST description (Swagger)” there.",
     "c8_want": "Slides, screenshots, or PDFs to text",
     "c8_do": "Tools & advanced → Vision / OCR → Gemini Vision plus a Google API key. Dropped images otherwise error."
   },
