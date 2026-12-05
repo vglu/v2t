@@ -348,7 +348,9 @@ describe("what is paid or leaves the computer", () => {
 
 describe("the groups", () => {
   const groupOf = (title: string) =>
-    screen.getByRole("heading", { name: title }).closest("details")!;
+    within(screen.getByTestId("settings-advanced"))
+      .getByRole("heading", { name: title })
+      .closest("details")!;
 
   it("fold, with the most needed on top and open", async () => {
     await openAdvanced(gemini);

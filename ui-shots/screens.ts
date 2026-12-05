@@ -165,8 +165,36 @@ async function openOldSettings(page: Page) {
   await page.getByTestId("preferences-sheet").waitFor();
 }
 
+/** One folding block of the advanced level (card 103), opened and at the top. */
+const settingsGroup = (field: string, over: Partial<AppSettings> = {}): Screen => ({
+  state: (s) => backend({ ...s, ...over }),
+  open: async (page) => {
+    await openSettings(page);
+    await page.getByTestId("settings-advanced-toggle").click();
+    const group = page
+      .getByTestId("settings-advanced")
+      .locator("section.settings-group", { has: page.locator(`[data-setting="${field}"]`) });
+    const folded = group.locator("details");
+    if ((await folded.getAttribute("open")) === null) await folded.locator("summary").click();
+    await group.evaluate((el) => el.scrollIntoView());
+  },
+});
+
 /** The settings screen (card 102). */
 const settingsScreens: Record<string, Screen> = {
+  "settings-group-recognition": settingsGroup("transcriptionMode", {
+    transcriptionMode: "httpApi",
+    apiKey: "",
+  }),
+  "settings-group-result": settingsGroup("exportWebVtt"),
+  "settings-group-summary": settingsGroup("generateBrief", {
+    briefProvider: "gemini",
+    geminiApiKey: "",
+  }),
+  "settings-group-download": settingsGroup("useSubtitlesWhenAvailable", {
+    generateBrief: true,
+  }),
+  "settings-group-speakers": settingsGroup("diarizeSpeakers", { language: "ru" }),
   "settings-simple": {
     state: (s) => backend(s),
     open: async (page) => {

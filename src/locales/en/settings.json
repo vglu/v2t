@@ -332,7 +332,7 @@
     "apiModel": { "label": "Online service model", "hint": "The name of the service's recognition model, for example whisper-1." },
     "apiKey": { "label": "Online service key", "hint": "The service whose address you entered gives you the key. Kept in the system credential store." },
     "recursiveFolderScan": { "label": "Include subfolders", "hint": "When a folder is added, files in its subfolders are taken too." },
-    "transcriptionMode": { "label": "Where speech is recognised", "hint": "On this computer or by an online service." },
+    "transcriptionMode": { "label": "Where speech is recognised", "hint": "On this computer, inside the app, or by an online service." },
     "whisperCliPath": { "label": "whisper-cli path", "hint": "Only if you installed the speech engine yourself." },
     "whisperModelsDir": { "label": "Models folder", "hint": "Where speech model files are kept." },
     "whisperModel": { "label": "Speech model", "hint": "A larger model is more accurate and slower." },
@@ -399,6 +399,26 @@
     "service_choose": "Choose a service…",
     "signin_when": "Needed only if your links do not download.",
     "signin_account": "A separate account takes a few minutes: sign up on youtube.com with a new email address, sign in to it in Firefox, then switch this on.",
+    "reason": {
+      "recognitionNeedsKey": "A recognition key is needed.",
+      "webvttOff": "Needs “Save text with timestamps” in Results.",
+      "languageNotEnglish": "Works only when the speech language is English.",
+      "localWhisperOnly": "Works only with recognition on this computer.",
+      "diarizeReplacesSpeakerLabels": "“Separate speakers” is on and marks the speakers instead.",
+      "diarizeNeedsToken": "A Hugging Face token is needed.",
+      "diarizeNeedsPython": "The path to Python with pyannote is needed.",
+      "browserWhisper": "Does not work with recognition inside the app, except for links with ready subtitles.",
+      "briefNeedsAudio": "Not used while summaries are on: a summary needs the sound.",
+      "needsSubtitles": "Needs “Use ready subtitles”.",
+      "accurateOnlyForFdd": "Accurate quality is used only for FDD; this type is made with fast quality.",
+      "summaryNeedsService": "A summary service is needed: choose it above, under Summaries.",
+      "summaryNeedsKey": "A Google API key is needed.",
+      "summaryNeedsAddress": "The summary service address and model are needed."
+    },
+    "paid": {
+      "recognition": "The sound is sent to the online service. Your service sets the price.",
+      "summary": "The text and screenshots are sent to the summary service. Your service sets the price."
+    },
     "old_settings": "Old settings window",
     "old_settings_hint": "Downloading programs and speech models, and the buttons of the REST server, are still there.",
     "group": {

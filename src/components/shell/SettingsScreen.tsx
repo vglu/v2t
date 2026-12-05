@@ -1,7 +1,8 @@
 /**
  * The settings screen (card 102), built from the catalogue of card 82: the
  * simple fields, and the advanced ones behind one button. Every field is saved
- * at once (ADR 0002). The advanced groups are filled out by cards 103 and 104.
+ * at once (ADR 0002). The advanced groups fold (card 103); pictures and the
+ * developer group are card 104.
  */
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { useEffect, useRef, useState } from "react";
@@ -9,6 +10,7 @@ import { useTranslation } from "react-i18next";
 import { serviceLabel } from "../../lib/addInput";
 import { briefServiceReady, isLocalAddress } from "../../lib/briefService";
 import type { FieldSaves, SettingsChange } from "../../lib/fieldSaves";
+import { clampBrowserWhisperModel, isBrowserWhisperModelSafe } from "../../lib/browserWhisper";
 import { listWhisperModels } from "../../lib/invokeSafe";
 import { isProbablyWindows } from "../../lib/platform";
 import {
@@ -19,7 +21,7 @@ import {
 } from "../../lib/settingsCatalog";
 import type { SettingKey } from "../../lib/settingsFocus";
 import { SPEECH_LANGUAGE_OPTIONS } from "../../lib/speechLanguages";
-import type { ApiServerSettings, AppSettings } from "../../types/settings";
+import type { ApiServerSettings, AppSettings, WhisperModelMeta } from "../../types/settings";
 import { SendConsents } from "../SendConsents";
 import { ServiceSetup } from "../ServiceSetup";
 import { YouTubeSignIn, type SignInFields } from "../YouTubeSignIn";
@@ -31,6 +33,7 @@ import {
   type Control,
   type Option,
 } from "./SettingField";
+import { settingNotes } from "./settingNotes";
 
 /** A request to show one field; `turn` tells two requests for it apart. */
 export type SettingFocus = { key: SettingKey; turn: number };
@@ -78,6 +81,97 @@ const GROUP_ORDER: SettingsGroup[] = [
   ...SETTINGS_GROUPS.filter((g) => !FIRST_GROUPS.includes(g)),
 ];
 
+/** The advanced level: what is needed more often is higher. */
+const ADVANCED_GROUPS: SettingsGroup[] = [
+  "recognition",
+  "result",
+  "summary",
+  "download",
+  "speakers",
+  "images",
+  "developer",
+];
+
+/** The same inside a group; a field not named keeps its place after these. */
+const FIELD_ORDER: SettingKey[] = [
+  "transcriptionMode",
+  "apiKey",
+  "apiBaseUrl",
+  "apiModel",
+  "whisperModel",
+  "whisperAcceleration",
+  "whisperCliPath",
+  "whisperModelsDir",
+  "exportWebVtt",
+  "keepDownloadedAudio",
+  "downloadedAudioFormat",
+  "keepDownloadedVideo",
+  "keepMediaInfo",
+  "keepSrt",
+  "recursiveFolderScan",
+  "filenameTemplate",
+  "generateBrief",
+  "briefDocMode",
+  "geminiApiKey",
+  "briefBaseUrl",
+  "briefOpenaiModel",
+  "briefApiKey",
+  "briefModelProfile",
+  "briefModel",
+  "briefModelAccurate",
+  "briefCropParticipantPanel",
+  "briefFailPolicy",
+  "briefPartChars",
+  "useSubtitlesWhenAvailable",
+  "subtitlePriorityLangs",
+  "downloadMinIntervalMs",
+  "downloadJitterMs",
+  "ytDlpIgnoreConfig",
+  "ytDlpJsRuntimes",
+  "ytDlpPath",
+  "ffmpegPath",
+  "diarizeSpeakers",
+  "labelSpeakers",
+  "hfToken",
+  "diarizePythonPath",
+  "diarizeScriptPath",
+  "diarizeFailPolicy",
+];
+const place = (key: SettingKey) => {
+  const at = FIELD_ORDER.indexOf(key);
+  return at < 0 ? FIELD_ORDER.length : at;
+};
+
+/** Seconds a pause may be, as in the old window. */
+const SECONDS_RANGE: Partial<Record<SettingKey, [number, number]>> = {
+  downloadMinIntervalMs: [1, 300],
+  downloadJitterMs: [0, 120],
+};
+
+/** A block of advanced fields that folds. How it starts is decided once, so a
+ * save never folds the block under the person's hands. */
+function FoldingGroup({
+  title,
+  startOpen,
+  children,
+}: {
+  title: string;
+  startOpen: boolean;
+  children: React.ReactNode;
+}) {
+  const [open] = useState(startOpen);
+  return (
+    <section className="settings-group" aria-label={title}>
+      <details open={open}>
+        <summary>
+          <h3>{title}</h3>
+        </summary>
+        {children}
+      </details>
+    </section>
+  );
+}
+
 /** How long the head of the screen says "Saved". */
 const SAVED_SHOWN_MS = 2000;
 
@@ -113,7 +207,7 @@ export function SettingsScreen({
   const [setup, setSetup] = useState(false);
   /** Redraws the list of consents after the service changed. */
   const [serviceTurn, setServiceTurn] = useState(0);
-  const [models, setModels] = useState<string[]>([]);
+  const [models, setModels] = useState<WhisperModelMeta[]>([]);
   const [openError, setOpenError] = useState<string | null>(null);
 
   // Writes made before the screen was opened are not announced.
@@ -156,6 +250,8 @@ export function SettingsScreen({
     const box = root.current?.querySelector<HTMLElement>(`[data-setting="${target}"]`);
     if (!box) return;
     arrived.current = focus.turn;
+    const folded = box.closest("details");
+    if (folded) folded.open = true;
     // From the top, with the margin of the style: the heading of the block stays in sight.
     box.scrollIntoView?.({ block: "start" });
     box.querySelector<HTMLElement>("input, select, textarea, button")?.focus({ preventScroll: true });
@@ -163,7 +259,7 @@ export function SettingsScreen({
 
   useEffect(() => {
     if (!advanced) return;
-    void listWhisperModels().then((list) => setModels(list?.map((m) => m.id) ?? []));
+    void listWhisperModels().then((list) => setModels(list ?? []));
   }, [advanced]);
 
   const options = (key: SettingKey): Option[] | undefined => {
@@ -205,8 +301,19 @@ export function SettingsScreen({
           ["localWhisper", t("transcription.mode_options.local")],
           ["browserWhisper", t("transcription.mode_options.browser")],
         ]);
-      case "whisperModel":
-        return [...new Set([settings.whisperModel, ...models])].map((m) => ({ value: m, label: m }));
+      case "whisperModel": {
+        const inApp = settings.transcriptionMode === "browserWhisper";
+        const chosen = inApp
+          ? clampBrowserWhisperModel(settings.whisperModel)
+          : settings.whisperModel;
+        const ids = [...new Set([chosen, ...models.map((m) => m.id)])];
+        return ids
+          .filter((id) => !inApp || isBrowserWhisperModelSafe(id))
+          .map((id) => {
+            const size = models.find((m) => m.id === id)?.sizeMib;
+            return { value: id, label: size ? `${id} · ~${size} MiB` : id };
+          });
+      }
       case "whisperAcceleration":
         return of([
           ["auto", t("local_whisper.accel.auto")],
@@ -257,7 +364,9 @@ export function SettingsScreen({
     const change = (entered: string | boolean): SettingsChange => {
       let next: unknown = entered;
       if (entry.control === "number") {
-        next = asNumber(entered) * (IN_SECONDS.has(key) ? 1000 : 1);
+        const range = SECONDS_RANGE[key];
+        const number = asNumber(entered);
+        next = range ? Math.min(range[1], Math.max(range[0], number)) * 1000 : number;
       } else if (list) next = asList(entered, /[,\s]+/);
       else if (NULLABLE.has(key) && !String(entered).trim()) next = null;
       return () => ({ [key]: next }) as Partial<AppSettings>;
@@ -275,7 +384,10 @@ export function SettingsScreen({
               ? (value as string[]).join(", ")
               : key === "briefPartChars" && !value
                 ? ""
-                : String(value ?? ""),
+                : key === "whisperModel" && settings.transcriptionMode === "browserWhisper"
+                  ? clampBrowserWhisperModel(settings.whisperModel)
+                  : String(value ?? ""),
+      notes: settingNotes(settings, key).map((n) => ({ text: t(n.key), warn: n.warn })),
       change,
       options: options(key),
       pick: entry.control === "path" ? () => pickPath(FOLDERS.has(key)) : undefined,
@@ -486,14 +598,26 @@ export function SettingsScreen({
 
   const groups = (level: "simple" | "advanced") => {
     const entries = shownAt(level);
-    return GROUP_ORDER.map((group) => {
+    return (level === "simple" ? GROUP_ORDER : ADVANCED_GROUPS).map((group) => {
       const own = entries.filter((e) => e.group === group);
       if (own.length === 0) return null;
+      const title = t(`screen.group.${group}`);
+      if (level === "advanced") {
+        return (
+          <FoldingGroup
+            key={group}
+            title={title}
+            startOpen={group === "recognition" || own.some((e) => e.key in saves.drafts)}
+          >
+            {own.sort((a, b) => place(a.key) - place(b.key)).map(field)}
+          </FoldingGroup>
+        );
+      }
       return (
-        <section className="settings-group" key={group} aria-label={t(`screen.group.${group}`)}>
-          <h3>{t(`screen.group.${group}`)}</h3>
+        <section className="settings-group" key={group} aria-label={title}>
+          <h3>{title}</h3>
           {own.map(field)}
-          {level === "simple" && group === "result" ? (
+          {group === "result" ? (
             <>
               {[t("screen.txt_always"), t("screen.temp_deleted")].map((fact) => (
                 <p className="settings-fact" key={fact}>
