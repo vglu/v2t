@@ -228,6 +228,16 @@ describe("choosing the summary service", () => {
     expect(next()).toBeDisabled();
   });
 
+  it("does not go on with a saved key the check has just refused", async () => {
+    replies.check_brief_service = () => {
+      throw "401 Unauthorized";
+    };
+    await openSetup({ ...noService, geminiApiKey: "made-up" });
+    await pick(/^Gemini/);
+    await check();
+    expect(next()).toBeDisabled();
+  });
+
   it("asks to check a saved key that would go to another address", async () => {
     await openSetup({ ...noService, briefApiKey: "made-up" });
     await pick(/My own address/);
