@@ -62,7 +62,7 @@ describe("consent before sending", () => {
     const dialog = screen.getByRole("dialog");
     expect(dialog).toHaveTextContent("one.example");
     expect(dialog).toHaveTextContent(/text of the recording/i);
-    expect(dialog).toHaveTextContent(/pictures from the video/i);
+    expect(dialog).toHaveTextContent(/frames from the video/i);
     expect(called("acquire_media_item")).toHaveLength(0);
 
     await click(screen.getByRole("button", { name: "Don't send" }));
@@ -75,7 +75,7 @@ describe("consent before sending", () => {
     await startOneUrl();
 
     const dialog = await screen.findByRole("dialog");
-    expect(dialog).toHaveTextContent("the file name, as the title of the document");
+    expect(dialog).toHaveTextContent("the file name will be in the title of the summary");
     expect(dialog).not.toHaveTextContent("The recording itself is not sent");
   });
 

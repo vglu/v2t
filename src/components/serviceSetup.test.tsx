@@ -5,8 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { row, settings as base } from "../lib/queueLifecycle/testPorts";
 import type { QueueItem } from "../types/queue";
 import type { AppSettings } from "../types/settings";
+import enShell from "../locales/en/shell.json";
+import ruShell from "../locales/ru/shell.json";
+import ukShell from "../locales/uk/shell.json";
 import { QueuePanel } from "./QueuePanel";
 import { SendConsents } from "./SendConsents";
+import { SettingsPanel } from "./SettingsPanel";
 
 const KEY = "sk-made-up-secret-100";
 const GOOGLE = "generativelanguage.googleapis.com";
@@ -103,6 +107,18 @@ async function toGeminiStep() {
   type("Key", KEY);
 }
 
+const inDialog = (name: string) => within(dialog()).getByRole("button", { name });
+const next = () => inDialog("Continue");
+const check = () => press(inDialog("Check"));
+const pick = (name: RegExp) => press(within(dialog()).getByRole("radio", { name }));
+
+async function openSetup(settings: AppSettings = noService) {
+  stored = [];
+  await panel(settings);
+  await press(screen.getByRole("radio", { name: "Summary" }));
+  await press(button("Choose a service"));
+}
+
 const noSend = () => {
   expect(calls("grant_send_consent")).toHaveLength(0);
   expect(calls("run_brief_for_item")).toHaveLength(0);
@@ -120,8 +136,116 @@ describe("choosing the summary service", () => {
     for (const name of [/On this computer/, /Gemini/, /My own address/]) {
       expect(within(dialog()).getByRole("radio", { name })).toBeInTheDocument();
     }
-    expect(within(dialog()).getByRole("button", { name: "Continue" })).toBeDisabled();
+    expect(next()).toBeDisabled();
+    expect(dialog()).not.toHaveTextContent("For another service you will be asked again.");
+    await pick(/Gemini/);
     expect(dialog()).toHaveTextContent("For another service you will be asked again.");
+  });
+
+  it("promises only what is true about sending", async () => {
+    await openSetup();
+    expect(dialog()).toHaveAccessibleDescription(
+      "Choose a service. Nothing is chosen for you. Your text is not sent until you allow it. “Check” sends only the key and a short test request.",
+    );
+  });
+
+  it("explains the local program and the own address in plain words", async () => {
+    await openSetup();
+    expect(dialog()).toHaveTextContent(
+      "You need a program that runs on your computer (for example Ollama",
+    );
+    expect(dialog()).toHaveTextContent("choose Gemini or make the text only");
+    expect(dialog()).toHaveTextContent(
+      "Another service that understands the same requests as OpenAI (if you know what that is).",
+    );
+  });
+
+  it("says where to get a Gemini key and opens the page", async () => {
+    await openSetup();
+    await pick(/Gemini/);
+    await press(inDialog("Get a key in Google AI Studio"));
+    expect(calls("plugin:opener|open_url")[0]).toMatchObject({
+      url: "https://aistudio.google.com/apikey",
+    });
+
+    await pick(/My own address/);
+    expect(dialog()).toHaveTextContent(
+      "The key is given by the service whose address you entered.",
+    );
+    expect(within(dialog()).queryByRole("button", { name: /Google AI Studio/ })).toBeNull();
+  });
+
+  it("warns that plain http to another computer is not encrypted", async () => {
+    const words = "the key and the text will go unencrypted";
+    await openSetup();
+    await pick(/My own address/);
+    type("Address", "https://one.example/v1");
+    expect(dialog()).not.toHaveTextContent(words);
+    type("Address", "http://one.example/v1");
+    expect(within(dialog()).getByRole("alert")).toHaveTextContent(words);
+    type("Address", "http://localhost:1234/v1");
+    expect(dialog()).not.toHaveTextContent(words);
+  });
+
+  it.each([
+    ["Gemini", /Gemini/, () => type("Key", KEY)],
+    [
+      "an own address",
+      /My own address/,
+      () => {
+        type("Address", "https://one.example/v1");
+        type(/Name of the language program/, "small");
+      },
+    ],
+  ])("lets %s go on only after a check that passed", async (_name, radio, fill) => {
+    let fails = true;
+    replies.check_brief_service = () => {
+      if (fails) throw "401 Unauthorized";
+      return { local: false };
+    };
+    await openSetup();
+    await pick(radio);
+    fill();
+    expect(next()).toBeDisabled();
+    await check();
+    expect(next()).toBeDisabled();
+    fails = false;
+    await check();
+    expect(next()).toBeEnabled();
+    fill();
+    type("Key", `${KEY}-other`);
+    expect(next()).toBeDisabled();
+  });
+
+  it("goes on with a saved key that is not being changed", async () => {
+    await openSetup({ ...noService, geminiApiKey: "made-up" });
+    await pick(/Gemini/);
+    expect(next()).toBeEnabled();
+    type("Key", KEY);
+    expect(next()).toBeDisabled();
+  });
+
+  it("asks to check a saved key that would go to another address", async () => {
+    await openSetup({ ...noService, briefApiKey: "made-up" });
+    await pick(/My own address/);
+    type("Address", "https://one.example/v1");
+    type(/Name of the language program/, "small");
+    expect(next()).toBeDisabled();
+  });
+
+  it("shows a failed check as an error and marks the key", async () => {
+    replies.check_brief_service = () => {
+      throw "401 Unauthorized";
+    };
+    await toGeminiStep();
+    const key = within(dialog()).getByLabelText("Key");
+    expect(key).not.toHaveAttribute("aria-invalid", "true");
+    await check();
+    const alert = within(dialog()).getByRole("alert");
+    expect(alert).toHaveTextContent("The service did not accept the key");
+    expect(alert).toHaveClass("service-error");
+    expect(key).toHaveAttribute("aria-invalid", "true");
+    expect(key).toHaveAccessibleDescription(/did not accept the key/);
   });
 
   it("asks the add screen to choose a service, not the whole settings", async () => {
@@ -140,10 +264,12 @@ describe("choosing the summary service", () => {
     expect(within(dialog()).getByLabelText("Address")).toHaveValue("http://127.0.0.1:11434/v1");
     expect(within(dialog()).queryByLabelText("Key")).toBeNull();
     type(/Name of the language program/, "small");
-    expect(within(dialog()).getByRole("button", { name: "Continue" })).toBeEnabled();
+    expect(next()).toBeDisabled();
+    await check();
+    expect(next()).toBeEnabled();
 
     type("Address", "http://192.168.1.4/v1");
-    expect(within(dialog()).getByRole("button", { name: "Continue" })).toBeDisabled();
+    expect(next()).toBeDisabled();
     expect(dialog()).toHaveTextContent("This address is not on this computer");
   });
 
@@ -199,7 +325,8 @@ describe("choosing the summary service", () => {
 
   it("ends with the consent, and the summary starts by itself", async () => {
     await toGeminiStep();
-    await press(within(dialog()).getByRole("button", { name: "Continue" }));
+    await check();
+    await press(next());
 
     expect(persisted[persisted.length - 1]).toMatchObject({ briefProvider: "gemini", geminiApiKey: KEY });
     expect(calls("pending_sends")[0]).toMatchObject({
@@ -229,7 +356,7 @@ describe("the consent window", () => {
   it.each([
     ["Escape", () => fireEvent.keyDown(dialog(), { key: "Escape" })],
     ["the cross", () => fireEvent.click(within(dialog()).getByRole("button", { name: "Close" }))],
-    ["Don't send", () => fireEvent.click(within(dialog()).getByRole("button", { name: "Don't send" }))],
+    ["the refusal", () => fireEvent.click(inDialog("Don't send — keep the text only"))],
   ])("gives no consent and sends nothing on %s", async (_name, close) => {
     const opener = await ask();
     close();
@@ -273,18 +400,73 @@ describe("the consent window", () => {
 
   it("warns that the service may be paid and says it asks once", async () => {
     await ask();
-    expect(dialog()).toHaveTextContent("The service may be paid");
+    expect(dialog()).toHaveTextContent(
+      "The service may be paid; see the terms on the service's site.",
+    );
+    expect(dialog()).toHaveTextContent(
+      "What the service does with what is sent is set by its terms; the app does not control it.",
+    );
     expect(dialog()).toHaveTextContent("until you change the service");
+    expect(dialog()).toHaveTextContent("You can revoke it in Settings → Where your text goes.");
+  });
+
+  it("names frames and the file name in plain words", async () => {
+    await ask();
+    expect(dialog()).toHaveTextContent("frames from the video");
+    expect(dialog()).toHaveTextContent("the file name will be in the title of the summary");
+  });
+
+  it("says under the refusal of a summary what stays", async () => {
+    await ask();
+    expect(inDialog("Don't send — keep the text only")).toHaveAccessibleDescription(
+      "No summary will be made; the text you have stays.",
+    );
+  });
+
+  it.each([
+    ["summary", ["text"], "Don't send", "Nothing will start: no transcription, no summary."],
+    ["images", ["images"], "Don't send — images are not read", "Nothing will start."],
+    [
+      "recognition",
+      ["audio"],
+      "Don't send, transcribe here",
+      "Opens the transcription settings; nothing starts now.",
+    ],
+  ])("says before a start what refusing %s does", async (kind, parts, name, note) => {
+    stored = [row("talk")];
+    replies.pending_sends = () => [{ kind, host: "one.example", local: false, parts }];
+    await panel(ready);
+    await press(screen.getByTestId("start-queue"));
+    expect(inDialog(name)).toHaveAccessibleDescription(note);
+  });
+
+  it("says why it appeared when speech goes online", async () => {
+    stored = [row("talk")];
+    replies.pending_sends = () => [
+      { kind: "recognition", host: "api.openai.com", local: false, parts: ["audio"] },
+    ];
+    await panel(ready);
+    await press(screen.getByTestId("start-queue"));
+    const about = dialog().getAttribute("aria-describedby") ?? "";
+    expect(document.getElementById(about)?.firstElementChild).toHaveTextContent(
+      "You chose speech transcription over the internet (in Settings).",
+    );
+    cleanup();
+
+    stored = [done()];
+    replies.pending_sends = () => [toSummary];
+    await ask();
+    expect(dialog()).not.toHaveTextContent("You chose speech transcription");
   });
 
   it("says speech is recognised here only when it was", async () => {
     replies.pending_sends = () => [{ ...toSummary, parts: ["text"] }];
     await ask();
-    expect(dialog()).toHaveTextContent("speech is recognised here");
+    expect(dialog()).toHaveTextContent("speech is transcribed here");
     cleanup();
 
     await ask(ready, { madeBy: "cloud" });
-    expect(dialog()).not.toHaveTextContent("speech is recognised here");
+    expect(dialog()).not.toHaveTextContent("speech is transcribed here");
   });
 
   it("does not say it when recognition is online, even if sound is already allowed", async () => {
@@ -297,19 +479,19 @@ describe("the consent window", () => {
       apiKey: "made-up",
     });
     await press(screen.getByTestId("start-queue"));
-    expect(dialog()).not.toHaveTextContent("speech is recognised here");
+    expect(dialog()).not.toHaveTextContent("speech is transcribed here");
   });
 
   it.each([
-    ["recognition", ["audio"], "the sound of the recording", "Don't send, recognise here"],
-    ["images", ["images"], "the images and scanned pages", "Don't send"],
+    ["recognition", ["audio"], "the sound of the recording", "Don't send, transcribe here"],
+    ["images", ["images"], "the images and scanned pages", "Don't send — images are not read"],
   ])("is the same window for %s", async (kind, parts, what, refuse) => {
     stored = [row("talk")];
     replies.pending_sends = () => [{ kind, host: "one.example", local: false, parts }];
     await panel(ready);
     await press(screen.getByTestId("start-queue"));
     expect(dialog()).toHaveTextContent(what);
-    expect(dialog()).not.toHaveTextContent("speech is recognised here");
+    expect(dialog()).not.toHaveTextContent("speech is transcribed here");
     await press(within(dialog()).getByRole("button", { name: refuse }));
     expect(calls("acquire_media_item")).toHaveLength(0);
     noSend();
@@ -392,6 +574,38 @@ describe("where the text goes", () => {
     expect(calls("revoke_send_consent")).toEqual([{ kind: "summary", host: GOOGLE }]);
     expect(block).not.toHaveTextContent("Google");
     expect(block).toHaveTextContent("one.example");
+  });
+
+  it("is within reach in the simple profile too", async () => {
+    replies.list_send_consents = () => [];
+    const nothing = async () => {};
+    render(
+      <SettingsPanel
+        settings={base}
+        onChange={() => {}}
+        onSave={() => {}}
+        apiInfo={null}
+        onApplyApiSettings={nothing}
+        onRegenerateApiToken={nothing}
+        onPersistChange={nothing}
+        onChangeAfterWait={() => {}}
+        onLanguageChange={() => {}}
+        saving={false}
+        depth="advanced"
+        embeddedInSheet
+        simpleSurface
+      />,
+    );
+    await settle();
+    expect(screen.getAllByTestId("send-consents")).toHaveLength(1);
+  });
+
+  it.each([
+    ["en", enShell, /recogni[sz](e|ed|es|ing)\b/i],
+    ["ru", ruShell, /распозна/i],
+    ["uk", ukShell, /розпізна/i],
+  ])("uses one word for transcribing (%s)", (_language, words, other) => {
+    expect(JSON.stringify(words)).not.toMatch(other);
   });
 
   it("says when nothing is allowed", async () => {
