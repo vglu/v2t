@@ -40,6 +40,8 @@ pub mod brief_provider;
 mod cancel_registry;
 mod castbox;
 mod close_guard;
+#[allow(dead_code)]
+mod components;
 pub mod deps;
 mod diarize;
 mod doc_extract;
