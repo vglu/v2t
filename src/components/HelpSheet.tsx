@@ -1,76 +1,136 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { PrefsTarget } from "../types/preferences";
-
-export type HelpSectionId =
-  | "overview"
-  | "cases"
-  | "speakers"
-  | "modes"
-  | "outputs"
-  | "cookies"
-  | "map"
-  | "limits";
-
-const HELP_SECTIONS: readonly HelpSectionId[] = [
-  "overview",
-  "cases",
-  "speakers",
-  "modes",
-  "outputs",
-  "cookies",
-  "map",
-  "limits",
-] as const;
-
-const CASE_IDS = ["c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8"] as const;
-const MAP_IDS = [
-  "m1",
-  "m2",
-  "m3",
-  "m4",
-  "m5",
-  "m6",
-  "m7",
-  "m8",
-  "m9",
-  "m10",
-  "m11",
-  "m12",
-] as const;
+import { HELP_SECTIONS, type HelpBlock, type HelpSectionId } from "../lib/helpContent";
+import { SETTINGS_CATALOG } from "../lib/settingsCatalog";
+import type { SettingKey } from "../lib/settingsFocus";
 
 type Props = {
   open: boolean;
   onClose: () => void;
-  onOpenPreferences?: (target?: PrefsTarget) => void;
+  onOpenPreferences?: () => void;
   onOpenSetup?: () => void;
-  initialSection?: HelpSectionId;
+  /** Shows one field of the settings screen. */
+  onOpenSetting?: (key: SettingKey) => void;
 };
+
+/** Keys of the help are data (`helpContent`), so they are not literals here. */
+type Words = (key: string, values?: Record<string, string>) => string;
+
+const FOCUSABLE = "a[href], button:not([disabled])";
 
 export function HelpSheet({
   open,
   onClose,
   onOpenPreferences,
   onOpenSetup,
-  initialSection = "overview",
+  onOpenSetting,
 }: Props) {
-  const { t } = useTranslation("help");
-  const [section, setSection] = useState<HelpSectionId>(initialSection);
+  const { t: help } = useTranslation("help");
+  const { t: all } = useTranslation(["settings", "shell"]);
+  const t = help as unknown as Words;
+  const other = all as unknown as Words;
+  const [current, setCurrent] = useState<HelpSectionId>("text");
+  const dialog = useRef<HTMLDivElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const close = useRef(onClose);
+  close.current = onClose;
 
   useEffect(() => {
     if (!open) return;
-    setSection(initialSection);
+    setCurrent("text");
+    const opener = document.activeElement as HTMLElement | null;
+    closeButton.current?.focus();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
-        onClose();
+        close.current();
+        return;
+      }
+      if (e.key !== "Tab") return;
+      // The keyboard stays inside the window.
+      const stops = dialog.current?.querySelectorAll<HTMLElement>(FOCUSABLE);
+      if (!stops?.length) return;
+      const edge = e.shiftKey ? stops[0] : stops[stops.length - 1];
+      if (document.activeElement === edge) {
+        e.preventDefault();
+        (e.shiftKey ? stops[stops.length - 1] : stops[0]).focus();
       }
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, initialSection, onClose]);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      opener?.focus();
+    };
+  }, [open]);
 
   if (!open) return null;
+
+  function goTo(id: HelpSectionId) {
+    setCurrent(id);
+    const heading = document.getElementById(`help-${id}-title`);
+    heading?.scrollIntoView?.({ block: "start" });
+    heading?.focus({ preventScroll: true });
+  }
+
+  /** Leave the help, then do what was asked. */
+  const leave = (then: () => void) => () => {
+    onClose();
+    then();
+  };
+
+  function block(item: HelpBlock, at: number) {
+    if ("p" in item) return <p key={at}>{t(item.p)}</p>;
+    if ("h" in item) return <h4 key={at}>{t(item.h)}</h4>;
+    if ("list" in item) {
+      const List = item.ordered ? "ol" : "ul";
+      return (
+        <List key={at} className={item.ordered ? "help-steps" : "help-list"}>
+          {item.list.map((key) => (
+            <li key={key}>{t(key)}</li>
+          ))}
+        </List>
+      );
+    }
+    if ("error" in item) {
+      return (
+        <h5 key={at}>
+          {other(`shell:errors.${item.error}.what`, { service: t("guide.trouble.service") })}
+        </h5>
+      );
+    }
+    if ("to" in item) {
+      return (
+        <p key={at}>
+          <a
+            href={`#help-${item.to}`}
+            className="help-jump"
+            onClick={(e) => {
+              e.preventDefault();
+              goTo(item.to);
+            }}
+          >
+            {t(item.label)}
+          </a>
+        </p>
+      );
+    }
+    if (!onOpenSetting) return null;
+    return (
+      <div key={at} className="help-links">
+        {item.links.map((key) => (
+          <button
+            key={key}
+            type="button"
+            className="ghost"
+            data-help-setting={key}
+            onClick={leave(() => onOpenSetting(key))}
+          >
+            {t("open_in_settings", { name: other(`settings:${SETTINGS_CATALOG[key].labelKey}`) })}
+          </button>
+        ))}
+      </div>
+    );
+  }
 
   return (
     <div
@@ -82,6 +142,7 @@ export function HelpSheet({
       }}
     >
       <div
+        ref={dialog}
         className="preferences-modal help-modal"
         role="dialog"
         aria-modal="true"
@@ -92,9 +153,10 @@ export function HelpSheet({
             <div>
               <span className="preferences-eyebrow">{t("eyebrow")}</span>
               <h2 id="help-title">{t("title")}</h2>
-              <p>{t("subtitle")}</p>
+              <p>{t("lead")}</p>
             </div>
             <button
+              ref={closeButton}
               type="button"
               className="ghost preferences-close"
               data-testid="help-close"
@@ -110,10 +172,7 @@ export function HelpSheet({
                 type="button"
                 className="ghost"
                 data-testid="help-open-preferences"
-                onClick={() => {
-                  onClose();
-                  onOpenPreferences();
-                }}
+                onClick={leave(onOpenPreferences)}
               >
                 {t("open_preferences")}
               </button>
@@ -123,10 +182,7 @@ export function HelpSheet({
                 type="button"
                 className="ghost"
                 data-testid="help-open-setup"
-                onClick={() => {
-                  onClose();
-                  onOpenSetup();
-                }}
+                onClick={leave(onOpenSetup)}
               >
                 {t("open_setup")}
               </button>
@@ -135,225 +191,45 @@ export function HelpSheet({
         </div>
 
         <div className="preferences-layout">
-          <nav
-            className="preferences-depth-nav"
-            aria-label={t("nav_aria")}
-          >
-            {HELP_SECTIONS.map((id) => (
-              <button
+          <nav className="preferences-depth-nav help-toc" aria-label={t("nav_aria")}>
+            {HELP_SECTIONS.map(({ id, nav }) => (
+              <a
                 key={id}
-                type="button"
+                href={`#help-${id}`}
                 className={
-                  section === id
-                    ? "preferences-depth-tab preferences-depth-tab--active"
-                    : "preferences-depth-tab"
+                  current === id
+                    ? "help-toc-link help-toc-link--active"
+                    : "help-toc-link"
                 }
-                aria-current={section === id ? "page" : undefined}
+                aria-current={current === id ? "location" : undefined}
                 data-testid={`help-nav-${id}`}
-                onClick={() => setSection(id)}
+                onClick={(e) => {
+                  e.preventDefault();
+                  goTo(id);
+                }}
               >
-                <strong>{t(`nav.${id}`)}</strong>
-                <span>{t(`nav_hint.${id}`)}</span>
-              </button>
+                {t(nav)}
+              </a>
             ))}
           </nav>
 
           <div className="preferences-modal-body help-body">
-            {section === "overview" ? <OverviewSection /> : null}
-            {section === "cases" ? <CasesSection /> : null}
-            {section === "speakers" ? <SpeakersSection /> : null}
-            {section === "modes" ? <ModesSection /> : null}
-            {section === "outputs" ? <OutputsSection /> : null}
-            {section === "cookies" ? <CookiesSection /> : null}
-            {section === "map" ? <MapSection /> : null}
-            {section === "limits" ? <LimitsSection /> : null}
+            {HELP_SECTIONS.map(({ id, title, blocks }) => (
+              <section
+                key={id}
+                id={`help-${id}`}
+                className="help-article"
+                aria-labelledby={`help-${id}-title`}
+              >
+                <h3 id={`help-${id}-title`} tabIndex={-1}>
+                  {t(title)}
+                </h3>
+                {blocks.map(block)}
+              </section>
+            ))}
           </div>
         </div>
       </div>
     </div>
-  );
-}
-
-function OverviewSection() {
-  const { t } = useTranslation("help");
-  return (
-    <article className="help-article">
-      <h3>{t("overview.title")}</h3>
-      <p>{t("overview.intro")}</p>
-      <h4>{t("overview.flow_title")}</h4>
-      <ol className="help-steps">
-        <li>{t("overview.flow_1")}</li>
-        <li>{t("overview.flow_2")}</li>
-        <li>{t("overview.flow_3")}</li>
-      </ol>
-      <h4>{t("overview.profiles_title")}</h4>
-      <ul className="help-list">
-        <li>{t("overview.profile_simple")}</li>
-        <li>{t("overview.profile_quality")}</li>
-        <li>{t("overview.profile_power")}</li>
-      </ul>
-      <p className="help-callout">{t("overview.note")}</p>
-    </article>
-  );
-}
-
-function CasesSection() {
-  const { t } = useTranslation("help");
-  return (
-    <article className="help-article">
-      <h3>{t("cases.title")}</h3>
-      <p>{t("cases.intro")}</p>
-      <div className="help-table-wrap">
-        <table className="help-table">
-          <thead>
-            <tr>
-              <th scope="col">{t("cases.want_label")}</th>
-              <th scope="col">{t("cases.do_label")}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {CASE_IDS.map((id) => (
-              <tr key={id}>
-                <td>{t(`cases.${id}_want`)}</td>
-                <td>{t(`cases.${id}_do`)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </article>
-  );
-}
-
-function SpeakersSection() {
-  const { t } = useTranslation("help");
-  return (
-    <article className="help-article">
-      <h3>{t("speakers.title")}</h3>
-      <p>{t("speakers.intro")}</p>
-      <h4>{t("speakers.path_a_title")}</h4>
-      <ol className="help-steps">
-        <li>{t("speakers.path_a_1")}</li>
-        <li>{t("speakers.path_a_2")}</li>
-        <li>{t("speakers.path_a_3")}</li>
-        <li>{t("speakers.path_a_4")}</li>
-        <li>{t("speakers.path_a_5")}</li>
-      </ol>
-      <h4>{t("speakers.path_b_title")}</h4>
-      <ol className="help-steps">
-        <li>{t("speakers.path_b_1")}</li>
-        <li>{t("speakers.path_b_2")}</li>
-        <li>{t("speakers.path_b_3")}</li>
-      </ol>
-      <h4>{t("speakers.why_missing_title")}</h4>
-      <ul className="help-list">
-        <li>{t("speakers.why_1")}</li>
-        <li>{t("speakers.why_2")}</li>
-        <li>{t("speakers.why_3")}</li>
-        <li>{t("speakers.why_4")}</li>
-      </ul>
-    </article>
-  );
-}
-
-function ModesSection() {
-  const { t } = useTranslation("help");
-  return (
-    <article className="help-article">
-      <h3>{t("modes.title")}</h3>
-      <p>{t("modes.intro")}</p>
-      <h4>{t("modes.cloud_title")}</h4>
-      <p>{t("modes.cloud_body")}</p>
-      <h4>{t("modes.local_title")}</h4>
-      <p>{t("modes.local_body")}</p>
-      <h4>{t("modes.browser_title")}</h4>
-      <p>{t("modes.browser_body")}</p>
-      <h4>{t("modes.subs_title")}</h4>
-      <p>{t("modes.subs_body")}</p>
-    </article>
-  );
-}
-
-function OutputsSection() {
-  const { t } = useTranslation("help");
-  return (
-    <article className="help-article">
-      <h3>{t("outputs.title")}</h3>
-      <p>{t("outputs.intro")}</p>
-      <ul className="help-list">
-        <li>{t("outputs.txt")}</li>
-        <li>{t("outputs.vtt")}</li>
-        <li>{t("outputs.srt")}</li>
-        <li>{t("outputs.video")}</li>
-        <li>{t("outputs.audio")}</li>
-        <li>{t("outputs.info")}</li>
-        <li>{t("outputs.template")}</li>
-      </ul>
-    </article>
-  );
-}
-
-function CookiesSection() {
-  const { t } = useTranslation("help");
-  return (
-    <article className="help-article">
-      <h3>{t("cookies.title")}</h3>
-      <p>{t("cookies.intro")}</p>
-      <h4>{t("cookies.win_title")}</h4>
-      <p>{t("cookies.win_body")}</p>
-      <h4>{t("cookies.auto_title")}</h4>
-      <p>{t("cookies.auto_body")}</p>
-      <h4>{t("cookies.deno_title")}</h4>
-      <p>{t("cookies.deno_body")}</p>
-      <h4>{t("cookies.tiktok_title")}</h4>
-      <p>{t("cookies.tiktok_body")}</p>
-    </article>
-  );
-}
-
-function MapSection() {
-  const { t } = useTranslation("help");
-  return (
-    <article className="help-article">
-      <h3>{t("map.title")}</h3>
-      <p>{t("map.intro")}</p>
-      <div className="help-table-wrap">
-        <table className="help-table">
-          <thead>
-            <tr>
-              <th scope="col">{t("map.where_label")}</th>
-              <th scope="col">{t("map.section_label")}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {MAP_IDS.map((id) => (
-              <tr key={id}>
-                <td>{t(`map.${id}`)}</td>
-                <td>{t(`map.${id}w`)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </article>
-  );
-}
-
-function LimitsSection() {
-  const { t } = useTranslation("help");
-  return (
-    <article className="help-article">
-      <h3>{t("limits.title")}</h3>
-      <ul className="help-list">
-        <li>{t("limits.l1")}</li>
-        <li>{t("limits.l2")}</li>
-        <li>{t("limits.l3")}</li>
-        <li>{t("limits.l4")}</li>
-        <li>{t("limits.l5")}</li>
-        <li>{t("limits.l6")}</li>
-        <li>{t("limits.l7")}</li>
-        <li>{t("limits.l8")}</li>
-      </ul>
-    </article>
   );
 }

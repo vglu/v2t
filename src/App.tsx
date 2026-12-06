@@ -360,7 +360,7 @@ export default function App() {
     openPreferences(places[target]);
   }
 
-  /** From a notice or the help: the new screen where it has the field. */
+  /** From a notice: the new screen where it has the field. */
   function openSettingsAt(target?: PrefsTarget) {
     if (!target) return openSettings();
     if (target.focus === "output-dir") return focusSetting("outputDir");
@@ -672,7 +672,8 @@ export default function App() {
       <HelpSheet
         open={helpOpen}
         onClose={() => setHelpOpen(false)}
-        onOpenPreferences={openSettingsAt}
+        onOpenPreferences={openSettings}
+        onOpenSetting={focusSetting}
         onOpenSetup={() => {
           setHelpOpen(false);
           setWizardOpen(true);
