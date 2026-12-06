@@ -112,8 +112,9 @@ the tool exit by itself; for yt-dlp card 112 uses `--ignore-config --version`). 
 `components.manifest.json` from the sources and fails on any breach; the embedded manifest is parsed
 with the same rules at start.
 
-The manifest is **empty for now**: the real entries come with card 112. The test reads the real
-file and starts to check the entries as soon as they appear.
+The manifest holds the Windows x64 entries of card 112 (yt-dlp, Deno, ffmpeg LGPL); it has no
+platform field, and macOS entries are added in card 124 (see ADR 0005). The test reads the real
+file and checks every entry.
 
 ## Residual risks (known, accepted)
 

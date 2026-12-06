@@ -1114,13 +1114,127 @@ fn manifest_refuses_moving_urls_plain_http_zero_size_and_unsafe_files() {
 
 /// Build rule: the manifest file in the sources, read as it is, must pass every rule — so an entry
 /// added later with an empty sum breaks `cargo test` (and CI), not a user's download. The file has
-/// no entries yet (they come with card 112); this test starts to check them when they appear.
+/// entries since card 112; the test checks every one of them.
 #[test]
 fn manifest_in_the_sources_has_no_empty_sums() {
     let raw = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/components.manifest.json"))
         .unwrap();
     Manifest::parse(&raw).expect("components.manifest.json breaks the manifest rules");
     let _ = Manifest::embedded();
+}
+
+// ---------- card 112: the real entries ----------
+
+fn real_entry(name: &str) -> ComponentEntry {
+    Manifest::embedded()
+        .get(name)
+        .unwrap_or_else(|| panic!("components.manifest.json has no entry {name:?}"))
+        .clone()
+}
+
+/// Card 112: the three components are pinned: a fixed https URL that carries the version, no
+/// `latest`, a size, a 64-hex SHA-256, files and a test run.
+#[test]
+fn real_manifest_pins_ytdlp_deno_and_ffmpeg() {
+    for name in ["yt-dlp", "deno", "ffmpeg"] {
+        let e = real_entry(name);
+        assert!(e.url.starts_with("https://"), "{name}: https");
+        assert!(!e.url.to_ascii_lowercase().contains("latest"), "{name}: no latest");
+        assert!(e.url.contains(&e.version), "{name}: the URL must carry the version {}", e.version);
+        assert!(e.size > 0, "{name}: size");
+        assert!(is_sha256(&e.sha256), "{name}: sha256");
+        assert!(!e.files.is_empty() && !e.probe_args.is_empty(), "{name}: files and probe_args");
+    }
+}
+
+/// Card 111 requirement for 112: yt-dlp is tested with its config ignored.
+#[test]
+fn ytdlp_probe_ignores_user_config() {
+    assert_eq!(real_entry("yt-dlp").probe_args, ["--ignore-config", "--version"]);
+}
+
+/// The LGPL build brings ffmpeg AND ffprobe (several exe, maybe DLLs); the entry is ffmpeg.
+#[test]
+fn ffmpeg_entry_ships_ffprobe_too() {
+    let e = real_entry("ffmpeg");
+    let has = |stem: &str| {
+        e.files.iter().any(|f| {
+            let base = f.rsplit(['/', '\\']).next().unwrap_or(f).to_ascii_lowercase();
+            base == stem || base == format!("{stem}.exe")
+        })
+    };
+    assert!(has("ffmpeg"), "ffmpeg is in files");
+    assert!(has("ffprobe"), "ffprobe is in files");
+}
+
+/// yt-dlp needs Deno 2.3.0 or newer (wiki EJS); the pinned Deno must not be older.
+#[test]
+fn pinned_deno_meets_the_ytdlp_engine_minimum() {
+    assert_ne!(version_cmp(&real_entry("deno").version, "2.3.0"), Ordering::Less);
+}
+
+/// Without a pinned sum an entry is refused: a missing field, `null` and an empty string alike.
+/// (Stands in for the signature test of card 112: no OpenPGP crate, see ADR 0005.)
+#[test]
+fn entry_without_a_pinned_sum_is_refused() {
+    let with = |sum_field: &str| {
+        format!(
+            r#"{{"schema_version":1,"components":[{{"name":"t","version":"1","url":"{GOOD_URL}","size":10,{sum_field}"files":["a.exe"],"entry":"a.exe","probe_args":["-v"]}}]}}"#
+        )
+    };
+    for j in [with(""), with(r#""sha256":null,"#), with(r#""sha256":"","#)] {
+        assert!(matches!(Manifest::parse(&j), Err(ComponentError::Manifest(_))), "{j}");
+    }
+}
+
+/// Every real entry has a pinned sum and a fixed size.
+#[test]
+fn every_real_entry_has_a_pinned_sum() {
+    for e in &Manifest::embedded().components {
+        assert!(is_sha256(&e.sha256), "{}: sha256", e.name);
+        assert!(e.size > 0, "{}: size", e.name);
+    }
+}
+
+/// Files in a folder inside the archive (as in the BtbN ffmpeg zip): kept at their path, extra
+/// files of the archive (ffplay, LICENSE) are unpacked as plain files and do no harm.
+#[tokio::test]
+async fn files_inside_a_folder_of_the_archive_are_installed_and_the_entry_is_nested() {
+    let e = env();
+    let root = "pkg-1/bin";
+    let bytes = zip_of(&[
+        ("pkg-1/LICENSE.txt", b"lgpl"),
+        ("pkg-1/bin/tool.exe", b"exe nested"),
+        ("pkg-1/bin/probe.exe", b"probe"),
+        ("pkg-1/bin/play.exe", b"play"),
+    ]);
+    let base = serve(vec![("/t.zip", Route::Full(bytes.clone()))]).await;
+    let mut en = entry("1.0.0", format!("{base}/t.zip"), &bytes);
+    en.files = vec![format!("{root}/tool.exe"), format!("{root}/probe.exe")];
+    en.entry = format!("{root}/tool.exe");
+    let st = e.manager(vec![en]).update("tool", &CancellationToken::new()).await.unwrap();
+    assert_eq!(st.installed.as_deref(), Some("1.0.0"));
+    let dir = e.version_dir("1.0.0");
+    assert_eq!(std::fs::read(dir.join("pkg-1/bin/tool.exe")).unwrap(), b"exe nested");
+    assert_eq!(std::fs::read(dir.join("pkg-1/bin/probe.exe")).unwrap(), b"probe");
+    let mut en2 = entry("1.0.0", "https://x/y".into(), b"");
+    en2.entry = format!("{root}/tool.exe");
+    en2.files = vec![en2.entry.clone()];
+    let resolved = e.manager(vec![en2]).resolve("tool").unwrap();
+    assert_eq!(resolved.path, dir.join("pkg-1").join("bin").join("tool.exe"));
+}
+
+/// A named file that is not in the folder of the archive is a missing file, not a silent pass.
+#[tokio::test]
+async fn nested_file_missing_from_the_archive_is_refused() {
+    let e = env();
+    let bytes = zip_of(&[("pkg-1/bin/tool.exe", b"exe")]);
+    let base = serve(vec![("/t.zip", Route::Full(bytes.clone()))]).await;
+    let mut en = entry("1.0.0", format!("{base}/t.zip"), &bytes);
+    en.files = vec!["pkg-1/bin/tool.exe".into(), "pkg-1/bin/probe.exe".into()];
+    en.entry = "pkg-1/bin/tool.exe".into();
+    let r = e.manager(vec![en]).update("tool", &CancellationToken::new()).await;
+    assert!(matches!(r, Err(ComponentError::MissingFile(_))), "{r:?}");
 }
 
 // ---------- adapters ----------
