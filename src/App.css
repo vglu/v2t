@@ -3441,6 +3441,20 @@ button.summary-time {
     display: none;
   }
 
+  /* The pinned row is as low as it can be; its hint is still read aloud. */
+  .add-screen .source-composer-actions.is-pinned {
+    padding-block: var(--space-1);
+  }
+
+  .source-composer-actions .add-hint {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+  }
+
   /* A low window may be short of the shell's own least height (150% scale), but the
    * screen beside the records is never under 40% of the window. */
   .shell {
