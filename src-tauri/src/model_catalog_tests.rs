@@ -203,11 +203,21 @@ fn a_model_that_does_not_fit_gets_a_smaller_suggestion() {
 
 #[test]
 fn an_explicit_choice_in_old_settings_is_kept_and_only_a_new_install_gets_turbo() {
-    let chosen: AppSettings = serde_json::from_str(r#"{"whisperModel":"medium"}"#).unwrap();
+    // A stored file as a whole (every required field), with the model field set or absent.
+    let load = |model: Option<&str>| -> AppSettings {
+        let mut v = serde_json::to_value(AppSettings::default()).unwrap();
+        let obj = v.as_object_mut().unwrap();
+        match model {
+            Some(m) => obj.insert("whisperModel".into(), m.into()),
+            None => obj.remove("whisperModel"),
+        };
+        serde_json::from_value(v).unwrap()
+    };
+    let chosen = load(Some("medium"));
     assert_eq!(chosen.whisper_model, "medium");
-    let chosen_base: AppSettings = serde_json::from_str(r#"{"whisperModel":"base"}"#).unwrap();
+    let chosen_base = load(Some("base"));
     assert_eq!(chosen_base.whisper_model, "base", "an explicit base is not turned into the default");
-    let silent: AppSettings = serde_json::from_str("{}").unwrap();
+    let silent = load(None);
     assert_eq!(silent.whisper_model, "base", "2.x file without the field keeps meaning what it meant");
     assert_eq!(AppSettings::new_install(None).whisper_model, DEFAULT_MODEL_ID);
     // Every id 2.x could store still resolves.

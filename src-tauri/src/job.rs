@@ -1352,9 +1352,9 @@ pub async fn run_transcribe_stage(
                                         .to_string(),
                                 );
                             }
-                            if !model_download::file_matches_sha1(&model_path, entry.sha1_hex)? {
+                            if !model_download::file_matches_entry(&model_path, entry)? {
                                 return Err(format!(
-                                    "Model file {} failed SHA-1 check. Delete it and download again.",
+                                    "Model file {} failed its checksum. Delete it and download again.",
                                     model_path.display()
                                 ));
                             }
@@ -1365,16 +1365,16 @@ pub async fn run_transcribe_stage(
                                 "model",
                                 &format!(
                                     "Downloading ggml model '{}' (~{} MiB)…",
-                                    entry.id, entry.size_mib
+                                    entry.id, entry.size_mib()
                                 ),
                             );
                             model_download::download_whisper_model_file_cancellable(
                                 &sink, entry, &models_dir, &cancel,
                             )
                             .await?;
-                        } else if !model_download::file_matches_sha1(&model_path, entry.sha1_hex)? {
+                        } else if !model_download::file_matches_entry(&model_path, entry)? {
                             return Err(format!(
-                                "Model file {} failed SHA-1 check. Delete it and download again.",
+                                "Model file {} failed its checksum. Delete it and download again.",
                                 model_path.display()
                             ));
                         }

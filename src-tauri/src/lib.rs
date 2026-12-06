@@ -61,6 +61,8 @@ mod media_info;
 #[cfg(test)]
 mod model_catalog_tests;
 mod model_download;
+mod model_store;
+mod models_commands;
 mod output_names;
 mod output_template;
 mod pipeline;
@@ -1030,7 +1032,13 @@ pub fn run() {
             components_commands::components_update,
             components_commands::components_update_all,
             components_commands::components_cancel,
-            components_commands::components_rollback
+            components_commands::components_rollback,
+            models_commands::models_statuses,
+            models_commands::models_install,
+            models_commands::models_cancel,
+            models_commands::models_remove,
+            models_commands::models_memory_advice,
+            models_commands::models_language_hint
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

@@ -11,7 +11,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::progress::{JobEvent, ModelDownloadEvent, SinkHandle};
 use crate::tool_install::Staging;
-use crate::whisper_catalog::{WhisperModelCatalogEntry, SILERO_VAD_MODEL};
+use crate::whisper_catalog::{Checksum, WhisperModelCatalogEntry, SILERO_VAD_MODEL};
 
 fn emit(sink: &SinkHandle, payload: ModelDownloadEvent) {
     sink.emit(JobEvent::ModelDownload(payload));
@@ -48,6 +48,70 @@ pub fn file_matches_sha1(path: &Path, expected_hex: &str) -> Result<bool, String
     }
     let got = hex::encode(h.finalize());
     Ok(got.eq_ignore_ascii_case(expected_hex.trim()))
+}
+
+/// Streamed SHA-256 check without loading the whole file into RAM.
+pub fn file_matches_sha256(path: &Path, expected_hex: &str) -> Result<bool, String> {
+    Ok(file_sha256(path)?.eq_ignore_ascii_case(expected_hex.trim()))
+}
+
+/// Lowercase hex SHA-256 of a file, read in 1 MiB pieces.
+pub fn file_sha256(path: &Path) -> Result<String, String> {
+    use sha2::Digest;
+    use std::io::Read;
+
+    let mut f = std::fs::File::open(path).map_err(|e| format!("open model: {e}"))?;
+    let mut h = sha2::Sha256::new();
+    let mut buf = vec![0u8; 1024 * 1024];
+    loop {
+        let n = f.read(&mut buf).map_err(|e| format!("read model: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+    }
+    Ok(hex::encode(h.finalize()))
+}
+
+/// The file matches the entry's sum: SHA-256 when the entry has one, else its 2.x SHA-1.
+pub fn file_matches_entry(path: &Path, entry: &WhisperModelCatalogEntry) -> Result<bool, String> {
+    match entry.checksum() {
+        Checksum::Sha256(h) => file_matches_sha256(path, h),
+        Checksum::Sha1(h) => file_matches_sha1(path, h),
+    }
+}
+
+/// `file_matches_entry`, remembering a positive answer while the file keeps its size and
+/// modification time (a check of a large model takes seconds; the readiness check asks often).
+pub fn file_matches_entry_cached(path: &Path, entry: &WhisperModelCatalogEntry) -> bool {
+    use std::collections::HashMap;
+    use std::time::SystemTime;
+
+    type Cache = HashMap<(PathBuf, String), (u64, SystemTime)>;
+    static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
+    let metadata = |path: &Path| {
+        let m = path.metadata().ok()?;
+        Some((m.len(), m.modified().ok()?))
+    };
+    let expected = match entry.checksum() {
+        Checksum::Sha256(h) | Checksum::Sha1(h) => h.to_string(),
+    };
+    let before = metadata(path);
+    let key = (path.to_path_buf(), expected);
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(stamp) = before {
+        if cache.lock().unwrap().get(&key) == Some(&stamp) {
+            return true;
+        }
+    }
+    let matches = file_matches_entry(path, entry).unwrap_or(false);
+    let after = metadata(path);
+    let mut cache = cache.lock().unwrap();
+    cache.remove(&key);
+    if matches && before.is_some() && before == after {
+        cache.insert(key, before.unwrap());
+    }
+    matches && before == after
 }
 
 pub async fn download_whisper_model_file_cancellable(
@@ -130,9 +194,12 @@ mod tests {
         let entry = Box::leak(Box::new(WhisperModelCatalogEntry {
             id: SILERO_VAD_MODEL.id,
             file_name: "test.bin",
-            size_mib: 0,
+            size_bytes: 3,
             url,
-            sha1_hex: "a9993e364706816aba3e25717850c26c9cd0d89d",
+            sha256_hex: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            sha1_hex: "",
+            min_memory_mb: 0,
+            purpose_key: "",
         }));
         let server = std::thread::spawn(move || {
             let deadline = std::time::Instant::now() + Duration::from_secs(3);
@@ -177,9 +244,12 @@ mod tests {
         static ENTRY: WhisperModelCatalogEntry = WhisperModelCatalogEntry {
             id: SILERO_VAD_MODEL.id,
             file_name: "test.bin",
-            size_mib: 0,
+            size_bytes: 3,
             url: "http://127.0.0.1:0/unused",
-            sha1_hex: "a9993e364706816aba3e25717850c26c9cd0d89d",
+            sha256_hex: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            sha1_hex: "",
+            min_memory_mb: 0,
+            purpose_key: "",
         };
         let dir = tempfile::tempdir().unwrap();
         let model = dir.path().join("test.bin");
@@ -217,9 +287,12 @@ mod tests {
         let entry = Box::leak(Box::new(WhisperModelCatalogEntry {
             id: SILERO_VAD_MODEL.id,
             file_name: "test.bin",
-            size_mib: 0,
+            size_bytes: 3,
             url,
-            sha1_hex: "a9993e364706816aba3e25717850c26c9cd0d89d",
+            sha256_hex: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            sha1_hex: "",
+            min_memory_mb: 0,
+            purpose_key: "",
         }));
         let (release, wait) = std::sync::mpsc::channel();
         let server = std::thread::spawn(move || {
@@ -267,6 +340,17 @@ async fn download_catalog_bin(
     if cancel.is_cancelled() {
         return Err(crate::pipeline::JOB_CANCELLED_MSG.to_string());
     }
+    // Card 113: only a pinned entry (address + SHA-256) is downloaded. A model of 2.x is picked up
+    // from the folder by its name; if it is absent, the user chooses another one.
+    if !entry.downloadable() {
+        let present = models_dir.join(entry.file_name).is_file();
+        if !present {
+            return Err(format!(
+                "Model '{}' is not offered for download any more. Choose another model.",
+                entry.id
+            ));
+        }
+    }
     let dir = models_dir.to_path_buf();
     tokio::task::spawn_blocking(move || prepare_models_dir(&dir, entry.file_name))
         .await
@@ -275,7 +359,7 @@ async fn download_catalog_bin(
     let dest = models_dir.join(entry.file_name);
     let already_present = if dest.is_file() {
         let path = dest.clone();
-        let verify = tokio::task::spawn_blocking(move || file_matches_sha1(&path, entry.sha1_hex));
+        let verify = tokio::task::spawn_blocking(move || file_matches_entry(&path, entry));
         tokio::select! {
             biased;
             _ = cancel.cancelled() => return Err(crate::pipeline::JOB_CANCELLED_MSG.to_string()),
@@ -296,6 +380,13 @@ async fn download_catalog_bin(
             },
         );
         return Ok(());
+    }
+    if !entry.downloadable() {
+        // A 2.x file whose sum does not match: it is not replaced silently.
+        return Err(format!(
+            "Model file {} does not match its checksum. It was left as it is; download another model or replace the file by hand.",
+            dest.display()
+        ));
     }
 
     let staging = Staging::new(models_dir, "model", ".partial");
@@ -337,7 +428,6 @@ async fn download_catalog_bin(
     let mut file = tokio::fs::File::create(partial)
         .await
         .map_err(|e| format!("create partial file: {e}"))?;
-    let mut hasher = Sha1::new();
     let mut received: u64 = 0;
     let mut last_emit = 0u64;
 
@@ -360,7 +450,6 @@ async fn download_catalog_bin(
                 return Err(format!("download stream: {e}"));
             }
         };
-        hasher.update(&chunk);
         file.write_all(&chunk)
             .await
             .map_err(|e| format!("write partial: {e}"))?;
@@ -396,15 +485,18 @@ async fn download_catalog_bin(
             phase: "verifying".to_string(),
             bytes_received: received,
             total_bytes: total,
-            message: "Verifying SHA-1…".to_string(),
+            message: "Verifying SHA-256…".to_string(),
         },
     );
 
-    let got = hex::encode(hasher.finalize());
-    if !got.eq_ignore_ascii_case(entry.sha1_hex) {
+    let (check_path, expected) = (partial.to_path_buf(), entry.sha256_hex);
+    let got = tokio::task::spawn_blocking(move || file_sha256(&check_path))
+        .await
+        .map_err(|e| format!("model verification task: {e}"))??;
+    if !got.eq_ignore_ascii_case(expected) {
+        remove_model_partial(partial);
         return Err(format!(
-            "Model checksum mismatch (expected {}, got {}). Upstream file may have changed — update v2t catalog.",
-            entry.sha1_hex, got
+            "Model checksum mismatch (expected {expected}, got {got}). The file was not used and was deleted."
         ));
     }
 

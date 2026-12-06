@@ -476,6 +476,24 @@ pub trait Fetch: Send + Sync {
         max_bytes: u64,
         cancel: &CancellationToken,
     ) -> Result<(), ComponentError>;
+
+    /// Card 113: go on writing `url` into `dest` from byte `offset` (the bytes before it are
+    /// already in `dest`). `max_bytes` limits the whole file, not the rest. A fetcher that cannot
+    /// resume refuses; one whose server ignores the range starts again from the first byte.
+    async fn download_from(
+        &self,
+        url: &str,
+        dest: &Path,
+        offset: u64,
+        max_bytes: u64,
+        cancel: &CancellationToken,
+    ) -> Result<(), ComponentError> {
+        if offset == 0 {
+            self.download(url, dest, max_bytes, cancel).await
+        } else {
+            Err(ComponentError::Network("this fetcher cannot resume".to_string()))
+        }
+    }
 }
 
 /// The process seam: run `exe args` in `cwd` and report success; kill it (and what it started)
@@ -527,6 +545,32 @@ impl Fetch for HttpFetch {
         max_bytes: u64,
         cancel: &CancellationToken,
     ) -> Result<(), ComponentError> {
+        self.get(url, dest, 0, max_bytes, cancel).await
+    }
+
+    async fn download_from(
+        &self,
+        url: &str,
+        dest: &Path,
+        offset: u64,
+        max_bytes: u64,
+        cancel: &CancellationToken,
+    ) -> Result<(), ComponentError> {
+        self.get(url, dest, offset, max_bytes, cancel).await
+    }
+}
+
+impl HttpFetch {
+    /// `offset > 0` asks for `Range: bytes=offset-` and appends a 206 body; a 200 body (server
+    /// ignores the range) replaces the file. Bytes already received stay when the connection breaks.
+    async fn get(
+        &self,
+        url: &str,
+        dest: &Path,
+        offset: u64,
+        max_bytes: u64,
+        cancel: &CancellationToken,
+    ) -> Result<(), ComponentError> {
         use futures_util::StreamExt;
         use tokio::io::AsyncWriteExt;
 
@@ -548,28 +592,60 @@ impl Fetch for HttpFetch {
             }))
             .build()
             .map_err(|e| net(format!("HTTP client: {e}")))?;
+        let mut request = client.get(parsed);
+        if offset > 0 {
+            request = request.header(reqwest::header::RANGE, format!("bytes={offset}-"));
+        }
         let resp = tokio::select! {
             biased;
             _ = cancel.cancelled() => return Err(ComponentError::Cancelled),
-            r = client.get(parsed).send() => r.map_err(|e| net(e.to_string()))?,
+            r = request.send() => r.map_err(|e| net(e.to_string()))?,
         };
         if !resp.status().is_success() {
             return Err(net(format!("HTTP {}", resp.status())));
         }
-        if resp.content_length().is_some_and(|n| n > max_bytes) {
+        // Bytes of the file that are already in `dest` and stay.
+        let mut received: u64 = 0;
+        let mut file = if offset > 0 && resp.status() == reqwest::StatusCode::PARTIAL_CONTENT {
+            let starts_here = resp
+                .headers()
+                .get(reqwest::header::CONTENT_RANGE)
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|v| v.starts_with(&format!("bytes {offset}-")));
+            if !starts_here {
+                return Err(net("the server answered another range".to_string()));
+            }
+            received = offset;
+            tokio::fs::OpenOptions::new()
+                .append(true)
+                .open(dest)
+                .await
+                .map_err(|e| io_err("open", e))?
+        } else {
+            tokio::fs::File::create(dest).await.map_err(|e| io_err("create", e))?
+        };
+        if resp.content_length().is_some_and(|n| n.saturating_add(received) > max_bytes) {
             return Err(ComponentError::TooLarge);
         }
-        let mut file = tokio::fs::File::create(dest).await.map_err(|e| io_err("create", e))?;
         let mut stream = resp.bytes_stream();
-        let mut received: u64 = 0;
         loop {
             let item = tokio::select! {
                 biased;
-                _ = cancel.cancelled() => return Err(ComponentError::Cancelled),
+                _ = cancel.cancelled() => {
+                    let _ = file.flush().await;
+                    return Err(ComponentError::Cancelled);
+                }
                 i = stream.next() => i,
             };
             let Some(chunk) = item else { break };
-            let chunk = chunk.map_err(|e| net(format!("connection broke: {e}")))?;
+            let chunk = match chunk {
+                Ok(c) => c,
+                Err(e) => {
+                    // What arrived stays on disk: a resume starts from its length.
+                    let _ = file.flush().await;
+                    return Err(net(format!("connection broke: {e}")));
+                }
+            };
             received += chunk.len() as u64;
             if received > max_bytes {
                 return Err(ComponentError::TooLarge);

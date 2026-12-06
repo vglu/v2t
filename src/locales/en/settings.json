@@ -527,6 +527,44 @@
       "appearance": "Look and language"
     }
   },
+  "models": {
+    "purpose": {
+      "fast_accurate": "Fast and accurate (recommended)",
+      "balanced_light": "Almost as accurate, smaller file",
+      "saving": "Economical: small file, less memory",
+      "max_accuracy": "The most careful, but slow",
+      "middle": "Medium quality, saves memory",
+      "light": "Light: quick, but simpler",
+      "light_saving": "Light and small, for modest computers",
+      "weak_pc": "For weak computers",
+      "weakest": "The quickest and the roughest, for a first try",
+      "english_speakers": "English only, marks who is speaking",
+      "vad": "Finds where speech is, so subtitle times are more exact"
+    },
+    "state": {
+      "ready": "Ready",
+      "missing": "Not downloaded",
+      "partial": "Download interrupted",
+      "damaged": "Needs a new download",
+      "from_2x": "Found from the previous version"
+    },
+    "error": {
+      "no_space": "Not enough free space on the disk. Free some space or choose a smaller model. Nothing was downloaded.",
+      "not_downloadable": "This model can no longer be downloaded. Choose another one.",
+      "damaged": "The file looks damaged or is another version. It was kept. Download it again to replace it.",
+      "checksum": "The downloaded file did not pass the check, so it was deleted and is not used. Try again.",
+      "too_large": "The download turned out larger than expected and was deleted. Try again later.",
+      "network": "The download was interrupted. What arrived is kept; try again to continue.",
+      "cancelled": "Stopped. What arrived is kept; you can continue later.",
+      "disk": "The file could not be written or deleted. Check the folder and the disk.",
+      "busy": "This model is being downloaded right now."
+    },
+    "warn": {
+      "uk_set_language": "For Ukrainian speech choose the language yourself instead of Auto. On Auto some models write Russian text."
+    },
+    "suggest_smaller": "There is not enough memory for this model. Try: {{name}}.",
+    "redownload": "Download again"
+  },
   "btn_save": "Save settings",
   "btn_saving": "Saving…"
 }
