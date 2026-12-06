@@ -6,7 +6,7 @@
  */
 import { expect, test, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
-import { LATIN_ALLOWED } from "./latinAllowed";
+import { isLatinAllowed, stripAllowedPhrases } from "./latinAllowed";
 import { baseSettings, screens } from "./screens";
 import { installTauriMock } from "./tauriMock";
 
@@ -91,12 +91,12 @@ for (const name of Object.keys(screens)) {
         for (const own of [...theirs, ...FIXTURE_DATA]) text = text.split(own).join(" ");
         text = text.replace(/\{[a-z_]+\}/g, " ");
         // Paths, addresses and file names are the person's and the system's.
-        const clean = text
+        const clean = stripAllowedPhrases(text)
           .replace(/Video to Text/g, " ")
           .replace(/https?:\/\/\S+/g, " ")
           .replace(/[A-Za-z]:\\\S*|\S*[\\/]\S*|\S+\.[A-Za-z0-9]{2,5}\b/g, " ");
         for (const w of clean.match(WORD) ?? []) {
-          if (!LATIN_ALLOWED.some((re) => re.test(w))) found.add(`${w} (in «${text.trim().slice(0, 60)}»)`);
+          if (!isLatinAllowed(w)) found.add(`${w} (in «${text.trim().slice(0, 60)}»)`);
         }
       }
       expect([...found], [...found].join("\n")).toEqual([]);

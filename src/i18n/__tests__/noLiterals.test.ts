@@ -36,7 +36,25 @@ const ALLOWED: Array<[RegExp, string]> = [
 /** Letters of the three languages; symbols like ℹ or ↗ are not words. */
 const VISIBLE_RE = /[A-Za-zА-Яа-яІіЇїЄєҐґ]/;
 
-function findings(file: string, text: string): string[] {
+/**
+ * String literals that end up as text when an expression is rendered: the literal itself, both
+ * branches of `a ? "x" : "y"`, the right side of `a && "x"`, both sides of `a || "x"` and `a ?? "x"`.
+ */
+function literalsIn(expr: ts.Expression): ts.StringLiteralLike[] {
+  if (ts.isStringLiteralLike(expr)) return [expr];
+  if (ts.isParenthesizedExpression(expr)) return literalsIn(expr.expression);
+  if (ts.isConditionalExpression(expr)) return [...literalsIn(expr.whenTrue), ...literalsIn(expr.whenFalse)];
+  if (ts.isBinaryExpression(expr)) {
+    const op = expr.operatorToken.kind;
+    if (op === ts.SyntaxKind.AmpersandAmpersandToken) return literalsIn(expr.right);
+    if (op === ts.SyntaxKind.BarBarToken || op === ts.SyntaxKind.QuestionQuestionToken) {
+      return [...literalsIn(expr.left), ...literalsIn(expr.right)];
+    }
+  }
+  return [];
+}
+
+export function findings(file: string, text: string): string[] {
   const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const out: string[] = [];
   const report = (node: ts.Node, what: string, value: string) => {
@@ -53,17 +71,32 @@ function findings(file: string, text: string): string[] {
     else if (ts.isJsxAttribute(node) && ts.isIdentifier(node.name) && VISIBLE_ATTRS.has(node.name.text)) {
       const init = node.initializer;
       if (init && ts.isStringLiteral(init)) report(node, `attribute ${node.name.text}`, init.text);
-      else if (init && ts.isJsxExpression(init) && init.expression && ts.isStringLiteralLike(init.expression)) {
-        report(node, `attribute ${node.name.text}`, init.expression.text);
+      else if (init && ts.isJsxExpression(init) && init.expression) {
+        for (const lit of literalsIn(init.expression)) report(lit, `attribute ${node.name.text}`, lit.text);
       }
-    } else if (ts.isJsxExpression(node) && node.expression && ts.isStringLiteralLike(node.expression)) {
-      if (ts.isJsxElement(node.parent) || ts.isJsxFragment(node.parent)) report(node, "text", node.expression.text);
+    } else if (ts.isJsxExpression(node) && node.expression) {
+      if (ts.isJsxElement(node.parent) || ts.isJsxFragment(node.parent)) {
+        for (const lit of literalsIn(node.expression)) report(lit, "text", lit.text);
+      }
     }
     ts.forEachChild(node, visit);
   };
   visit(sf);
   return out;
 }
+
+describe("card 108: the scanner sees words inside expressions", () => {
+  it("catches literals in ternaries, && and ||", () => {
+    const code = `
+      const a = <p>{ok ? "Hello there" : "Bye now"}</p>;
+      const b = <p>{ok && "Some text"}</p>;
+      const c = <p>{name || "Nobody here"}</p>;
+      const d = <input title={ok ? "A tip" : t("k")} />;
+      const fine = <p>{ok ? t("a") : t("b")}{ok && <b>{t("c")}</b>}{ok ? "" : "•"}</p>;`;
+    const found = findings("x.tsx", code);
+    expect(found.map((f) => f.replace(/^.*«|».*$/g, ""))).toEqual(["Hello there", "Bye now", "Some text", "Nobody here", "A tip"]);
+  });
+});
 
 describe("card 108: no words in the markup", () => {
   it("scans the files of the new interface", () => {

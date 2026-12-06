@@ -818,7 +818,45 @@ const helpSection = (id: string): Screen => ({
   },
 });
 
-export const screens: Record<string, Screen> = {
+/**
+ * Titles and file names of the mock's records are the person's own data, but a person who reads
+ * Ukrainian sees Ukrainian examples, and so for Russian and English: one table, by language.
+ */
+const FIXTURE_WORDS: Array<{ written: string } & Record<"ru" | "uk" | "en", string>> = [
+  { written: "Созвон с командой про выпуск", ru: "Созвон с командой про выпуск", uk: "Дзвінок із командою про випуск", en: "Team call about the release" },
+  {
+    written: "Ролик с очень длинным названием о том, как мы собирали выпуск",
+    ru: "Ролик с очень длинным названием о том, как мы собирали выпуск",
+    uk: "Ролик із дуже довгою назвою про те, як ми збирали випуск",
+    en: "A reel with a very long title about how we put the release together",
+  },
+  { written: "Как я снимаю неделю роликов за вечер", ru: "Как я снимаю неделю роликов за вечер", uk: "Як я знімаю тиждень роликів за вечір", en: "How I film a week of reels in one evening" },
+  { written: "Распаковка новой камеры", ru: "Распаковка новой камеры", uk: "Розпакування нової камери", en: "Unboxing the new camera" },
+  { written: "Як я монтую ролик за годину", ru: "Как я монтирую ролик за час", uk: "Як я монтую ролик за годину", en: "How I edit a reel in an hour" },
+  { written: "Сирники без борошна — рецепт на швидку руку", ru: "Сырники без муки — рецепт на скорую руку", uk: "Сирники без борошна — рецепт на швидку руку", en: "Pancakes without flour: a quick recipe" },
+  {
+    written: "обложка для выпуска с очень длинным названием.psd",
+    ru: "обложка для выпуска с очень длинным названием.psd",
+    uk: "обкладинка для випуску з дуже довгою назвою.psd",
+    en: "cover for the release with a very long name.psd",
+  },
+];
+
+export function localizeFixtures<T>(value: T, language: string): T {
+  const lang = language === "uk" || language === "en" ? language : "ru";
+  const swap = (s: string) => FIXTURE_WORDS.reduce((out, row) => out.split(row.written).join(row[lang]), s);
+  const walk = (v: unknown): unknown => {
+    if (typeof v === "string") return swap(v);
+    if (Array.isArray(v)) return v.map(walk);
+    if (v && typeof v === "object" && Object.getPrototypeOf(v) === Object.prototype) {
+      return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]));
+    }
+    return v;
+  };
+  return walk(value) as T;
+}
+
+const rawScreens: Record<string, Screen> = {
   ...Object.fromEntries(
     ["summary", "files", "internet", "youtube", "limits", "trouble"].map((id) => [
       `help-${id}`,
@@ -1008,3 +1046,11 @@ export const screens: Record<string, Screen> = {
     },
   },
 };
+
+/** Every screen, with the examples of the mock written in the language of the screen. */
+export const screens: Record<string, Screen> = Object.fromEntries(
+  Object.entries(rawScreens).map(([name, screen]) => [
+    name,
+    { ...screen, state: (settings: AppSettings) => localizeFixtures(screen.state(settings), settings.uiLanguage) },
+  ]),
+);

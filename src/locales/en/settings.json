@@ -338,7 +338,7 @@
     "uiLanguage": { "label": "Interface language", "hint": "The language of buttons and messages." },
     "briefProvider": { "label": "Summary service", "hint": "Who writes the summary of a recording. The text is sent to the service you choose." },
     "cookiesFromBrowser": { "label": "YouTube sign-in", "hint": "If YouTube asks you to sign in, the app can use the sign-in from your browser. A separate account is safer." },
-    "copyWithTimestamps": { "label": "Copy with timestamps", "hint": "\"Copy\" takes the text with the time of each phrase." },
+    "copyWithTimestamps": { "label": "Copy text with timestamps", "hint": "\"Copy text\" takes the text with the time of each phrase." },
     "filenameTemplate": { "label": "File name template", "hint": "{title} is the video title, {date} the day it was processed, {ext} the extension, {index} the number in order. Example: {title}_{date}.{ext} gives “Borscht recipe_2026-12-05.txt”." },
     "ffmpegPath": { "label": "ffmpeg path", "hint": "Only if you installed ffmpeg yourself. Empty = found automatically." },
     "ytDlpPath": { "label": "yt-dlp path", "hint": "Only if you installed yt-dlp yourself. Empty = found automatically." },

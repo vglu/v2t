@@ -211,7 +211,7 @@ describe("no speech", () => {
     expect(block).toHaveTextContent("only music or silence, or the wrong language");
     expect(block).not.toHaveTextContent("stays on disk");
     expect(within(block).getByText("Details")).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Open file" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Open text file" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Show in folder" })).toBeNull();
   });
 });

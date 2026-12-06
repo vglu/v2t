@@ -4,9 +4,14 @@
   "ready": {
     "detail": "Transcription: {{mode}}",
     "mode": {
-      "local": "On this computer",
-      "app": "Inside the app",
-      "online": "Online service"
+      "local": "on this computer",
+      "app": "inside the program",
+      "online": "online service"
+    },
+    "tool_state": {
+      "ok": "ok",
+      "missing": "missing",
+      "unknown": "unknown"
     }
   },
   "simple": {

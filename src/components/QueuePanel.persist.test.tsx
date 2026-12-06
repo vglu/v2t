@@ -154,7 +154,7 @@ describe("a queue that was not read is never written", () => {
     await afterDebounce();
     expect(calls).toContain("acquire_media_item");
     expect(screen.getByTestId(/^job-status-/)).toHaveTextContent("done");
-    await click(button("Clear done"));
+    await click(button("Remove done"));
     await addUrl("https://example.com/second");
     clearAll(); await settle();
     await afterDebounce();
@@ -505,7 +505,7 @@ describe("queue changes during a run", () => {
     mockBackend({ load_ui_queue: () => [done, storedItem("pending")], acquire_media_item: () => acquire.promise });
     await renderPanel();
     await click(screen.getByTestId("start-queue"));
-    await click(button("Clear done"));
+    await click(button("Remove done"));
     expect(rows()).toHaveLength(1);
 
     acquire.resolve(completed);
@@ -914,7 +914,7 @@ describe("card 60: a failed transcribe stage", () => {
     expect(lastSaved()[0].artifact).toBeDefined();
     openRecord();
     expect(button("Show in folder")).toBeEnabled();
-    expect(button("Open file")).toBeEnabled();
+    expect(button("Open text file")).toBeEnabled();
     // Brief alone is repeated by Retry; its own button is for finished rows.
     expect(screen.queryByRole("button", { name: "Make a summary" })).toBeNull();
 
@@ -932,7 +932,7 @@ describe("card 60: a failed transcribe stage", () => {
     expect(status()).toBe("stopped");
     expect(lastSaved()[0].transcriptPath).toBe("C:\\Out\\a.txt");
     openRecord();
-    expect(button("Open file")).toBeEnabled();
+    expect(button("Open text file")).toBeEnabled();
   });
 
   it("lost files are forgotten, so Retry downloads again", async () => {
@@ -971,7 +971,7 @@ describe("jobIndex of a retried row", () => {
     });
     await renderPanel();
     await click(screen.getByTestId("start-queue"));
-    await click(button("Clear done"));
+    await click(button("Remove done"));
     openRecord(); await click(button("Retry this video"));
     await click(screen.getByTestId("start-queue"));
 

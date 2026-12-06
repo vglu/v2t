@@ -1231,7 +1231,11 @@ export function QueuePanel({
   const selectedStatus = selected && itemStatus(selected);
   // A finished or stopped record has its own way on: no run of the queue there.
   const ownWayOn = selectedStatus === "done" || selectedStatus === "cancelled";
-  const startIsPrimary = selected ? !ownWayOn && (startable || queueRunning) : true;
+  // A failed record has "Retry" of its own. The queue's Start would only take other records
+  // that wait, so it is not shown here (card 101 item 3) unless something is lacking.
+  const failedAlone =
+    selectedStatus === "error" && selected !== undefined && !canStart(selected) && !queueRunning;
+  const startIsPrimary = selected ? !ownWayOn && !failedAlone && (startable || queueRunning) : true;
   const recordPrimary: RecordPrimary = !selected
     ? null
     : selectedStatus === "cancelled"
@@ -1293,7 +1297,10 @@ export function QueuePanel({
   // A record the run holds has "Stop" on itself: no dead Start under it. And
   // no pale Start with nothing to start; what is lacking is still said.
   const barButton =
-    !selected || ownWayOn || runItemIds.has(selected.id) || (!notReady && !somethingToTake)
+    !selected ||
+    ownWayOn ||
+    runItemIds.has(selected.id) ||
+    (!notReady && (!somethingToTake || failedAlone))
       ? null
       : mainButton;
 
