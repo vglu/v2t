@@ -196,36 +196,7 @@ fn local_whisper_model_verified(
     if !path.is_file() {
         return false;
     }
-    cached_model_matches_sha1(&path, entry.sha1_hex)
-}
-
-fn cached_model_matches_sha1(path: &std::path::Path, expected: &str) -> bool {
-    use std::collections::HashMap;
-    use std::sync::{Mutex, OnceLock};
-    use std::time::SystemTime;
-
-    type Cache = HashMap<(PathBuf, String), (u64, SystemTime)>;
-    static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
-    let metadata = |path: &std::path::Path| {
-        let m = path.metadata().ok()?;
-        Some((m.len(), m.modified().ok()?))
-    };
-    let before = metadata(path);
-    let key = (path.to_path_buf(), expected.to_string());
-    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Some(stamp) = before {
-        if cache.lock().unwrap().get(&key) == Some(&stamp) {
-            return true;
-        }
-    }
-    let matches = crate::model_download::file_matches_sha1(path, expected).unwrap_or(false);
-    let after = metadata(path);
-    let mut cache = cache.lock().unwrap();
-    cache.remove(&key);
-    if matches && before.is_some() && before == after {
-        cache.insert(key, before.unwrap());
-    }
-    matches && before == after
+    crate::model_download::file_matches_entry_cached(&path, entry)
 }
 
 pub fn check_dependencies(
@@ -304,12 +275,24 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("model.bin");
         std::fs::write(&path, b"abc").unwrap();
-        let sha = "a9993e364706816aba3e25717850c26c9cd0d89d";
-        assert!(cached_model_matches_sha1(&path, sha));
-        assert!(cached_model_matches_sha1(&path, sha));
-        std::fs::write(&path, b"changed").unwrap();
-        assert!(!cached_model_matches_sha1(&path, sha));
-        std::fs::remove_file(&path).unwrap();
-        assert!(!cached_model_matches_sha1(&path, sha));
+        // A model of 2.x (SHA-1 only) and a pinned one (SHA-256) go through the same cache.
+        let old = crate::whisper_catalog::WhisperModelCatalogEntry {
+            sha1_hex: "a9993e364706816aba3e25717850c26c9cd0d89d",
+            ..crate::whisper_catalog::WhisperModelCatalogEntry::EMPTY
+        };
+        let pinned = crate::whisper_catalog::WhisperModelCatalogEntry {
+            sha256_hex: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            ..crate::whisper_catalog::WhisperModelCatalogEntry::EMPTY
+        };
+        for entry in [old, pinned] {
+            std::fs::write(&path, b"abc").unwrap();
+            let cached = crate::model_download::file_matches_entry_cached;
+            assert!(cached(&path, &entry));
+            assert!(cached(&path, &entry));
+            std::fs::write(&path, b"changed").unwrap();
+            assert!(!cached(&path, &entry));
+            std::fs::remove_file(&path).unwrap();
+            assert!(!cached(&path, &entry));
+        }
     }
 }

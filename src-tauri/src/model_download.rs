@@ -2,16 +2,16 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
-use futures_util::StreamExt;
 use sha1::{Digest, Sha1};
 use tauri::AppHandle;
 use tauri::Manager;
-use tokio::io::AsyncWriteExt;
 use tokio_util::sync::CancellationToken;
 
+use crate::components::{Fetch, HttpFetch};
+use crate::model_store::{part_path, FreeSpace, ModelError, ModelStore, OsFreeSpace};
 use crate::progress::{JobEvent, ModelDownloadEvent, SinkHandle};
 use crate::tool_install::Staging;
-use crate::whisper_catalog::{WhisperModelCatalogEntry, SILERO_VAD_MODEL};
+use crate::whisper_catalog::{Checksum, WhisperModelCatalogEntry, SILERO_VAD_MODEL};
 
 fn emit(sink: &SinkHandle, payload: ModelDownloadEvent) {
     sink.emit(JobEvent::ModelDownload(payload));
@@ -50,17 +50,94 @@ pub fn file_matches_sha1(path: &Path, expected_hex: &str) -> Result<bool, String
     Ok(got.eq_ignore_ascii_case(expected_hex.trim()))
 }
 
+/// Streamed SHA-256 check without loading the whole file into RAM.
+pub fn file_matches_sha256(path: &Path, expected_hex: &str) -> Result<bool, String> {
+    Ok(file_sha256(path)?.eq_ignore_ascii_case(expected_hex.trim()))
+}
+
+/// Lowercase hex SHA-256 of a file, read in 1 MiB pieces.
+pub fn file_sha256(path: &Path) -> Result<String, String> {
+    use sha2::Digest;
+    use std::io::Read;
+
+    let mut f = std::fs::File::open(path).map_err(|e| format!("open model: {e}"))?;
+    let mut h = sha2::Sha256::new();
+    let mut buf = vec![0u8; 1024 * 1024];
+    loop {
+        let n = f.read(&mut buf).map_err(|e| format!("read model: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+    }
+    Ok(hex::encode(h.finalize()))
+}
+
+/// The file matches the entry's sum: SHA-256 when the entry has one, else its 2.x SHA-1.
+pub fn file_matches_entry(path: &Path, entry: &WhisperModelCatalogEntry) -> Result<bool, String> {
+    match entry.checksum() {
+        Checksum::Sha256(h) => file_matches_sha256(path, h),
+        Checksum::Sha1(h) => file_matches_sha1(path, h),
+    }
+}
+
+/// `file_matches_entry`, remembering a positive answer while the file keeps its size and
+/// modification time (a check of a large model takes seconds; the readiness check asks often).
+pub fn file_matches_entry_cached(path: &Path, entry: &WhisperModelCatalogEntry) -> bool {
+    use std::collections::HashMap;
+    use std::time::SystemTime;
+
+    type Cache = HashMap<(PathBuf, String), (u64, SystemTime)>;
+    static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
+    let metadata = |path: &Path| {
+        let m = path.metadata().ok()?;
+        Some((m.len(), m.modified().ok()?))
+    };
+    let expected = match entry.checksum() {
+        Checksum::Sha256(h) | Checksum::Sha1(h) => h.to_string(),
+    };
+    let before = metadata(path);
+    let key = (path.to_path_buf(), expected);
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(stamp) = before {
+        if cache.lock().unwrap().get(&key) == Some(&stamp) {
+            return true;
+        }
+    }
+    let matches = file_matches_entry(path, entry).unwrap_or(false);
+    let after = metadata(path);
+    let mut cache = cache.lock().unwrap();
+    cache.remove(&key);
+    if matches && before.is_some() && before == after {
+        cache.insert(key, before.unwrap());
+    }
+    matches && before == after
+}
+
+/// Called by the job and by the old command `download_whisper_model`. The download itself is
+/// `ModelStore::install` (size limit, free space, resume, https only, checked sum); this file only
+/// adds the job events and the text of the errors.
 pub async fn download_whisper_model_file_cancellable(
     sink: &SinkHandle,
     entry: &'static WhisperModelCatalogEntry,
     models_dir: &Path,
     cancel: &CancellationToken,
 ) -> Result<(), String> {
-    download_catalog_bin(sink, entry, models_dir, cancel).await?;
+    let store = ModelStore::new(models_dir.to_path_buf(), HttpFetch::for_models(), OsFreeSpace);
+    download_whisper_model_file_cancellable_with(sink, entry, &store, cancel).await
+}
+
+pub(crate) async fn download_whisper_model_file_cancellable_with<F: Fetch, S: FreeSpace>(
+    sink: &SinkHandle,
+    entry: &'static WhisperModelCatalogEntry,
+    store: &ModelStore<F, S>,
+    cancel: &CancellationToken,
+) -> Result<(), String> {
+    download_catalog_bin_with(sink, entry, store, cancel).await?;
     // Best-effort companion for WebVTT: Silero VAD (~1 MiB). Failure must not
     // block the ASR model the user asked for.
     if entry.id != SILERO_VAD_MODEL.id {
-        let _ = download_catalog_bin(sink, &SILERO_VAD_MODEL, models_dir, cancel).await;
+        let _ = download_catalog_bin_with(sink, &SILERO_VAD_MODEL, store, cancel).await;
     }
     if cancel.is_cancelled() {
         return Err(crate::pipeline::JOB_CANCELLED_MSG.to_string());
@@ -110,6 +187,8 @@ fn prepare_models_dir(models_dir: &Path, file_name: &str) -> Result<(), String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::components::HttpFetch;
+    use crate::model_store::OsFreeSpace;
     use crate::progress::ProgressSink;
     use std::io::{Read, Write};
     use std::net::TcpListener;
@@ -121,6 +200,10 @@ mod tests {
         fn emit(&self, _: JobEvent) {}
     }
 
+    fn test_store(dir: &Path) -> ModelStore<HttpFetch, OsFreeSpace> {
+        ModelStore::new(dir.to_path_buf(), HttpFetch::for_tests(), OsFreeSpace)
+    }
+
     #[tokio::test]
     async fn concurrent_downloads_of_same_model_succeed() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -130,9 +213,12 @@ mod tests {
         let entry = Box::leak(Box::new(WhisperModelCatalogEntry {
             id: SILERO_VAD_MODEL.id,
             file_name: "test.bin",
-            size_mib: 0,
+            size_bytes: 3,
             url,
-            sha1_hex: "a9993e364706816aba3e25717850c26c9cd0d89d",
+            sha256_hex: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            sha1_hex: "",
+            min_memory_mb: 0,
+            purpose_key: "",
         }));
         let server = std::thread::spawn(move || {
             let deadline = std::time::Instant::now() + Duration::from_secs(3);
@@ -140,6 +226,10 @@ mod tests {
             while std::time::Instant::now() < deadline {
                 match listener.accept() {
                     Ok((mut stream, _)) => {
+                        // Windows: an accepted socket inherits the listener's non-blocking mode,
+                        // so the read below could fail with WSAEWOULDBLOCK (10035) before the
+                        // request arrived. That was the flake of this test.
+                        stream.set_nonblocking(false).unwrap();
                         workers.push(std::thread::spawn(move || {
                             let mut request = [0; 1024];
                             stream.read(&mut request).unwrap();
@@ -163,9 +253,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let sink: SinkHandle = Arc::new(NoopSink);
         let cancel = CancellationToken::new();
+        let store = test_store(dir.path());
         let (a, b) = tokio::join!(
-            download_whisper_model_file_cancellable(&sink, entry, dir.path(), &cancel),
-            download_whisper_model_file_cancellable(&sink, entry, dir.path(), &cancel)
+            download_whisper_model_file_cancellable_with(&sink, entry, &store, &cancel),
+            download_whisper_model_file_cancellable_with(&sink, entry, &store, &cancel)
         );
         server.join().unwrap();
         assert!(a.is_ok() && b.is_ok(), "first: {a:?}, second: {b:?}");
@@ -177,9 +268,12 @@ mod tests {
         static ENTRY: WhisperModelCatalogEntry = WhisperModelCatalogEntry {
             id: SILERO_VAD_MODEL.id,
             file_name: "test.bin",
-            size_mib: 0,
+            size_bytes: 3,
             url: "http://127.0.0.1:0/unused",
-            sha1_hex: "a9993e364706816aba3e25717850c26c9cd0d89d",
+            sha256_hex: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            sha1_hex: "",
+            min_memory_mb: 0,
+            purpose_key: "",
         };
         let dir = tempfile::tempdir().unwrap();
         let model = dir.path().join("test.bin");
@@ -194,10 +288,10 @@ mod tests {
         }
         let sink: SinkHandle = Arc::new(NoopSink);
 
-        download_whisper_model_file_cancellable(
+        download_whisper_model_file_cancellable_with(
             &sink,
             &ENTRY,
-            dir.path(),
+            &test_store(dir.path()),
             &CancellationToken::new(),
         )
         .await
@@ -210,16 +304,19 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn cancellation_interrupts_stream_and_removes_partial() {
+    async fn cancellation_interrupts_stream_and_keeps_the_part_for_resume() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url =
             Box::leak(format!("http://{}/model", listener.local_addr().unwrap()).into_boxed_str());
         let entry = Box::leak(Box::new(WhisperModelCatalogEntry {
             id: SILERO_VAD_MODEL.id,
             file_name: "test.bin",
-            size_mib: 0,
+            size_bytes: 3,
             url,
-            sha1_hex: "a9993e364706816aba3e25717850c26c9cd0d89d",
+            sha256_hex: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            sha1_hex: "",
+            min_memory_mb: 0,
+            purpose_key: "",
         }));
         let (release, wait) = std::sync::mpsc::channel();
         let server = std::thread::spawn(move || {
@@ -247,179 +344,76 @@ mod tests {
             .unwrap();
             cancel.cancel();
         };
+        let store = test_store(dir.path());
         let (result, ()) = tokio::join!(
-            download_whisper_model_file_cancellable(&sink, entry, dir.path(), &cancel),
+            download_whisper_model_file_cancellable_with(&sink, entry, &store, &cancel),
             trigger
         );
         release.send(()).unwrap();
         server.join().unwrap();
         assert_eq!(result.unwrap_err(), crate::pipeline::JOB_CANCELLED_MSG);
-        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+        // Card 113: a cancel keeps what arrived (`<file>.v2t-part`) so the next try resumes.
+        let left: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(left, vec!["test.bin.v2t-part".to_string()]);
     }
 }
 
-async fn download_catalog_bin(
+/// The one downloader the job and the old command use: `store.install` with job events. A damaged
+/// pinned file is not replaced here (`Damaged`); replacing it is the explicit `redownload` of the
+/// models commands.
+pub(crate) async fn download_catalog_bin_with<F: Fetch, S: FreeSpace>(
     sink: &SinkHandle,
     entry: &'static WhisperModelCatalogEntry,
-    models_dir: &Path,
+    store: &ModelStore<F, S>,
     cancel: &CancellationToken,
 ) -> Result<(), String> {
     if cancel.is_cancelled() {
         return Err(crate::pipeline::JOB_CANCELLED_MSG.to_string());
     }
-    let dir = models_dir.to_path_buf();
-    tokio::task::spawn_blocking(move || prepare_models_dir(&dir, entry.file_name))
-        .await
-        .map_err(|e| format!("model directory preparation task: {e}"))??;
-
-    let dest = models_dir.join(entry.file_name);
-    let already_present = if dest.is_file() {
-        let path = dest.clone();
-        let verify = tokio::task::spawn_blocking(move || file_matches_sha1(&path, entry.sha1_hex));
-        tokio::select! {
-            biased;
-            _ = cancel.cancelled() => return Err(crate::pipeline::JOB_CANCELLED_MSG.to_string()),
-            result = verify => result.map_err(|e| format!("model verification task: {e}"))??,
-        }
-    } else {
-        false
-    };
-    if already_present {
+    let dir = store.dir().to_path_buf();
+    {
+        let dir = dir.clone();
+        tokio::task::spawn_blocking(move || prepare_models_dir(&dir, entry.file_name))
+            .await
+            .map_err(|e| format!("model directory preparation task: {e}"))??;
+    }
+    let event = |phase: &str, bytes: u64, message: String| {
         emit(
             sink,
             ModelDownloadEvent {
                 model_id: entry.id.to_string(),
-                phase: "done".to_string(),
-                bytes_received: dest.metadata().map(|m| m.len()).unwrap_or(0),
-                total_bytes: None,
-                message: "Model already present".to_string(),
+                phase: phase.to_string(),
+                bytes_received: bytes,
+                total_bytes: (entry.size_bytes > 0).then_some(entry.size_bytes),
+                message,
             },
         );
-        return Ok(());
-    }
-
-    let staging = Staging::new(models_dir, "model", ".partial");
-    let partial = staging.path();
-
-    emit(
-        sink,
-        ModelDownloadEvent {
-            model_id: entry.id.to_string(),
-            phase: "downloading".to_string(),
-            bytes_received: 0,
-            total_bytes: None,
-            message: "Starting download…".to_string(),
-        },
-    );
-
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(7200))
-        .build()
-        .map_err(|e| format!("HTTP client: {e}"))?;
-
-    let resp = tokio::select! {
-        biased;
-        _ = cancel.cancelled() => return Err(crate::pipeline::JOB_CANCELLED_MSG.to_string()),
-        result = client.get(entry.url).send() => result.map_err(|e| format!("Download request failed: {e}"))?,
     };
+    event("downloading", 0, "Starting download…".to_string());
 
-    if !resp.status().is_success() {
-        return Err(format!("Download HTTP {}", resp.status()));
-    }
-
-    let total = resp
-        .headers()
-        .get(reqwest::header::CONTENT_LENGTH)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|s| s.parse::<u64>().ok());
-
-    let mut stream = resp.bytes_stream();
-    let mut file = tokio::fs::File::create(partial)
-        .await
-        .map_err(|e| format!("create partial file: {e}"))?;
-    let mut hasher = Sha1::new();
-    let mut received: u64 = 0;
-    let mut last_emit = 0u64;
-
-    loop {
-        let item = tokio::select! {
-            biased;
-            _ = cancel.cancelled() => {
-                file.flush().await.map_err(|e| format!("flush partial: {e}"))?;
-                drop(file);
-                return Err(crate::pipeline::JOB_CANCELLED_MSG.to_string());
+    let part = part_path(&dir, entry);
+    let install = store.install(entry, false, cancel);
+    tokio::pin!(install);
+    let mut tick = tokio::time::interval(std::time::Duration::from_millis(500));
+    let result = loop {
+        tokio::select! {
+            r = &mut install => break r,
+            _ = tick.tick() => {
+                let got = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
+                event("downloading", got, format!("Downloaded {} MiB", got / (1024 * 1024)));
             }
-            item = stream.next() => item,
-        };
-        let Some(item) = item else { break };
-        let chunk = match item {
-            Ok(c) => c,
-            Err(e) => {
-                file.flush().await.map_err(|e| format!("flush partial: {e}"))?;
-                drop(file);
-                return Err(format!("download stream: {e}"));
-            }
-        };
-        hasher.update(&chunk);
-        file.write_all(&chunk)
-            .await
-            .map_err(|e| format!("write partial: {e}"))?;
-        received += chunk.len() as u64;
-
-        if received.saturating_sub(last_emit) > 512 * 1024 || total == Some(received) {
-            last_emit = received;
-            emit(
-                sink,
-                ModelDownloadEvent {
-                    model_id: entry.id.to_string(),
-                    phase: "downloading".to_string(),
-                    bytes_received: received,
-                    total_bytes: total,
-                    message: format!("Downloaded {} MiB", received / (1024 * 1024)),
-                },
-            );
         }
+    };
+    match result {
+        Ok(()) => {
+            let len = std::fs::metadata(dir.join(entry.file_name)).map(|m| m.len()).unwrap_or(0);
+            event("done", len, "Model ready".to_string());
+            Ok(())
+        }
+        Err(ModelError::Cancelled) => Err(crate::pipeline::JOB_CANCELLED_MSG.to_string()),
+        Err(e) => Err(e.to_string()),
     }
-
-    file.sync_all()
-        .await
-        .map_err(|e| format!("sync partial: {e}"))?;
-    drop(file);
-    if cancel.is_cancelled() {
-        return Err(crate::pipeline::JOB_CANCELLED_MSG.to_string());
-    }
-
-    emit(
-        sink,
-        ModelDownloadEvent {
-            model_id: entry.id.to_string(),
-            phase: "verifying".to_string(),
-            bytes_received: received,
-            total_bytes: total,
-            message: "Verifying SHA-1…".to_string(),
-        },
-    );
-
-    let got = hex::encode(hasher.finalize());
-    if !got.eq_ignore_ascii_case(entry.sha1_hex) {
-        return Err(format!(
-            "Model checksum mismatch (expected {}, got {}). Upstream file may have changed — update v2t catalog.",
-            entry.sha1_hex, got
-        ));
-    }
-
-    std::fs::rename(partial, &dest).map_err(|e| format!("rename model file: {e}"))?;
-
-    emit(
-        sink,
-        ModelDownloadEvent {
-            model_id: entry.id.to_string(),
-            phase: "done".to_string(),
-            bytes_received: received,
-            total_bytes: total,
-            message: "Model ready".to_string(),
-        },
-    );
-
-    Ok(())
 }
