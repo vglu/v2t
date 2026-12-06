@@ -40,8 +40,10 @@ pub mod brief_provider;
 mod cancel_registry;
 mod castbox;
 mod close_guard;
+// `resolve` and `busy_guard` are joined to the pipeline by cards 112/114/115.
 #[allow(dead_code)]
 mod components;
+mod components_commands;
 pub mod deps;
 mod diarize;
 mod doc_extract;
@@ -881,6 +883,7 @@ pub fn run() {
         .manage(JobCancelRegistry::default())
         .manage(CloseGuard::default())
         .manage(CancellationToken::new())
+        .manage(components::BusyRegistry::default())
         .manage(ApiServerSupervisor::new())
         .manage(HostGate::new())
         .manage(youtube_signin::RunningCheck::default())
@@ -1017,7 +1020,12 @@ pub fn run() {
             detect_browser_profiles,
             check_youtube_signin,
             cancel_youtube_signin_check,
-            check_brief_service
+            check_brief_service,
+            components_commands::components_statuses,
+            components_commands::components_check,
+            components_commands::components_update,
+            components_commands::components_update_all,
+            components_commands::components_rollback
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

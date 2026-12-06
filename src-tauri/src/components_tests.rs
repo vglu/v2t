@@ -348,7 +348,9 @@ async fn cancel_during_download_leaves_the_previous_version() {
     let before = e.snapshot();
     let base = serve(vec![("/n.zip", Route::Hang)]).await;
     let z = good_zip("2.0.0");
-    let m = e.manager(vec![entry("2.0.0", format!("{base}/n.zip"), &z)]);
+    let mut ent = entry("2.0.0", format!("{base}/n.zip"), &z);
+    ent.size = 1_000_000; // the server promises 100 000 bytes and stalls after 10
+    let m = e.manager(vec![ent]);
     let token = CancellationToken::new();
     let t = token.clone();
     tokio::spawn(async move {
