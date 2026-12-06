@@ -182,23 +182,27 @@ fn save_failed_links(
     failed_urls: Vec<String>,
     unsupported_urls: Vec<String>,
     copy_to_dir: Option<String>,
+    app: tauri::AppHandle,
 ) -> Result<u32, String> {
     let p = std::path::PathBuf::from(links_file_path.trim());
     let copy = copy_to_dir
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .map(|s| std::path::PathBuf::from(s));
+    // The window names the paths, so they are not trusted (card 63).
+    let settings = settings::load(&app)?;
+    hardening::check_links_target(&p, copy.as_deref(), settings.output_dir.as_deref())?;
     failed_links::save_failed_links_sidecar(&p, &failed_urls, &unsupported_urls, copy.as_deref())
 }
 
-/// "Open file" for a result: only an existing document of a type the app writes.
+/// "Open file" for a result: only a document of a type the app writes that lies in
+/// the results folder or is the file of a stored record (links are resolved).
 #[tauri::command]
-fn open_result_file(path: String) -> Result<(), String> {
-    let path = std::path::Path::new(&path);
-    if !hardening::is_openable_result(path) {
-        return Err(format!("Not an openable result file: {}", path.display()));
-    }
-    tauri_plugin_opener::open_path(path, None::<&str>).map_err(|e| e.to_string())
+fn open_result_file(app: tauri::AppHandle, path: String) -> Result<(), String> {
+    let settings = settings::load(&app)?;
+    let records = record_transcripts(app);
+    let real = hardening::locate_openable_result(&path, settings.output_dir.as_deref(), &records)?;
+    tauri_plugin_opener::open_path(&real, None::<&str>).map_err(|e| e.to_string())
 }
 
 #[tauri::command]

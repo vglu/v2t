@@ -36,6 +36,82 @@ pub(crate) fn is_yt_dlp_candidate(path: &Path) -> bool {
     name.starts_with("yt-dlp") && matches!(extension, None | Some("exe"))
 }
 
+/// The real file to open for a path the window names (card 63, S1): a document of a
+/// type the app writes, lying in the results folder, or the very file a stored
+/// record names. Links are resolved first, so a link or junction leading out is
+/// refused; the type is judged on the resolved path too.
+pub(crate) fn locate_openable_result(
+    path: &str,
+    results: Option<&str>,
+    records: &[String],
+) -> Result<PathBuf, String> {
+    use crate::api_folders::{is_inside, is_network, plain_path};
+    let refuse = || format!("Not an openable result file: {path}");
+    let of_openable_type = |p: &Path| has_openable_extension(p);
+    let of_record = |real: &Path| {
+        records.iter().any(|stored| {
+            plain_path(stored)
+                .ok()
+                .filter(|s| !is_network(s))
+                .is_some_and(|s| is_inside(real, &s) && is_inside(&s, real))
+        })
+    };
+    let real = crate::record_text::locate(path, results, &of_openable_type, &of_record)
+        .map_err(|_| refuse())?;
+    // The form the system opens: no `\\?\` prefix.
+    let plain = plain_path(&real.to_string_lossy()).map_err(|_| refuse())?;
+    if !has_openable_extension(&plain) || !is_openable_result(&plain) {
+        return Err(refuse());
+    }
+    Ok(plain)
+}
+
+/// Where the failed links may be written (card 63, S2): a `.txt` file inside the
+/// results folder, a copy only in the results folder. Missing folders are created
+/// later, and only below it. Nothing is touched here.
+pub(crate) fn check_links_target(
+    file: &Path,
+    copy: Option<&Path>,
+    results: Option<&str>,
+) -> Result<(), String> {
+    use crate::api_folders::{is_inside, plain_path, resolve};
+    let results = results
+        .map(str::trim)
+        .filter(|r| Path::new(r).is_absolute())
+        .and_then(|r| plain_path(r).ok())
+        .and_then(|r| resolve(&r).ok())
+        .ok_or_else(|| "The results folder is not set".to_string())?;
+    let inside = |p: &Path| -> bool {
+        p.is_absolute()
+            && plain_path(&p.to_string_lossy())
+                .ok()
+                .and_then(|p| resolve(&p).ok())
+                .is_some_and(|real| is_inside(&real, &results))
+    };
+    let is_txt = file
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("txt"));
+    if !is_txt {
+        return Err("The links file must be a .txt file".to_string());
+    }
+    if !inside(file) {
+        return Err("The links file must be in the results folder".to_string());
+    }
+    if let Some(copy) = copy {
+        if !inside(copy) {
+            return Err("The copy of the links must go to the results folder".to_string());
+        }
+    }
+    Ok(())
+}
+
+fn has_openable_extension(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| OPENABLE_EXTENSIONS.iter().any(|ok| e.eq_ignore_ascii_case(ok)))
+}
+
 const OPENABLE_EXTENSIONS: &[&str] = &["txt", "md", "vtt", "srt", "json", "pdf", "docx"];
 
 /// Whether a path sent from the webview may be opened with the default program:
@@ -45,7 +121,5 @@ pub(crate) fn is_openable_result(path: &Path) -> bool {
     if !path.is_absolute() || is_unc(path) || !path.is_file() {
         return false;
     }
-    path.extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| OPENABLE_EXTENSIONS.iter().any(|ok| e.eq_ignore_ascii_case(ok)))
+    has_openable_extension(path)
 }

@@ -1,6 +1,107 @@
-use crate::hardening::{is_openable_result, is_yt_dlp_candidate, windows_system_tool};
+use crate::hardening::{
+    check_links_target, is_openable_result, is_yt_dlp_candidate, locate_openable_result,
+    windows_system_tool,
+};
 use serde_json::Value;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+/// `<tmp>/out` is the results folder, `<tmp>/other` is not.
+fn disk() -> (tempfile::TempDir, PathBuf, PathBuf) {
+    let tmp = tempfile::tempdir().unwrap();
+    let out = tmp.path().join("out");
+    let other = tmp.path().join("other");
+    std::fs::create_dir_all(&out).unwrap();
+    std::fs::create_dir_all(&other).unwrap();
+    (tmp, out, other)
+}
+
+fn text(p: &Path) -> &str {
+    p.to_str().unwrap()
+}
+
+fn put(dir: &Path, name: &str) -> PathBuf {
+    let p = dir.join(name);
+    std::fs::write(&p, b"x").unwrap();
+    p
+}
+
+#[test]
+fn open_result_refuses_a_document_outside_the_results_folder() {
+    let (_tmp, out, other) = disk();
+    let docx = put(&other, "secret.docx");
+    let txt = put(&other, "secret.txt");
+    for f in [&docx, &txt] {
+        assert!(locate_openable_result(text(f), Some(text(&out)), &[]).is_err(), "{f:?}");
+    }
+    assert!(locate_openable_result(text(&docx), None, &[]).is_err());
+}
+
+#[test]
+fn open_result_accepts_a_document_of_the_results_folder_or_of_a_record() {
+    let (_tmp, out, other) = disk();
+    let inside = put(&out, "a.txt");
+    assert!(locate_openable_result(text(&inside), Some(text(&out)), &[]).is_ok());
+    // A program in the results folder is not a document.
+    let exe = put(&out, "a.exe");
+    assert!(locate_openable_result(text(&exe), Some(text(&out)), &[]).is_err());
+    // The file a stored record names may lie elsewhere (the folder was changed since).
+    let moved = put(&other, "old.txt");
+    let stored = std::fs::canonicalize(&moved).unwrap();
+    let records = vec![stored.to_string_lossy().into_owned()];
+    assert!(locate_openable_result(text(&moved), Some(text(&out)), &records).is_ok());
+    let neighbour = put(&other, "b.txt");
+    assert!(locate_openable_result(text(&neighbour), Some(text(&out)), &records).is_err());
+}
+
+#[test]
+fn open_result_refuses_a_link_that_leads_out_of_the_results_folder() {
+    let (_tmp, out, other) = disk();
+    put(&other, "secret.docx");
+    let door = out.join("door");
+    #[cfg(windows)]
+    {
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J", text(&door), text(&other)])
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+    }
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&other, &door).unwrap();
+    let through = door.join("secret.docx");
+    assert!(through.is_file());
+    assert!(locate_openable_result(text(&through), Some(text(&out)), &[]).is_err());
+}
+
+#[test]
+fn failed_links_are_written_only_as_txt_inside_the_results_folder() {
+    let (_tmp, out, other) = disk();
+    let results = Some(text(&out));
+    let good = out.join("broken_links.txt");
+    assert!(check_links_target(&good, Some(&out), results).is_ok());
+    // Folders that do not exist yet are created only inside the results folder.
+    let nested = out.join("new").join("sub").join("broken_links.txt");
+    assert!(check_links_target(&nested, Some(&out), results).is_ok());
+
+    let startup = PathBuf::from(
+        std::env::var("APPDATA").unwrap_or_else(|_| text(&other).to_string()),
+    )
+    .join("Microsoft/Windows/Start Menu/Programs/Startup");
+    for bad in [
+        other.join("x.cmd"),
+        other.join("broken_links.txt"),
+        out.join("x.cmd"),
+        out.join("x.bat"),
+        startup.join("x.cmd"),
+        startup.join("broken_links.txt"),
+        out.join("..").join("other").join("broken_links.txt"),
+    ] {
+        assert!(check_links_target(&bad, None, results).is_err(), "{bad:?}");
+    }
+    assert!(check_links_target(&good, Some(&other), results).is_err(), "copy outside");
+    assert!(check_links_target(&good, Some(&startup), results).is_err(), "copy to startup");
+    assert!(check_links_target(&good, None, None).is_err(), "no results folder saved");
+}
 
 const CONF: &str = include_str!("../tauri.conf.json");
 const CAPABILITY: &str = include_str!("../capabilities/default.json");
@@ -22,6 +123,16 @@ fn csp_is_set_and_closed() {
     assert!(!csp.contains("script-src 'self' 'unsafe-inline'"), "{csp}");
     assert!(csp.contains("object-src 'none'"), "{csp}");
     assert!(csp.contains("frame-ancestors 'none'") || csp.contains("frame-src 'none'"), "{csp}");
+    // The window talks to the app through ipc and asset only; nothing local over http.
+    assert!(!csp.contains("127.0.0.1") && !csp.contains("localhost:"), "{csp}");
+    // The wasm of browser Whisper: the path of one package version, not all of the CDN.
+    assert!(!csp.contains("https://cdn.jsdelivr.net "), "{csp}");
+    assert!(
+        csp.contains("https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2/dist/"),
+        "{csp}"
+    );
+    let code = include_str!("../../src/lib/browserWhisper.ts");
+    assert!(code.contains(r#"TRANSFORMERS_NPM_VERSION = "2.17.2""#), "version drifted from the CSP");
     for open in [" *;", " * ", "https: ", "http: "] {
         assert!(!csp.contains(open), "CSP lets everything through ({open:?}): {csp}");
     }
@@ -51,10 +162,30 @@ fn opener_cannot_open_any_path() {
     }
 }
 
+/// The names listed in `generate_handler![ … ]`, whatever the indentation or line breaks.
+fn registered_commands() -> Vec<String> {
+    let start = LIB_RS.find("generate_handler![").expect("invoke_handler") + "generate_handler![".len();
+    let body = &LIB_RS[start..];
+    let body = &body[..body.find(']').expect("end of handler list")];
+    body.split(',')
+        .map(|name| name.trim().rsplit("::").next().unwrap_or("").to_string())
+        .filter(|name| !name.is_empty())
+        .collect()
+}
+
+#[test]
+fn the_handler_list_is_parsed_by_names() {
+    let names = registered_commands();
+    assert!(names.iter().any(|n| n == "open_result_file"), "{names:?}");
+    assert!(names.len() > 20, "{names:?}");
+}
+
 #[test]
 fn unused_prepare_media_audio_is_not_a_command() {
-    let registered = format!("{}\n            prepare_media_audio,", "");
-    assert!(!LIB_RS.contains(&registered), "prepare_media_audio is still in invoke_handler");
+    assert!(
+        !registered_commands().iter().any(|n| n == "prepare_media_audio"),
+        "prepare_media_audio is still in invoke_handler"
+    );
     assert!(
         !LIB_RS.contains("async fn prepare_media_audio("),
         "the unused command is still defined"

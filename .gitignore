@@ -33,6 +33,8 @@ gak.txt
 
 # Tauri / Rust
 src-tauri/target/
+# Debug build with the WebView2 debug port for `npm run check:live` (card 63)
+/target-live/
 
 # OS
 Thumbs.db

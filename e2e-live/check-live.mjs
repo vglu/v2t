@@ -2,8 +2,10 @@
 // Not part of `npm test`, `npm run build` or `npx playwright test`. Run: npm run check:live
 // Needs a build that opens the WebView2 debug port (the env var WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
 // does not reach this app: Tauri sets the browser arguments itself, see the report of card 63):
-//   npx tauri build --debug --no-bundle --config e2e-live/tauri.live.conf.json
-// The port is the one in that file (9223; 9222 is often taken by someone's Chrome).
+//   CARGO_TARGET_DIR=target-live npx tauri build --debug --no-bundle --config e2e-live/tauri.live.conf.json
+// The exe lands in target-live/debug (git-ignored), so the usual src-tauri/target/debug build
+// never carries a debug port. The port is the one in that file (9223; 9222 is often taken by
+// someone's Chrome); WebView2 listens on 127.0.0.1 only (see the "listens on" step).
 // V2T_EXE=<path to the exe> overrides the exe.
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -15,7 +17,7 @@ const PORT = Number(
   /remote-debugging-port=(\d+)/.exec(fs.readFileSync(path.join(import.meta.dirname, "tauri.live.conf.json"), "utf8"))?.[1],
 );
 const root = path.resolve(import.meta.dirname, "..");
-const exe = process.env.V2T_EXE ?? path.join(root, "src-tauri", "target", "debug", "v2t.exe");
+const exe = process.env.V2T_EXE ?? path.join(root, "target-live", "debug", "v2t.exe");
 const stamp = new Date().toISOString().replace(/[:.]/g, "-");
 const iso = path.join(root, ".scratch", "live-run", stamp);
 // A profile with the standard layout: Windows expands the known folders (AppData, Documents)
@@ -84,6 +86,16 @@ try {
     }
   }
   step("WebView2 debug port answers", up, `app alive=${child.exitCode === null}`);
+  if (up) {
+    // The address the debug port really listens on (not only the one that answered).
+    const ns = spawnSync("netstat", ["-ano", "-p", "TCP"], { encoding: "utf8" }).stdout ?? "";
+    const listening = ns.split(/\r?\n/).filter((l) => /LISTENING/.test(l) && new RegExp(`:${PORT}\\s`).test(l));
+    step(
+      "debug port listens on 127.0.0.1 only",
+      listening.length > 0 && listening.every((l) => /\s127\.0\.0\.1:/.test(l)),
+      listening.map((l) => l.trim().replace(/\s+/g, " ")).join(" | "),
+    );
+  }
   if (!up) {
     const list = (d, depth) => {
       if (depth > 4 || !fs.existsSync(d)) return [];
@@ -119,6 +131,8 @@ try {
   await context.route("**/*", (route) => {
     const url = route.request().url();
     if (local.test(url)) return route.continue();
+    // The CSP probe: the harness lets it through, so only the page policy can stop it.
+    if (url === "https://example.com/") return route.continue();
     report.blocked.push(url);
     return route.abort();
   });
@@ -236,7 +250,16 @@ try {
   const bad = await invoke("open_result_file", { path: path.join(work, "x.exe") });
   step("Open file: command exists and refuses a program", !bad.ok && /Not an openable/.test(bad.error), bad.error ?? "");
   const old = await invoke("plugin:opener|open_path", { path: path.join(work, "none.txt") });
-  step("opener open-path from the webview is not allowed", !old.ok && /not allowed|forbidden|permission/i.test(old.error), old.error ?? "");
+  // The refusal must be the ACL one ("<command> not allowed. Permissions associated with this
+  // command: ..."), not a failure of the command itself. The window cannot tell an empty scope
+  // from a missing permission, so the capability file is read too: it must not allow open-path.
+  const cap = JSON.parse(fs.readFileSync(path.join(root, "src-tauri", "capabilities", "default.json"), "utf8"));
+  const capAllows = JSON.stringify(cap.permissions).includes("allow-open-path");
+  step(
+    "opener open_path from the webview is refused by the ACL and the capability does not allow it",
+    !old.ok && /open_path not allowed\. Permissions associated with this command/i.test(old.error) && !capAllows,
+    `capability allows open-path: ${capAllows}; ${old.error ?? ""}`.slice(0, 200),
+  );
   const gone = await invoke("prepare_media_audio", { source: "x", sourceKind: "url" });
   step("prepare_media_audio is not a command", !gone.ok && /not found|unknown|not registered/i.test(gone.error), gone.error ?? "");
   const ver = await invoke("yt_dlp_version", { ytDlpPathOverride: "C:\\Windows\\System32\\cmd.exe" });
@@ -245,6 +268,49 @@ try {
   step("work dir delete refuses %TEMP% itself", !del.ok && fs.existsSync(dirs.temp), del.error ?? "");
   const del2 = await invoke("discard_temp_work_dir", { workDir: path.join(dirs.temp, "other") });
   step("work dir delete refuses a neighbour", !del2.ok && fs.existsSync(path.join(dirs.temp, "other")), del2.error ?? "");
+
+  // "Open file", the success path (card 63, Q3). The default program for .txt is started by the
+  // system, so new notepad.exe processes (those not there before) are closed by PID afterwards.
+  // If another program is the default for .txt, it is not closed: listed as not checked.
+  const notepads = () => {
+    const r = spawnSync("tasklist", ["/FI", "IMAGENAME eq notepad.exe", "/FO", "CSV", "/NH"], { encoding: "utf8" });
+    return new Set([...(r.stdout ?? "").matchAll(/"notepad\.exe","(\d+)"/gi)].map((m) => m[1]));
+  };
+  const openAndClose = async (file) => {
+    const before = notepads();
+    const r = await invoke("open_result_file", { path: file });
+    await sleep(3000);
+    const fresh = [...notepads()].filter((p) => !before.has(p));
+    for (const pid of fresh) spawnSync("taskkill", ["/PID", pid, "/F"], { stdio: "ignore" });
+    return { r, fresh };
+  };
+  const resultsDir = path.join(dirs.home, "results");
+  const elsewhere = path.join(dirs.home, "elsewhere");
+  fs.mkdirSync(resultsDir, { recursive: true });
+  fs.mkdirSync(elsewhere, { recursive: true });
+  const inResults = path.join(resultsDir, "live-open.txt");
+  const ofRecord = path.join(elsewhere, "of-record.txt");
+  const stranger = path.join(elsewhere, "stranger.txt");
+  for (const f of [inResults, ofRecord, stranger]) fs.writeFileSync(f, "live check\n");
+  const sNow = await invoke("load_settings");
+  if (sNow.ok) {
+    await invoke("save_settings", { settings: { ...sNow.value, outputDir: resultsDir } });
+    const sv = await invoke("save_ui_queue", {
+      items: [{ id: "live-open-1", source: "live-open", status: "done", transcriptPath: ofRecord }],
+    });
+    step("Open file: a queue record with transcriptPath is saved", sv.ok, sv.error ?? "");
+    const o1 = await openAndClose(inResults);
+    step("Open file: a .txt in the results folder opens (command succeeds)", o1.r.ok, `${o1.r.error ?? ""} new notepad closed: ${o1.fresh.length}`);
+    const o2 = await openAndClose(ofRecord);
+    step("Open file: the .txt of a stored record opens (command succeeds)", o2.r.ok, `${o2.r.error ?? ""} new notepad closed: ${o2.fresh.length}`);
+    const o3 = await openAndClose(stranger);
+    step("Open file: a .txt outside the results folder and not of a record is refused", !o3.r.ok && o3.fresh.length === 0, o3.r.error ?? "");
+    console.log("NOTE Open file: success means the command returned no error; a window of a default program other than notepad.exe is not closed by this check.");
+    await invoke("save_ui_queue", { items: [] });
+    await invoke("save_settings", { settings: sNow.value });
+  } else {
+    step("Open file: success path", false, "settings not readable: " + sNow.error);
+  }
 
   await page.evaluate(() => (window.__csp = []));
   const probes = await page.evaluate(async () => {
@@ -263,10 +329,19 @@ try {
     }
     return out;
   });
-  step("CSP: eval is blocked", /blocked/.test(probes.eval), probes.eval);
-  step("CSP: fetch to a foreign host is blocked", probes.fetch === "blocked", probes.fetch);
+  // Strict: "ran (not blocked)" must not pass as "blocked".
+  step("CSP: eval is blocked", probes.eval === "blocked", probes.eval);
+  // The harness does not stop this request (no route abort for it): the page policy must.
+  step("CSP: fetch to a foreign host is refused by the page policy", probes.fetch === "blocked", probes.fetch);
   const probeViolations = await page.evaluate(() => window.__csp);
+  const connectViolation = probeViolations.some((v) => v.directive.startsWith("connect-src") && /example\.com/.test(v.blocked));
+  step("CSP: a connect-src violation for the foreign host was reported", connectViolation, JSON.stringify(probeViolations).slice(0, 200));
   step("CSP: the refusals were reported", probeViolations.length >= 2, `${probeViolations.length}`);
+  step(
+    "CSP: the harness did not abort the foreign fetch itself",
+    !report.blocked.some((u) => /example\.com\/$/.test(u)),
+    JSON.stringify(report.blocked),
+  );
 
   await browser.close().catch(() => {});
 } catch (e) {
