@@ -79,7 +79,13 @@ const cases: Case[] = [
     "send-consents",
   ]),
   ...group(HELP, ["help", "help-files", "help-trouble"]),
-  ...group(PRIMARY, ["consent", "consent-recognition", "consent-images", "clear"]),
+  // What a refusal does is read together with the buttons.
+  ...["consent", "consent-recognition", "consent-images"].map((name) => ({
+    name,
+    main: PRIMARY,
+    said: ".modal-outcome",
+  })),
+  ...group(PRIMARY, ["clear"]),
   ...group(PRIMARY, ["service-choice", "service-key"]),
   { name: "service-failed", main: PRIMARY, said: ".service-error" },
   ...group(PRIMARY, [
@@ -252,8 +258,11 @@ async function saidInSight(page: Page, name: string, selector: string, language:
   await openScreen(page, name, language);
   const hidden = await page.locator(selector).evaluate((el) => {
     const box = el.getBoundingClientRect();
-    const top = document.elementFromPoint(box.left + 4, box.bottom - 3);
-    return !(top !== null && (el === top || el.contains(top)));
+    const seen = (y: number) => {
+      const top = document.elementFromPoint(box.left + 4, y);
+      return top !== null && (el === top || el.contains(top));
+    };
+    return !(seen(box.top + 3) && seen(box.bottom - 3));
   });
   expect(hidden, `${selector} is not in sight at 800x600`).toBe(false);
 }
@@ -271,12 +280,8 @@ for (const item of cases) {
       expect(problems, problems.join("\n")).toEqual([]);
     });
 
-    test(`${item.name}--${language}--scale150`, async ({ browser }) => {
-      const context = await browser.newContext({
-        viewport: scaled,
-        deviceScaleFactor: 1.5,
-        baseURL: "http://localhost:1420",
-      });
+    test(`${item.name}--${language}--scale150`, async ({ browser, baseURL }) => {
+      const context = await browser.newContext({ viewport: scaled, deviceScaleFactor: 1.5, baseURL });
       const page = await context.newPage();
       await openScreen(page, item.name, language);
       const problems = await checkSizes(page, item, [scaled]);
