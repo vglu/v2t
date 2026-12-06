@@ -58,6 +58,8 @@ mod job;
 #[cfg(test)]
 mod lost_marker_offset_tests;
 mod media_info;
+#[cfg(test)]
+mod model_catalog_tests;
 mod model_download;
 mod output_names;
 mod output_template;
