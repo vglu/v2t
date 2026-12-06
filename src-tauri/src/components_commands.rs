@@ -54,7 +54,7 @@ fn manager(app: &AppHandle, busy: &BusyRegistry) -> Result<Manager_, String> {
         root,
         manifest,
         env!("CARGO_PKG_VERSION"),
-        HttpFetch,
+        HttpFetch::new(),
         ProcessLaunch,
         busy.clone(),
     )
@@ -62,20 +62,20 @@ fn manager(app: &AppHandle, busy: &BusyRegistry) -> Result<Manager_, String> {
 }
 
 #[tauri::command]
-pub fn components_statuses(
+pub async fn components_statuses(
     app: AppHandle,
     busy: State<'_, BusyRegistry>,
 ) -> Result<Vec<ComponentStatus>, String> {
-    Ok(manager(&app, busy.inner())?.statuses())
+    Ok(manager(&app, busy.inner())?.statuses().await)
 }
 
 #[tauri::command]
-pub fn components_check(
+pub async fn components_check(
     app: AppHandle,
     busy: State<'_, BusyRegistry>,
     name: String,
 ) -> Result<ComponentStatus, String> {
-    manager(&app, busy.inner())?.check(&name).map_err(|e| e.to_string())
+    manager(&app, busy.inner())?.check(&name).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -107,10 +107,10 @@ pub async fn components_update_all(
 }
 
 #[tauri::command]
-pub fn components_rollback(
+pub async fn components_rollback(
     app: AppHandle,
     busy: State<'_, BusyRegistry>,
     name: String,
 ) -> Result<ComponentStatus, String> {
-    manager(&app, busy.inner())?.rollback(&name).map_err(|e| e.to_string())
+    manager(&app, busy.inner())?.rollback(&name).await.map_err(|e| e.to_string())
 }

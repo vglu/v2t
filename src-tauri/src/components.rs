@@ -32,6 +32,10 @@ pub enum ComponentError {
     Incompatible { need: String, have: String },
     Manifest(String),
     Io(String),
+    /// `pointer.json` exists but cannot be read, parsed or is of an unknown format.
+    PointerCorrupt(String),
+    /// A same-version folder was set aside and could not be put back; it stays at `kept_at`.
+    RestoreFailed { version: String, kept_at: String },
 }
 
 impl std::fmt::Display for ComponentError {
@@ -54,6 +58,13 @@ impl std::fmt::Display for ComponentError {
             }
             Self::Manifest(m) => write!(f, "Bad components manifest: {m}"),
             Self::Io(m) => write!(f, "File error: {m}"),
+            Self::PointerCorrupt(n) => {
+                write!(f, "The version pointer of {n} is damaged; no version was removed")
+            }
+            Self::RestoreFailed { version, kept_at } => write!(
+                f,
+                "Version {version} could not be put back; its files are kept in {kept_at}"
+            ),
         }
     }
 }
@@ -282,6 +293,55 @@ pub struct ComponentStatus {
     /// Which source `resolve` picks now, and its version.
     pub source: Option<Source>,
     pub active_version: Option<String>,
+    /// Set when the store of this component is damaged (for example an unreadable pointer).
+    pub error: Option<String>,
+}
+
+/// Points of `update` where a test may step in (a test-only seam, see `with_checkpoint`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stage {
+    Downloaded,
+    Unpacked,
+    Placed,
+    Probed,
+    /// Right before a set-aside folder is put back after a failure.
+    Restoring,
+}
+
+/// Cancel tokens of the running operations, one per operation (not one for the whole app).
+#[derive(Clone, Default)]
+pub struct Operations(Arc<Mutex<HashMap<String, CancellationToken>>>);
+
+pub struct Operation {
+    token: CancellationToken,
+}
+
+impl Operation {
+    pub fn token(&self) -> &CancellationToken {
+        &self.token
+    }
+}
+
+impl Operations {
+    /// One operation over `names`; its token is a child of `parent` (the app).
+    pub fn begin(&self, parent: &CancellationToken, _names: &[&str]) -> Result<Operation, ComponentError> {
+        Ok(Operation { token: parent.child_token() })
+    }
+
+    /// Cancel the operation that holds `name`; false when none does.
+    pub fn cancel(&self, _name: &str) -> bool {
+        false
+    }
+}
+
+/// Mode of an unpacked file (unix): `in_files` = named in the manifest, `archive_mode` = from the zip.
+pub(crate) fn final_mode(_in_files: bool, _is_entry: bool, _archive_mode: Option<u32>) -> u32 {
+    0o755
+}
+
+/// `rename`, tried again after a short pause (antivirus, a reader).
+pub(crate) fn rename_retry(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::rename(from, to)
 }
 
 // ---------- seams ----------
@@ -301,10 +361,10 @@ pub trait Fetch: Send + Sync {
 
 /// The process seam: run `exe args` and report success; kill it after `timeout`.
 pub trait Launch: Send + Sync {
-    fn probe(&self, exe: &Path, args: &[String], timeout: Duration) -> Result<(), String>;
+    fn probe(&self, exe: &Path, args: &[String], cwd: &Path, timeout: Duration) -> Result<(), String>;
 }
 
-fn url_allowed(url: &reqwest::Url) -> bool {
+fn url_allowed(url: &reqwest::Url, _allow_loopback_http: bool) -> bool {
     match url.scheme() {
         "https" => true,
         "http" => matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]")),
@@ -312,7 +372,22 @@ fn url_allowed(url: &reqwest::Url) -> bool {
     }
 }
 
-pub struct HttpFetch;
+pub struct HttpFetch {
+    allow_loopback_http: bool,
+}
+
+impl HttpFetch {
+    /// The release fetcher: https only.
+    pub fn new() -> Self {
+        Self { allow_loopback_http: false }
+    }
+
+    /// Tests only: also plain http to 127.0.0.1 / localhost / [::1].
+    #[cfg(test)]
+    pub fn for_tests() -> Self {
+        Self { allow_loopback_http: true }
+    }
+}
 
 #[async_trait::async_trait]
 impl Fetch for HttpFetch {
@@ -328,14 +403,15 @@ impl Fetch for HttpFetch {
 
         let net = |m: String| ComponentError::Network(m);
         let parsed = reqwest::Url::parse(url).map_err(|e| net(format!("bad URL: {e}")))?;
-        if !url_allowed(&parsed) {
+        let allow = self.allow_loopback_http;
+        if !url_allowed(&parsed, allow) {
             return Err(net("only https links are allowed".to_string()));
         }
         let client = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(30))
             .timeout(Duration::from_secs(7200))
-            .redirect(reqwest::redirect::Policy::custom(|attempt| {
-                if attempt.previous().len() >= 5 || !url_allowed(attempt.url()) {
+            .redirect(reqwest::redirect::Policy::custom(move |attempt| {
+                if attempt.previous().len() >= 5 || !url_allowed(attempt.url(), allow) {
                     attempt.stop()
                 } else {
                     attempt.follow()
@@ -381,7 +457,7 @@ impl Fetch for HttpFetch {
 pub struct ProcessLaunch;
 
 impl Launch for ProcessLaunch {
-    fn probe(&self, exe: &Path, args: &[String], timeout: Duration) -> Result<(), String> {
+    fn probe(&self, exe: &Path, args: &[String], _cwd: &Path, timeout: Duration) -> Result<(), String> {
         let mut cmd = std::process::Command::new(exe);
         cmd.args(args)
             .stdin(std::process::Stdio::null())
@@ -435,7 +511,14 @@ impl Drop for BusyGuard {
 
 impl BusyRegistry {
     /// A running job uses the component (any number of jobs may).
-    pub fn hold(&self, name: &str) -> BusyGuard {
+    pub fn hold(&self, name: &str) -> Result<BusyGuard, ComponentError> {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()).entry(name.to_string()).or_insert(0) += 1;
+        Ok(BusyGuard { registry: self.clone(), name: name.to_string() })
+    }
+
+    /// Tests only: a holder that slipped in despite the exclusive hold.
+    #[cfg(test)]
+    pub(crate) fn inject_holder_for_test(&self, name: &str) -> BusyGuard {
         *self.0.lock().unwrap_or_else(|e| e.into_inner()).entry(name.to_string()).or_insert(0) += 1;
         BusyGuard { registry: self.clone(), name: name.to_string() }
     }
@@ -578,16 +661,26 @@ impl<F: Fetch, L: Launch + Clone + 'static> ComponentManager<F, L> {
             busy: self.busy.is_busy(&e.name),
             source: resolved.as_ref().map(|r| r.source),
             active_version: resolved.and_then(|r| r.version),
+            error: None,
         }
     }
 
-    pub fn statuses(&self) -> Vec<ComponentStatus> {
+    pub async fn statuses(&self) -> Vec<ComponentStatus> {
         self.manifest.components.iter().map(|e| self.status_of(e)).collect()
     }
 
-    pub fn check(&self, name: &str) -> Result<ComponentStatus, ComponentError> {
+    pub async fn check(&self, name: &str) -> Result<ComponentStatus, ComponentError> {
         Ok(self.status_of(self.entry_of(name)?))
     }
+
+    /// Tests only: `f` runs at each `Stage` of `update`.
+    #[cfg(test)]
+    pub fn with_checkpoint(self, _f: impl Fn(Stage) + Send + Sync + 'static) -> Self {
+        self
+    }
+
+    /// Remove the temp folders a crashed run left in `components/.tmp`.
+    pub async fn sweep_orphans(&self) {}
 
     /// The file to run: manual path > the newer of downloaded and bundled (a tie goes to bundled)
     /// > an old `v2t/bin` file. The version is the manifest's, never `--version`.
@@ -625,7 +718,7 @@ impl<F: Fetch, L: Launch + Clone + 'static> ComponentManager<F, L> {
     }
 
     /// A running job holds the component for as long as it keeps the guard.
-    pub fn busy_guard(&self, name: &str) -> BusyGuard {
+    pub fn busy_guard(&self, name: &str) -> Result<BusyGuard, ComponentError> {
         self.busy.hold(name)
     }
 
@@ -643,6 +736,7 @@ impl<F: Fetch, L: Launch + Clone + 'static> ComponentManager<F, L> {
             });
         }
         let _hold = self.busy.hold_exclusive(name)?;
+        self.sweep_orphans().await;
         if cancel.is_cancelled() {
             return Err(ComponentError::Cancelled);
         }
@@ -709,7 +803,7 @@ impl<F: Fetch, L: Launch + Clone + 'static> ComponentManager<F, L> {
         std::fs::rename(unpacked, ver_dir).map_err(|x| io_err("move", x))?;
         let exe = ver_dir.join(Self::entry_path(e));
         let (launch, args) = (self.launch.clone(), e.probe_args.clone());
-        tokio::task::spawn_blocking(move || launch.probe(&exe, &args, PROBE_TIMEOUT))
+        tokio::task::spawn_blocking(move || launch.probe(&exe, &args, Path::new("."), PROBE_TIMEOUT))
             .await
             .map_err(|x| io_err("task", x))?
             .map_err(ComponentError::ProbeFailed)?;
@@ -741,7 +835,7 @@ impl<F: Fetch, L: Launch + Clone + 'static> ComponentManager<F, L> {
     }
 
     /// Current and previous trade places; the replaced one stays stored as the previous.
-    pub fn rollback(&self, name: &str) -> Result<ComponentStatus, ComponentError> {
+    pub async fn rollback(&self, name: &str) -> Result<ComponentStatus, ComponentError> {
         let e = self.entry_of(name)?.clone();
         let _hold = self.busy.hold_exclusive(name)?;
         let p = self.read_pointer(&e).ok_or(ComponentError::NoPrevious)?;

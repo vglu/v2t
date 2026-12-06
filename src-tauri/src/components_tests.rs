@@ -4,6 +4,7 @@ use super::*;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::io::Write;
+use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
@@ -16,10 +17,18 @@ enum Route {
     Cut { body: Vec<u8>, claimed: usize },
     /// Sends some bytes, then waits.
     Hang,
+    /// No Content-Length: the body comes in chunks (the size is only known by counting).
+    Chunked(Vec<u8>),
+    /// 302 to the given address.
+    Redirect(String),
 }
 
 async fn serve(routes: Vec<(&'static str, Route)>) -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    serve_at("127.0.0.1", routes).await
+}
+
+async fn serve_at(ip: &str, routes: Vec<(&'static str, Route)>) -> String {
+    let listener = TcpListener::bind((ip, 0)).await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let routes = Arc::new(routes);
     tokio::spawn(async move {
@@ -43,14 +52,37 @@ async fn serve(routes: Vec<(&'static str, Route)>) -> String {
                         .await;
                     return;
                 };
-                let (body, claimed) = match route {
-                    Route::Full(b) => (b.clone(), b.len()),
-                    Route::Cut { body, claimed } => (body.clone(), *claimed),
-                    Route::Hang => (vec![7u8; 10], 100_000),
+                let (header, body) = match route {
+                    Route::Full(b) => (
+                        format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", b.len()),
+                        b.clone(),
+                    ),
+                    Route::Cut { body, claimed } => (
+                        format!("HTTP/1.1 200 OK\r\nContent-Length: {claimed}\r\nConnection: close\r\n\r\n"),
+                        body.clone(),
+                    ),
+                    Route::Hang => (
+                        "HTTP/1.1 200 OK\r\nContent-Length: 100000\r\nConnection: close\r\n\r\n".to_string(),
+                        vec![7u8; 10],
+                    ),
+                    Route::Chunked(b) => {
+                        let mut framed = Vec::new();
+                        for c in b.chunks(1000) {
+                            framed.extend_from_slice(format!("{:x}\r\n", c.len()).as_bytes());
+                            framed.extend_from_slice(c);
+                            framed.extend_from_slice(b"\r\n");
+                        }
+                        framed.extend_from_slice(b"0\r\n\r\n");
+                        (
+                            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n".to_string(),
+                            framed,
+                        )
+                    }
+                    Route::Redirect(to) => (
+                        format!("HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
+                        Vec::new(),
+                    ),
                 };
-                let header = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Length: {claimed}\r\nConnection: close\r\n\r\n"
-                );
                 let _ = sock.write_all(header.as_bytes()).await;
                 let _ = sock.write_all(&body).await;
                 let _ = sock.flush().await;
@@ -99,20 +131,28 @@ fn entry(version: &str, url: String, bytes: &[u8]) -> ComponentEntry {
     }
 }
 
+type OnProbe = Arc<dyn Fn() + Send + Sync>;
+
 /// Fails on a file containing BROKEN, records what the pointer held at the test run.
 #[derive(Clone)]
 struct FakeLaunch {
     pointer: PathBuf,
     seen: Arc<Mutex<Vec<(PathBuf, Option<String>)>>>,
+    cwds: Arc<Mutex<Vec<PathBuf>>>,
+    on_probe: Option<OnProbe>,
 }
 
 impl Launch for FakeLaunch {
-    fn probe(&self, exe: &Path, _args: &[String], _timeout: Duration) -> Result<(), String> {
+    fn probe(&self, exe: &Path, _args: &[String], cwd: &Path, _timeout: Duration) -> Result<(), String> {
         let content = std::fs::read_to_string(exe).map_err(|e| format!("no file: {e}"))?;
         self.seen
             .lock()
             .unwrap()
             .push((exe.to_path_buf(), std::fs::read_to_string(&self.pointer).ok()));
+        self.cwds.lock().unwrap().push(cwd.to_path_buf());
+        if let Some(f) = &self.on_probe {
+            f();
+        }
         if content.contains("BROKEN") {
             return Err("does not start".to_string());
         }
@@ -125,6 +165,7 @@ struct Env {
     root: PathBuf,
     busy: BusyRegistry,
     seen: Arc<Mutex<Vec<(PathBuf, Option<String>)>>>,
+    cwds: Arc<Mutex<Vec<PathBuf>>>,
 }
 
 fn env() -> Env {
@@ -136,19 +177,30 @@ fn env() -> Env {
         root,
         busy: BusyRegistry::default(),
         seen: Arc::new(Mutex::new(Vec::new())),
+        cwds: Arc::new(Mutex::new(Vec::new())),
     }
 }
 
 impl Env {
     fn manager(&self, entries: Vec<ComponentEntry>) -> ComponentManager<HttpFetch, FakeLaunch> {
+        self.manager_with(entries, None)
+    }
+
+    fn manager_with(
+        &self,
+        entries: Vec<ComponentEntry>,
+        on_probe: Option<OnProbe>,
+    ) -> ComponentManager<HttpFetch, FakeLaunch> {
         ComponentManager::new(
             self.root.clone(),
             Manifest { components: entries },
             "3.0.0",
-            HttpFetch,
+            HttpFetch::for_tests(),
             FakeLaunch {
                 pointer: self.root.join("components").join("tool").join("pointer.json"),
                 seen: self.seen.clone(),
+                cwds: self.cwds.clone(),
+                on_probe,
             },
             self.busy.clone(),
         )
@@ -184,6 +236,14 @@ impl Env {
 
     fn version_dir(&self, v: &str) -> PathBuf {
         self.root.join("components").join("tool").join(v)
+    }
+
+    fn pointer_path(&self) -> PathBuf {
+        self.root.join("components/tool/pointer.json")
+    }
+
+    fn tmp_entries(&self) -> usize {
+        std::fs::read_dir(self.root.join("components/.tmp")).map(|r| r.count()).unwrap_or(0)
     }
 }
 
@@ -222,13 +282,21 @@ async fn update_keeps_the_prior_version_and_prunes_older_ones() {
 async fn test_run_happens_before_the_switch_in_the_new_folder() {
     let e = env();
     e.install("1.0.0").await;
-    let pointer_v1 = std::fs::read_to_string(e.root.join("components/tool/pointer.json")).unwrap();
+    let pointer_v1 = std::fs::read_to_string(e.pointer_path()).unwrap();
     e.install("2.0.0").await;
     let seen = e.seen.lock().unwrap().clone();
     let (exe, pointer_then) = seen.last().unwrap();
     assert_eq!(exe, &e.version_dir("2.0.0").join("tool.exe"));
     assert_eq!(pointer_then.as_deref(), Some(pointer_v1.as_str()), "pointer still old at test run");
     assert_eq!(seen[0].1, None, "first install: no pointer at test run");
+}
+
+/// F4: the test run starts in the folder of the new version.
+#[tokio::test]
+async fn test_run_starts_in_the_version_folder() {
+    let e = env();
+    e.install("1.0.0").await;
+    assert_eq!(e.cwds.lock().unwrap().last().unwrap(), &e.version_dir("1.0.0"));
 }
 
 // ---------- failures leave the previous version intact ----------
@@ -251,12 +319,27 @@ async fn expect_failure_leaves_store_intact(
         .expect_err("must fail");
     assert_eq!(e.snapshot(), before, "files and pointer unchanged, no leftovers");
     assert!(!e.version_dir("2.0.0").exists());
+    assert_eq!(e.tmp_entries(), 0, "the temp folder is removed");
     err
 }
 
 #[tokio::test]
 async fn wrong_checksum_is_refused_before_unpacking() {
     let z = good_zip("2.0.0");
+    let err = expect_failure_leaves_store_intact(
+        Route::Full(z.clone()),
+        |ent| ent.sha256 = "ab".repeat(32),
+        z,
+    )
+    .await;
+    assert!(matches!(err, ComponentError::Checksum { .. }), "{err:?}");
+}
+
+/// T4: the sum is judged before the archive is looked at: a wrong sum AND a zip-slip name is a
+/// checksum error, not an archive error.
+#[tokio::test]
+async fn wrong_checksum_wins_over_a_hostile_archive() {
+    let z = zip_of(&[("tool.exe", b"exe"), ("lib.dll", b"dll"), ("../evil.txt", b"x")]);
     let err = expect_failure_leaves_store_intact(
         Route::Full(z.clone()),
         |ent| ent.sha256 = "ab".repeat(32),
@@ -288,6 +371,16 @@ async fn body_longer_than_the_manifest_size_is_refused() {
     assert_eq!(err, ComponentError::TooLarge);
 }
 
+/// T1: no Content-Length, so only the count of received bytes can stop an endless body.
+#[tokio::test]
+async fn chunked_body_without_length_is_stopped_at_the_size_limit() {
+    let z = good_zip("2.0.0");
+    let mut long = z.clone();
+    long.extend_from_slice(&[0u8; 5000]);
+    let err = expect_failure_leaves_store_intact(Route::Chunked(long), |_| {}, z).await;
+    assert_eq!(err, ComponentError::TooLarge);
+}
+
 #[tokio::test]
 async fn missing_server_file_is_an_error() {
     let z = good_zip("2.0.0");
@@ -306,6 +399,59 @@ async fn zip_slip_entries_are_refused() {
         let z = zip_of(&[("tool.exe", b"exe"), ("lib.dll", b"dll"), (evil, b"x")]);
         let err = expect_failure_leaves_store_intact(Route::Full(z.clone()), |_| {}, z).await;
         assert!(matches!(err, ComponentError::UnsafeArchive(_)), "{evil}: {err:?}");
+    }
+}
+
+/// T7: Windows names in an archive: device names with superscript digits, console handles, UNC,
+/// data streams.
+#[tokio::test]
+async fn windows_special_names_in_an_archive_are_refused() {
+    for evil in [
+        "COM\u{b9}.txt",
+        "lpt\u{b2}",
+        "CONIN$",
+        "sub/CONOUT$",
+        "tool.exe::$DATA",
+        "x.txt:stream",
+        "\\\\server\\share\\x.txt",
+        "//server/share/x.txt",
+    ] {
+        let z = zip_of(&[("tool.exe", b"exe"), ("lib.dll", b"dll"), (evil, b"x")]);
+        let err = expect_failure_leaves_store_intact(Route::Full(z.clone()), |_| {}, z).await;
+        assert!(matches!(err, ComponentError::UnsafeArchive(_)), "{evil}: {err:?}");
+    }
+}
+
+#[test]
+fn safe_rel_path_refuses_every_windows_device_and_stream_form() {
+    for bad in [
+        "COM\u{b9}", "COM\u{b2}", "COM\u{b3}", "LPT\u{b9}", "LPT\u{b2}", "LPT\u{b3}", "com\u{b9}.txt",
+        "CONIN$", "CONOUT$", "conout$.log", "a/CONIN$", "COM1", "lpt9.log", "NUL", "a/aux.x", "con",
+        "\\\\server\\share\\x", "//server/share/x", "\\\\?\\C:\\x", "a.txt::$DATA", "a.txt:stream",
+        "C:x.txt", "x.", "x ", "../x", "a/../b", "",
+    ] {
+        assert!(safe_rel_path(bad).is_none(), "{bad:?} must be refused");
+    }
+    for good in ["tool.exe", "bin/tool.exe", "dir\\x.dll", "com.txt", "comet.dll", "lpt.dll", "my.COM"] {
+        assert!(safe_rel_path(good).is_some(), "{good:?} must be allowed");
+    }
+}
+
+/// T7: a link entry (unix mode S_IFLNK) is refused.
+#[tokio::test]
+async fn symlink_entry_in_an_archive_is_refused() {
+    let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let opts = zip::write::SimpleFileOptions::default();
+    w.start_file("tool.exe", opts).unwrap();
+    w.write_all(b"exe").unwrap();
+    w.start_file("lib.dll", opts).unwrap();
+    w.write_all(b"dll").unwrap();
+    w.add_symlink("link.txt", "tool.exe", opts).unwrap();
+    let z = w.finish().unwrap().into_inner();
+    let err = expect_failure_leaves_store_intact(Route::Full(z.clone()), |_| {}, z).await;
+    match err {
+        ComponentError::UnsafeArchive(m) => assert!(m.contains("link"), "{m}"),
+        other => panic!("{other:?}"),
     }
 }
 
@@ -341,6 +487,8 @@ async fn failed_test_run_does_not_switch() {
     assert!(matches!(err, ComponentError::ProbeFailed(_)), "{err:?}");
 }
 
+// ---------- cancel ----------
+
 #[tokio::test]
 async fn cancel_during_download_leaves_the_previous_version() {
     let e = env();
@@ -362,6 +510,363 @@ async fn cancel_during_download_leaves_the_previous_version() {
         .expect("cancel must stop the download");
     assert_eq!(r.unwrap_err(), ComponentError::Cancelled);
     assert_eq!(e.snapshot(), before);
+    assert_eq!(e.tmp_entries(), 0);
+}
+
+/// T3: the token is cancelled right at `stage`; the previous version, the pointer and the folders
+/// stay as they were and the temp folder is gone.
+async fn cancel_at(stage: Stage) {
+    let e = env();
+    e.install("1.0.0").await;
+    let before = e.snapshot();
+    let z = good_zip("2.0.0");
+    let base = serve(vec![("/n.zip", Route::Full(z.clone()))]).await;
+    let token = CancellationToken::new();
+    let t = token.clone();
+    let m = e
+        .manager(vec![entry("2.0.0", format!("{base}/n.zip"), &z)])
+        .with_checkpoint(move |s| {
+            if s == stage {
+                t.cancel();
+            }
+        });
+    let err = m.update("tool", &token).await.unwrap_err();
+    assert_eq!(err, ComponentError::Cancelled, "cancel at {stage:?}");
+    assert_eq!(e.snapshot(), before, "cancel at {stage:?}");
+    assert!(!e.version_dir("2.0.0").exists(), "cancel at {stage:?}");
+    assert_eq!(e.tmp_entries(), 0, "cancel at {stage:?}");
+    assert!(!e.busy.is_busy("tool"), "the hold is released");
+}
+
+#[tokio::test]
+async fn cancel_between_download_and_unpacking_changes_nothing() {
+    cancel_at(Stage::Downloaded).await;
+}
+
+#[tokio::test]
+async fn cancel_after_unpacking_before_the_test_run_changes_nothing() {
+    cancel_at(Stage::Unpacked).await;
+    cancel_at(Stage::Placed).await;
+}
+
+#[tokio::test]
+async fn cancel_after_the_test_run_before_the_switch_changes_nothing() {
+    cancel_at(Stage::Probed).await;
+}
+
+// ---------- same-version folder set aside ----------
+
+/// 1.0.0 and 2.0.0 stored; 2.0.0 lost its exe (so an update is not skipped) and has a marker file.
+async fn store_with_a_damaged_current(e: &Env) {
+    e.install("1.0.0").await;
+    e.install("2.0.0").await;
+    std::fs::write(e.version_dir("2.0.0").join("marker.txt"), b"mine").unwrap();
+    std::fs::remove_file(e.version_dir("2.0.0").join("tool.exe")).unwrap();
+}
+
+/// T5: a failure puts the set-aside folder of the same version back.
+#[tokio::test]
+async fn failed_update_of_the_same_version_puts_the_old_folder_back() {
+    let e = env();
+    store_with_a_damaged_current(&e).await;
+    let pointer = std::fs::read_to_string(e.pointer_path()).unwrap();
+    let z = zip_of(&[("tool.exe", b"BROKEN"), ("lib.dll", b"dll")]);
+    let base = serve(vec![("/n.zip", Route::Full(z.clone()))]).await;
+    let err = e
+        .manager(vec![entry("2.0.0", format!("{base}/n.zip"), &z)])
+        .update("tool", &CancellationToken::new())
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ComponentError::ProbeFailed(_)), "{err:?}");
+    assert_eq!(std::fs::read(e.version_dir("2.0.0").join("marker.txt")).unwrap(), b"mine");
+    assert!(!e.version_dir("2.0.0").join("tool.exe").exists());
+    assert_eq!(std::fs::read_to_string(e.pointer_path()).unwrap(), pointer);
+    assert_eq!(e.tmp_entries(), 0);
+}
+
+/// T5: when putting back is impossible the error says so, and the set-aside folder is not deleted
+/// (it is not in the temp folder, so nothing drops it).
+#[tokio::test]
+async fn when_the_old_folder_cannot_be_put_back_it_is_kept_and_reported() {
+    let e = env();
+    store_with_a_damaged_current(&e).await;
+    let z = good_zip("2.0.0");
+    let base = serve(vec![("/n.zip", Route::Full(z.clone()))]).await;
+    let token = CancellationToken::new();
+    let t = token.clone();
+    let blocked = e.version_dir("2.0.0");
+    let m = e
+        .manager(vec![entry("2.0.0", format!("{base}/n.zip"), &z)])
+        .with_checkpoint(move |s| match s {
+            Stage::Probed => t.cancel(),
+            // Something fills the place of the version just before it is put back.
+            Stage::Restoring => {
+                std::fs::create_dir_all(&blocked).unwrap();
+                std::fs::write(blocked.join("blocker.txt"), b"x").unwrap();
+            }
+            _ => {}
+        });
+    let err = m.update("tool", &token).await.unwrap_err();
+    match err {
+        ComponentError::RestoreFailed { version, kept_at } => {
+            assert_eq!(version, "2.0.0");
+            assert_eq!(std::fs::read(Path::new(&kept_at).join("marker.txt")).unwrap(), b"mine");
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+// ---------- two operations on one component ----------
+
+#[tokio::test]
+async fn second_operation_on_a_component_being_updated_is_busy() {
+    let e = env();
+    e.install("1.0.0").await;
+    let base = serve(vec![("/n.zip", Route::Hang)]).await;
+    let z = good_zip("2.0.0");
+    let mut ent = entry("2.0.0", format!("{base}/n.zip"), &z);
+    ent.size = 1_000_000;
+    let m = e.manager(vec![ent]);
+    let token = CancellationToken::new();
+    let first = m.update("tool", &token);
+    tokio::pin!(first);
+    tokio::select! {
+        _ = &mut first => panic!("the first update must still be downloading"),
+        _ = tokio::time::sleep(Duration::from_millis(300)) => {}
+    }
+    assert!(matches!(
+        m.update("tool", &CancellationToken::new()).await.unwrap_err(),
+        ComponentError::Busy(_)
+    ));
+    assert!(matches!(m.rollback("tool").await.unwrap_err(), ComponentError::Busy(_)));
+    assert!(matches!(m.busy_guard("tool"), Err(ComponentError::Busy(_))));
+    token.cancel();
+    assert_eq!(first.await.unwrap_err(), ComponentError::Cancelled);
+    assert!(!e.busy.is_busy("tool"));
+}
+
+/// ADR rule: once an update has started nobody can take the component (hold is refused), so the
+/// switch never happens under a running job.
+#[tokio::test]
+async fn a_job_cannot_take_a_component_that_is_being_updated() {
+    let e = env();
+    e.install("1.0.0").await;
+    let z = good_zip("2.0.0");
+    let base = serve(vec![("/n.zip", Route::Full(z.clone()))]).await;
+    let busy = e.busy.clone();
+    let refused = Arc::new(AtomicBool::new(false));
+    let flag = refused.clone();
+    let on_probe: OnProbe = Arc::new(move || {
+        flag.store(matches!(busy.hold("tool"), Err(ComponentError::Busy(_))), AtomicOrdering::SeqCst);
+    });
+    let m = e.manager_with(vec![entry("2.0.0", format!("{base}/n.zip"), &z)], Some(on_probe));
+    m.update("tool", &CancellationToken::new()).await.unwrap();
+    assert!(refused.load(AtomicOrdering::SeqCst), "hold during an update must be refused");
+    assert!(!e.busy.is_busy("tool"));
+}
+
+/// If a holder got in anyway, the switch (and the prune) are refused: the check is made again right
+/// before the pointer is written.
+#[tokio::test]
+async fn switch_is_refused_when_a_holder_is_found_before_the_pointer_is_written() {
+    let e = env();
+    e.install("1.0.0").await;
+    let before = e.snapshot();
+    let z = good_zip("2.0.0");
+    let base = serve(vec![("/n.zip", Route::Full(z.clone()))]).await;
+    let busy = e.busy.clone();
+    let slot: Arc<Mutex<Option<BusyGuard>>> = Arc::new(Mutex::new(None));
+    let slot2 = slot.clone();
+    let on_probe: OnProbe = Arc::new(move || {
+        *slot2.lock().unwrap() = Some(busy.inject_holder_for_test("tool"));
+    });
+    let m = e.manager_with(vec![entry("2.0.0", format!("{base}/n.zip"), &z)], Some(on_probe));
+    let err = m.update("tool", &CancellationToken::new()).await.unwrap_err();
+    assert!(matches!(err, ComponentError::Busy(_)), "{err:?}");
+    assert_eq!(e.snapshot(), before);
+    slot.lock().unwrap().take();
+    assert!(!e.busy.is_busy("tool"));
+}
+
+/// F1: cancelling update_all stops every component of it.
+#[tokio::test]
+async fn cancelling_update_all_cancels_all_its_components() {
+    let e = env();
+    let base = serve(vec![("/n.zip", Route::Hang)]).await;
+    let z = good_zip("1.0.0");
+    let mut a = entry("1.0.0", format!("{base}/n.zip"), &z);
+    a.size = 1_000_000;
+    a.name = "alpha".to_string();
+    let mut b = a.clone();
+    b.name = "tool".to_string();
+    let m = e.manager(vec![a, b]);
+    let token = CancellationToken::new();
+    let t = token.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        t.cancel();
+    });
+    let results = tokio::time::timeout(Duration::from_secs(20), m.update_all(&token)).await.unwrap();
+    assert_eq!(results.len(), 2);
+    for (name, r) in results {
+        assert_eq!(r.unwrap_err(), ComponentError::Cancelled, "{name}");
+    }
+}
+
+// ---------- one cancel token per operation ----------
+
+#[test]
+fn cancel_by_name_stops_only_that_operation() {
+    let ops = Operations::default();
+    let app = CancellationToken::new();
+    let a = ops.begin(&app, &["a"]).unwrap();
+    let b = ops.begin(&app, &["b"]).unwrap();
+    assert!(!ops.cancel("zzz"), "nothing runs under that name");
+    assert!(ops.cancel("a"));
+    assert!(a.token().is_cancelled());
+    assert!(!b.token().is_cancelled(), "another component's operation goes on");
+    assert!(!app.is_cancelled(), "the app-wide token is not touched");
+}
+
+#[test]
+fn an_operation_that_ended_cannot_be_cancelled_and_its_name_is_free() {
+    let ops = Operations::default();
+    let app = CancellationToken::new();
+    let a = ops.begin(&app, &["a"]).unwrap();
+    assert!(matches!(ops.begin(&app, &["a"]), Err(ComponentError::Busy(_))), "one operation per name");
+    drop(a);
+    assert!(!ops.cancel("a"));
+    assert!(ops.begin(&app, &["a"]).is_ok());
+}
+
+#[test]
+fn cancelling_a_batch_cancels_every_component_of_it_and_the_app_cancels_all() {
+    let ops = Operations::default();
+    let app = CancellationToken::new();
+    let batch = ops.begin(&app, &["x", "y"]).unwrap();
+    let other = ops.begin(&app, &["z"]).unwrap();
+    assert!(ops.cancel("y"));
+    assert!(batch.token().is_cancelled());
+    assert!(!other.token().is_cancelled());
+    app.cancel();
+    assert!(other.token().is_cancelled(), "leaving the app cancels every operation");
+}
+
+// ---------- temp folders of crashed runs ----------
+
+fn make_orphans(e: &Env) -> (PathBuf, PathBuf, PathBuf) {
+    let tmp = e.root.join("components/.tmp");
+    let orphan = tmp.join("dl-1-orphan");
+    let mine = tmp.join(format!("dl-{}-running", std::process::id()));
+    let foreign = tmp.join("something-else");
+    for d in [&orphan, &mine, &foreign] {
+        std::fs::create_dir_all(d.join("unpacked")).unwrap();
+        std::fs::write(d.join("payload"), b"x").unwrap();
+    }
+    (orphan, mine, foreign)
+}
+
+/// F2: an update removes what a crashed run left, but not the folder of a run of this process
+/// (another component may be updating right now) and not things that are not ours.
+#[tokio::test]
+async fn update_sweeps_orphaned_temp_folders() {
+    let e = env();
+    let (orphan, mine, foreign) = make_orphans(&e);
+    e.install("1.0.0").await;
+    assert!(!orphan.exists(), "an orphan of a dead run is removed");
+    assert!(mine.exists(), "a folder of this process may belong to a running update");
+    assert!(foreign.exists(), "only dl-* folders are touched");
+}
+
+#[tokio::test]
+async fn sweep_orphans_at_start_removes_the_same() {
+    let e = env();
+    let (orphan, mine, foreign) = make_orphans(&e);
+    e.manager(vec![]).sweep_orphans().await;
+    assert!(!orphan.exists());
+    assert!(mine.exists());
+    assert!(foreign.exists());
+}
+
+// ---------- reinstall, pointer ----------
+
+/// F6: installing the same version again (its file was gone) does not forget the previous one.
+#[tokio::test]
+async fn reinstalling_the_current_version_keeps_the_previous() {
+    let e = env();
+    e.install("1.0.0").await;
+    e.install("2.0.0").await;
+    std::fs::remove_file(e.version_dir("2.0.0").join("tool.exe")).unwrap();
+    let st = e.install("2.0.0").await;
+    assert_eq!(st.installed.as_deref(), Some("2.0.0"));
+    assert_eq!(st.previous.as_deref(), Some("1.0.0"));
+    assert!(e.version_dir("1.0.0").join("tool.exe").is_file(), "the previous version is not pruned");
+}
+
+/// F7: a damaged pointer is an error (not "nothing installed"), and nothing is pruned.
+#[tokio::test]
+async fn damaged_pointer_is_an_error_and_prunes_nothing() {
+    let e = env();
+    e.install("1.0.0").await;
+    e.install("2.0.0").await;
+    std::fs::write(e.pointer_path(), b"{ this is not json").unwrap();
+    let z = good_zip("3.0.0");
+    let base = serve(vec![("/n.zip", Route::Full(z.clone()))]).await;
+    let m = e.manager(vec![entry("3.0.0", format!("{base}/n.zip"), &z)]);
+    assert!(matches!(m.check("tool").await, Err(ComponentError::PointerCorrupt(_))));
+    assert!(m.statuses().await[0].error.is_some());
+    assert!(matches!(m.rollback("tool").await, Err(ComponentError::PointerCorrupt(_))));
+    assert!(e.version_dir("1.0.0").is_dir() && e.version_dir("2.0.0").is_dir());
+    // An update repairs the pointer, but removes no folder it cannot account for.
+    let st = m.update("tool", &CancellationToken::new()).await.unwrap();
+    assert_eq!(st.installed.as_deref(), Some("3.0.0"));
+    assert!(e.version_dir("1.0.0").is_dir(), "no prune after a damaged pointer");
+    assert!(e.version_dir("2.0.0").is_dir(), "no prune after a damaged pointer");
+}
+
+#[tokio::test]
+async fn pointer_has_a_format_version_and_an_unknown_one_is_refused() {
+    let e = env();
+    e.install("1.0.0").await;
+    let text = std::fs::read_to_string(e.pointer_path()).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(v["version"], 1, "{text}");
+    let m = e.manager(vec![entry("1.0.0", "https://x/y".into(), b"")]);
+    assert!(m.check("tool").await.is_ok());
+    for changed in [
+        r#"{"version":2,"current":"1.0.0","previous":null}"#,
+        r#"{"current":"1.0.0","previous":null}"#,
+    ] {
+        std::fs::write(e.pointer_path(), changed).unwrap();
+        assert!(matches!(m.check("tool").await, Err(ComponentError::PointerCorrupt(_))), "{changed}");
+    }
+}
+
+// ---------- rollback ----------
+
+#[tokio::test]
+async fn rollback_returns_the_prior_version_and_keeps_one() {
+    let e = env();
+    e.install("1.0.0").await;
+    e.install("2.0.0").await;
+    let m = e.manager(vec![entry("2.0.0", "https://x/y".into(), b"")]);
+    let st = m.rollback("tool").await.unwrap();
+    assert_eq!(st.installed.as_deref(), Some("1.0.0"));
+    assert_eq!(st.previous.as_deref(), Some("2.0.0"));
+    assert_eq!(m.resolve("tool").unwrap().path, e.version_dir("1.0.0").join("tool.exe"));
+    assert!(e.version_dir("2.0.0").join("tool.exe").is_file(), "the replaced one is kept");
+    let st = m.rollback("tool").await.unwrap();
+    assert_eq!(st.installed.as_deref(), Some("2.0.0"));
+}
+
+#[tokio::test]
+async fn rollback_without_a_prior_version_is_an_error() {
+    let e = env();
+    e.install("1.0.0").await;
+    let m = e.manager(vec![entry("1.0.0", "https://x/y".into(), b"")]);
+    let before = e.snapshot();
+    assert_eq!(m.rollback("tool").await.unwrap_err(), ComponentError::NoPrevious);
+    assert_eq!(e.snapshot(), before);
 }
 
 #[tokio::test]
@@ -371,7 +876,7 @@ async fn incompatible_component_is_not_installed() {
     let mut ent = entry("1.0.0", "http://127.0.0.1:1/x.zip".into(), &z);
     ent.min_app_version = Some("99.0.0".to_string());
     let m = e.manager(vec![ent]);
-    assert!(!m.check("tool").unwrap().compatible);
+    assert!(!m.check("tool").await.unwrap().compatible);
     let err = m.update("tool", &CancellationToken::new()).await.unwrap_err();
     assert!(matches!(err, ComponentError::Incompatible { .. }), "{err:?}");
 }
@@ -382,7 +887,7 @@ async fn unknown_component_name_is_refused() {
     let m = e.manager(vec![]);
     let err = m.update("../etc", &CancellationToken::new()).await.unwrap_err();
     assert!(matches!(err, ComponentError::Unknown(_)), "{err:?}");
-    assert!(matches!(m.rollback("nope").unwrap_err(), ComponentError::Unknown(_)));
+    assert!(matches!(m.rollback("nope").await.unwrap_err(), ComponentError::Unknown(_)));
 }
 
 #[tokio::test]
@@ -401,33 +906,6 @@ async fn update_all_goes_on_after_one_failure() {
     assert!(get("tool").is_err());
 }
 
-// ---------- rollback ----------
-
-#[tokio::test]
-async fn rollback_returns_the_prior_version_and_keeps_one() {
-    let e = env();
-    e.install("1.0.0").await;
-    e.install("2.0.0").await;
-    let m = e.manager(vec![entry("2.0.0", "https://x/y".into(), b"")]);
-    let st = m.rollback("tool").unwrap();
-    assert_eq!(st.installed.as_deref(), Some("1.0.0"));
-    assert_eq!(st.previous.as_deref(), Some("2.0.0"));
-    assert_eq!(m.resolve("tool").unwrap().path, e.version_dir("1.0.0").join("tool.exe"));
-    assert!(e.version_dir("2.0.0").join("tool.exe").is_file(), "the replaced one is kept");
-    let st = m.rollback("tool").unwrap();
-    assert_eq!(st.installed.as_deref(), Some("2.0.0"));
-}
-
-#[tokio::test]
-async fn rollback_without_a_prior_version_is_an_error() {
-    let e = env();
-    e.install("1.0.0").await;
-    let m = e.manager(vec![entry("1.0.0", "https://x/y".into(), b"")]);
-    let before = e.snapshot();
-    assert_eq!(m.rollback("tool").unwrap_err(), ComponentError::NoPrevious);
-    assert_eq!(e.snapshot(), before);
-}
-
 // ---------- busy ----------
 
 #[tokio::test]
@@ -439,20 +917,42 @@ async fn busy_component_is_not_switched_or_rolled_back() {
     let z = good_zip("3.0.0");
     let base = serve(vec![("/n.zip", Route::Full(z.clone()))]).await;
     let m = e.manager(vec![entry("3.0.0", format!("{base}/n.zip"), &z)]);
-    let guard = m.busy_guard("tool");
-    assert!(m.check("tool").unwrap().busy);
+    let guard = m.busy_guard("tool").unwrap();
+    assert!(m.check("tool").await.unwrap().busy);
     assert!(matches!(
         m.update("tool", &CancellationToken::new()).await.unwrap_err(),
         ComponentError::Busy(_)
     ));
-    assert!(matches!(m.rollback("tool").unwrap_err(), ComponentError::Busy(_)));
+    assert!(matches!(m.rollback("tool").await.unwrap_err(), ComponentError::Busy(_)));
     assert_eq!(e.snapshot(), before);
     drop(guard);
-    assert!(!m.check("tool").unwrap().busy);
+    assert!(!m.check("tool").await.unwrap().busy);
     assert_eq!(
         m.update("tool", &CancellationToken::new()).await.unwrap().installed.as_deref(),
         Some("3.0.0")
     );
+}
+
+/// F8: the order for a job is `busy_guard` first, then `resolve`; while the guard is held the file
+/// that `resolve` returned cannot be switched away.
+#[tokio::test]
+async fn guard_first_then_resolve_keeps_the_resolved_file_in_place() {
+    let e = env();
+    e.install("1.0.0").await;
+    let z = good_zip("2.0.0");
+    let base = serve(vec![("/n.zip", Route::Full(z.clone()))]).await;
+    let m = e.manager(vec![entry("2.0.0", format!("{base}/n.zip"), &z)]);
+    let guard = m.busy_guard("tool").unwrap();
+    let path = m.resolve("tool").unwrap().path;
+    assert!(matches!(
+        m.update("tool", &CancellationToken::new()).await.unwrap_err(),
+        ComponentError::Busy(_)
+    ));
+    assert!(matches!(m.rollback("tool").await.unwrap_err(), ComponentError::Busy(_)));
+    assert!(path.is_file(), "still there while the job runs");
+    assert_eq!(std::fs::read(&path).unwrap(), b"exe 1.0.0");
+    drop(guard);
+    m.update("tool", &CancellationToken::new()).await.unwrap();
 }
 
 // ---------- choosing the source ----------
@@ -516,6 +1016,22 @@ async fn manual_path_always_wins() {
     assert_eq!(gone.resolve("tool").unwrap().source, Source::Downloaded);
 }
 
+/// F9: what the window gets does not tell whether a file exists at the path from the settings.
+#[tokio::test]
+async fn status_does_not_reveal_whether_the_manual_file_exists() {
+    let e = env();
+    e.install("1.0.0").await;
+    let gone = with_hints(&e, SourceHints { manual: Some(e.root.join("gone.exe")), ..Default::default() });
+    let there = with_hints(&e, SourceHints {
+        manual: Some(file_in(&e.root, "mine.exe")),
+        ..Default::default()
+    });
+    let (a, b) = (gone.check("tool").await.unwrap(), there.check("tool").await.unwrap());
+    assert_eq!(a.source, Some(Source::Manual));
+    assert_eq!(a, b, "the same answer whether the file is there or not");
+    assert_eq!(a.active_version, None);
+}
+
 #[tokio::test]
 async fn old_bin_file_is_used_only_when_nothing_else_exists() {
     let e = env();
@@ -542,7 +1058,7 @@ fn versions_compare_as_dotted_numbers() {
 
 fn manifest_json(sha: &str, url: &str, files: &str, entry: &str, size: u64) -> String {
     format!(
-        r#"{{"schema_version":1,"components":[{{"name":"yt-dlp","version":"2026.03.17","url":"{url}","size":{size},"sha256":"{sha}","files":{files},"entry":"{entry}"}}]}}"#
+        r#"{{"schema_version":1,"components":[{{"name":"yt-dlp","version":"2026.03.17","url":"{url}","size":{size},"sha256":"{sha}","files":{files},"entry":"{entry}","probe_args":["--version"]}}]}}"#
     )
 }
 
@@ -560,6 +1076,22 @@ fn empty_or_malformed_checksum_is_a_manifest_error() {
     for bad in ["", "   ", "abc", &"zz".repeat(32), &"ab".repeat(31)] {
         let j = manifest_json(bad, GOOD_URL, r#"["yt-dlp.exe"]"#, "yt-dlp.exe", 10);
         assert!(matches!(Manifest::parse(&j), Err(ComponentError::Manifest(_))), "sum {bad:?}");
+    }
+}
+
+/// F4: the test run needs arguments that make the tool exit by itself.
+#[test]
+fn missing_or_empty_probe_args_is_a_manifest_error() {
+    let sum = "ab".repeat(32);
+    let without = format!(
+        r#"{{"schema_version":1,"components":[{{"name":"t","version":"1","url":"{GOOD_URL}","size":10,"sha256":"{sum}","files":["a.exe"],"entry":"a.exe"}}]}}"#
+    );
+    let empty = without.replace(r#""entry":"a.exe""#, r#""entry":"a.exe","probe_args":[]"#);
+    for j in [without, empty] {
+        match Manifest::parse(&j) {
+            Err(ComponentError::Manifest(m)) => assert!(m.contains("probe_args"), "{m}"),
+            other => panic!("{other:?}"),
+        }
     }
 }
 
@@ -581,7 +1113,8 @@ fn manifest_refuses_moving_urls_plain_http_zero_size_and_unsafe_files() {
 }
 
 /// Build rule: the manifest file in the sources, read as it is, must pass every rule — so an entry
-/// added later with an empty sum breaks `cargo test` (and CI), not a user's download.
+/// added later with an empty sum breaks `cargo test` (and CI), not a user's download. The file has
+/// no entries yet (they come with card 112); this test starts to check them when they appear.
 #[test]
 fn manifest_in_the_sources_has_no_empty_sums() {
     let raw = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/components.manifest.json"))
@@ -592,21 +1125,209 @@ fn manifest_in_the_sources_has_no_empty_sums() {
 
 // ---------- adapters ----------
 
+/// T2: plain http is allowed only to loopback and only when the fetcher was built for tests.
+#[test]
+fn url_allowed_is_https_only_and_loopback_http_only_for_tests() {
+    let u = |s: &str| reqwest::Url::parse(s).unwrap();
+    assert!(url_allowed(&u("https://example.com/a"), false));
+    assert!(url_allowed(&u("https://example.com/a"), true));
+    for off_loopback in [
+        "http://example.com/a",
+        "http://127.0.0.1.evil.com/a",
+        "http://localhost.evil.com/a",
+        "http://10.0.0.1/a",
+        "ftp://127.0.0.1/a",
+        "file:///C:/Windows/notepad.exe",
+    ] {
+        assert!(!url_allowed(&u(off_loopback), true), "{off_loopback}");
+        assert!(!url_allowed(&u(off_loopback), false), "{off_loopback}");
+    }
+    for loopback in ["http://127.0.0.1:8080/a", "http://localhost/a", "http://[::1]:9/a"] {
+        assert!(url_allowed(&u(loopback), true), "{loopback}");
+        assert!(!url_allowed(&u(loopback), false), "release build: {loopback}");
+    }
+}
+
 #[tokio::test]
-async fn http_fetch_refuses_foreign_schemes_and_plain_http_off_loopback() {
+async fn http_fetch_refuses_foreign_schemes_and_plain_http_off_loopback_before_the_network() {
     let dir = tempfile::tempdir().unwrap();
     let dest = dir.path().join("f");
     for url in ["ftp://example.com/a", "file:///C:/Windows/notepad.exe", "http://example.com/a"] {
-        let r = HttpFetch.download(url, &dest, 100, &CancellationToken::new()).await;
-        assert!(matches!(r, Err(ComponentError::Network(_))), "{url}: {r:?}");
+        for fetch in [HttpFetch::new(), HttpFetch::for_tests()] {
+            let r = fetch.download(url, &dest, 100, &CancellationToken::new()).await;
+            match r {
+                Err(ComponentError::Network(m)) => assert!(m.contains("https"), "{url}: {m}"),
+                other => panic!("{url}: {other:?}"),
+            }
+        }
     }
+    assert!(!dest.exists());
+}
+
+#[tokio::test]
+async fn release_fetch_refuses_even_loopback_http() {
+    let z = good_zip("1.0.0");
+    let base = serve(vec![("/t.zip", Route::Full(z.clone()))]).await;
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("f");
+    let r = HttpFetch::new().download(&format!("{base}/t.zip"), &dest, 1_000_000, &CancellationToken::new()).await;
+    match r {
+        Err(ComponentError::Network(m)) => assert!(m.contains("https"), "{m}"),
+        other => panic!("{other:?}"),
+    }
+    assert!(!dest.exists());
+    // The same server is fine for the test fetcher.
+    HttpFetch::for_tests()
+        .download(&format!("{base}/t.zip"), &dest, 1_000_000, &CancellationToken::new())
+        .await
+        .unwrap();
+}
+
+/// T2/T7: a redirect to plain http that is not on the allowed list is a refusal. 127.0.0.2 is
+/// loopback for the machine but not on the list, so a followed redirect would be a success.
+#[tokio::test]
+async fn redirect_to_plain_http_is_refused() {
+    let z = good_zip("1.0.0");
+    let allowed = serve(vec![("/t.zip", Route::Full(z.clone()))]).await;
+    let off_list = serve_at("127.0.0.2", vec![("/t.zip", Route::Full(z.clone()))]).await;
+    let redirecting = serve(vec![
+        ("/to-off-list", Route::Redirect(format!("{off_list}/t.zip"))),
+        ("/to-allowed", Route::Redirect(format!("{allowed}/t.zip"))),
+    ])
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("f");
+    let fetch = HttpFetch::for_tests();
+    let token = CancellationToken::new();
+    // Control: a redirect to an allowed address is followed (the test is not vacuous).
+    fetch.download(&format!("{redirecting}/to-allowed"), &dest, 1_000_000, &token).await.unwrap();
+    std::fs::remove_file(&dest).unwrap();
+    let r = fetch.download(&format!("{redirecting}/to-off-list"), &dest, 1_000_000, &token).await;
+    assert!(matches!(r, Err(ComponentError::Network(_))), "{r:?}");
+    assert!(!dest.exists());
 }
 
 #[test]
 fn process_launch_runs_a_program_and_reports_failure() {
     let me = std::env::current_exe().unwrap();
-    ProcessLaunch.probe(&me, &["--list".to_string()], Duration::from_secs(30)).unwrap();
+    let here = std::env::current_dir().unwrap();
+    ProcessLaunch.probe(&me, &["--list".to_string()], &here, Duration::from_secs(30)).unwrap();
     assert!(ProcessLaunch
-        .probe(&me.with_file_name("no-such-program.exe"), &[], Duration::from_secs(5))
+        .probe(&me.with_file_name("no-such-program.exe"), &[], &here, Duration::from_secs(5))
         .is_err());
+}
+
+fn ignored_test_args(name: &str) -> Vec<String> {
+    ["--ignored", "--exact", name].iter().map(|s| s.to_string()).collect()
+}
+
+#[test]
+#[ignore]
+fn probe_child_cwd() {
+    let Some(dir) = std::env::var_os("V2T_PROBE_CWD_DIR") else { return };
+    let cwd = std::env::current_dir().unwrap();
+    std::fs::write(PathBuf::from(dir).join("cwd.txt"), cwd.to_string_lossy().as_bytes()).unwrap();
+}
+
+#[test]
+#[ignore]
+fn probe_tree_descendant() {
+    let Some(dir) = std::env::var_os("V2T_PROBE_TREE_DIR") else { return };
+    let dir = PathBuf::from(dir);
+    std::fs::write(dir.join("started"), b"1").unwrap();
+    std::thread::sleep(Duration::from_secs(4));
+    std::fs::write(dir.join("survived"), b"1").unwrap();
+}
+
+#[test]
+#[ignore]
+fn probe_tree_parent() {
+    if std::env::var_os("V2T_PROBE_TREE_DIR").is_none() {
+        return;
+    }
+    std::process::Command::new(std::env::current_exe().unwrap())
+        .args(ignored_test_args("components::tests::probe_tree_descendant"))
+        .spawn()
+        .unwrap();
+    std::thread::sleep(Duration::from_secs(30));
+}
+
+/// F4: the test run starts in the folder given to it.
+#[test]
+fn process_launch_starts_in_the_given_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    std::env::set_var("V2T_PROBE_CWD_DIR", dir.path());
+    let me = std::env::current_exe().unwrap();
+    ProcessLaunch
+        .probe(&me, &ignored_test_args("components::tests::probe_child_cwd"), dir.path(), Duration::from_secs(60))
+        .unwrap();
+    let got = std::fs::read_to_string(dir.path().join("cwd.txt")).unwrap();
+    assert_eq!(
+        std::fs::canonicalize(got.trim()).unwrap(),
+        std::fs::canonicalize(dir.path()).unwrap()
+    );
+}
+
+/// F4: a test run that hangs is killed with everything it started, not only the first process.
+#[test]
+fn probe_timeout_kills_the_whole_process_tree() {
+    let dir = tempfile::tempdir().unwrap();
+    std::env::set_var("V2T_PROBE_TREE_DIR", dir.path());
+    let me = std::env::current_exe().unwrap();
+    let r = ProcessLaunch.probe(
+        &me,
+        &ignored_test_args("components::tests::probe_tree_parent"),
+        dir.path(),
+        Duration::from_secs(3),
+    );
+    assert!(r.is_err(), "it must time out");
+    assert!(dir.path().join("started").exists(), "the descendant did start");
+    std::thread::sleep(Duration::from_secs(4));
+    assert!(!dir.path().join("survived").exists(), "the descendant outlived the timeout");
+}
+
+// ---------- rename with retries, file modes ----------
+
+/// F5: a rename that fails at first (something holds the target) is tried again.
+#[test]
+fn rename_is_tried_again_after_a_pause() {
+    let dir = tempfile::tempdir().unwrap();
+    let (src, dst) = (dir.path().join("src"), dir.path().join("dst"));
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(src.join("f"), b"new").unwrap();
+    std::fs::create_dir_all(&dst).unwrap();
+    std::fs::write(dst.join("old"), b"old").unwrap(); // a non-empty target: rename fails
+    let d2 = dst.clone();
+    let t = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(150));
+        std::fs::remove_dir_all(d2).unwrap();
+    });
+    rename_retry(&src, &dst).expect("the third try should find the way free");
+    t.join().unwrap();
+    assert_eq!(std::fs::read(dst.join("f")).unwrap(), b"new");
+}
+
+#[test]
+fn rename_gives_up_after_three_tries_with_pauses() {
+    let dir = tempfile::tempdir().unwrap();
+    let started = std::time::Instant::now();
+    let r = rename_retry(&dir.path().join("missing"), &dir.path().join("dst"));
+    assert!(r.is_err());
+    assert!(started.elapsed() >= Duration::from_millis(250), "pauses between tries: {:?}", started.elapsed());
+    assert!(started.elapsed() < Duration::from_secs(5));
+}
+
+/// F10: the mode from the archive only counts for files the manifest names; the rest is 0o644.
+#[test]
+fn unpacked_file_modes() {
+    // not named in the manifest: never executable, whatever the archive says
+    assert_eq!(final_mode(false, false, Some(0o100777)), 0o644);
+    assert_eq!(final_mode(false, false, None), 0o644);
+    // the entry is always executable
+    assert_eq!(final_mode(true, true, Some(0o100644)), 0o755);
+    assert_eq!(final_mode(true, true, None), 0o755);
+    // another named file: executable only if the archive made it so
+    assert_eq!(final_mode(true, false, Some(0o100755)), 0o755);
+    assert_eq!(final_mode(true, false, Some(0o100644)), 0o644);
+    assert_eq!(final_mode(true, false, None), 0o644);
 }
