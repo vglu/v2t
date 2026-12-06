@@ -18,7 +18,8 @@
     "shots": "node scripts/shots.mjs",
     "check:a11y": "playwright test -c playwright.shots.config.ts a11y",
     "check:responsive": "playwright test -c playwright.shots.config.ts responsive",
-    "check:latin": "playwright test -c playwright.shots.config.ts latin",
+    "check:live": "node e2e-live/check-live.mjs",
+    "check:latin":"playwright test -c playwright.shots.config.ts latin",
     "check:responsive:pseudo":"node scripts/check-responsive-pseudo.mjs"
   },
   "dependencies": {
