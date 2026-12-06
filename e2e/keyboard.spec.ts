@@ -68,11 +68,10 @@ test("add a link → get the text → copy, with the keyboard only", async ({ pa
   // The record is done in the feed; open it with the keyboard.
   await expect(page.getByTestId("queue-row").locator("button.feed-item")).toBeAttached();
   await expect(page.locator(".state--done").first()).toBeAttached();
-  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  // No reset of the focus between steps: the order of Tab is what is checked.
   await tabTo(page, "button.feed-item");
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("result-text")).toBeVisible();
-  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await tabTo(page, ".result-copy");
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("copy-status")).toHaveText(/./);
@@ -140,4 +139,26 @@ test("the settings screen: reached and left with the keyboard", async ({ page })
   await tabTo(page, '[data-testid="settings-back"]');
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("settings-simple")).toHaveCount(0);
+  // The way out gives the focus back to the button that opened the screen.
+  expect(await focused(page)).toBe("open-preferences-header");
+});
+
+test("a wide window: the sheet does not come back by itself, arrows open the next record", async ({ page }) => {
+  await load(page, screens.records.state(baseSettings({ uiLanguage: "en" })), { width: 375, height: 800 });
+  await tabTo(page, '[data-testid="open-records"]');
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".feed--open")).toHaveCount(1);
+  await page.setViewportSize({ width: 1024, height: 700 });
+  await expect(page.locator(".feed--open")).toHaveCount(0);
+  await expect(page.locator("#record-feed")).not.toHaveAttribute("aria-modal", "true");
+  await tabTo(page, "button.feed-item");
+  const first = await page.evaluate(() => document.activeElement?.getAttribute("data-record"));
+  await page.keyboard.press("ArrowDown");
+  const second = await page.evaluate(() => document.activeElement?.getAttribute("data-record"));
+  expect(second).not.toBe(first);
+  // The next record is open, not only focused.
+  await expect(page.locator(`button.feed-item[data-record="${second}"]`)).toHaveAttribute("aria-current", "true");
+  await page.setViewportSize({ width: 375, height: 800 });
+  await expect(page.locator(".feed--open")).toHaveCount(0);
+  await expect(page.locator('#record-feed[aria-modal="true"]')).toHaveCount(0);
 });

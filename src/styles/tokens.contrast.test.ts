@@ -77,6 +77,22 @@ describe.each(looks)("tokens contrast: %s %s", (skin, mode) => {
     ["accent", "tint", "text on the tint", panel],
     ["ink", "tint", "text on the tint", panel],
     ["muted", "tint", "hint on the tint", panel],
+    // Status words as text on the surface (not only as a mark).
+    ["ok", "panel", "success as text"],
+    ["warn", "panel", "warning as text"],
+    ["bad", "panel", "error as text"],
+    // The hint of a field (`::placeholder` is `--muted`, a field is `--sheet`).
+    ["muted", "sheet", "placeholder on the field"],
+    // Other words on a notice.
+    ["ink", "ok-bg", "text on a success notice"],
+    ["ink", "warn-bg", "text on a warning notice"],
+    ["ink", "bad-bg", "text on an error notice"],
+    ["muted", "ok-bg", "hint on a success notice"],
+    ["muted", "warn-bg", "hint on a warning notice"],
+    ["muted", "bad-bg", "hint on an error notice"],
+    ["accent", "ok-bg", "link on a success notice"],
+    ["accent", "warn-bg", "link on a warning notice"],
+    ["accent", "bad-bg", "link on an error notice"],
   );
   it.each(text)("%s on %s is at least 4.5:1 (%s)", (fg, bg, _what, under) => {
     const ground = c(bg, under ?? panel);
@@ -91,6 +107,15 @@ describe.each(looks)("tokens contrast: %s %s", (skin, mode) => {
   marks.push(["ok", "panel", "success mark"], ["warn", "panel", "warning mark"], ["bad", "panel", "error mark"]);
   it.each(marks)("%s on %s is at least 3:1 (%s)", (fg, bg, _what) => {
     expect(ratio(c(fg), c(bg, panel))).toBeGreaterThanOrEqual(3);
+  });
+
+  // WCAG does not hold inactive controls to AA, but the words of one must stay readable (ADR 0003): 3:1.
+  it("a disabled button (`opacity: 0.5`): ink over the panel is at least 3:1", () => {
+    const faded = over([...parse(v.ink).slice(0, 3), 0.5] as Rgba, panel);
+    expect(ratio(faded, panel)).toBeGreaterThanOrEqual(3);
+  });
+  it("a disabled main button (muted on panel2) is at least 3:1", () => {
+    expect(ratio(c("muted"), c("panel2", panel))).toBeGreaterThanOrEqual(3);
   });
 
   it("the overlay of a drop: its words (ink on panel) and its shape (panel on the dimmed page)", () => {

@@ -153,6 +153,7 @@
     "show_percents": "Show download %",
     "open_file": "Open log file",
     "copy": "Copy",
+    "region": "Log",
     "empty": "…"
   },
   "msg": {

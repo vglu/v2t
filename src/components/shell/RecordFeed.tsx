@@ -107,8 +107,14 @@ export function RecordFeed({
   const { t } = useTranslation("shell");
   const sheet = useRef<HTMLElement>(null);
   // Only a sheet over the screen is a modal window; beside the screen it is a plain list.
-  const modal = useNarrow() && open;
+  const narrow = useNarrow();
+  const modal = narrow && open;
   const newButton = useRef<HTMLButtonElement>(null);
+
+  // A wide window has no sheet: close it, so that it does not come back by itself when narrow again.
+  useEffect(() => {
+    if (!narrow && open) onClose();
+  }, [narrow, open, onClose]);
 
   // The sheet takes the focus and gives it back to whatever opened it.
   useEffect(() => {
@@ -139,7 +145,7 @@ export function RecordFeed({
     if (!next) return;
     sheet.current?.querySelector<HTMLElement>(`[data-record="${next.id}"]`)?.focus();
     // In the sheet the arrows only move: choosing would close it.
-    if (!open) onSelect(next.id);
+    if (!modal) onSelect(next.id);
   }
 
   return (

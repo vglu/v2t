@@ -1827,6 +1827,10 @@ export function QueuePanel({
             data-testid="queue-log"
             // A box that scrolls is reached with the keyboard too.
             tabIndex={logVisible ? 0 : undefined}
+            // Named for the screen reader; folded, it is out of reach (copy uses the state, not the DOM).
+            role={logVisible ? "region" : undefined}
+            aria-label={logVisible ? t("log.region") : undefined}
+            aria-hidden={logVisible ? undefined : true}
           >
             {visibleLogLines.length === 0 ? t("log.empty") : visibleLogLines.join("\n")}
           </pre>
