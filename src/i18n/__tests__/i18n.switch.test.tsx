@@ -26,6 +26,13 @@ describe("i18next runtime", () => {
     expect(i18next.language).toBe("en");
   });
 
+  it("<html lang> follows the interface language when it is switched (card 107)", async () => {
+    for (const language of ["ru", "uk", "en"]) {
+      await i18next.changeLanguage(language);
+      expect(document.documentElement.lang).toBe(language);
+    }
+  });
+
   it("exists() returns false for absent keys (placeholder catalogs in M1)", () => {
     // M3a will populate real keys; until then any key is missing and the
     // app keeps rendering its hard-coded English strings unchanged.

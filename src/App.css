@@ -1160,6 +1160,11 @@ button.log-toggle,
   overflow-wrap: anywhere;
 }
 
+/* Folded: only for the screen reader, and not a box that scrolls (card 107). */
+.log-body.sr-only {
+  overflow: hidden;
+}
+
 /* ───────── YouTube sign-in (card 81) ───────── */
 
 .signin {

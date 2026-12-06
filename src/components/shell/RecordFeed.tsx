@@ -1,4 +1,12 @@
-import { type KeyboardEvent, memo, type ReactNode, useCallback, useEffect, useRef } from "react";
+import {
+  type KeyboardEvent,
+  memo,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { recordTitle } from "../../lib/queueLifecycle/queue";
 import type { QueueItem } from "../../types/queue";
@@ -67,6 +75,24 @@ type Props = {
   footer?: ReactNode;
 };
 
+/** Below this width the feed is a sheet over the screen (same as the CSS breakpoint). */
+const NARROW = "(max-width: 759.98px)";
+
+/** Whether the window is narrow; a test environment without `matchMedia` counts as narrow. */
+function useNarrow(): boolean {
+  const query = () => typeof window.matchMedia !== "function" || window.matchMedia(NARROW).matches;
+  const [narrow, setNarrow] = useState(query);
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+    const list = window.matchMedia(NARROW);
+    const update = () => setNarrow(list.matches);
+    update();
+    list.addEventListener("change", update);
+    return () => list.removeEventListener("change", update);
+  }, []);
+  return narrow;
+}
+
 export function RecordFeed({
   items,
   selectedId,
@@ -80,7 +106,15 @@ export function RecordFeed({
 }: Props) {
   const { t } = useTranslation("shell");
   const sheet = useRef<HTMLElement>(null);
+  // Only a sheet over the screen is a modal window; beside the screen it is a plain list.
+  const narrow = useNarrow();
+  const modal = narrow && open;
   const newButton = useRef<HTMLButtonElement>(null);
+
+  // A wide window has no sheet: close it, so that it does not come back by itself when narrow again.
+  useEffect(() => {
+    if (!narrow && open) onClose();
+  }, [narrow, open, onClose]);
 
   // The sheet takes the focus and gives it back to whatever opened it.
   useEffect(() => {
@@ -96,12 +130,12 @@ export function RecordFeed({
   const select = useCallback((id: string) => selectRef.current(id), []);
 
   function onKeyDown(event: KeyboardEvent<HTMLElement>) {
-    if (open && event.key === "Escape") {
+    if (modal && event.key === "Escape") {
       event.stopPropagation();
       onClose();
       return;
     }
-    if (open && sheet.current) trapTab(event, sheet.current);
+    if (modal && sheet.current) trapTab(event, sheet.current);
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
     const from = (event.target as HTMLElement).dataset.record;
     const index = items.findIndex((it) => it.id === from);
@@ -111,7 +145,7 @@ export function RecordFeed({
     if (!next) return;
     sheet.current?.querySelector<HTMLElement>(`[data-record="${next.id}"]`)?.focus();
     // In the sheet the arrows only move: choosing would close it.
-    if (!open) onSelect(next.id);
+    if (!modal) onSelect(next.id);
   }
 
   return (
@@ -122,7 +156,8 @@ export function RecordFeed({
         id="record-feed"
         className={open ? "feed feed--open" : "feed"}
         aria-label={t("feed.label")}
-        aria-modal={open ? "true" : undefined}
+        role={modal ? "dialog" : undefined}
+        aria-modal={modal ? "true" : undefined}
         onKeyDown={onKeyDown}
       >
         <div className="feed-top">

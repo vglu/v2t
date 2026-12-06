@@ -1,11 +1,22 @@
 import { type ReactNode, useEffect, useId, useRef } from "react";
 
-const FOCUSABLE = "button:not(:disabled), [href], input, select, textarea";
+const FOCUSABLE = [
+  "button:not(:disabled)",
+  "[href]",
+  'input:not(:disabled):not([type="hidden"])',
+  "select:not(:disabled)",
+  "textarea:not(:disabled)",
+  "summary",
+  '[tabindex]:not([tabindex="-1"])',
+].join(", ");
 
 /** Keep Tab inside `root`. */
 export function trapTab(event: KeyboardEvent | React.KeyboardEvent, root: HTMLElement) {
   if (event.key !== "Tab") return;
-  const all = Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE));
+  const all = Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
+    // What is inside a folded <details> (but its <summary>) cannot take the focus.
+    (el) => el.tagName === "SUMMARY" || !el.closest("details:not([open])"),
+  );
   if (all.length === 0) return;
   const first = all[0];
   const last = all[all.length - 1];

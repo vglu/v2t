@@ -96,6 +96,8 @@ export default function App() {
   /** Why the REST server did not start the last time. */
   const [apiError, setApiError] = useState<string | null>(null);
   const logLinesRef = useRef<string[]>([]);
+  const prefsButton = useRef<HTMLButtonElement>(null);
+  const backFromSettings = useRef(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [retryingLoad, setRetryingLoad] = useState(false);
   /** Latest settings, also for callbacks that outlive the render that made them.
@@ -495,6 +497,13 @@ export default function App() {
   }, []);
 
   const [view, setView] = useState<"queue" | "settings">("queue");
+  // The screen goes away with the focus on it: give the focus back to the button that opened it.
+  useEffect(() => {
+    if (view === "queue" && backFromSettings.current) {
+      backFromSettings.current = false;
+      prefsButton.current?.focus();
+    }
+  }, [view]);
   const [settingFocus, setSettingFocus] = useState<SettingFocus | null>(null);
   const focusTurn = useRef(0);
 
@@ -552,6 +561,7 @@ export default function App() {
           <button
             type="button"
             className="ghost"
+            ref={prefsButton}
             data-testid="open-preferences-header"
             aria-current={view === "settings" ? "page" : undefined}
             onClick={() => openSettings()}
@@ -613,7 +623,10 @@ export default function App() {
             saves={fieldSaves}
             focus={settingFocus}
             documentsPath={documentsPath}
-            onBack={() => setView("queue")}
+            onBack={() => {
+              backFromSettings.current = true;
+              setView("queue");
+            }}
             onOpenOld={() => openPreferences()}
             onGo={focusSetting}
             rest={{

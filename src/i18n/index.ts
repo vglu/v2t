@@ -58,4 +58,13 @@ void i18n
     saveMissing: false,
   });
 
+/** `<html lang>` follows the language of the interface, for screen readers and hyphenation. */
+function setHtmlLang(language: string | undefined) {
+  if (typeof document === "undefined" || !language) return;
+  document.documentElement.lang = language.split("-")[0];
+}
+setHtmlLang(i18n.language);
+i18n.on("initialized", () => setHtmlLang(i18n.language));
+i18n.on("languageChanged", setHtmlLang);
+
 export default i18n;
