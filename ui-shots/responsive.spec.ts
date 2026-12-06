@@ -37,7 +37,13 @@ const FEED = [".feed--open .feed-new", ".feed--open .feed-empty button", ...PRIM
 /** A failed record: its way on is "Retry" inside the record, whatever the queue offers below. */
 const RETRY = [".record-problem button", ...PRIMARY];
 
-type Case = { name: string; main: string[] | null; add?: boolean };
+type Case = {
+  name: string;
+  main: string[] | null;
+  add?: boolean;
+  /** What has just been said and must not lie under a pinned row: in sight as the screen opens. */
+  said?: string;
+};
 const group = (main: string[] | null, names: string[], add = false): Case[] =>
   names.map((name) => ({ name, main, add }));
 
@@ -74,7 +80,8 @@ const cases: Case[] = [
   ]),
   ...group(HELP, ["help", "help-files", "help-trouble"]),
   ...group(PRIMARY, ["consent", "consent-recognition", "consent-images", "clear"]),
-  ...group(PRIMARY, ["service-choice", "service-key", "service-failed"]),
+  ...group(PRIMARY, ["service-choice", "service-key"]),
+  { name: "service-failed", main: PRIMARY, said: ".service-error" },
   ...group(PRIMARY, [
     "error-network",
     "error-bad-key",
@@ -239,6 +246,18 @@ async function checkSizes(page: Page, item: Case, list: Array<{ width: number; h
   return [...found].map(([problem, at]) => `${problem} @ ${at.join(" ")}`);
 }
 
+/** The window is of this size when the thing is said: where it lands is what the person sees. */
+async function saidInSight(page: Page, name: string, selector: string, language: (typeof languages)[number]) {
+  await page.setViewportSize({ width: 800, height: 600 });
+  await openScreen(page, name, language);
+  const hidden = await page.locator(selector).evaluate((el) => {
+    const box = el.getBoundingClientRect();
+    const top = document.elementFromPoint(box.left + 4, box.bottom - 3);
+    return !(top !== null && (el === top || el.contains(top)));
+  });
+  expect(hidden, `${selector} is not in sight at 800x600`).toBe(false);
+}
+
 const unknown = cases.filter((item) => !(item.name in screens)).map((item) => item.name);
 if (unknown.length) throw new Error(`Unknown screen: ${unknown.join(", ")}`);
 
@@ -266,6 +285,13 @@ for (const item of cases) {
     });
   }
 
+  const { said } = item;
+  if (said) {
+    for (const language of languages) {
+      test(`${item.name}--${language}--said`, ({ page }) => saidInSight(page, item.name, said, language));
+    }
+  }
+
   test(`${item.name}--sheet-of-widths`, async ({ page }) => {
     test.setTimeout(120_000);
     await page.setViewportSize({ width: 375, height: 800 });
@@ -275,7 +301,8 @@ for (const item of cases) {
       await page.setViewportSize({ width, height: 600 });
       await settle(page);
       await page.waitForTimeout(60);
-      await toTop(page);
+      // A block of the settings is the screen: it stays where it was brought.
+      if (item.main !== SETTINGS) await toTop(page);
       await settle(page);
       shots.push({ width, data: (await page.screenshot()).toString("base64") });
     }
