@@ -98,6 +98,9 @@ mod whisper_bottle_macos;
 mod whisper_catalog;
 mod whisper_local;
 mod net_pacing;
+mod hardening;
+#[cfg(test)]
+mod hardening_tests;
 mod yt_dlp_args;
 #[cfg(test)]
 mod yt_dlp_args_tests;
