@@ -112,14 +112,14 @@ describe("the feed", () => {
   it("asks before clearing everything", async () => {
     await open();
 
-    fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove all" }));
     const dialog = screen.getByRole("dialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await settle();
     expect(within(feed()).getAllByTestId("queue-row")).toHaveLength(3);
 
-    fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
-    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Clear all" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove all" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Remove all" }));
     await settle();
     expect(within(feed()).queryAllByTestId("queue-row")).toHaveLength(0);
     expect(feed()).toHaveTextContent("Nothing yet");
@@ -139,6 +139,22 @@ describe("the feed", () => {
     expect(primaries()).toHaveLength(1);
   });
 
+  it("shows no Start of the queue on a failed record while other records wait", async () => {
+    stored.push(record("fourth", "pending", "pending"));
+    await open();
+    fireEvent.click(feedItem(/third/));
+    await settle();
+
+    // «Get text» would take the fourth record, not this one: only its own Retry is here (card 108).
+    expect(screen.queryByTestId("start-queue")).toBeNull();
+    const primaries = screen.getAllByRole("button").filter((b) => b.classList.contains("primary"));
+    expect(primaries).toHaveLength(1);
+
+    fireEvent.click(feedItem(/fourth/));
+    await settle();
+    expect(screen.getByTestId("start-queue")).toBeInTheDocument();
+  });
+
   it("makes copying the text the main action of a finished record", async () => {
     stored.push(record("fourth", "pending", "pending"));
     await open();
@@ -146,7 +162,7 @@ describe("the feed", () => {
 
     // This backend has no text to give: the way to the file stays the main one.
     await settle();
-    expect(screen.getByRole("button", { name: "Open file" })).toHaveClass("primary");
+    expect(screen.getByRole("button", { name: "Open text file" })).toHaveClass("primary");
     expect(screen.queryByTestId("start-queue")).toBeNull();
 
     // A record still waiting keeps the main way.

@@ -178,10 +178,10 @@ export function ReadinessPanel({
         data-testid="deps-status"
       />
       <span className="sr-only" data-testid="ffmpeg-status">
-        {toolsUnknown ? "unknown" : ffmpegOk ? "ok" : "missing"}
+        {t(`ready.tool_state.${toolsUnknown ? "unknown" : ffmpegOk ? "ok" : "missing"}`)}
       </span>
       <span className="sr-only" data-testid="ytdlp-status">
-        {toolsUnknown ? "unknown" : ytDlpOk ? "ok" : "missing"}
+        {t(`ready.tool_state.${toolsUnknown ? "unknown" : ytDlpOk ? "ok" : "missing"}`)}
       </span>
     </>
   );

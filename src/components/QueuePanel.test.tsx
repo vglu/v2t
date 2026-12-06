@@ -406,7 +406,7 @@ describe("QueuePanel", () => {
 
   it("shows source, shared batch profile, and queue when ready", () => {
     render(<QueuePanel settings={settingsFixture} readinessComplete={true} />);
-    expect(screen.getByRole("heading", { name: "Transcribe media" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Get text from video and audio" })).toBeVisible();
     expect(screen.getByTestId("batch-profile-bar")).toHaveTextContent("Defaults");
     expect(screen.getByRole("complementary", { name: "Records" })).toBeVisible();
   });

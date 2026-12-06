@@ -248,8 +248,8 @@
   },
   "kind": {
     "url": "link",
-    "file": "file",
-    "folder": "folder"
+    "file": "source file",
+    "folder": "source folder"
   },
   "record": {
     "added": "added {{date}}",
@@ -306,7 +306,7 @@
       "not_text": "The file is not readable text. Open it to check.",
       "outside": "The file is outside the results folder, so it is not shown here. Open it instead.",
       "path_too_long": "The path of this file is too long for the system. Move the file or shorten the folder names.",
-      "failed": "Could not read the text. Open the file instead."
+      "failed": "The work is done, but the text could not be shown here. Open the text file."
     }
   },
   "summary": {
@@ -423,9 +423,9 @@
     "redo": "Make it again"
   },
   "clear": {
-    "title": "Clear all records?",
+    "title": "Remove all records?",
     "body": "The list and the temporary files of unfinished records are removed. Saved texts stay on disk.",
-    "confirm": "Clear all",
+    "confirm": "Remove all",
     "cancel": "Cancel"
   },
   "add": {

@@ -111,7 +111,7 @@ describe("ReadinessPanel", () => {
     const panel = screen.getByTestId("readiness-panel");
     // The strip of a finished setup, not the checklist of an unfinished one.
     expect(panel).toHaveClass("readiness-all-ok");
-    expect(panel).toHaveTextContent("Transcription: On this computer");
+    expect(panel).toHaveTextContent("Transcription: on this computer");
     // No word boundary: the word glued to its neighbour is still the word.
     expect(panel).not.toHaveTextContent(/Ready/);
   });

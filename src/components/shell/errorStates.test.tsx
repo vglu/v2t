@@ -234,7 +234,7 @@ describe("an empty transcript", () => {
     fireEvent.click(again);
     expect(spies.onRedo).toHaveBeenCalledOnce();
     // The empty file is not offered.
-    expect(screen.queryByRole("button", { name: "Open file" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Open text file" })).toBeNull();
   });
 
   it("is not a green mark in the feed", async () => {

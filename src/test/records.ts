@@ -9,6 +9,6 @@ export function openRecord(text?: string) {
 
 /** "Clear all" and the yes to its question. */
 export function clearAll() {
-  fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
-  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Clear all" }));
+  fireEvent.click(screen.getByRole("button", { name: "Remove all" }));
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Remove all" }));
 }

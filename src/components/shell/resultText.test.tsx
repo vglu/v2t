@@ -111,7 +111,7 @@ describe("a finished record", () => {
 
     expect(screen.getByTestId("text-problem")).toHaveTextContent("The file with this text is gone");
     expect(screen.queryByRole("button", { name: "Copy text" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Open file" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Open text file" })).toBeNull();
     expect(screen.getByRole("button", { name: "Make it again" })).toBeEnabled();
 
     reply = () => TEXT;
@@ -124,7 +124,7 @@ describe("a finished record", () => {
     ["transcript-too-large: big", "too large to show"],
     ["transcript-not-utf8: bytes", "not readable text"],
     ["transcript-outside: no", "outside the results folder"],
-    ["anything else", "Could not read the text"],
+    ["anything else", "could not be shown here"],
   ])("explains %s in plain words and keeps the file reachable", async (error, words) => {
     reply = () => {
       throw error;
@@ -132,7 +132,7 @@ describe("a finished record", () => {
     await open();
 
     expect(screen.getByTestId("text-problem")).toHaveTextContent(words);
-    expect(screen.getByRole("button", { name: "Open file" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Open text file" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Show in folder" })).toBeEnabled();
   });
 
