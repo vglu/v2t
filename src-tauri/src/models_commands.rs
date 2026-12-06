@@ -89,7 +89,7 @@ fn store(app: &AppHandle) -> Result<ModelStore<HttpFetch, OsFreeSpace>, ModelErr
     // Unreadable settings are an error the window sees, not "the default folder".
     let settings = crate::settings::load(app).map_err(|e| io(format!("settings unreadable: {e}")))?;
     let dir = crate::model_download::resolve_models_dir(app, settings.whisper_models_dir.as_deref()).map_err(io)?;
-    Ok(ModelStore::new(dir, HttpFetch::new(), OsFreeSpace))
+    Ok(ModelStore::new(dir, HttpFetch::for_models(), OsFreeSpace))
 }
 
 #[tauri::command]

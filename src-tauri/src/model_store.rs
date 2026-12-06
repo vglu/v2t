@@ -2,15 +2,21 @@
 //! folder. The catalog (data, pure rules) is `whisper_catalog.rs`.
 //!
 //! The network is the `Fetch` seam of the component manager (card 111), extended with a resumable
-//! `download_from`; there is no second downloader. Rules:
+//! `download_from`. `ModelStore::install` is the one place that downloads a model: the commands of
+//! `models_commands.rs`, the old command `download_whisper_model` and the job (`model_download.rs`,
+//! `download_catalog_bin_with`) all call it. Rules:
 //! - Free space is checked **before** the first byte is requested (what is still missing + a margin).
 //! - The bytes go to `<file>.v2t-part` next to the model. A cut or a cancel leaves that file; the next
 //!   try resumes from its length. Only when the whole file is there is it checked (SHA-256 of the
 //!   whole file) and renamed into place. A wrong sum deletes the part: the file is never used.
+//!   A part that is already as long as the model is not requested again (the server would answer
+//!   416): it is checked at once, and a wrong one is deleted and fetched from zero.
+//! - The part and the model must be regular files: a link (symlink, junction) is refused.
+//! - Two installs of one model in this process take turns (the second finds it ready).
 //! - A file already in the folder (for example one that 2.x downloaded) is checked, not fetched.
 //!   If its sum is wrong it is reported as damaged and kept; it is replaced only when the caller asks
 //!   to download again (`redownload`), and a failed replacement leaves the old file as it was.
-//! - A model without a pinned SHA-256 (the 2.x ones) is picked up but never downloaded.
+//! - A model without a pinned SHA-256 (only `small.en-tdrz` now) is picked up but never downloaded.
 
 use std::path::{Path, PathBuf};
 
@@ -187,12 +193,35 @@ pub struct ModelStatus {
     pub legacy_2x: bool,
 }
 
-fn part_path(dir: &Path, entry: &WhisperModelCatalogEntry) -> PathBuf {
+pub(crate) fn part_path(dir: &Path, entry: &WhisperModelCatalogEntry) -> PathBuf {
     dir.join(format!("{}.v2t-part", entry.file_name))
 }
 
+/// Length of a regular file; a link is not one (it is not followed).
 fn file_len(path: &Path) -> Option<u64> {
-    std::fs::metadata(path).ok().filter(|m| m.is_file()).map(|m| m.len())
+    std::fs::symlink_metadata(path).ok().filter(|m| m.file_type().is_file()).map(|m| m.len())
+}
+
+/// Nothing there or a regular file; a link (symlink, junction) or a folder is refused.
+fn ensure_plain_file(path: &Path) -> Result<(), ModelError> {
+    match std::fs::symlink_metadata(path) {
+        Ok(m) if m.file_type().is_file() => Ok(()),
+        Ok(_) => Err(ModelError::Io(format!(
+            "{} is a link or not a regular file; refusing to use it. Remove it and try again",
+            path.display()
+        ))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(io_err("check file", e)),
+    }
+}
+
+/// One lock per model file in this process: two installs of one model do not write one part.
+fn lock_for(path: &Path) -> std::sync::Arc<tokio::sync::Mutex<()>> {
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex, OnceLock};
+    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
+    let mut map = LOCKS.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    map.entry(path.to_path_buf()).or_default().clone()
 }
 
 fn status_blocking(dir: &Path, entry: &WhisperModelCatalogEntry) -> ModelStatus {
@@ -233,6 +262,10 @@ pub struct ModelStore<F: Fetch, S: FreeSpace> {
 impl<F: Fetch, S: FreeSpace> ModelStore<F, S> {
     pub fn new(dir: PathBuf, fetch: F, space: S) -> Self {
         Self { dir, fetch, space }
+    }
+
+    pub fn dir(&self) -> &Path {
+        &self.dir
     }
 
     pub async fn status_of(&self, entry: &'static WhisperModelCatalogEntry) -> ModelStatus {
@@ -283,6 +316,17 @@ impl<F: Fetch, S: FreeSpace> ModelStore<F, S> {
         if cancel.is_cancelled() {
             return Err(ModelError::Cancelled);
         }
+        let lock = lock_for(&self.dir.join(entry.file_name));
+        let _turn = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return Err(ModelError::Cancelled),
+            guard = lock.lock() => guard,
+        };
+        let (dir, part) = (self.dir.clone(), part_path(&self.dir, entry));
+        {
+            let (p, d) = (part.clone(), dir.join(entry.file_name));
+            blocking(move || ensure_plain_file(&p).and_then(|()| ensure_plain_file(&d))).await??;
+        }
         match self.status_of(entry).await.state {
             ModelState::Ready if !redownload => return Ok(()),
             ModelState::Damaged if !redownload => return Err(ModelError::Damaged),
@@ -291,9 +335,7 @@ impl<F: Fetch, S: FreeSpace> ModelStore<F, S> {
         if !entry.downloadable() {
             return Err(ModelError::NotDownloadable);
         }
-        let dir = self.dir.clone();
-        let part = part_path(&dir, entry);
-        let have = {
+        let mut have = {
             let (dir, part) = (dir.clone(), part.clone());
             blocking(move || -> Result<u64, ModelError> {
                 std::fs::create_dir_all(&dir).map_err(|e| io_err("create models folder", e))?;
@@ -309,6 +351,15 @@ impl<F: Fetch, S: FreeSpace> ModelStore<F, S> {
             })
             .await??
         };
+
+        if have > 0 && have == entry.size_bytes {
+            // The whole file is already here: asking for a range past its end would answer 416.
+            match self.finish(entry, &dir, &part).await {
+                // The part was wrong and is deleted: fetch from zero.
+                Err(ModelError::Checksum { .. }) => have = 0,
+                done => return done,
+            }
+        }
 
         // Before the first byte is requested.
         let needed = (entry.size_bytes - have).saturating_add(SPACE_MARGIN_BYTES);
@@ -343,9 +394,18 @@ impl<F: Fetch, S: FreeSpace> ModelStore<F, S> {
             return Err(ModelError::Cancelled);
         }
 
-        // The whole file, never a piece: size first, then the sum.
+        self.finish(entry, &dir, &part).await
+    }
+
+    /// The whole file, never a piece: size first, then the sum, then into place.
+    async fn finish(
+        &self,
+        entry: &'static WhisperModelCatalogEntry,
+        dir: &Path,
+        part: &Path,
+    ) -> Result<(), ModelError> {
         let (size, expected) = (entry.size_bytes, entry.sha256_hex.to_ascii_lowercase());
-        let (dest, part2) = (dir.join(entry.file_name), part.clone());
+        let (dest, part2) = (dir.join(entry.file_name), part.to_path_buf());
         blocking(move || -> Result<(), ModelError> {
             let len = file_len(&part2).unwrap_or(0);
             if len < size {
@@ -360,6 +420,7 @@ impl<F: Fetch, S: FreeSpace> ModelStore<F, S> {
                 let _ = std::fs::remove_file(&part2);
                 return Err(ModelError::Checksum { expected, got });
             }
+            ensure_plain_file(&dest)?;
             crate::components::rename_retry(&part2, &dest).map_err(|e| io_err("move into place", e))
         })
         .await?

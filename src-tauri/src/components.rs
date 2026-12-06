@@ -513,20 +513,42 @@ fn url_allowed(url: &reqwest::Url, allow_loopback_http: bool) -> bool {
     }
 }
 
+/// Hosts a model download may be redirected to: Hugging Face and its CDN (`us.aws.cdn.hf.co`).
+pub const MODEL_REDIRECT_HOSTS: &[&str] = &["huggingface.co", "hf.co"];
+
+/// `host` is one of `hosts` or a subdomain of one (`a.hf.co` for `hf.co`; not `evilhf.co`).
+pub fn host_allowed(host: &str, hosts: &[&str]) -> bool {
+    let host = host.to_ascii_lowercase();
+    hosts.iter().any(|h| host == *h || host.strip_suffix(h).is_some_and(|rest| rest.ends_with('.')))
+}
+
 pub struct HttpFetch {
     allow_loopback_http: bool,
+    /// When set, a redirect may only go to these hosts (and their subdomains). `None` = any host
+    /// the scheme rule allows (components, cards 111/112).
+    redirect_hosts: Option<&'static [&'static str]>,
 }
 
 impl HttpFetch {
     /// The release fetcher: https only (a redirect to http is refused too).
     pub fn new() -> Self {
-        Self { allow_loopback_http: false }
+        Self { allow_loopback_http: false, redirect_hosts: None }
+    }
+
+    /// The model fetcher (card 113): https only, and redirects only to Hugging Face hosts.
+    pub fn for_models() -> Self {
+        Self::new().with_redirect_hosts(MODEL_REDIRECT_HOSTS)
+    }
+
+    pub fn with_redirect_hosts(mut self, hosts: &'static [&'static str]) -> Self {
+        self.redirect_hosts = Some(hosts);
+        self
     }
 
     /// Tests only: also plain http to 127.0.0.1 / localhost / [::1].
     #[cfg(test)]
     pub fn for_tests() -> Self {
-        Self { allow_loopback_http: true }
+        Self { allow_loopback_http: true, redirect_hosts: None }
     }
 }
 
@@ -577,6 +599,7 @@ impl HttpFetch {
         let net = |m: String| ComponentError::Network(m);
         let parsed = reqwest::Url::parse(url).map_err(|e| net(format!("bad URL: {e}")))?;
         let allow = self.allow_loopback_http;
+        let hosts = self.redirect_hosts;
         if !url_allowed(&parsed, allow) {
             return Err(net("only https links are allowed".to_string()));
         }
@@ -584,7 +607,8 @@ impl HttpFetch {
             .connect_timeout(Duration::from_secs(30))
             .timeout(Duration::from_secs(7200))
             .redirect(reqwest::redirect::Policy::custom(move |attempt| {
-                if attempt.previous().len() >= 5 || !url_allowed(attempt.url(), allow) {
+                let host_ok = hosts.is_none_or(|h| attempt.url().host_str().is_some_and(|x| host_allowed(x, h)));
+                if attempt.previous().len() >= 5 || !url_allowed(attempt.url(), allow) || !host_ok {
                     attempt.stop()
                 } else {
                     attempt.follow()

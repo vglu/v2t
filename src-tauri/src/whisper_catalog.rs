@@ -6,9 +6,9 @@
 //! `/tree/main`, copied into card 113 (`## Answer`). To take a newer file, change the commit in
 //! `url`, the size and the SHA-256 together.
 //!
-//! Models that 2.x offered and that have no SHA-256 here (`tiny`, `base`, `medium`, `large-v3`,
-//! `small.en-tdrz`) stay as "picked up from 2.x": they keep their old file names and SHA-1,
-//! and have no address, so they are never downloaded.
+//! Models that 2.x offered (`tiny`, `base`, `medium`, `large-v3`) are pinned too, under their old
+//! file names. Only `small.en-tdrz` has no SHA-256: it stays "picked up from 2.x" (old file name,
+//! SHA-1, no address) and is never downloaded.
 
 use serde::Serialize;
 
@@ -137,12 +137,14 @@ pub const WHISPER_MODEL_CATALOG: &[WhisperModelCatalogEntry] = &[
     pinned!("small-q5_1", "ggml-small-q5_1.bin", 190085487, "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb", 700, "light_saving"),
     pinned!("base-q5_1", "ggml-base-q5_1.bin", 59707625, "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898", 300, "weak_pc"),
     pinned!("tiny-q5_1", "ggml-tiny-q5_1.bin", 32152673, "818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7", 200, "weakest"),
-    // Offered by 2.x; picked up from the old folder by name, never downloaded (no SHA-256 pin).
-    from_2x!("tiny", "ggml-tiny.bin", "bd577a113a864445d4c299885e0cb97d4ba92b5f", 300, "weakest"),
-    from_2x!("base", "ggml-base.bin", "465707469ff3a37a2b9b8d8f89f2f99de7299dac", 450, "weak_pc"),
-    from_2x!("medium", "ggml-medium.bin", "fd9727b6e1217c2f614f9b698455c4ffd82463b4", 2200, "middle"),
-    from_2x!("large-v3", "ggml-large-v3.bin", "ad82bf6a9043ceed055076d0fd39f5f186ff8062", 4000, "max_accuracy"),
-    // English tinydiarize model for experimental Person 1 / Person 2 labels (`-tdrz`).
+    // Offered by 2.x, now pinned to the same revision (LFS oid = SHA-256, checked against the
+    // source): the same file names, so files 2.x downloaded are picked up, and they download again.
+    pinned!("tiny", "ggml-tiny.bin", 77691713, "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21", 300, "weakest"),
+    pinned!("base", "ggml-base.bin", 147951465, "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe", 450, "weak_pc"),
+    pinned!("medium", "ggml-medium.bin", 1533763059, "6c14d5adee5f86394037b4e4e8b59f1673b6cee10e3cf0b11bbdbee79c156208", 2200, "middle"),
+    pinned!("large-v3", "ggml-large-v3.bin", 3095033483, "64d182b440b98d5203c4f9bd541544d84c605196c4f7b845dfa11fb23594d1e2", 4000, "max_accuracy"),
+    // English tinydiarize model for experimental Person 1 / Person 2 labels (`-tdrz`). No SHA-256
+    // is known for it: picked up from the old folder by its SHA-1, never downloaded.
     from_2x!("small.en-tdrz", "ggml-small.en-tdrz.bin", "b6c6e7e89af1a35c08e6de56b66ca6a02a2fdfa1", 1000, "english_speakers"),
 ];
 

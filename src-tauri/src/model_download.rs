@@ -2,13 +2,13 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
-use futures_util::StreamExt;
 use sha1::{Digest, Sha1};
 use tauri::AppHandle;
 use tauri::Manager;
-use tokio::io::AsyncWriteExt;
 use tokio_util::sync::CancellationToken;
 
+use crate::components::{Fetch, HttpFetch};
+use crate::model_store::{part_path, FreeSpace, ModelError, ModelStore, OsFreeSpace};
 use crate::progress::{JobEvent, ModelDownloadEvent, SinkHandle};
 use crate::tool_install::Staging;
 use crate::whisper_catalog::{Checksum, WhisperModelCatalogEntry, SILERO_VAD_MODEL};
@@ -114,17 +114,30 @@ pub fn file_matches_entry_cached(path: &Path, entry: &WhisperModelCatalogEntry) 
     matches && before == after
 }
 
+/// Called by the job and by the old command `download_whisper_model`. The download itself is
+/// `ModelStore::install` (size limit, free space, resume, https only, checked sum); this file only
+/// adds the job events and the text of the errors.
 pub async fn download_whisper_model_file_cancellable(
     sink: &SinkHandle,
     entry: &'static WhisperModelCatalogEntry,
     models_dir: &Path,
     cancel: &CancellationToken,
 ) -> Result<(), String> {
-    download_catalog_bin(sink, entry, models_dir, cancel).await?;
+    let store = ModelStore::new(models_dir.to_path_buf(), HttpFetch::for_models(), OsFreeSpace);
+    download_whisper_model_file_cancellable_with(sink, entry, &store, cancel).await
+}
+
+pub(crate) async fn download_whisper_model_file_cancellable_with<F: Fetch, S: FreeSpace>(
+    sink: &SinkHandle,
+    entry: &'static WhisperModelCatalogEntry,
+    store: &ModelStore<F, S>,
+    cancel: &CancellationToken,
+) -> Result<(), String> {
+    download_catalog_bin_with(sink, entry, store, cancel).await?;
     // Best-effort companion for WebVTT: Silero VAD (~1 MiB). Failure must not
     // block the ASR model the user asked for.
     if entry.id != SILERO_VAD_MODEL.id {
-        let _ = download_catalog_bin(sink, &SILERO_VAD_MODEL, models_dir, cancel).await;
+        let _ = download_catalog_bin_with(sink, &SILERO_VAD_MODEL, store, cancel).await;
     }
     if cancel.is_cancelled() {
         return Err(crate::pipeline::JOB_CANCELLED_MSG.to_string());
@@ -348,187 +361,59 @@ mod tests {
     }
 }
 
-async fn download_catalog_bin(
+/// The one downloader the job and the old command use: `store.install` with job events. A damaged
+/// pinned file is not replaced here (`Damaged`); replacing it is the explicit `redownload` of the
+/// models commands.
+pub(crate) async fn download_catalog_bin_with<F: Fetch, S: FreeSpace>(
     sink: &SinkHandle,
     entry: &'static WhisperModelCatalogEntry,
-    models_dir: &Path,
+    store: &ModelStore<F, S>,
     cancel: &CancellationToken,
 ) -> Result<(), String> {
     if cancel.is_cancelled() {
         return Err(crate::pipeline::JOB_CANCELLED_MSG.to_string());
     }
-    // Card 113: only a pinned entry (address + SHA-256) is downloaded. A model of 2.x is picked up
-    // from the folder by its name; if it is absent, the user chooses another one.
-    if !entry.downloadable() {
-        let present = models_dir.join(entry.file_name).is_file();
-        if !present {
-            return Err(format!(
-                "Model '{}' is not offered for download any more. Choose another model.",
-                entry.id
-            ));
-        }
+    let dir = store.dir().to_path_buf();
+    {
+        let dir = dir.clone();
+        tokio::task::spawn_blocking(move || prepare_models_dir(&dir, entry.file_name))
+            .await
+            .map_err(|e| format!("model directory preparation task: {e}"))??;
     }
-    let dir = models_dir.to_path_buf();
-    tokio::task::spawn_blocking(move || prepare_models_dir(&dir, entry.file_name))
-        .await
-        .map_err(|e| format!("model directory preparation task: {e}"))??;
-
-    let dest = models_dir.join(entry.file_name);
-    let already_present = if dest.is_file() {
-        let path = dest.clone();
-        let verify = tokio::task::spawn_blocking(move || file_matches_entry(&path, entry));
-        tokio::select! {
-            biased;
-            _ = cancel.cancelled() => return Err(crate::pipeline::JOB_CANCELLED_MSG.to_string()),
-            result = verify => result.map_err(|e| format!("model verification task: {e}"))??,
-        }
-    } else {
-        false
-    };
-    if already_present {
+    let event = |phase: &str, bytes: u64, message: String| {
         emit(
             sink,
             ModelDownloadEvent {
                 model_id: entry.id.to_string(),
-                phase: "done".to_string(),
-                bytes_received: dest.metadata().map(|m| m.len()).unwrap_or(0),
-                total_bytes: None,
-                message: "Model already present".to_string(),
+                phase: phase.to_string(),
+                bytes_received: bytes,
+                total_bytes: (entry.size_bytes > 0).then_some(entry.size_bytes),
+                message,
             },
         );
-        return Ok(());
-    }
-    if !entry.downloadable() {
-        // A 2.x file whose sum does not match: it is not replaced silently.
-        return Err(format!(
-            "Model file {} does not match its checksum. It was left as it is; download another model or replace the file by hand.",
-            dest.display()
-        ));
-    }
-
-    let staging = Staging::new(models_dir, "model", ".partial");
-    let partial = staging.path();
-
-    emit(
-        sink,
-        ModelDownloadEvent {
-            model_id: entry.id.to_string(),
-            phase: "downloading".to_string(),
-            bytes_received: 0,
-            total_bytes: None,
-            message: "Starting download…".to_string(),
-        },
-    );
-
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(7200))
-        .build()
-        .map_err(|e| format!("HTTP client: {e}"))?;
-
-    let resp = tokio::select! {
-        biased;
-        _ = cancel.cancelled() => return Err(crate::pipeline::JOB_CANCELLED_MSG.to_string()),
-        result = client.get(entry.url).send() => result.map_err(|e| format!("Download request failed: {e}"))?,
     };
+    event("downloading", 0, "Starting download…".to_string());
 
-    if !resp.status().is_success() {
-        return Err(format!("Download HTTP {}", resp.status()));
-    }
-
-    let total = resp
-        .headers()
-        .get(reqwest::header::CONTENT_LENGTH)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|s| s.parse::<u64>().ok());
-
-    let mut stream = resp.bytes_stream();
-    let mut file = tokio::fs::File::create(partial)
-        .await
-        .map_err(|e| format!("create partial file: {e}"))?;
-    let mut received: u64 = 0;
-    let mut last_emit = 0u64;
-
-    loop {
-        let item = tokio::select! {
-            biased;
-            _ = cancel.cancelled() => {
-                file.flush().await.map_err(|e| format!("flush partial: {e}"))?;
-                drop(file);
-                return Err(crate::pipeline::JOB_CANCELLED_MSG.to_string());
+    let part = part_path(&dir, entry);
+    let install = store.install(entry, false, cancel);
+    tokio::pin!(install);
+    let mut tick = tokio::time::interval(std::time::Duration::from_millis(500));
+    let result = loop {
+        tokio::select! {
+            r = &mut install => break r,
+            _ = tick.tick() => {
+                let got = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
+                event("downloading", got, format!("Downloaded {} MiB", got / (1024 * 1024)));
             }
-            item = stream.next() => item,
-        };
-        let Some(item) = item else { break };
-        let chunk = match item {
-            Ok(c) => c,
-            Err(e) => {
-                file.flush().await.map_err(|e| format!("flush partial: {e}"))?;
-                drop(file);
-                return Err(format!("download stream: {e}"));
-            }
-        };
-        file.write_all(&chunk)
-            .await
-            .map_err(|e| format!("write partial: {e}"))?;
-        received += chunk.len() as u64;
-
-        if received.saturating_sub(last_emit) > 512 * 1024 || total == Some(received) {
-            last_emit = received;
-            emit(
-                sink,
-                ModelDownloadEvent {
-                    model_id: entry.id.to_string(),
-                    phase: "downloading".to_string(),
-                    bytes_received: received,
-                    total_bytes: total,
-                    message: format!("Downloaded {} MiB", received / (1024 * 1024)),
-                },
-            );
         }
+    };
+    match result {
+        Ok(()) => {
+            let len = std::fs::metadata(dir.join(entry.file_name)).map(|m| m.len()).unwrap_or(0);
+            event("done", len, "Model ready".to_string());
+            Ok(())
+        }
+        Err(ModelError::Cancelled) => Err(crate::pipeline::JOB_CANCELLED_MSG.to_string()),
+        Err(e) => Err(e.to_string()),
     }
-
-    file.sync_all()
-        .await
-        .map_err(|e| format!("sync partial: {e}"))?;
-    drop(file);
-    if cancel.is_cancelled() {
-        return Err(crate::pipeline::JOB_CANCELLED_MSG.to_string());
-    }
-
-    emit(
-        sink,
-        ModelDownloadEvent {
-            model_id: entry.id.to_string(),
-            phase: "verifying".to_string(),
-            bytes_received: received,
-            total_bytes: total,
-            message: "Verifying SHA-256…".to_string(),
-        },
-    );
-
-    let (check_path, expected) = (partial.to_path_buf(), entry.sha256_hex);
-    let got = tokio::task::spawn_blocking(move || file_sha256(&check_path))
-        .await
-        .map_err(|e| format!("model verification task: {e}"))??;
-    if !got.eq_ignore_ascii_case(expected) {
-        remove_model_partial(partial);
-        return Err(format!(
-            "Model checksum mismatch (expected {expected}, got {got}). The file was not used and was deleted."
-        ));
-    }
-
-    std::fs::rename(partial, &dest).map_err(|e| format!("rename model file: {e}"))?;
-
-    emit(
-        sink,
-        ModelDownloadEvent {
-            model_id: entry.id.to_string(),
-            phase: "done".to_string(),
-            bytes_received: received,
-            total_bytes: total,
-            message: "Model ready".to_string(),
-        },
-    );
-
-    Ok(())
 }
