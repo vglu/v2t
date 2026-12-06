@@ -190,9 +190,9 @@ export function SettingsPanel({
     setApiMsg(null);
     try {
       const info = await onApplyApiSettings(settings);
-      setApiMsg(info.running ? `Server running on :${info.port}` : "Server stopped");
+      setApiMsg(info.running ? t("rest.msg_running", { port: info.port }) : t("rest.msg_stopped"));
     } catch (e) {
-      setApiErr(typeof e === "string" ? e : e instanceof Error ? e.message : "Apply failed");
+      setApiErr(typeof e === "string" ? e : e instanceof Error ? e.message : t("rest.msg_apply_failed"));
     } finally {
       setApiBusy(false);
     }
@@ -205,9 +205,9 @@ export function SettingsPanel({
     try {
       await onRegenerateApiToken();
       setTokenShown(true);
-      setApiMsg("New token generated");
+      setApiMsg(t("rest.msg_new_token"));
     } catch (e) {
-      setApiErr(typeof e === "string" ? e : e instanceof Error ? e.message : "Regenerate failed");
+      setApiErr(typeof e === "string" ? e : e instanceof Error ? e.message : t("rest.msg_regenerate_failed"));
     } finally {
       setApiBusy(false);
     }
@@ -1864,13 +1864,11 @@ export function SettingsPanel({
         <span>{t("recursive_scan")}</span>
       </label>
 
-      {/* REST API server. Developer-facing (tokens/ports/Swagger) — kept in
-          English deliberately; localizing it adds little for the audience. */}
+      {/* REST API server (card 108: the words are in the catalogs; REST itself answers in English). */}
       <div data-prefs-focus="api-server" id="prefs-focus-api-server">
       <p className="settings-section-title">REST API</p>
       <p className="hint">
-        Local HTTP server on 127.0.0.1 for submitting jobs from another service.
-        Off by default. Full reference: <code>docs/API.md</code>.
+        {t("rest.old_intro")} <code>docs/API.md</code>.
       </p>
       <label className="field checkbox">
         <input
@@ -1884,7 +1882,7 @@ export function SettingsPanel({
             })
           }
         />
-        <span>Enable REST API server</span>
+        <span>{t("rest.old_enable")}</span>
       </label>
       {settings.apiServer.enabled ? (
         <div className="api-server-block">
@@ -1903,7 +1901,7 @@ export function SettingsPanel({
                   apiInfo.running ? "api-server-status--on" : "api-server-status--off"
                 }
               >
-                {apiInfo.running ? `Running on ${apiInfo.baseUrl}` : "Stopped"}
+                {apiInfo.running ? t("rest.old_running", { url: apiInfo.baseUrl }) : t("rest.old_stopped")}
               </span>
               {apiInfo.running ? (
                 <a
@@ -1912,14 +1910,14 @@ export function SettingsPanel({
                   target="_blank"
                   rel="noreferrer"
                 >
-                  Swagger UI ↗
+                  {t("rest.old_docs")} ↗
                 </a>
               ) : null}
             </p>
           ) : null}
 
           <label className="field">
-            <span>Port</span>
+            <span>{t("rest.old_port")}</span>
             <input
               type="text"
               inputMode="numeric"
@@ -1991,7 +1989,7 @@ export function SettingsPanel({
 
           {settings.apiServer.bearerToken ? (
             <label className="field">
-              <span>Bearer token</span>
+              <span>{t("rest.old_token")}</span>
               <div className="row-gap">
                 <input
                   className="mono"
@@ -2002,18 +2000,18 @@ export function SettingsPanel({
                   onFocus={(e) => e.currentTarget.select()}
                 />
                 <button type="button" onClick={() => setTokenShown((v) => !v)}>
-                  {tokenShown ? "Hide" : "Show"}
+                  {tokenShown ? t("rest.old_hide") : t("rest.old_show")}
                 </button>
                 <button type="button" onClick={() => void handleCopyToken()}>
-                  {tokenCopied ? "Copied ✓" : "Copy"}
+                  {tokenCopied ? t("rest.old_copied") : t("rest.old_copy")}
                 </button>
               </div>
               <p className="hint">
-                Send as <code>Authorization: Bearer &lt;token&gt;</code>.
+                {t("rest.old_send_as")} <code>Authorization: Bearer &lt;token&gt;</code>.
               </p>
             </label>
           ) : (
-            <p className="hint">Token is generated when you first apply the server.</p>
+            <p className="hint">{t("rest.old_token_later")}</p>
           )}
 
           <div className="queue-toolbar">
@@ -2024,14 +2022,14 @@ export function SettingsPanel({
               disabled={apiBusy}
               onClick={() => void handleApiApply()}
             >
-              {apiBusy ? "Applying…" : "Apply / restart server"}
+              {apiBusy ? t("rest.old_applying") : t("rest.old_apply")}
             </button>
             <button
               type="button"
               disabled={apiBusy}
               onClick={() => void handleApiRegenerate()}
             >
-              Regenerate token
+              {t("rest.old_regenerate")}
             </button>
           </div>
 

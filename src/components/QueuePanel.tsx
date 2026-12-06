@@ -1664,12 +1664,16 @@ export function QueuePanel({
 
           {ocrEstimate !== null && ocrEstimate.imageCount > 0 && (
             <div className="ocr-cost-badge">
-              🖼 {ocrEstimate.imageCount} image{ocrEstimate.imageCount !== 1 ? "s" : ""}/doc
-              {settings.geminiModel === "gemini-2.5-flash-lite"
-                ? ` — est. $${ocrEstimate.flashLiteCostUsd.toFixed(4)}`
-                : ` — est. $${ocrEstimate.flashCostUsd.toFixed(4)}`}
+              🖼{" "}
+              {t("ocr_cost.images", { count: ocrEstimate.imageCount })}
+              {` — ${t("ocr_cost.estimate", {
+                cost: (settings.geminiModel === "gemini-2.5-flash-lite"
+                  ? ocrEstimate.flashLiteCostUsd
+                  : ocrEstimate.flashCostUsd
+                ).toFixed(4),
+              })}`}
               {settings.geminiFreeTier &&
-                ` | ~${Math.ceil(ocrEstimate.freeTierSeconds / 60)} min on free tier`}
+                ` | ${t("ocr_cost.free_tier", { minutes: Math.ceil(ocrEstimate.freeTierSeconds / 60) })}`}
             </div>
           )}
 

@@ -48,10 +48,10 @@
     "discard_close": "Не сохранять и закрыть"
   },
   "context": {
-    "mode_local": "Local Whisper",
+    "mode_local": "Whisper на компьютере",
     "mode_browser": "Whisper в приложении",
-    "mode_cloud": "Cloud API",
-    "engine_title": "Режим транскрипции — открыть настройки",
+    "mode_cloud": "Онлайн-сервис",
+    "engine_title": "Режим расшифровки — открыть настройки",
     "output_unset": "Папка вывода не задана",
     "ready": "Готово",
     "not_ready": "Нужна настройка"

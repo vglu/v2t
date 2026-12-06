@@ -26,9 +26,14 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..");
 const LOCALES_DIR = path.join(REPO_ROOT, "src", "locales");
 const SOURCE_LANG = "en";
-const TARGET_LANGS = ["uk", "ru", "de", "es", "fr", "pl", "pt"];
+// `--langs=uk,ru` checks only those (card 108: en, ru, uk are the languages that must be whole now);
+// `--strict` is the same as CHECK_I18N_STRICT=1.
+const langsArg = process.argv.find((a) => a.startsWith("--langs="));
+const TARGET_LANGS = langsArg
+  ? langsArg.slice("--langs=".length).split(",").filter(Boolean)
+  : ["uk", "ru", "de", "es", "fr", "pl", "pt"];
 
-const STRICT = process.env.CHECK_I18N_STRICT === "1";
+const STRICT = process.env.CHECK_I18N_STRICT === "1" || process.argv.includes("--strict");
 
 /** Recursively flatten a JSON tree into `{ "a.b.c": "value", ... }`. */
 function flatten(obj, prefix = "", out = {}) {

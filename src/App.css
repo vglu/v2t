@@ -4506,3 +4506,12 @@ button.settings-more {
 .setting-note--warn::before {
   content: "⚠ " / "";
 }
+
+/* A word longer than its button (a longer language, a narrow window) breaks inside the button
+   rather than spilling out of it (card 108, pseudo-locale check). */
+button,
+summary,
+[role="tab"] {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
