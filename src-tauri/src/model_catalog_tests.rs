@@ -42,6 +42,11 @@ const PINNED: &[(&str, &str, u64, &str)] = &[
     ("small", "ggml-small.bin", 487601967, "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b"),
     ("base-q5_1", "ggml-base-q5_1.bin", 59707625, "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898"),
     ("tiny-q5_1", "ggml-tiny-q5_1.bin", 32152673, "818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7"),
+    // Models of 2.x, pinned to the same revision (card 113, Q5; LFS oid = SHA-256).
+    ("tiny", "ggml-tiny.bin", 77691713, "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21"),
+    ("base", "ggml-base.bin", 147951465, "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe"),
+    ("medium", "ggml-medium.bin", 1533763059, "6c14d5adee5f86394037b4e4e8b59f1673b6cee10e3cf0b11bbdbee79c156208"),
+    ("large-v3", "ggml-large-v3.bin", 3095033483, "64d182b440b98d5203c4f9bd541544d84c605196c4f7b845dfa11fb23594d1e2"),
 ];
 
 #[test]
@@ -108,21 +113,19 @@ fn ids_are_unique_and_the_default_is_turbo() {
 }
 
 #[test]
-fn models_of_2x_stay_in_the_catalog_under_their_old_file_names_and_are_not_downloaded() {
+fn models_of_2x_keep_their_old_file_names_and_only_the_unpinned_one_is_not_downloaded() {
     // 2.x wrote these names into the models folder; the same names are looked up in 3.0.
-    for (id, file) in [
-        ("tiny", "ggml-tiny.bin"),
-        ("base", "ggml-base.bin"),
-        ("medium", "ggml-medium.bin"),
-        ("large-v3", "ggml-large-v3.bin"),
-        ("small.en-tdrz", "ggml-small.en-tdrz.bin"),
-    ] {
+    for (id, file) in [("tiny", "ggml-tiny.bin"), ("base", "ggml-base.bin"), ("medium", "ggml-medium.bin"), ("large-v3", "ggml-large-v3.bin")] {
         let e = catalog_entry(id).unwrap_or_else(|| panic!("{id} missing"));
         assert_eq!(e.file_name, file);
-        assert!(!e.downloadable(), "{id} has no SHA-256 pin: it is picked up, never downloaded");
-        assert!(e.url.is_empty(), "{id} must have no download address");
-        assert!(is_hex(e.sha1_hex, 40), "{id} is still checked by its 2.x SHA-1");
+        assert!(e.downloadable(), "{id} is pinned to the same revision now: the 2.x default `base` downloads again");
     }
+    // The only one left without a SHA-256: picked up by its old SHA-1, never downloaded.
+    let e = catalog_entry("small.en-tdrz").unwrap();
+    assert_eq!(e.file_name, "ggml-small.en-tdrz.bin");
+    assert!(!e.downloadable(), "small.en-tdrz has no SHA-256 pin");
+    assert!(e.url.is_empty());
+    assert!(is_hex(e.sha1_hex, 40));
     for (id, file) in [("small", "ggml-small.bin"), ("large-v3-turbo", "ggml-large-v3-turbo.bin")] {
         assert_eq!(catalog_entry(id).unwrap().file_name, file);
     }
@@ -262,6 +265,10 @@ impl FakeFetch {
         use std::io::Write;
         self.calls.fetch_add(1, Ordering::SeqCst);
         self.offsets.lock().unwrap().push(offset);
+        if offset > 0 && offset as usize >= self.data.len() {
+            // A real server: a range that starts at or after the end is not satisfiable.
+            return Err(ComponentError::Network("HTTP 416 Range Not Satisfiable".into()));
+        }
         let cut = self.break_at.lock().unwrap().take();
         let end = cut.unwrap_or(self.data.len()).min(self.data.len());
         let mut f = std::fs::OpenOptions::new()
@@ -557,8 +564,10 @@ async fn statuses_list_the_whole_catalog_with_the_default_marked() {
     let default: Vec<_> = list.iter().filter(|m| m.is_default).collect();
     assert_eq!(default.len(), 1);
     assert_eq!(default[0].id, DEFAULT_MODEL_ID);
-    let old = list.iter().find(|m| m.id == "base").unwrap();
+    let old = list.iter().find(|m| m.id == "small.en-tdrz").unwrap();
     assert!(old.legacy_2x && !old.downloadable);
+    let base = list.iter().find(|m| m.id == "base").unwrap();
+    assert!(!base.legacy_2x && base.downloadable);
 }
 
 #[test]
@@ -645,4 +654,409 @@ async fn the_http_fetcher_starts_again_when_the_server_ignores_the_range() {
         .unwrap();
     server.join().unwrap();
     assert_eq!(std::fs::read(&dest).unwrap(), data, "not 500 bytes of the start twice");
+}
+
+// ====================================================================================
+// Batch after QA / security review (card 113): one downloader, resume at the end, cancel in
+// the middle, redirects, links.
+// ====================================================================================
+
+use crate::components::HttpFetch;
+use crate::model_download::download_catalog_bin_with;
+use crate::progress::{JobEvent, ProgressSink, SinkHandle};
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::sync::atomic::AtomicBool;
+use std::time::Duration;
+
+struct NoopSink;
+impl ProgressSink for NoopSink {
+    fn emit(&self, _: JobEvent) {}
+}
+
+fn sink() -> SinkHandle {
+    Arc::new(NoopSink)
+}
+
+fn range_from(req: &str) -> Option<u64> {
+    req.lines()
+        .find_map(|l| l.to_ascii_lowercase().strip_prefix("range: bytes=").map(str::to_string))
+        .and_then(|r| r.trim_end_matches('-').trim().parse().ok())
+}
+
+/// A server answering like a real one: 200 without Range, 206 with it, 416 for a start at or after the end.
+fn full_response(s: &mut TcpStream, req: &str, data: &[u8]) {
+    match range_from(req) {
+        Some(from) if from as usize >= data.len() => {
+            let head = format!(
+                "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Length: 0\r\nContent-Range: bytes */{}\r\n\r\n",
+                data.len()
+            );
+            let _ = s.write_all(head.as_bytes());
+        }
+        Some(from) => {
+            let rest = &data[from as usize..];
+            let head = format!(
+                "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {}-{}/{}\r\n\r\n",
+                rest.len(),
+                from,
+                data.len() - 1,
+                data.len()
+            );
+            let _ = s.write_all(head.as_bytes());
+            let _ = s.write_all(rest);
+        }
+        None => {
+            let _ = s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", data.len()).as_bytes());
+            let _ = s.write_all(data);
+        }
+    }
+}
+
+struct TestServer {
+    url: String,
+    ranges: Arc<Mutex<Vec<Option<u64>>>>,
+    stop: Arc<AtomicBool>,
+}
+
+impl TestServer {
+    fn requests(&self) -> usize {
+        self.ranges.lock().unwrap().len()
+    }
+}
+
+impl Drop for TestServer {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+    }
+}
+
+/// `handler(stream, request text, number of this request)` runs on its own thread per connection.
+fn serve(handler: impl Fn(&mut TcpStream, &str, usize) + Send + Sync + 'static) -> TestServer {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let url = format!("http://{}/m.bin", listener.local_addr().unwrap());
+    let ranges = Arc::new(Mutex::new(Vec::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let (r2, s2) = (ranges.clone(), stop.clone());
+    let handler = Arc::new(handler);
+    std::thread::spawn(move || {
+        while !s2.load(Ordering::SeqCst) {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    // An accepted socket may inherit the listener's non-blocking mode (Windows).
+                    let _ = stream.set_nonblocking(false);
+                    let mut buf = [0u8; 4096];
+                    let n = stream.read(&mut buf).unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                    let number = {
+                        let mut r = r2.lock().unwrap();
+                        r.push(range_from(&req));
+                        r.len() - 1
+                    };
+                    let h = handler.clone();
+                    std::thread::spawn(move || h(&mut stream, &req, number));
+                }
+                Err(_) => std::thread::sleep(Duration::from_millis(5)),
+            }
+        }
+    });
+    TestServer { url, ranges, stop }
+}
+
+fn serve_data(data: Vec<u8>) -> TestServer {
+    serve(move |s, req, _| full_response(s, req, &data))
+}
+
+fn entry_at(data: &[u8], file: &str, url: &str) -> &'static WhisperModelCatalogEntry {
+    Box::leak(Box::new(WhisperModelCatalogEntry {
+        url: Box::leak(url.to_string().into_boxed_str()),
+        ..*entry_for(data, file)
+    }))
+}
+
+fn part_of(dir: &Path, file: &str) -> PathBuf {
+    dir.join(format!("{file}.v2t-part"))
+}
+
+// ---------- Q1 + S1: the path job.rs and the old command call is the checked one ----------
+
+async fn job_path<F: Fetch, S: FreeSpace>(
+    entry: &'static WhisperModelCatalogEntry,
+    store: &ModelStore<F, S>,
+    cancel: &CancellationToken,
+) -> Result<(), String> {
+    download_catalog_bin_with(&sink(), entry, store, cancel).await
+}
+
+#[tokio::test]
+async fn job_path_a_wrong_sum_is_an_error_and_the_file_is_not_used() {
+    let data = payload();
+    let mut bad = data.clone();
+    bad[7] ^= 1;
+    let entry = entry_for(&data, "jp-bad.bin");
+    let tmp = tempfile::tempdir().unwrap();
+    let fetch = FakeFetch::new(&bad);
+    let err = job_path(entry, &store(tmp.path(), &fetch, u64::MAX), &CancellationToken::new())
+        .await
+        .unwrap_err();
+    assert!(err.to_ascii_lowercase().contains("checksum"), "{err}");
+    assert!(dir_files(tmp.path()).is_empty(), "no model and no partial stay");
+}
+
+#[tokio::test]
+async fn job_path_an_entry_without_sha256_is_never_downloaded() {
+    let data = payload();
+    let entry: &'static WhisperModelCatalogEntry = Box::leak(Box::new(WhisperModelCatalogEntry {
+        sha256_hex: "",
+        sha1_hex: "a9993e364706816aba3e25717850c26c9cd0d89d",
+        ..*entry_for(&data, "jp-nosum.bin")
+    }));
+    let tmp = tempfile::tempdir().unwrap();
+    let fetch = FakeFetch::new(&data);
+    let err = job_path(entry, &store(tmp.path(), &fetch, u64::MAX), &CancellationToken::new())
+        .await
+        .unwrap_err();
+    assert!(!err.is_empty());
+    assert_eq!(fetch.calls.load(Ordering::SeqCst), 0, "nothing was requested");
+    assert!(dir_files(tmp.path()).is_empty());
+}
+
+#[tokio::test]
+async fn job_path_too_little_space_refuses_before_the_request() {
+    let data = payload();
+    let entry = entry_for(&data, "jp-space.bin");
+    let tmp = tempfile::tempdir().unwrap();
+    let fetch = FakeFetch::new(&data);
+    let err = job_path(entry, &store(tmp.path(), &fetch, 1000), &CancellationToken::new())
+        .await
+        .unwrap_err();
+    assert!(err.to_ascii_lowercase().contains("space"), "{err}");
+    assert_eq!(fetch.calls.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn job_path_resumes_after_a_cut() {
+    let data = payload();
+    let entry = entry_for(&data, "jp-resume.bin");
+    let tmp = tempfile::tempdir().unwrap();
+    let fetch = FakeFetch::new(&data);
+    *fetch.break_at.lock().unwrap() = Some(1500);
+    let s = store(tmp.path(), &fetch, u64::MAX);
+    assert!(job_path(entry, &s, &CancellationToken::new()).await.is_err());
+    assert_eq!(std::fs::metadata(part_of(tmp.path(), "jp-resume.bin")).unwrap().len(), 1500);
+    job_path(entry, &s, &CancellationToken::new()).await.unwrap();
+    assert_eq!(*fetch.offsets.lock().unwrap(), vec![0, 1500]);
+    assert_eq!(std::fs::read(tmp.path().join("jp-resume.bin")).unwrap(), data);
+}
+
+#[tokio::test]
+async fn job_path_a_stream_longer_than_the_catalog_size_is_an_error_and_the_part_is_deleted() {
+    let data = payload();
+    let mut long = data.clone();
+    long.extend_from_slice(&[9u8; 64]);
+    // No Content-Length: the limit has to hold on the bytes that arrive.
+    let server = serve(move |s, _, _| {
+        let _ = s.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n");
+        let _ = s.write_all(&long);
+    });
+    let entry = entry_at(&data, "jp-long.bin", &server.url);
+    let tmp = tempfile::tempdir().unwrap();
+    let s = ModelStore::new(tmp.path().to_path_buf(), HttpFetch::for_tests(), Free(u64::MAX));
+    let err = job_path(entry, &s, &CancellationToken::new()).await.unwrap_err();
+    assert!(err.to_ascii_lowercase().contains("larger"), "{err}");
+    assert!(dir_files(tmp.path()).is_empty(), "no .v2t-part is left");
+}
+
+#[tokio::test]
+async fn job_path_a_damaged_pinned_file_is_not_replaced_silently() {
+    let data = payload();
+    let entry = entry_for(&data, "jp-dmg.bin");
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::write(tmp.path().join("jp-dmg.bin"), b"other").unwrap();
+    let fetch = FakeFetch::new(&data);
+    let err = job_path(entry, &store(tmp.path(), &fetch, u64::MAX), &CancellationToken::new())
+        .await
+        .unwrap_err();
+    assert!(err.to_ascii_lowercase().contains("damaged"), "{err}");
+    assert_eq!(std::fs::read(tmp.path().join("jp-dmg.bin")).unwrap(), b"other");
+    assert_eq!(fetch.calls.load(Ordering::SeqCst), 0);
+}
+
+// ---------- Q2: a part that is already the whole file ----------
+
+#[tokio::test]
+async fn a_complete_part_with_the_right_sum_is_placed_without_asking_the_server() {
+    let data = payload();
+    let server = serve_data(data.clone());
+    let entry = entry_at(&data, "full-ok.bin", &server.url);
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::write(part_of(tmp.path(), "full-ok.bin"), &data).unwrap();
+    let s = ModelStore::new(tmp.path().to_path_buf(), HttpFetch::for_tests(), Free(u64::MAX));
+    s.install(entry, false, &CancellationToken::new()).await.unwrap();
+    assert_eq!(server.requests(), 0, "a Range past the end would answer 416");
+    assert_eq!(std::fs::read(tmp.path().join("full-ok.bin")).unwrap(), data);
+    assert_eq!(dir_files(tmp.path()).len(), 1);
+}
+
+#[tokio::test]
+async fn a_complete_part_with_a_wrong_sum_is_deleted_and_fetched_again_from_zero() {
+    let data = payload();
+    let mut bad = data.clone();
+    bad[100] ^= 1;
+    let server = serve_data(data.clone());
+    let entry = entry_at(&data, "full-bad.bin", &server.url);
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::write(part_of(tmp.path(), "full-bad.bin"), &bad).unwrap();
+    let s = ModelStore::new(tmp.path().to_path_buf(), HttpFetch::for_tests(), Free(u64::MAX));
+    s.install(entry, false, &CancellationToken::new()).await.unwrap();
+    assert_eq!(*server.ranges.lock().unwrap(), vec![None], "one request, no Range");
+    assert_eq!(std::fs::read(tmp.path().join("full-bad.bin")).unwrap(), data);
+}
+
+#[tokio::test]
+async fn a_complete_part_is_not_requested_through_the_fake_either() {
+    let data = payload();
+    let entry = entry_for(&data, "fk-full.bin");
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::write(part_of(tmp.path(), "fk-full.bin"), &data).unwrap();
+    let fetch = FakeFetch::new(&data);
+    store(tmp.path(), &fetch, u64::MAX).install(entry, false, &CancellationToken::new()).await.unwrap();
+    assert_eq!(fetch.calls.load(Ordering::SeqCst), 0);
+
+    let mut bad = data.clone();
+    bad[5] ^= 1;
+    let entry = entry_for(&data, "fk-full2.bin");
+    std::fs::write(part_of(tmp.path(), "fk-full2.bin"), &bad).unwrap();
+    store(tmp.path(), &fetch, u64::MAX).install(entry, false, &CancellationToken::new()).await.unwrap();
+    assert_eq!(*fetch.offsets.lock().unwrap(), vec![0]);
+}
+
+// ---------- Q3: cancel in the middle of a transfer ----------
+
+#[tokio::test]
+async fn a_cancel_in_the_middle_keeps_the_part_and_the_next_try_resumes_from_it() {
+    let data = payload();
+    let body = data.clone();
+    let (sent_tx, sent_rx) = std::sync::mpsc::channel::<()>();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let (sent_tx, release_rx) = (Mutex::new(sent_tx), Mutex::new(release_rx));
+    let server = serve(move |s, req, n| {
+        if n == 0 {
+            let _ = s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", body.len()).as_bytes());
+            let _ = s.write_all(&body[..1500]);
+            let _ = s.flush();
+            let _ = sent_tx.lock().unwrap().send(());
+            let _ = release_rx.lock().unwrap().recv_timeout(Duration::from_secs(10));
+        } else {
+            full_response(s, req, &body);
+        }
+    });
+    let entry = entry_at(&data, "mid.bin", &server.url);
+    let tmp = tempfile::tempdir().unwrap();
+    let s = ModelStore::new(tmp.path().to_path_buf(), HttpFetch::for_tests(), Free(u64::MAX));
+    let cancel = CancellationToken::new();
+    let trigger = async {
+        tokio::task::spawn_blocking(move || sent_rx.recv_timeout(Duration::from_secs(10)))
+            .await
+            .unwrap()
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        cancel.cancel();
+    };
+    let (res, ()) = tokio::join!(s.install(entry, false, &cancel), trigger);
+    let _ = release_tx.send(());
+    assert_eq!(res, Err(ModelError::Cancelled));
+    let kept = std::fs::metadata(part_of(tmp.path(), "mid.bin")).unwrap().len();
+    assert!(kept > 0 && kept < data.len() as u64, "part kept: {kept}");
+    assert!(!tmp.path().join("mid.bin").exists());
+
+    s.install(entry, false, &CancellationToken::new()).await.unwrap();
+    assert_eq!(*server.ranges.lock().unwrap(), vec![None, Some(kept)], "the second try resumes at {kept}");
+    assert_eq!(std::fs::read(tmp.path().join("mid.bin")).unwrap(), data);
+}
+
+// ---------- S2: redirects of model downloads ----------
+
+#[test]
+fn redirect_hosts_are_huggingface_and_hf_co_with_their_subdomains_only() {
+    use crate::components::{host_allowed, MODEL_REDIRECT_HOSTS};
+    for ok in ["huggingface.co", "cdn-lfs.huggingface.co", "hf.co", "us.aws.cdn.hf.co", "US.AWS.CDN.HF.CO"] {
+        assert!(host_allowed(ok, MODEL_REDIRECT_HOSTS), "{ok}");
+    }
+    for bad in ["evilhf.co", "hf.co.evil.com", "huggingface.co.evil.com", "nothuggingface.co", "example.com", "", "127.0.0.1"] {
+        assert!(!host_allowed(bad, MODEL_REDIRECT_HOSTS), "{bad}");
+    }
+}
+
+fn redirect_server(to: String) -> TestServer {
+    serve(move |s, _, _| {
+        let _ = s.write_all(format!("HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\n\r\n").as_bytes());
+    })
+}
+
+#[tokio::test]
+async fn a_redirect_to_a_foreign_host_is_refused_and_one_to_an_allowed_host_is_followed() {
+    let data = payload();
+    let target = serve_data(data.clone());
+    let tmp = tempfile::tempdir().unwrap();
+    let dest = tmp.path().join("r.part");
+    let max = data.len() as u64;
+
+    // Foreign host: refused (the 302 is the final answer, no file content).
+    let foreign = redirect_server("https://evil.example/m.bin".to_string());
+    let fetch = HttpFetch::for_tests().with_redirect_hosts(&["hf.co", "huggingface.co"]);
+    let err = fetch.download(&foreign.url, &dest, max, &CancellationToken::new()).await.unwrap_err();
+    assert!(matches!(err, ComponentError::Network(_)), "{err:?}");
+
+    // A host on the list (here the loopback one, standing in for *.hf.co): followed.
+    let to_allowed = redirect_server(target.url.clone());
+    let fetch = HttpFetch::for_tests().with_redirect_hosts(&["127.0.0.1"]);
+    fetch.download(&to_allowed.url, &dest, max, &CancellationToken::new()).await.unwrap();
+    assert_eq!(std::fs::read(&dest).unwrap(), data);
+
+    // The same redirect with a list that lacks that host: refused.
+    let fetch = HttpFetch::for_tests().with_redirect_hosts(&["hf.co"]);
+    assert!(fetch.download(&to_allowed.url, &dest, max, &CancellationToken::new()).await.is_err());
+
+    // Components (cards 111/112) keep their behaviour: no list, any allowed scheme.
+    let fetch = HttpFetch::for_tests();
+    fetch.download(&to_allowed.url, &dest, max, &CancellationToken::new()).await.unwrap();
+}
+
+// ---------- S3: a link where the model or its part should be ----------
+
+#[tokio::test]
+async fn a_link_in_place_of_the_part_or_the_model_is_refused() {
+    let data = payload();
+    let tmp = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let target = outside.path().join("victim.bin");
+    std::fs::write(&target, b"do not touch").unwrap();
+    let link = |to: &Path, at: &Path| -> bool {
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(to, at).is_ok()
+        }
+        #[cfg(windows)]
+        {
+            std::os::windows::fs::symlink_file(to, at).is_ok()
+        }
+    };
+    for (file, at_part) in [("lnk-part.bin", true), ("lnk-model.bin", false)] {
+        let entry = entry_for(&data, file);
+        let at = if at_part { part_of(tmp.path(), file) } else { tmp.path().join(file) };
+        if !link(&target, &at) {
+            eprintln!("NOT VERIFIED: cannot create a symlink here (no privilege); case {file}");
+            continue;
+        }
+        let fetch = FakeFetch::new(&data);
+        let err = store(tmp.path(), &fetch, u64::MAX)
+            .install(entry, !at_part, &CancellationToken::new())
+            .await
+            .unwrap_err();
+        assert!(err.to_string().to_ascii_lowercase().contains("link"), "{file}: {err}");
+        assert_eq!(fetch.calls.load(Ordering::SeqCst), 0, "{file}: nothing was requested");
+        assert_eq!(std::fs::read(&target).unwrap(), b"do not touch", "{file}: the target was written");
+    }
 }

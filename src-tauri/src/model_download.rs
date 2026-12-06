@@ -174,6 +174,8 @@ fn prepare_models_dir(models_dir: &Path, file_name: &str) -> Result<(), String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::components::HttpFetch;
+    use crate::model_store::OsFreeSpace;
     use crate::progress::ProgressSink;
     use std::io::{Read, Write};
     use std::net::TcpListener;
@@ -183,6 +185,10 @@ mod tests {
     struct NoopSink;
     impl ProgressSink for NoopSink {
         fn emit(&self, _: JobEvent) {}
+    }
+
+    fn test_store(dir: &Path) -> ModelStore<HttpFetch, OsFreeSpace> {
+        ModelStore::new(dir.to_path_buf(), HttpFetch::for_tests(), OsFreeSpace)
     }
 
     #[tokio::test]
@@ -207,6 +213,10 @@ mod tests {
             while std::time::Instant::now() < deadline {
                 match listener.accept() {
                     Ok((mut stream, _)) => {
+                        // Windows: an accepted socket inherits the listener's non-blocking mode,
+                        // so the read below could fail with WSAEWOULDBLOCK (10035) before the
+                        // request arrived. That was the flake of this test.
+                        stream.set_nonblocking(false).unwrap();
                         workers.push(std::thread::spawn(move || {
                             let mut request = [0; 1024];
                             stream.read(&mut request).unwrap();
@@ -230,9 +240,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let sink: SinkHandle = Arc::new(NoopSink);
         let cancel = CancellationToken::new();
+        let store = test_store(dir.path());
         let (a, b) = tokio::join!(
-            download_whisper_model_file_cancellable(&sink, entry, dir.path(), &cancel),
-            download_whisper_model_file_cancellable(&sink, entry, dir.path(), &cancel)
+            download_whisper_model_file_cancellable_with(&sink, entry, &store, &cancel),
+            download_whisper_model_file_cancellable_with(&sink, entry, &store, &cancel)
         );
         server.join().unwrap();
         assert!(a.is_ok() && b.is_ok(), "first: {a:?}, second: {b:?}");
@@ -264,10 +275,10 @@ mod tests {
         }
         let sink: SinkHandle = Arc::new(NoopSink);
 
-        download_whisper_model_file_cancellable(
+        download_whisper_model_file_cancellable_with(
             &sink,
             &ENTRY,
-            dir.path(),
+            &test_store(dir.path()),
             &CancellationToken::new(),
         )
         .await
@@ -280,7 +291,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn cancellation_interrupts_stream_and_removes_partial() {
+    async fn cancellation_interrupts_stream_and_keeps_the_part_for_resume() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url =
             Box::leak(format!("http://{}/model", listener.local_addr().unwrap()).into_boxed_str());
@@ -320,14 +331,20 @@ mod tests {
             .unwrap();
             cancel.cancel();
         };
+        let store = test_store(dir.path());
         let (result, ()) = tokio::join!(
-            download_whisper_model_file_cancellable(&sink, entry, dir.path(), &cancel),
+            download_whisper_model_file_cancellable_with(&sink, entry, &store, &cancel),
             trigger
         );
         release.send(()).unwrap();
         server.join().unwrap();
         assert_eq!(result.unwrap_err(), crate::pipeline::JOB_CANCELLED_MSG);
-        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+        // Card 113: a cancel keeps what arrived (`<file>.v2t-part`) so the next try resumes.
+        let left: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(left, vec!["test.bin.v2t-part".to_string()]);
     }
 }
 
