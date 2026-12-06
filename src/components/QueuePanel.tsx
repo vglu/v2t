@@ -1315,6 +1315,29 @@ export function QueuePanel({
       </>
     ) : null;
 
+  // What goes where stays with the button: pinned or not, they are read together.
+  const actionsRow = (
+    <div className={notReady ? "source-composer-actions" : "source-composer-actions is-pinned"}>
+      <SendLines
+        lines={sendLines(
+          settings,
+          listed.map((it) => it.source),
+          scenario === "summary" && briefServiceReady(settings),
+        )}
+      />
+      {!selected && !notReady && !somethingToTake && !queueRunning ? (
+        <p className="add-hint">{tShell("add.nothing_yet")}</p>
+      ) : null}
+      {languageSelect}
+      {pendingUrlCount > 0 ? (
+        <button type="button" data-testid="add-urls" onClick={() => void addToList()}>
+          {t("btn.add_urls")}
+        </button>
+      ) : null}
+      {selected || notReady ? null : mainButton}
+    </div>
+  );
+
   return (
     <section
       className="queue-panel shell"
@@ -1508,7 +1531,7 @@ export function QueuePanel({
             >
               <p>
                 <strong>{tShell("add.drop_title")}</strong>
-                {tShell("add.drop_hint")}
+                <span className="drop-hint">{tShell("add.drop_hint")}</span>
               </p>
               {/* One control of two parts: the system has no dialog for both. */}
               <div className="queue-toolbar choose-files" role="group" aria-labelledby="choose-files">
@@ -1534,30 +1557,7 @@ export function QueuePanel({
 
             <AddedList items={listed} onRemove={(item) => void removeRecord(item)} />
 
-            {/* What goes where stays with the button: pinned or not, they are read together. */}
-            <div
-              className={
-                notReady ? "source-composer-actions" : "source-composer-actions is-pinned"
-              }
-            >
-              <SendLines
-                lines={sendLines(
-                  settings,
-                  listed.map((it) => it.source),
-                  scenario === "summary" && briefServiceReady(settings),
-                )}
-              />
-              {languageSelect}
-              {pendingUrlCount > 0 ? (
-                <button type="button" data-testid="add-urls" onClick={() => void addToList()}>
-                  {t("btn.add_urls")}
-                </button>
-              ) : null}
-              {selected || notReady ? null : mainButton}
-            </div>
-            {!selected && !notReady && !somethingToTake && !queueRunning ? (
-              <p className="add-hint">{tShell("add.nothing_yet")}</p>
-            ) : null}
+            {notReady ? actionsRow : null}
 
             {scenario === "summary" ? (
               <div className="summary-input">
@@ -1672,6 +1672,10 @@ export function QueuePanel({
                 ` | ~${Math.ceil(ocrEstimate.freeTierSeconds / 60)} min on free tier`}
             </div>
           )}
+
+          {/* The pinned row is the end of the screen, so it stands in one place
+              whether the screen is empty or filled. */}
+          {notReady ? null : actionsRow}
         </div>
 
         {selected ? (

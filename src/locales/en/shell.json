@@ -440,7 +440,8 @@
       "summary": "Summary",
       "text_note": "Only the text of the recording",
       "summary_note": "Text plus a short summary, decisions and tasks; the text is sent to the service you chose",
-      "summary_note_local": "Text plus a short summary, decisions and tasks; all on this computer"
+      "summary_note_local": "Text plus a short summary, decisions and tasks; all on this computer",
+      "summary_short": "with a short summary"
     },
     "title_first": "Paste a link or drop a file",
     "title_empty": "Nothing here yet. Add your first record",
@@ -466,6 +467,7 @@
     },
     "send": {
       "audioStays": "Speech is transcribed on this computer: the recording is not sent anywhere.",
+      "audioStaysShort": "Transcribed here: the recording is not sent.",
       "audioGoes": "The sound of the recording goes to {{to}}.",
       "staysTextGoes": "Speech is transcribed here, and for the summary, the text and pictures from the video go to {{to}}.",
       "imagesGo": "Images and pages go to {{to}}.",

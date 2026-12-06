@@ -17,7 +17,11 @@ export function ScenarioSwitch({
   /** The summary service is on this computer. */
   summaryStays: boolean;
 }) {
-  const { t } = useTranslation("shell");
+  const { t, i18n } = useTranslation("shell");
+  // Only the catalog's own words: a catalog without them shows nothing, not English.
+  const short = i18n.getResource(i18n.language, "shell", "add.scenario.summary_short") as
+    | string
+    | undefined;
   return (
     <fieldset className="scenario-switch">
       <legend className="sr-only">{t("add.scenario.label")}</legend>
@@ -34,6 +38,12 @@ export function ScenarioSwitch({
             />
             <span id={`scenario-${name}`}>{t(`add.scenario.${name}`)}</span>
           </label>
+          {/* Stands for the note in a narrow low window; the note stays the description. */}
+          {name === "summary" && short ? (
+            <span className="scenario-short" aria-hidden="true">
+              {short}
+            </span>
+          ) : null}
           <p id={`scenario-${name}-note`}>
             {t(
               name === "summary" && summaryStays
@@ -56,12 +66,13 @@ export function ExampleCards({ scenario }: { scenario: Scenario }) {
       <p>{t("examples.note")}</p>
       <article>
         <h4>{t("examples.text_title")}</h4>
-        <p>{t("examples.text_sample")}</p>
+        {/* One line with an ellipsis in a low window. */}
+        <p title={t("examples.text_sample")}>{t("examples.text_sample")}</p>
       </article>
       {scenario === "summary" ? (
         <article>
           <h4>{t("examples.summary_title")}</h4>
-          <p>{t("examples.summary_sample")}</p>
+          <p title={t("examples.summary_sample")}>{t("examples.summary_sample")}</p>
           <p>
             <strong>{t("examples.tasks_title")}</strong>
           </p>
@@ -115,7 +126,11 @@ export function AddedList({
 const HERE = "\u0000";
 
 export function SendLines({ lines }: { lines: SendLine[] }) {
-  const { t } = useTranslation("shell");
+  const { t, i18n } = useTranslation("shell");
+  // One line in a narrow window; the long sentence where a catalog has no short one.
+  const short = i18n.getResource(i18n.language, "shell", "add.send.audioStaysShort") as
+    | string
+    | undefined;
   // "The recording is not sent" next to a service that gets the text reads as
   // a contradiction: one sentence says both.
   const stays = lines.some((line) => line.key === "audioStays");
@@ -126,6 +141,14 @@ export function SendLines({ lines }: { lines: SendLine[] }) {
       {told.map((line) => {
         const key = textGoes && line.key === "summaryGoes" ? "staysTextGoes" : line.key;
         const [before, after] = t(`add.send.${key}`, { to: HERE }).split(HERE);
+        if (key === "audioStays" && short && told.length === 1) {
+          return (
+            <Fragment key={line.key}>
+              <span className="send-long">{before}</span>
+              <span className="send-short">{short}</span>
+            </Fragment>
+          );
+        }
         return (
           <Fragment key={line.key}>
             {before}
