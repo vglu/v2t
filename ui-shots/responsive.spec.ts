@@ -22,8 +22,8 @@ const extra = [
   { width: 360, height: 640 },
 ];
 const sizes = [...widths.flatMap((width) => heights.map((height) => ({ width, height }))), ...extra];
-/** Windows at 150% on a 1280×720 screen. */
-const scaled = { width: 853, height: 480 };
+/** The work area of a 1280×720 screen at 150%: the taskbar takes the rest of 480. */
+const scaled = { width: 853, height: 440 };
 const languages = ["en", "ru", "uk"] as const;
 const LOW = 660;
 const out = path.join(".scratch", "screens", "responsive");
@@ -44,64 +44,48 @@ type Case = {
   /** What has just been said and must not lie under a pinned row: in sight as the screen opens. */
   said?: string;
 };
-const group = (main: string[] | null, names: string[], add = false): Case[] =>
-  names.map((name) => ({ name, main, add }));
+/** The old window: its bar of saving. The wizard: its row of steps. */
+const OLD = [".preferences-savebar button", ".preferences-close"];
+const WIZARD = [".onboarding-actions button", ...PRIMARY];
 
-const cases: Case[] = [
-  ...group(PRIMARY, ["home", "first-run", "add-files", "add-skipped", "add-summary", "add-playlist"], true),
-  ...group(PRIMARY, ["add-missing", "setup"], true),
+/**
+ * Every screen of `screens.ts` is checked, a new one too. A screen that cannot be
+ * checked at all is named here with the reason.
+ */
+const NOT_CHECKED: Record<string, string> = {};
+
+/** What is the main action, by the name of the screen; a new screen needs a primary button. */
+const MAIN: Array<[RegExp, string[] | null]> = [
   // The overlay of a drag covers the screen: there is nothing to press.
-  ...group(null, ["add-drag"]),
-  ...group(STOP, ["proc-download", "proc-parts", "proc-playlist", "error-gpu"]),
-  ...group(PRIMARY, ["proc-stopped", "proc-partial", "proc-refused"]),
-  ...group(FEED, ["proc-batch", "records", "queue", "sheet", "feed-empty"]),
-  ...group(PRIMARY, ["record-done", "record-stopped", "record-reused"]),
-  ...group(RETRY, ["record-error"]),
-  ...group(PRIMARY, ["result-short", "result-long", "result-cloud", "result-missing", "result-subtitles"]),
-  ...group(PRIMARY, ["summary-ready", "summary-parts", "summary-failed", "summary-not-configured"]),
-  ...group(PRIMARY, ["summary-incomplete"]),
-  ...group(SETTINGS, [
-    "settings-simple",
-    "settings-advanced",
-    "settings-group-recognition",
-    "settings-group-result",
-    "settings-group-summary",
-    "settings-group-download",
-    "settings-group-speakers",
-    "settings-group-images",
-    "settings-rest-off",
-    "settings-rest-on",
-    "settings-rest-port-taken",
-    "settings-log",
-    "settings-save-failed",
-    "signin-found",
-    "signin-locked",
-    "send-consents",
-  ]),
-  ...group(HELP, ["help", "help-files", "help-trouble"]),
-  // What a refusal does is read together with the buttons.
-  ...["consent", "consent-recognition", "consent-images"].map((name) => ({
-    name,
-    main: PRIMARY,
-    said: ".modal-outcome",
-  })),
-  ...group(PRIMARY, ["clear"]),
-  ...group(PRIMARY, ["service-choice", "service-key"]),
-  { name: "service-failed", main: PRIMARY, said: ".service-error" },
-  ...group(PRIMARY, [
-    "error-network",
-    "error-bad-key",
-    "error-component-missing",
-    "error-no-folder",
-    "error-botcheck",
-    "error-unknown",
-    "error-details",
-    "error-no-speech",
-    "error-result-unreadable",
-    "error-settings-unread",
-    "error-queue-unread",
-  ]),
+  [/^add-drag$/, null],
+  [/^(proc-download|proc-parts|proc-playlist|error-gpu)$/, STOP],
+  [/^(proc-batch|records|queue|sheet|feed-empty)$/, FEED],
+  [/^(settings-.*|signin-.*|send-consents)$/, SETTINGS],
+  [/^help(-.*)?$/, HELP],
+  [/^prefs(-.*)?$/, OLD],
+  [/^wizard$/, WIZARD],
+  [/^(record-error|error-.*)$/, RETRY],
 ];
+
+/** What has just been said and is read together with the buttons. */
+const SAID: Record<string, string> = {
+  consent: ".modal-outcome",
+  "consent-recognition": ".modal-outcome",
+  "consent-images": ".modal-outcome",
+  "service-failed": ".service-error",
+};
+
+/** Screens that are a place in a long page: the contact sheet leaves them where they were brought. */
+const PLACED = /^(settings-.*|signin-.*|send-consents|result-long-end|summary-place)$/;
+
+const ADD = /^(home|first-run|setup|add-(?!drag).*)$/;
+
+const cases: Case[] = Object.keys(screens)
+  .filter((name) => !(name in NOT_CHECKED))
+  .map((name) => {
+    const rule = MAIN.find(([pattern]) => pattern.test(name));
+    return { name, main: rule ? rule[1] : PRIMARY, add: ADD.test(name), said: SAID[name] };
+  });
 
 /** What is wrong with the width of the page as it stands. */
 function sideways(page: Page): Promise<string[]> {
@@ -211,6 +195,65 @@ function addScreenParts(page: Page): Promise<string[]> {
   });
 }
 
+/** What is wrong with the arrangement of the page: cut controls, squeezed areas, extra rows. */
+function arrangement(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const found = new Set<string>();
+    const name = (el: Element) => {
+      const cls = typeof el.className === "string" && el.className ? `.${el.className.split(" ")[0]}` : "";
+      return `${el.tagName.toLowerCase()}${cls}`;
+    };
+    const seen = (el: Element | null): el is HTMLElement => {
+      if (!el || !el.checkVisibility({ visibilityProperty: true, opacityProperty: true })) return false;
+      const box = el.getBoundingClientRect();
+      return box.width > 1 && box.height > 1;
+    };
+    const scrolls = (el: Element) => /auto|scroll/.test(getComputedStyle(el).overflowY);
+    for (const el of document.querySelectorAll<HTMLElement>("body *")) {
+      if (!seen(el) || el.closest("svg, .sr-only") || el.scrollHeight <= el.clientHeight + 1) continue;
+      const overflow = getComputedStyle(el).overflowY;
+      // A button or a field cut from above or below by a box that does not scroll.
+      if (overflow === "hidden" || overflow === "clip") {
+        const edge = el.getBoundingClientRect();
+        for (const control of el.querySelectorAll("button, a[href], input, select, textarea")) {
+          if (!seen(control) || control.closest(".sr-only")) continue;
+          let inner = control.parentElement;
+          while (inner && inner !== el && !scrolls(inner)) inner = inner.parentElement;
+          if (inner !== el) continue;
+          const box = control.getBoundingClientRect();
+          if (box.bottom > edge.bottom + 1 || box.top < edge.top - 1) {
+            found.add(`${name(el)} cuts a control from above or below`);
+          }
+        }
+      }
+      // A part with headings that scrolls by itself is not a slit.
+      if (scrolls(el) && el.querySelector("h2, h3") && el.clientHeight < Math.floor(innerHeight * 0.4)) {
+        found.add(`${name(el)} scrolls in less than 40% of the window`);
+      }
+    }
+    const feed = document.querySelector(".feed");
+    const main = document.querySelector(".shell-main");
+    if (innerWidth >= 760 && seen(feed) && seen(main)) {
+      const [left, right] = [feed.getBoundingClientRect(), main.getBoundingClientRect()];
+      if (left.right > right.left + 1) found.add("the records are not beside the screen");
+      if (innerWidth < 900 && right.width < 480) found.add("the screen beside the records is narrower than 480px");
+    }
+    if (innerWidth < 760 && innerHeight <= 660) {
+      const chip = document.querySelector(".readiness-compact");
+      const bar = document.querySelector(".shell-topbar");
+      if (seen(chip) && seen(bar) && Math.abs(chip.getBoundingClientRect().top - bar.getBoundingClientRect().top) > 8) {
+        found.add("the way of transcription and the records buttons are two rows");
+      }
+    }
+    // One way back from the settings, not two.
+    const current = document.querySelector('[data-testid="open-preferences-header"][aria-current="page"]');
+    if (innerWidth < 760 && seen(current) && seen(document.querySelector(".settings-head"))) {
+      found.add("the settings button of the header stands beside Back");
+    }
+    return [...found];
+  });
+}
+
 const settle = (page: Page) =>
   page.evaluate(
     () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(null)))),
@@ -238,7 +281,7 @@ async function checkSizes(page: Page, item: Case, list: Array<{ width: number; h
     await page.waitForTimeout(60);
     await toTop(page);
     await settle(page);
-    const problems = await sideways(page);
+    const problems = [...(await sideways(page)), ...(await arrangement(page))];
     const low = size.height <= LOW;
     if (low && item.main) {
       const missed = await mainInSight(page, item.main);
@@ -267,8 +310,114 @@ async function saidInSight(page: Page, name: string, selector: string, language:
   expect(hidden, `${selector} is not in sight at 800x600`).toBe(false);
 }
 
-const unknown = cases.filter((item) => !(item.name in screens)).map((item) => item.name);
+const unknown = [...Object.keys(NOT_CHECKED), ...Object.keys(SAID)].filter((name) => !(name in screens));
 if (unknown.length) throw new Error(`Unknown screen: ${unknown.join(", ")}`);
+
+/** Opens a screen in a window that has its size already, and leaves the scroll as it lands. */
+async function at(
+  page: Page,
+  name: string,
+  size: { width: number; height: number },
+  language: (typeof languages)[number] = "ru",
+) {
+  await page.setViewportSize(size);
+  await openScreen(page, name, language);
+}
+
+const box = (page: Page, selector: string) =>
+  page.locator(selector).first().evaluate((el) => {
+    const { top, bottom, left, right, width, height } = el.getBoundingClientRect();
+    return { top, bottom, left, right, width, height };
+  });
+
+const phone = { width: 360, height: 600 };
+
+test("the least window fits a 720p screen at 150%", () => {
+  const config = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
+  expect(config.app.windows[0].minHeight).toBeLessThanOrEqual(480);
+});
+
+for (const language of languages) {
+  test(`setup--${language}: the title is whole after "Details" is opened`, async ({ page }) => {
+    for (const size of [{ width: 360, height: 560 }, phone, scaled]) {
+      await at(page, "setup", size, language);
+      const cut = await page.locator(".setup-notice h2").evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return [r.top + 3, r.bottom - 3].some((y) => !el.contains(document.elementFromPoint(r.left + 4, y)));
+      });
+      expect(cut, `the title is cut at ${size.width}x${size.height}`).toBe(false);
+    }
+  });
+
+  test(`home--${language}: where the sound goes takes one line`, async ({ page }) => {
+    await at(page, "home", phone, language);
+    const line = page.getByTestId("send-line");
+    await expect(line).toBeVisible();
+    expect((await line.boundingBox())!.height).toBeLessThanOrEqual(20);
+  });
+
+  test(`home--${language}: "Summary" keeps a short hint`, async ({ page }) => {
+    await at(page, "home", phone, language);
+    await expect(page.locator(".scenario-short")).toBeVisible();
+  });
+
+  test(`add-files--${language}: the start button stands where it stands when empty`, async ({ browser, baseURL }) => {
+    for (const size of [phone, { width: 360, height: 800 }, { width: 800, height: 600 }, { width: 1024, height: 600 }]) {
+      const places: Array<{ bottom: number; right: number }> = [];
+      for (const name of ["home", "add-files"]) {
+        const context = await browser.newContext({ viewport: size, baseURL });
+        const page = await context.newPage();
+        await openScreen(page, name, language);
+        const { bottom, right } = await box(page, ".add-screen .motion-button--start");
+        places.push({ bottom, right });
+        await context.close();
+      }
+      const where = `${size.width}x${size.height}: ${JSON.stringify(places)}`;
+      expect(Math.abs(places[0].bottom - places[1].bottom), where).toBeLessThanOrEqual(2);
+      expect(Math.abs(places[0].right - places[1].right), where).toBeLessThanOrEqual(2);
+    }
+  });
+
+  test(`home--${language}: files and folder share a row`, async ({ page }) => {
+    await at(page, "home", phone, language);
+    const files = await box(page, ".choose-files button:nth-of-type(1)");
+    const folder = await box(page, ".choose-files button:nth-of-type(2)");
+    expect(Math.abs(files.top - folder.top)).toBeLessThanOrEqual(1);
+    expect(Math.abs(files.width - folder.width)).toBeLessThanOrEqual(1);
+  });
+
+  test(`result-long--${language}: open and show in folder are in sight`, async ({ page }) => {
+    await at(page, "result-long", phone, language);
+    const second = await box(page, ".result-actions button:nth-of-type(3)");
+    expect(second.bottom).toBeLessThanOrEqual(phone.height);
+  });
+
+  for (const name of ["proc-parts", "proc-refused"]) {
+    test(`${name}--${language}: removing weighs less than the way on`, async ({ page }) => {
+      await at(page, name, phone, language);
+      const style = await page.locator(".record-remove button").evaluate((el) => {
+        const s = getComputedStyle(el);
+        return { border: s.borderTopColor, line: s.textDecorationLine };
+      });
+      expect(style).toEqual({ border: "rgba(0, 0, 0, 0)", line: "underline" });
+    });
+  }
+
+  for (const name of ["consent", "consent-recognition", "consent-images"]) {
+    test(`${name}--${language}: what a refusal does is above the buttons`, async ({ page }) => {
+      for (const size of [phone, { width: 360, height: 560 }]) {
+        await at(page, name, size, language);
+        const note = await box(page, ".modal-outcome");
+        const buttons = await box(page, ".modal-foot .modal-actions");
+        expect(note.bottom).toBeLessThanOrEqual(buttons.top + 1);
+        // Where it goes and what goes is on the first screen.
+        const facts = await box(page, ".consent-send");
+        const foot = await box(page, ".modal-foot");
+        expect(facts.bottom).toBeLessThanOrEqual(foot.top + 1);
+      }
+    });
+  }
+}
 
 for (const item of cases) {
   for (const language of languages) {
@@ -307,7 +456,7 @@ for (const item of cases) {
       await settle(page);
       await page.waitForTimeout(60);
       // A block of the settings is the screen: it stays where it was brought.
-      if (item.main !== SETTINGS) await toTop(page);
+      if (!PLACED.test(item.name)) await toTop(page);
       await settle(page);
       shots.push({ width, data: (await page.screenshot()).toString("base64") });
     }
