@@ -1114,7 +1114,7 @@ fn manifest_refuses_moving_urls_plain_http_zero_size_and_unsafe_files() {
 
 /// Build rule: the manifest file in the sources, read as it is, must pass every rule — so an entry
 /// added later with an empty sum breaks `cargo test` (and CI), not a user's download. The file has
-/// no entries yet (they come with card 112); this test starts to check them when they appear.
+/// entries since card 112; the test checks every one of them.
 #[test]
 fn manifest_in_the_sources_has_no_empty_sums() {
     let raw = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/components.manifest.json"))

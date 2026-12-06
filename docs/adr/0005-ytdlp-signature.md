@@ -43,3 +43,11 @@ the sums are recorded in card 112 (`## Answer`).
 
 A version bump of yt-dlp is a manifest edit with a hand-checked signature and a pinned sum; nothing
 in the app fetches or trusts an unpinned sum.
+
+Update rule until the GPG check is automated: for every bump, a person downloads the file, computes
+its SHA-256 and compares it with `SHA2-256SUMS` of the same release; the key fingerprint of
+`public.key` (yt-dlp repository) is to be written here at the first manual `gpg --verify`. A wrong
+64-hex sum is not caught by the tests (no network in tests), only by this manual step. Smoke run
+of card 112 (lead, 2026-12-06): yt-dlp.exe `--ignore-config --version` = 2026.12.06, deno.exe
+`--version` = 2.9.8, ffmpeg/ffprobe LGPLv3 (no `--enable-gpl`), m4a, mp3, jpg frames and
+`yt-dlp --ffmpeg-location` work.
