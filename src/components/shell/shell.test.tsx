@@ -23,7 +23,11 @@ const record = (id: string, acquire: StageStatus, transcribe: StageStatus): Queu
 });
 
 const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 30)));
-const feed = () => screen.getByRole("complementary", { name: "Records" });
+// A plain list beside the screen, a dialog while it is the sheet of a narrow window (card 107).
+const feed = () =>
+  screen.getByRole(document.querySelector("#record-feed[role=dialog]") ? "dialog" : "complementary", {
+    name: "Records",
+  });
 const feedItem = (name: RegExp) => within(feed()).getByRole("button", { name });
 const title = () => screen.getByTestId("record-title");
 

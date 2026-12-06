@@ -1825,6 +1825,8 @@ export function QueuePanel({
             className={logVisible ? "log-body" : "log-body sr-only"}
             id="queue-log-body"
             data-testid="queue-log"
+            // A box that scrolls is reached with the keyboard too.
+            tabIndex={logVisible ? 0 : undefined}
           >
             {visibleLogLines.length === 0 ? t("log.empty") : visibleLogLines.join("\n")}
           </pre>
