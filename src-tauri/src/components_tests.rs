@@ -1123,6 +1123,56 @@ fn manifest_in_the_sources_has_no_empty_sums() {
     let _ = Manifest::embedded();
 }
 
+// ---------- card 112: the real entries ----------
+
+fn real_entry(name: &str) -> ComponentEntry {
+    Manifest::embedded()
+        .get(name)
+        .unwrap_or_else(|| panic!("components.manifest.json has no entry {name:?}"))
+        .clone()
+}
+
+/// Card 112: the three components are pinned: a fixed https URL that carries the version, no
+/// `latest`, a size, a 64-hex SHA-256, files and a test run.
+#[test]
+fn real_manifest_pins_ytdlp_deno_and_ffmpeg() {
+    for name in ["yt-dlp", "deno", "ffmpeg"] {
+        let e = real_entry(name);
+        assert!(e.url.starts_with("https://"), "{name}: https");
+        assert!(!e.url.to_ascii_lowercase().contains("latest"), "{name}: no latest");
+        assert!(e.url.contains(&e.version), "{name}: the URL must carry the version {}", e.version);
+        assert!(e.size > 0, "{name}: size");
+        assert!(is_sha256(&e.sha256), "{name}: sha256");
+        assert!(!e.files.is_empty() && !e.probe_args.is_empty(), "{name}: files and probe_args");
+    }
+}
+
+/// Card 111 requirement for 112: yt-dlp is tested with its config ignored.
+#[test]
+fn ytdlp_probe_ignores_user_config() {
+    assert_eq!(real_entry("yt-dlp").probe_args, ["--ignore-config", "--version"]);
+}
+
+/// The LGPL build brings ffmpeg AND ffprobe (several exe, maybe DLLs); the entry is ffmpeg.
+#[test]
+fn ffmpeg_entry_ships_ffprobe_too() {
+    let e = real_entry("ffmpeg");
+    let has = |stem: &str| {
+        e.files.iter().any(|f| {
+            let base = f.rsplit(['/', '\\']).next().unwrap_or(f).to_ascii_lowercase();
+            base == stem || base == format!("{stem}.exe")
+        })
+    };
+    assert!(has("ffmpeg"), "ffmpeg is in files");
+    assert!(has("ffprobe"), "ffprobe is in files");
+}
+
+/// yt-dlp needs Deno 2.3.0 or newer (wiki EJS); the pinned Deno must not be older.
+#[test]
+fn pinned_deno_meets_the_ytdlp_engine_minimum() {
+    assert_ne!(version_cmp(&real_entry("deno").version, "2.3.0"), Ordering::Less);
+}
+
 // ---------- adapters ----------
 
 /// T2: plain http is allowed only to loopback and only when the fetcher was built for tests.
