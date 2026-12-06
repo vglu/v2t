@@ -3250,21 +3250,40 @@ button.summary-time {
   overflow-wrap: anywhere;
 }
 
-/* The main button stays in sight while the list above it grows. */
+/* The main button stays at the bottom of the screen, empty or filled. */
 @media (min-width: 760px) {
+  .shell-main > .add-screen {
+    min-height: 100%;
+  }
+
   .add-screen .source-composer-actions.is-pinned {
     position: sticky;
     z-index: 4;
     bottom: 0;
-    padding: var(--space-2) 0;
+    margin-top: auto;
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid var(--line);
+    border-radius: var(--r-m);
     background: var(--sheet);
+  }
+
+  /* What is brought into view stops above that row. */
+  .shell-main:has(> .add-screen:not([hidden]) > .is-pinned) {
+    scroll-padding-bottom: 130px;
   }
 }
 
 /* A row of its own above the language and the button. */
-.source-composer-actions .send-line {
+.source-composer-actions .send-line,
+.source-composer-actions .add-hint {
   flex: 1 1 100%;
   margin: 0;
+}
+
+/* The short words of a narrow window. */
+.send-short,
+.scenario-short {
+  display: none;
 }
 
 .service-host {
@@ -3387,6 +3406,18 @@ button.summary-time {
     padding: 4px 8px;
     font-size: 12.5px;
   }
+
+  /* A sheet opened in a narrow window: its scrim must not take a place in the grid. */
+  .sheet-scrim {
+    display: none;
+  }
+}
+
+/* Just past one column the records are narrower, so the screen beside them can be read. */
+@media (min-width: 760px) and (max-width: 899px) {
+  .shell {
+    grid-template-columns: 200px minmax(0, 1fr);
+  }
 }
 
 /* A low window (800×600): the main action stays in sight. */
@@ -3410,9 +3441,10 @@ button.summary-time {
     display: none;
   }
 
-  /* A low window may be short of the shell's own least height (150% scale). */
+  /* A low window may be short of the shell's own least height (150% scale), but the
+   * screen beside the records is never under 40% of the window. */
   .shell {
-    min-height: 260px;
+    min-height: max(260px, 40vh);
   }
 
   .scenario-way p {
@@ -3504,7 +3536,7 @@ button.summary-time {
     margin-top: var(--space-2);
   }
 
-  .add-screen .source-composer:has(.added) .quick-language {
+  .add-screen:has(.added) .quick-language {
     flex-direction: row;
     align-items: center;
     gap: var(--space-2);
@@ -3601,12 +3633,21 @@ button.summary-time {
     height: 28px;
   }
 
-  /* An opened list of what is missing scrolls by itself, the main action stays. */
+  /* An opened list of what is missing scrolls by itself under its title, the main
+   * action stays. Two pixels are the borders: the inside is 40% of the window. */
   .setup-notice {
-    max-height: 28vh;
+    max-height: calc(40vh + 2px);
     overflow-y: auto;
     margin-bottom: var(--space-2);
-    padding: var(--space-2) var(--space-3);
+    padding: 0 var(--space-3) var(--space-2);
+  }
+
+  .setup-notice-main {
+    position: sticky;
+    z-index: 1;
+    top: 0;
+    padding-top: var(--space-2);
+    background: var(--warn-bg);
   }
 
   /* The way on of a record waits at the bottom edge until it is scrolled to. */
@@ -3635,6 +3676,30 @@ button.summary-time {
 
   .modal-foot .modal-actions {
     margin-top: 0;
+  }
+}
+
+/* 150% on a 720p screen leaves 440px: the head of a record gives up its room. */
+@media (max-height: 480px) {
+  .record-head h2 {
+    margin: 2px 0;
+    -webkit-line-clamp: 1;
+    line-clamp: 1;
+    font-size: 18px;
+  }
+
+  .record,
+  .record-card,
+  .record .result {
+    gap: var(--space-2);
+  }
+
+  .record-card {
+    padding: var(--space-2) var(--space-3);
+  }
+
+  .record-card .processing .wave {
+    height: 18px;
   }
 }
 
@@ -3878,6 +3943,76 @@ button.summary-time {
     width: 100%;
   }
 
+  /* The main button of the add screen stands at the bottom of the window. */
+  .add-screen .source-composer-actions.is-pinned {
+    position: fixed;
+    z-index: 5;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    gap: var(--space-1) var(--space-2);
+    margin: 0;
+    padding: var(--space-1) var(--space-3) var(--space-2);
+    border-top: 1px solid var(--line);
+    background: var(--sheet);
+  }
+
+  .add-screen .source-composer-actions.is-pinned .send-line,
+  .add-screen .source-composer-actions.is-pinned .add-hint {
+    font-size: 12px;
+  }
+
+  .add-screen .source-composer-actions.is-pinned .send-long {
+    display: none;
+  }
+
+  .add-screen .source-composer-actions.is-pinned .send-short {
+    display: inline;
+  }
+
+  .add-screen .source-composer-actions.is-pinned .quick-language {
+    flex: 1 1 160px;
+  }
+
+  .add-screen .source-composer-actions.is-pinned .motion-button--start {
+    flex: 1 1 120px;
+  }
+
+  /* Room to scroll the rest of the page out from under that bar. */
+  .app-root:has(.add-screen:not([hidden]) .source-composer-actions.is-pinned) {
+    padding-bottom: 170px;
+  }
+
+  :root:has(.add-screen:not([hidden]) .source-composer-actions.is-pinned) {
+    scroll-padding-bottom: 170px;
+  }
+
+  /* Removing is not a way on: it weighs as a link. */
+  .record-remove button,
+  .record-remove button:hover:not(:disabled) {
+    padding-inline: 2px;
+    border-color: transparent;
+    background: transparent;
+    box-shadow: none;
+    font-weight: 400;
+    text-decoration: underline;
+  }
+
+  /* What a refusal does is read before the buttons. */
+  .modal > .modal-foot {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .modal-foot > .modal-outcome {
+    order: -1;
+  }
+
+  /* One way back from the settings: "Back". */
+  .app-header-actions button[aria-current="page"] {
+    display: none;
+  }
+
   /* A name of a section is not broken inside a word at 360px. */
   .help-toc-link {
     padding-inline: var(--space-1);
@@ -3956,6 +4091,49 @@ button.summary-time {
     min-width: 0;
   }
 
+  .scenario-short {
+    display: block;
+    font-size: 12px;
+    line-height: 1.25;
+    color: var(--muted);
+  }
+
+  /* The way of transcription and the records buttons share one row. */
+  .app-root > .readiness-compact:has(+ .main-workspace[data-view="queue"]) {
+    position: relative;
+    z-index: 1;
+    align-content: center;
+    width: 42%;
+    height: 44px;
+    margin-bottom: -44px;
+    padding: 0 var(--space-2);
+    line-height: 1.15;
+  }
+
+  .app-root > .readiness-compact:has(+ .main-workspace[data-view="queue"]) .readiness-summary-detail {
+    font-size: 12px;
+  }
+
+  .app-root:has(> .readiness-compact + .main-workspace[data-view="queue"]) .shell-topbar {
+    margin-left: calc(42% + var(--space-2));
+  }
+
+  .app-root:has(> .readiness-compact) .shell-topbar button {
+    flex: 1 1 auto;
+    padding-inline: var(--space-1);
+    font-size: 12.5px;
+  }
+
+  /* The head of the settings is one row; the note is still read aloud. */
+  .settings-autosave {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+  }
+
   .add-screen .source-composer {
     padding: var(--space-2);
   }
@@ -3971,39 +4149,37 @@ button.summary-time {
     font-size: 13px;
   }
 
-  /* The main button of the add screen stands at the bottom of the window. */
-  .add-screen .source-composer-actions.is-pinned {
+  /* What stops the start, with its way out, stands where the main button would. */
+  .add-screen .not-ready:has(> button.primary) {
     position: fixed;
     z-index: 5;
     right: 0;
     bottom: 0;
     left: 0;
-    gap: var(--space-1) var(--space-2);
     margin: 0;
     padding: var(--space-1) var(--space-3) var(--space-2);
-    border-top: 1px solid var(--line);
-    background: var(--sheet);
+    border-width: 1px 0 0;
+    border-radius: 0;
   }
 
-  .add-screen .source-composer-actions.is-pinned .send-line {
-    font-size: 12px;
+  .app-root:has(.add-screen:not([hidden]) .not-ready > button.primary) {
+    padding-bottom: 120px;
   }
 
-  .add-screen .source-composer-actions.is-pinned .quick-language {
-    flex: 1 1 160px;
+}
+
+/* Two halves of one control: files and a folder. */
+@media (max-width: 439px) {
+  .add-screen .drop-zone .choose-files {
+    flex: 1 1 100%;
   }
 
-  .add-screen .source-composer-actions.is-pinned .motion-button--start {
-    flex: 1 1 120px;
+  .add-screen .drop-zone .choose-files > span {
+    flex: 1 1 100%;
   }
 
-  /* Room to scroll the rest of the page out from under that bar. */
-  .app-root:has(.add-screen:not([hidden]) .source-composer-actions.is-pinned) {
-    padding-bottom: 170px;
-  }
-
-  :root:has(.add-screen:not([hidden]) .source-composer-actions.is-pinned) {
-    scroll-padding-bottom: 170px;
+  .add-screen .drop-zone .choose-files button {
+    flex: 1 1 0;
   }
 }
 
