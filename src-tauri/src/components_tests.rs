@@ -1173,6 +1173,70 @@ fn pinned_deno_meets_the_ytdlp_engine_minimum() {
     assert_ne!(version_cmp(&real_entry("deno").version, "2.3.0"), Ordering::Less);
 }
 
+/// Without a pinned sum an entry is refused: a missing field, `null` and an empty string alike.
+/// (Stands in for the signature test of card 112: no OpenPGP crate, see ADR 0005.)
+#[test]
+fn entry_without_a_pinned_sum_is_refused() {
+    let with = |sum_field: &str| {
+        format!(
+            r#"{{"schema_version":1,"components":[{{"name":"t","version":"1","url":"{GOOD_URL}","size":10,{sum_field}"files":["a.exe"],"entry":"a.exe","probe_args":["-v"]}}]}}"#
+        )
+    };
+    for j in [with(""), with(r#""sha256":null,"#), with(r#""sha256":"","#)] {
+        assert!(matches!(Manifest::parse(&j), Err(ComponentError::Manifest(_))), "{j}");
+    }
+}
+
+/// Every real entry has a pinned sum and a fixed size.
+#[test]
+fn every_real_entry_has_a_pinned_sum() {
+    for e in &Manifest::embedded().components {
+        assert!(is_sha256(&e.sha256), "{}: sha256", e.name);
+        assert!(e.size > 0, "{}: size", e.name);
+    }
+}
+
+/// Files in a folder inside the archive (as in the BtbN ffmpeg zip): kept at their path, extra
+/// files of the archive (ffplay, LICENSE) are unpacked as plain files and do no harm.
+#[tokio::test]
+async fn files_inside_a_folder_of_the_archive_are_installed_and_the_entry_is_nested() {
+    let e = env();
+    let root = "pkg-1/bin";
+    let bytes = zip_of(&[
+        ("pkg-1/LICENSE.txt", b"lgpl"),
+        ("pkg-1/bin/tool.exe", b"exe nested"),
+        ("pkg-1/bin/probe.exe", b"probe"),
+        ("pkg-1/bin/play.exe", b"play"),
+    ]);
+    let base = serve(vec![("/t.zip", Route::Full(bytes.clone()))]).await;
+    let mut en = entry("1.0.0", format!("{base}/t.zip"), &bytes);
+    en.files = vec![format!("{root}/tool.exe"), format!("{root}/probe.exe")];
+    en.entry = format!("{root}/tool.exe");
+    let st = e.manager(vec![en]).update("tool", &CancellationToken::new()).await.unwrap();
+    assert_eq!(st.installed.as_deref(), Some("1.0.0"));
+    let dir = e.version_dir("1.0.0");
+    assert_eq!(std::fs::read(dir.join("pkg-1/bin/tool.exe")).unwrap(), b"exe nested");
+    assert_eq!(std::fs::read(dir.join("pkg-1/bin/probe.exe")).unwrap(), b"probe");
+    let mut en2 = entry("1.0.0", "https://x/y".into(), b"");
+    en2.entry = format!("{root}/tool.exe");
+    en2.files = vec![en2.entry.clone()];
+    let resolved = e.manager(vec![en2]).resolve("tool").unwrap();
+    assert_eq!(resolved.path, dir.join("pkg-1").join("bin").join("tool.exe"));
+}
+
+/// A named file that is not in the folder of the archive is a missing file, not a silent pass.
+#[tokio::test]
+async fn nested_file_missing_from_the_archive_is_refused() {
+    let e = env();
+    let bytes = zip_of(&[("pkg-1/bin/tool.exe", b"exe")]);
+    let base = serve(vec![("/t.zip", Route::Full(bytes.clone()))]).await;
+    let mut en = entry("1.0.0", format!("{base}/t.zip"), &bytes);
+    en.files = vec!["pkg-1/bin/tool.exe".into(), "pkg-1/bin/probe.exe".into()];
+    en.entry = "pkg-1/bin/tool.exe".into();
+    let r = e.manager(vec![en]).update("tool", &CancellationToken::new()).await;
+    assert!(matches!(r, Err(ComponentError::MissingFile(_))), "{r:?}");
+}
+
 // ---------- adapters ----------
 
 /// T2: plain http is allowed only to loopback and only when the fetcher was built for tests.
