@@ -6,8 +6,8 @@ use tauri::{AppHandle, Manager, State};
 use tokio_util::sync::CancellationToken;
 
 use crate::components::{
-    Bundled, BusyRegistry, ComponentManager, ComponentStatus, HttpFetch, Manifest, ProcessLaunch,
-    SourceHints,
+    Bundled, BusyRegistry, ComponentManager, ComponentStatus, HttpFetch, Manifest, Operations,
+    ProcessLaunch, SourceHints,
 };
 
 type Manager_ = ComponentManager<HttpFetch, ProcessLaunch>;
@@ -23,13 +23,13 @@ pub struct UpdateOutcome {
 fn manager(app: &AppHandle, busy: &BusyRegistry) -> Result<Manager_, String> {
     let bin = crate::tool_download::managed_bin_dir(app)?;
     let root = bin.parent().map(|p| p.to_path_buf()).ok_or("no data folder")?;
-    let settings = crate::settings::load(app).ok();
+    // Unreadable settings are an error the window sees, not "no manual paths".
+    let settings = crate::settings::load(app).map_err(|e| format!("settings unreadable: {e}"))?;
     let manual = move |name: &str| -> Option<std::path::PathBuf> {
-        let s = settings.as_ref()?;
         let raw = match name {
-            "yt-dlp" => s.yt_dlp_path.as_deref(),
-            "ffmpeg" => s.ffmpeg_path.as_deref(),
-            "whisper-cli" => s.whisper_cli_path.as_deref(),
+            "yt-dlp" => settings.yt_dlp_path.as_deref(),
+            "ffmpeg" => settings.ffmpeg_path.as_deref(),
+            "whisper-cli" => settings.whisper_cli_path.as_deref(),
             _ => None,
         }?;
         let raw = raw.trim();
@@ -61,6 +61,16 @@ fn manager(app: &AppHandle, busy: &BusyRegistry) -> Result<Manager_, String> {
     .with_hints(Box::new(hints)))
 }
 
+/// At app start: remove the temp folders a crashed run left in `components/.tmp`. Needs no
+/// settings, so damaged settings do not keep the leftovers.
+pub fn sweep_on_start(app: &AppHandle) {
+    let Ok(bin) = crate::tool_download::managed_bin_dir(app) else { return };
+    let Some(root) = bin.parent().map(|p| p.to_path_buf()) else { return };
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::components::sweep_orphans_in(&root.join("components"));
+    });
+}
+
 #[tauri::command]
 pub async fn components_statuses(
     app: AppHandle,
@@ -82,21 +92,29 @@ pub async fn components_check(
 pub async fn components_update(
     app: AppHandle,
     busy: State<'_, BusyRegistry>,
+    ops: State<'_, Operations>,
     name: String,
 ) -> Result<ComponentStatus, String> {
     let m = manager(&app, busy.inner())?;
-    let cancel = app.state::<CancellationToken>();
-    m.update(&name, cancel.inner()).await.map_err(|e| e.to_string())
+    let app_token = app.state::<CancellationToken>().inner().clone();
+    // The token of this operation only; `components_cancel(name)` finds it by the name.
+    let op = ops.begin(&app_token, &[name.as_str()]).map_err(|e| e.to_string())?;
+    m.update(&name, op.token()).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub async fn components_update_all(
     app: AppHandle,
     busy: State<'_, BusyRegistry>,
+    ops: State<'_, Operations>,
 ) -> Result<Vec<UpdateOutcome>, String> {
     let m = manager(&app, busy.inner())?;
-    let cancel = app.state::<CancellationToken>();
-    Ok(m.update_all(cancel.inner())
+    let app_token = app.state::<CancellationToken>().inner().clone();
+    let names: Vec<&str> = Manifest::embedded().components.iter().map(|c| c.name.as_str()).collect();
+    // One token for the batch, registered under every component of it: cancelling any of them
+    // stops the whole update-all.
+    let op = ops.begin(&app_token, &names).map_err(|e| e.to_string())?;
+    Ok(m.update_all(op.token())
         .await
         .into_iter()
         .map(|(name, r)| match r {
@@ -104,6 +122,12 @@ pub async fn components_update_all(
             Err(e) => UpdateOutcome { name, status: None, error: Some(e.to_string()) },
         })
         .collect())
+}
+
+/// Cancel the running update (or update-all) of a component; false when none is running.
+#[tauri::command]
+pub async fn components_cancel(ops: State<'_, Operations>, name: String) -> Result<bool, String> {
+    Ok(ops.cancel(&name))
 }
 
 #[tauri::command]

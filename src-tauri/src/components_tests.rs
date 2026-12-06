@@ -1234,9 +1234,11 @@ fn probe_child_cwd() {
 fn probe_tree_descendant() {
     let Some(dir) = std::env::var_os("V2T_PROBE_TREE_DIR") else { return };
     let dir = PathBuf::from(dir);
-    std::fs::write(dir.join("started"), b"1").unwrap();
-    std::thread::sleep(Duration::from_secs(4));
-    std::fs::write(dir.join("survived"), b"1").unwrap();
+    // A heartbeat: it keeps changing for as long as this process lives (at most 60 s).
+    for n in 0..600u32 {
+        let _ = std::fs::write(dir.join("heartbeat"), n.to_string());
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
 
 #[test]
@@ -1278,12 +1280,19 @@ fn probe_timeout_kills_the_whole_process_tree() {
         &me,
         &ignored_test_args("components::tests::probe_tree_parent"),
         dir.path(),
-        Duration::from_secs(3),
+        Duration::from_secs(8),
     );
     assert!(r.is_err(), "it must time out");
-    assert!(dir.path().join("started").exists(), "the descendant did start");
-    std::thread::sleep(Duration::from_secs(4));
-    assert!(!dir.path().join("survived").exists(), "the descendant outlived the timeout");
+    let beat = dir.path().join("heartbeat");
+    assert!(beat.exists(), "the descendant did start");
+    std::thread::sleep(Duration::from_millis(500));
+    let first = std::fs::read_to_string(&beat).unwrap();
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(
+        std::fs::read_to_string(&beat).unwrap(),
+        first,
+        "the descendant outlived the timeout (its heartbeat goes on)"
+    );
 }
 
 // ---------- rename with retries, file modes ----------

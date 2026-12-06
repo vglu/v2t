@@ -41,7 +41,6 @@ mod cancel_registry;
 mod castbox;
 mod close_guard;
 // `resolve` and `busy_guard` are joined to the pipeline by cards 112/114/115.
-#[allow(dead_code)]
 mod components;
 mod components_commands;
 pub mod deps;
@@ -884,6 +883,7 @@ pub fn run() {
         .manage(CloseGuard::default())
         .manage(CancellationToken::new())
         .manage(components::BusyRegistry::default())
+        .manage(components::Operations::default())
         .manage(ApiServerSupervisor::new())
         .manage(HostGate::new())
         .manage(youtube_signin::RunningCheck::default())
@@ -893,6 +893,8 @@ pub fn run() {
             if let Some(log) = SessionLog::try_init(app.handle()) {
                 app.manage(log);
             }
+            // Temp folders of a crashed component update (card 111).
+            components_commands::sweep_on_start(app.handle());
             // Restore a whisper folder whose replacement was interrupted (card 41).
             #[cfg(any(windows, target_os = "macos"))]
             if let Ok(bin) = tool_download::managed_bin_dir(app.handle()) {
@@ -1025,6 +1027,7 @@ pub fn run() {
             components_commands::components_check,
             components_commands::components_update,
             components_commands::components_update_all,
+            components_commands::components_cancel,
             components_commands::components_rollback
         ])
         .build(tauri::generate_context!())
