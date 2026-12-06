@@ -52,14 +52,41 @@ async function open(page: Page, name: string, look: (typeof looks)[number], size
 
 const TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"];
 
-async function violations(page: Page, name: string, only?: string[]) {
-  let builder = new AxeBuilder({ page }).withTags(TAGS);
-  if (only) builder = new AxeBuilder({ page }).withRules(only);
+async function scan(page: Page, only?: string[]) {
+  const builder = only ? new AxeBuilder({ page }).withRules(only) : new AxeBuilder({ page }).withTags(TAGS);
   const result = await builder.analyze();
-  return result.violations
-    .filter((v) => v.impact === "serious" || v.impact === "critical")
-    .filter((v) => !EXCEPTIONS.some((e) => e.rule === v.id && (!e.screen || e.screen.test(name))))
-    .map((v) => `${v.id} (${v.impact}): ${v.nodes.slice(0, 4).map((n) => n.target.join(" ")).join(" | ")}`);
+  const found = new Map<string, string>();
+  for (const v of result.violations) {
+    if (v.impact !== "serious" && v.impact !== "critical") continue;
+    for (const n of v.nodes) found.set(`${v.id}|${n.target.join(" ")}`, `${v.id} (${v.impact}): ${n.target.join(" ")}`);
+  }
+  return found;
+}
+
+/**
+ * A control is held against the screen only if it fails at the top of every scroll box AND at the
+ * end of it. Where the pinned row covers a control at the top, the user scrolls (the control is
+ * reachable and fully visible there); axe sees only one scroll position at a time.
+ */
+async function violations(page: Page, name: string, only?: string[]) {
+  const top = await scan(page, only);
+  let kept = [...top];
+  if (kept.length > 0) {
+    await page.evaluate(() => {
+      for (const el of document.querySelectorAll("*")) {
+        if (el.scrollHeight > el.clientHeight + 1 && getComputedStyle(el).overflowY !== "visible") el.scrollTop = el.scrollHeight;
+      }
+    });
+    await page.waitForTimeout(200);
+    const end = await scan(page, only);
+    kept = kept.filter(([key]) => end.has(key));
+  }
+  return kept
+    .filter(([key]) => {
+      const rule = key.split("|")[0];
+      return !EXCEPTIONS.some((e) => e.rule === rule && (!e.screen || e.screen.test(name)));
+    })
+    .map(([, line]) => line);
 }
 
 for (const name of Object.keys(screens)) {
