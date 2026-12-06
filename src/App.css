@@ -3623,12 +3623,18 @@ button.summary-time {
     scroll-padding-bottom: 80px;
   }
 
-  .modal-actions {
+  /* The last thing of the window: the buttons, with what follows them if anything does. */
+  .modal > .modal-actions:last-child,
+  .modal > .modal-foot {
     position: sticky;
     bottom: calc(-1 * var(--space-5));
     margin: var(--space-2) 0 calc(-1 * var(--space-5));
     padding: var(--space-2) 0 var(--space-3);
     background: var(--panel);
+  }
+
+  .modal-foot .modal-actions {
+    margin-top: 0;
   }
 }
 

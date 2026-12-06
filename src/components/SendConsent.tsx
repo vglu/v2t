@@ -112,28 +112,31 @@ function SendConsentDialog({ sends, speechStays, refusal, answer, useLocal }: Qu
         <p className="modal-note">{t("consent.once")}</p>
         <p className="modal-note">{t("consent.revoke_where")}</p>
       </div>
-      <div className="modal-actions">
-        <button
-          type="button"
-          aria-describedby={outcome}
-          onClick={() => {
-            answer(false);
-            if (local) local();
-          }}
-        >
-          {t(
-            no === "local" || no === "text" || no === "images"
-              ? `consent.refuse_${no}`
-              : "consent.refuse",
-          )}
-        </button>
-        <button type="button" className="primary" onClick={() => answer(true)}>
-          {t("consent.allow")}
-        </button>
+      {/* In a low window the buttons and what a refusal does stay together. */}
+      <div className="modal-foot">
+        <div className="modal-actions">
+          <button
+            type="button"
+            aria-describedby={outcome}
+            onClick={() => {
+              answer(false);
+              if (local) local();
+            }}
+          >
+            {t(
+              no === "local" || no === "text" || no === "images"
+                ? `consent.refuse_${no}`
+                : "consent.refuse",
+            )}
+          </button>
+          <button type="button" className="primary" onClick={() => answer(true)}>
+            {t("consent.allow")}
+          </button>
+        </div>
+        <p className="modal-note modal-outcome" id={outcome}>
+          {t(`consent.then.${no}`)}
+        </p>
       </div>
-      <p className="modal-note modal-outcome" id={outcome}>
-        {t(`consent.then.${no}`)}
-      </p>
     </Dialog>
   );
 }
