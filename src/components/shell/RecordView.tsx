@@ -355,7 +355,8 @@ export function RecordView({
         <p className="sr-only" role="status" aria-live="polite" data-testid="record-announce">
           {announcement}
         </p>
-        <h2 data-testid="record-title">{heading}</h2>
+        {/* Cut after a few lines: the whole of it is in the title. */}
+        <h2 data-testid="record-title" title={heading}>{heading}</h2>
         <p className="record-source">
           {t(`kind.${item.kind}`)} · {item.source}
           {item.createdAt ? (

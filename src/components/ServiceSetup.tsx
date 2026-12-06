@@ -1,6 +1,6 @@
 /** Choosing who writes the summaries (card 100). Nothing is chosen for the user,
  * and the consent window follows as the last step. */
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { summaryReasonOf } from "../lib/briefResult";
 import {
@@ -132,6 +132,11 @@ export function ServiceSetup({
               ? `summary.reason.${check}`
               : "service.check_failed",
         );
+  // In a low window the failure appears under the buttons of the window.
+  const said = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    said.current?.scrollIntoView?.({ block: "nearest" });
+  }, [failure]);
 
   return (
     <Dialog
@@ -236,7 +241,7 @@ export function ServiceSetup({
         </div>
       ) : null}
       {failure ? (
-        <p className="service-error" id={errorId} role="alert">
+        <p ref={said} className="service-error" id={errorId} role="alert">
           {failure}
         </p>
       ) : null}

@@ -56,12 +56,13 @@ export function ExampleCards({ scenario }: { scenario: Scenario }) {
       <p>{t("examples.note")}</p>
       <article>
         <h4>{t("examples.text_title")}</h4>
-        <p>{t("examples.text_sample")}</p>
+        {/* One line with an ellipsis in a low window. */}
+        <p title={t("examples.text_sample")}>{t("examples.text_sample")}</p>
       </article>
       {scenario === "summary" ? (
         <article>
           <h4>{t("examples.summary_title")}</h4>
-          <p>{t("examples.summary_sample")}</p>
+          <p title={t("examples.summary_sample")}>{t("examples.summary_sample")}</p>
           <p>
             <strong>{t("examples.tasks_title")}</strong>
           </p>

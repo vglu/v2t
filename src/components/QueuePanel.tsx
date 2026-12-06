@@ -1508,7 +1508,7 @@ export function QueuePanel({
             >
               <p>
                 <strong>{tShell("add.drop_title")}</strong>
-                {tShell("add.drop_hint")}
+                <span className="drop-hint">{tShell("add.drop_hint")}</span>
               </p>
               {/* One control of two parts: the system has no dialog for both. */}
               <div className="queue-toolbar choose-files" role="group" aria-labelledby="choose-files">
