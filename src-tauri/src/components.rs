@@ -1,0 +1,1317 @@
+//! Component manager (card 111, ADR 0004): versions of the external tools, stored side by side,
+//! switched atomically, rolled back. One module, small interface; see the ADR.
+//!
+//! Everything that touches the disk heavily (unpacking, rename, remove, pointer write, prune)
+//! runs in `spawn_blocking`; the async methods only wait for it.
+
+use std::cmp::Ordering;
+use std::collections::{HashMap, HashSet};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use tokio_util::sync::CancellationToken;
+
+const MANIFEST_STR: &str = include_str!("../components.manifest.json");
+const PROBE_TIMEOUT: Duration = Duration::from_secs(20);
+/// A zip that unpacks to more than this is refused (zip bomb).
+const MAX_UNPACKED: u64 = 4 * 1024 * 1024 * 1024;
+/// Format of `pointer.json`; any other value reads as a damaged pointer.
+const POINTER_FORMAT: u32 = 1;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ComponentError {
+    Unknown(String),
+    Busy(String),
+    Cancelled,
+    Checksum { expected: String, got: String },
+    TooLarge,
+    Network(String),
+    UnsafeArchive(String),
+    MissingFile(String),
+    ProbeFailed(String),
+    NoPrevious,
+    Incompatible { need: String, have: String },
+    Manifest(String),
+    Io(String),
+    /// `pointer.json` of this component exists but cannot be read, parsed or is of an unknown format.
+    PointerCorrupt(String),
+    /// A same-version folder was set aside and could not be put back; it stays at `kept_at`.
+    RestoreFailed { version: String, kept_at: String },
+}
+
+impl std::fmt::Display for ComponentError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unknown(n) => write!(f, "Unknown component: {n}"),
+            Self::Busy(n) => write!(f, "{n} is in use by a running job; try again when it finishes"),
+            Self::Cancelled => write!(f, "Cancelled; the previous version was left unchanged"),
+            Self::Checksum { expected, got } => {
+                write!(f, "SHA-256 mismatch (expected {expected}, got {got}); nothing was installed")
+            }
+            Self::TooLarge => write!(f, "The download is larger than the manifest allows; nothing was installed"),
+            Self::Network(m) => write!(f, "Download failed: {m}"),
+            Self::UnsafeArchive(m) => write!(f, "Unsafe archive ({m}); nothing was installed"),
+            Self::MissingFile(m) => write!(f, "The archive lacks a file: {m}; nothing was installed"),
+            Self::ProbeFailed(m) => write!(f, "The new version does not start ({m}); the previous one is kept"),
+            Self::NoPrevious => write!(f, "There is no previous version to return to"),
+            Self::Incompatible { need, have } => {
+                write!(f, "Needs v2t {need} or newer (this is {have})")
+            }
+            Self::Manifest(m) => write!(f, "Bad components manifest: {m}"),
+            Self::Io(m) => write!(f, "File error: {m}"),
+            Self::PointerCorrupt(n) => {
+                write!(f, "The version pointer of {n} is damaged; no version was removed")
+            }
+            Self::RestoreFailed { version, kept_at } => write!(
+                f,
+                "Version {version} could not be put back; its files are kept in {kept_at}"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for ComponentError {}
+
+fn io_err(what: &str, e: impl std::fmt::Display) -> ComponentError {
+    ComponentError::Io(format!("{what}: {e}"))
+}
+
+fn not_cancelled(cancel: &CancellationToken) -> Result<(), ComponentError> {
+    if cancel.is_cancelled() {
+        Err(ComponentError::Cancelled)
+    } else {
+        Ok(())
+    }
+}
+
+/// Run a blocking piece of work off the async threads.
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, ComponentError> {
+    tokio::task::spawn_blocking(f).await.map_err(|x| io_err("task", x))
+}
+
+// ---------- manifest ----------
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ArchiveKind {
+    #[default]
+    Zip,
+    /// The download is the one file itself (`files` has exactly that name).
+    File,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ComponentEntry {
+    pub name: String,
+    pub version: String,
+    pub url: String,
+    pub size: u64,
+    pub sha256: String,
+    #[serde(default)]
+    pub archive: ArchiveKind,
+    pub files: Vec<String>,
+    pub entry: String,
+    /// Arguments of the test run; they must make the tool exit by itself (never empty).
+    #[serde(default)]
+    pub probe_args: Vec<String>,
+    #[serde(default)]
+    pub min_app_version: Option<String>,
+    /// The version of the copy that comes with the installer (not read from `--version`).
+    #[serde(default)]
+    pub bundled_version: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct ManifestFile {
+    schema_version: u32,
+    components: Vec<ComponentEntry>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Manifest {
+    pub components: Vec<ComponentEntry>,
+}
+
+fn bad(m: impl Into<String>) -> ComponentError {
+    ComponentError::Manifest(m.into())
+}
+
+fn plain_token(s: &str) -> bool {
+    !s.is_empty()
+        && !s.starts_with('.')
+        && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b'+'))
+}
+
+/// A relative path made only of safe parts, or `None`: no `..`, no absolute or UNC path, no drive
+/// or stream colon, no empty part, no Windows device names (`CON`, `COM1`, `COM¹`, `CONIN$` ...).
+/// `\` is read as `/`.
+fn safe_rel_path(raw: &str) -> Option<PathBuf> {
+    const DEVICES: [&str; 6] = ["con", "prn", "aux", "nul", "conin$", "conout$"];
+    let s = raw.replace('\\', "/");
+    let s = s.strip_suffix('/').unwrap_or(&s);
+    if s.is_empty() || s.starts_with('/') {
+        return None;
+    }
+    let mut path = PathBuf::new();
+    for part in s.split('/') {
+        let stem = part.split('.').next().unwrap_or(part).trim_end().to_ascii_lowercase();
+        // COM1..COM9, LPT1..LPT9 and the superscript forms COM¹ COM² COM³ LPT¹ LPT² LPT³.
+        let numbered = {
+            let mut cs = stem.chars();
+            let prefix: String = cs.by_ref().take(3).collect();
+            let last = cs.next();
+            (prefix == "com" || prefix == "lpt")
+                && cs.next().is_none()
+                && last.is_some_and(|c| c.is_ascii_digit() || matches!(c, '\u{b9}' | '\u{b2}' | '\u{b3}'))
+        };
+        if part.is_empty()
+            || part == "."
+            || part == ".."
+            || part.ends_with(['.', ' '])
+            || part.contains([':', '\0'])
+            || DEVICES.contains(&stem.as_str())
+            || numbered
+        {
+            return None;
+        }
+        path.push(part);
+    }
+    Some(path)
+}
+
+fn is_sha256(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Every rule except the URL scheme (the fetcher enforces that too).
+fn validate_entry(e: &ComponentEntry) -> Result<(), ComponentError> {
+    let n = &e.name;
+    if !plain_token(n) {
+        return Err(bad(format!("{n:?}: bad name")));
+    }
+    if !plain_token(&e.version) {
+        return Err(bad(format!("{n}: bad version {:?}", e.version)));
+    }
+    if !is_sha256(e.sha256.trim()) {
+        return Err(bad(format!("{n}: the SHA-256 is empty or not 64 hex characters")));
+    }
+    if e.url.trim().is_empty() || e.url.to_ascii_lowercase().contains("latest") {
+        return Err(bad(format!("{n}: the URL must be a fixed one (no `latest`)")));
+    }
+    if e.size == 0 {
+        return Err(bad(format!("{n}: size must be above zero")));
+    }
+    if e.probe_args.is_empty() {
+        return Err(bad(format!(
+            "{n}: probe_args must not be empty (the test run needs arguments that make the tool exit)"
+        )));
+    }
+    if e.files.is_empty() || !e.files.iter().any(|f| f == &e.entry) {
+        return Err(bad(format!("{n}: `entry` must be one of `files`")));
+    }
+    if e.archive == ArchiveKind::File && e.files.len() != 1 {
+        return Err(bad(format!("{n}: a single file has exactly one name in `files`")));
+    }
+    for f in e.files.iter().chain(std::iter::once(&e.entry)) {
+        if f.ends_with('/') || safe_rel_path(f).is_none() {
+            return Err(bad(format!("{n}: unsafe file name {f:?}")));
+        }
+    }
+    Ok(())
+}
+
+impl Manifest {
+    /// Parse and check every rule of the ADR. An empty checksum is an error here.
+    pub fn parse(json: &str) -> Result<Manifest, ComponentError> {
+        let f: ManifestFile = serde_json::from_str(json).map_err(|e| bad(e.to_string()))?;
+        if f.schema_version != 1 {
+            return Err(bad(format!("unsupported schema_version {}", f.schema_version)));
+        }
+        let mut seen = HashSet::new();
+        for e in &f.components {
+            validate_entry(e)?;
+            if !e.url.starts_with("https://") {
+                return Err(bad(format!("{}: the URL must be https", e.name)));
+            }
+            if !seen.insert(e.name.clone()) {
+                return Err(bad(format!("{}: listed twice", e.name)));
+            }
+        }
+        Ok(Manifest { components: f.components })
+    }
+
+    /// The manifest of the app, from `components.manifest.json`.
+    pub fn embedded() -> &'static Manifest {
+        static M: OnceLock<Manifest> = OnceLock::new();
+        M.get_or_init(|| Manifest::parse(MANIFEST_STR).expect("components.manifest.json is invalid"))
+    }
+
+    pub fn get(&self, name: &str) -> Option<&ComponentEntry> {
+        self.components.iter().find(|c| c.name == name)
+    }
+}
+
+/// `a` against `b` as dotted numbers (`1.10` > `1.9`, `2026.03.17` < `2026.10.2`).
+pub fn version_cmp(a: &str, b: &str) -> Ordering {
+    let parts = |s: &str| -> Vec<u64> {
+        s.split('.')
+            .map(|p| {
+                let digits: String = p.chars().take_while(|c| c.is_ascii_digit()).collect();
+                digits.parse().unwrap_or(0)
+            })
+            .collect()
+    };
+    let (x, y) = (parts(a), parts(b));
+    for i in 0..x.len().max(y.len()) {
+        let o = x.get(i).unwrap_or(&0).cmp(y.get(i).unwrap_or(&0));
+        if o != Ordering::Equal {
+            return o;
+        }
+    }
+    Ordering::Equal
+}
+
+// ---------- what the caller reports ----------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Source {
+    Manual,
+    Downloaded,
+    Bundled,
+    Legacy,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Bundled {
+    pub version: String,
+    pub path: PathBuf,
+}
+
+/// What the caller knows about a component outside the store (read from settings on the Rust side).
+#[derive(Debug, Clone, Default)]
+pub struct SourceHints {
+    pub manual: Option<PathBuf>,
+    pub bundled: Option<Bundled>,
+    /// A file of the old `v2t/bin` loader (version unknown).
+    pub legacy: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Resolved {
+    pub path: PathBuf,
+    pub version: Option<String>,
+    pub source: Source,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ComponentStatus {
+    pub name: String,
+    /// Version in the store (from the manifest at install time).
+    pub installed: Option<String>,
+    pub previous: Option<String>,
+    /// Version the manifest of this app offers.
+    pub available: String,
+    pub update_available: bool,
+    pub compatible: bool,
+    pub busy: bool,
+    /// Which source `resolve` picks now, and its version. For a manual path only "manual" is said:
+    /// the window is not told whether a file exists at the path from the settings.
+    pub source: Option<Source>,
+    pub active_version: Option<String>,
+    /// Set when the store of this component is damaged (for example an unreadable pointer).
+    pub error: Option<String>,
+}
+
+/// Points of `update` where a test may step in (a test-only seam, see `with_checkpoint`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stage {
+    Downloaded,
+    Unpacked,
+    Placed,
+    Probed,
+    /// Right before a set-aside folder is put back after a failure.
+    Restoring,
+}
+
+type Hook = Option<Arc<dyn Fn(Stage) + Send + Sync>>;
+
+// ---------- one cancel token per operation ----------
+
+#[derive(Default)]
+struct OpsState {
+    next_id: u64,
+    running: HashMap<String, (u64, CancellationToken)>,
+}
+
+/// Cancel tokens of the running operations, one per operation (not one for the whole app). The
+/// window only names a component; the token is found here.
+#[derive(Clone, Default)]
+pub struct Operations(Arc<Mutex<OpsState>>);
+
+/// A running operation over one or more components; it is removed when dropped.
+pub struct Operation {
+    ops: Operations,
+    id: u64,
+    names: Vec<String>,
+    token: CancellationToken,
+}
+
+impl Operation {
+    pub fn token(&self) -> &CancellationToken {
+        &self.token
+    }
+}
+
+impl Drop for Operation {
+    fn drop(&mut self) {
+        let mut st = self.ops.0.lock().unwrap_or_else(|e| e.into_inner());
+        for n in &self.names {
+            if st.running.get(n).is_some_and(|(id, _)| *id == self.id) {
+                st.running.remove(n);
+            }
+        }
+    }
+}
+
+impl Operations {
+    /// One operation over `names` (a batch such as update-all names all its components); its token
+    /// is a child of `parent` (the app), so leaving the app cancels it. A name that is already
+    /// being operated on is `Busy`.
+    pub fn begin(&self, parent: &CancellationToken, names: &[&str]) -> Result<Operation, ComponentError> {
+        let mut st = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(n) = names.iter().find(|n| st.running.contains_key(**n)) {
+            return Err(ComponentError::Busy((*n).to_string()));
+        }
+        st.next_id += 1;
+        let id = st.next_id;
+        let token = parent.child_token();
+        for n in names {
+            st.running.insert((*n).to_string(), (id, token.clone()));
+        }
+        Ok(Operation {
+            ops: self.clone(),
+            id,
+            names: names.iter().map(|n| (*n).to_string()).collect(),
+            token,
+        })
+    }
+
+    /// Cancel the operation that holds `name` (all of a batch); false when none does.
+    pub fn cancel(&self, name: &str) -> bool {
+        let st = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        match st.running.get(name) {
+            Some((_, token)) => {
+                token.cancel();
+                true
+            }
+            None => false,
+        }
+    }
+}
+
+// ---------- small file helpers (blocking) ----------
+
+/// `rename`, tried up to three times with pauses of 100 and 200 ms (an antivirus or a reader may
+/// hold the file for a moment).
+pub(crate) fn rename_retry(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut last = None;
+    for attempt in 0..3u64 {
+        match std::fs::rename(from, to) {
+            Ok(()) => return Ok(()),
+            Err(e) => last = Some(e),
+        }
+        if attempt < 2 {
+            std::thread::sleep(Duration::from_millis(100 * (attempt + 1)));
+        }
+    }
+    Err(last.expect("three attempts were made"))
+}
+
+/// Mode of an unpacked file (unix): `in_files` = named in the manifest, `archive_mode` = from the
+/// zip. The mode of the archive only counts for named files; everything else is plain 0o644.
+// Applied on unix only (`apply_modes`); the test of it runs everywhere.
+#[cfg_attr(not(unix), allow(dead_code))]
+pub(crate) fn final_mode(in_files: bool, is_entry: bool, archive_mode: Option<u32>) -> u32 {
+    if is_entry {
+        return 0o755;
+    }
+    if in_files && archive_mode.is_some_and(|m| m & 0o111 != 0) {
+        0o755
+    } else {
+        0o644
+    }
+}
+
+/// Remove the temp folders a crashed run left in `<store>/.tmp`. Folders are named
+/// `dl-<pid>-<n>`; those of this process may belong to an update that runs right now and stay.
+pub(crate) fn sweep_orphans_in(store: &Path) {
+    let Ok(rd) = std::fs::read_dir(store.join(".tmp")) else { return };
+    let mine = format!("dl-{}-", std::process::id());
+    for item in rd.flatten() {
+        let name = item.file_name().to_string_lossy().into_owned();
+        if name.starts_with("dl-") && !name.starts_with(&mine) && item.path().is_dir() {
+            let _ = std::fs::remove_dir_all(item.path());
+        }
+    }
+}
+
+// ---------- seams ----------
+
+/// The network seam.
+#[async_trait::async_trait]
+pub trait Fetch: Send + Sync {
+    /// Write the body of `url` to `dest`; fail when it is longer than `max_bytes` or cut short.
+    async fn download(
+        &self,
+        url: &str,
+        dest: &Path,
+        max_bytes: u64,
+        cancel: &CancellationToken,
+    ) -> Result<(), ComponentError>;
+}
+
+/// The process seam: run `exe args` in `cwd` and report success; kill it (and what it started)
+/// after `timeout`.
+pub trait Launch: Send + Sync {
+    fn probe(&self, exe: &Path, args: &[String], cwd: &Path, timeout: Duration) -> Result<(), String>;
+}
+
+/// https always; plain http only to loopback and only when `allow_loopback_http` (tests).
+fn url_allowed(url: &reqwest::Url, allow_loopback_http: bool) -> bool {
+    match url.scheme() {
+        "https" => true,
+        "http" => {
+            allow_loopback_http && matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"))
+        }
+        _ => false,
+    }
+}
+
+pub struct HttpFetch {
+    allow_loopback_http: bool,
+}
+
+impl HttpFetch {
+    /// The release fetcher: https only (a redirect to http is refused too).
+    pub fn new() -> Self {
+        Self { allow_loopback_http: false }
+    }
+
+    /// Tests only: also plain http to 127.0.0.1 / localhost / [::1].
+    #[cfg(test)]
+    pub fn for_tests() -> Self {
+        Self { allow_loopback_http: true }
+    }
+}
+
+impl Default for HttpFetch {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[async_trait::async_trait]
+impl Fetch for HttpFetch {
+    async fn download(
+        &self,
+        url: &str,
+        dest: &Path,
+        max_bytes: u64,
+        cancel: &CancellationToken,
+    ) -> Result<(), ComponentError> {
+        use futures_util::StreamExt;
+        use tokio::io::AsyncWriteExt;
+
+        let net = |m: String| ComponentError::Network(m);
+        let parsed = reqwest::Url::parse(url).map_err(|e| net(format!("bad URL: {e}")))?;
+        let allow = self.allow_loopback_http;
+        if !url_allowed(&parsed, allow) {
+            return Err(net("only https links are allowed".to_string()));
+        }
+        let client = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(30))
+            .timeout(Duration::from_secs(7200))
+            .redirect(reqwest::redirect::Policy::custom(move |attempt| {
+                if attempt.previous().len() >= 5 || !url_allowed(attempt.url(), allow) {
+                    attempt.stop()
+                } else {
+                    attempt.follow()
+                }
+            }))
+            .build()
+            .map_err(|e| net(format!("HTTP client: {e}")))?;
+        let resp = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return Err(ComponentError::Cancelled),
+            r = client.get(parsed).send() => r.map_err(|e| net(e.to_string()))?,
+        };
+        if !resp.status().is_success() {
+            return Err(net(format!("HTTP {}", resp.status())));
+        }
+        if resp.content_length().is_some_and(|n| n > max_bytes) {
+            return Err(ComponentError::TooLarge);
+        }
+        let mut file = tokio::fs::File::create(dest).await.map_err(|e| io_err("create", e))?;
+        let mut stream = resp.bytes_stream();
+        let mut received: u64 = 0;
+        loop {
+            let item = tokio::select! {
+                biased;
+                _ = cancel.cancelled() => return Err(ComponentError::Cancelled),
+                i = stream.next() => i,
+            };
+            let Some(chunk) = item else { break };
+            let chunk = chunk.map_err(|e| net(format!("connection broke: {e}")))?;
+            received += chunk.len() as u64;
+            if received > max_bytes {
+                return Err(ComponentError::TooLarge);
+            }
+            file.write_all(&chunk).await.map_err(|e| io_err("write", e))?;
+        }
+        file.flush().await.map_err(|e| io_err("write", e))?;
+        file.sync_all().await.map_err(|e| io_err("sync", e))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone)]
+pub struct ProcessLaunch;
+
+impl Launch for ProcessLaunch {
+    fn probe(&self, exe: &Path, args: &[String], cwd: &Path, timeout: Duration) -> Result<(), String> {
+        let mut cmd = std::process::Command::new(exe);
+        cmd.args(args)
+            .current_dir(cwd)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            cmd.process_group(0); // so the whole group can be killed
+        }
+        let mut child = cmd.spawn().map_err(|e| format!("cannot start: {e}"))?;
+        let pid = child.id();
+        let started = std::time::Instant::now();
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) if status.success() => return Ok(()),
+                Ok(Some(status)) => return Err(format!("exit status {status}")),
+                Ok(None) if started.elapsed() >= timeout => {
+                    // The whole tree, not only the first process: a tool may start helpers.
+                    crate::process_kill::kill_process_tree(pid);
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(format!("no answer in {} s", timeout.as_secs()));
+                }
+                Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+    }
+}
+
+// ---------- busy ----------
+
+#[derive(Default)]
+struct BusyState {
+    /// Running jobs that use the component.
+    holders: HashMap<String, usize>,
+    /// Components under update or rollback: nobody may take them meanwhile.
+    exclusive: HashSet<String>,
+}
+
+/// Which components a running job holds, and which are being changed. Shared (Tauri state);
+/// cloning shares the state.
+///
+/// Rule (ADR 0004): while an update or rollback runs, `hold` is refused; and an update or rollback
+/// starts only when nobody holds. So a switch never happens under a running job.
+#[derive(Clone, Default)]
+pub struct BusyRegistry(Arc<Mutex<BusyState>>);
+
+pub struct BusyGuard {
+    registry: BusyRegistry,
+    name: String,
+    exclusive: bool,
+}
+
+impl Drop for BusyGuard {
+    fn drop(&mut self) {
+        let mut st = self.registry.0.lock().unwrap_or_else(|e| e.into_inner());
+        if self.exclusive {
+            st.exclusive.remove(&self.name);
+        } else if let Some(n) = st.holders.get_mut(&self.name) {
+            *n -= 1;
+            if *n == 0 {
+                st.holders.remove(&self.name);
+            }
+        }
+    }
+}
+
+/// A re-check, made right before the pointer is written, that the exclusive hold is still alone.
+#[derive(Clone)]
+struct AloneCheck {
+    registry: BusyRegistry,
+    name: String,
+}
+
+impl AloneCheck {
+    fn verify(&self) -> Result<(), ComponentError> {
+        let st = self.registry.0.lock().unwrap_or_else(|e| e.into_inner());
+        if st.exclusive.contains(&self.name) && !st.holders.contains_key(&self.name) {
+            Ok(())
+        } else {
+            Err(ComponentError::Busy(self.name.clone()))
+        }
+    }
+}
+
+impl BusyGuard {
+    fn alone_check(&self) -> AloneCheck {
+        AloneCheck { registry: self.registry.clone(), name: self.name.clone() }
+    }
+}
+
+impl BusyRegistry {
+    /// A running job uses the component (any number of jobs may), unless it is being changed.
+    pub fn hold(&self, name: &str) -> Result<BusyGuard, ComponentError> {
+        let mut st = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if st.exclusive.contains(name) {
+            return Err(ComponentError::Busy(name.to_string()));
+        }
+        *st.holders.entry(name.to_string()).or_insert(0) += 1;
+        Ok(BusyGuard { registry: self.clone(), name: name.to_string(), exclusive: false })
+    }
+
+    /// Tests only: a holder that slipped in despite the exclusive hold.
+    #[cfg(test)]
+    pub(crate) fn inject_holder_for_test(&self, name: &str) -> BusyGuard {
+        let mut st = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        *st.holders.entry(name.to_string()).or_insert(0) += 1;
+        BusyGuard { registry: self.clone(), name: name.to_string(), exclusive: false }
+    }
+
+    /// For an update or rollback: only when nobody uses or changes the component.
+    fn hold_exclusive(&self, name: &str) -> Result<BusyGuard, ComponentError> {
+        let mut st = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if st.exclusive.contains(name) || st.holders.contains_key(name) {
+            return Err(ComponentError::Busy(name.to_string()));
+        }
+        st.exclusive.insert(name.to_string());
+        Ok(BusyGuard { registry: self.clone(), name: name.to_string(), exclusive: true })
+    }
+
+    fn is_busy(&self, name: &str) -> bool {
+        let st = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        st.exclusive.contains(name) || st.holders.contains_key(name)
+    }
+}
+
+// ---------- the store (blocking, shared) ----------
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+struct Pointer {
+    /// Format of this file (`POINTER_FORMAT`).
+    version: u32,
+    current: String,
+    previous: Option<String>,
+}
+
+pub type Hints = Box<dyn Fn(&str) -> SourceHints + Send + Sync>;
+
+/// Everything that does not need the network or a process; cloned (as an `Arc`) into blocking tasks.
+struct Core {
+    root: PathBuf,
+    manifest: Manifest,
+    app_version: String,
+    busy: BusyRegistry,
+    hints: Hints,
+}
+
+impl Core {
+    fn store(&self) -> PathBuf {
+        self.root.join("components")
+    }
+
+    fn entry_of(&self, name: &str) -> Result<&ComponentEntry, ComponentError> {
+        self.manifest.get(name).ok_or_else(|| ComponentError::Unknown(name.to_string()))
+    }
+
+    fn entry_path(e: &ComponentEntry) -> PathBuf {
+        safe_rel_path(&e.entry).unwrap_or_else(|| PathBuf::from("invalid"))
+    }
+
+    fn ver_dir(&self, e: &ComponentEntry) -> PathBuf {
+        self.store().join(&e.name).join(&e.version)
+    }
+
+    /// The pointer if it names versions that are really stored; `Ok(None)` when there is no pointer
+    /// (nothing installed); an unreadable or unknown pointer is an error, never "nothing installed".
+    fn read_pointer(&self, e: &ComponentEntry) -> Result<Option<Pointer>, ComponentError> {
+        let dir = self.store().join(&e.name);
+        let corrupt = || ComponentError::PointerCorrupt(e.name.clone());
+        let text = match std::fs::read_to_string(dir.join("pointer.json")) {
+            Ok(t) => t,
+            Err(x) if x.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(_) => return Err(corrupt()),
+        };
+        let mut p: Pointer = serde_json::from_str(&text).map_err(|_| corrupt())?;
+        if p.version != POINTER_FORMAT || !plain_token(&p.current) {
+            return Err(corrupt());
+        }
+        let stored = |v: &str| plain_token(v) && dir.join(v).is_dir();
+        if !stored(&p.current) {
+            return Ok(None);
+        }
+        if p.previous.as_deref().is_some_and(|v| !stored(v)) {
+            p.previous = None;
+        }
+        Ok(Some(p))
+    }
+
+    /// Write to a temp file and rename over the pointer: either the old or the new, never half.
+    fn write_pointer(&self, e: &ComponentEntry, current: &str, previous: Option<&str>) -> Result<(), ComponentError> {
+        let dir = self.store().join(&e.name);
+        let tmp = dir.join("pointer.json.tmp");
+        let p = Pointer {
+            version: POINTER_FORMAT,
+            current: current.to_string(),
+            previous: previous.map(str::to_string),
+        };
+        let text = serde_json::to_string(&p).map_err(|x| io_err("pointer", x))?;
+        let mut f = std::fs::File::create(&tmp).map_err(|x| io_err("pointer", x))?;
+        f.write_all(text.as_bytes()).map_err(|x| io_err("pointer", x))?;
+        f.sync_all().map_err(|x| io_err("pointer", x))?;
+        drop(f);
+        rename_retry(&tmp, &dir.join("pointer.json")).map_err(|x| io_err("pointer", x))
+    }
+
+    fn prune(&self, e: &ComponentEntry, keep: &Pointer) {
+        let dir = self.store().join(&e.name);
+        let Ok(rd) = std::fs::read_dir(&dir) else { return };
+        for item in rd.flatten() {
+            let name = item.file_name().to_string_lossy().into_owned();
+            let kept = name == keep.current || Some(&name) == keep.previous.as_ref();
+            if item.path().is_dir() && !kept {
+                let _ = std::fs::remove_dir_all(item.path());
+            }
+        }
+    }
+
+    fn compatible(&self, e: &ComponentEntry) -> bool {
+        e.min_app_version
+            .as_deref()
+            .is_none_or(|min| version_cmp(&self.app_version, min) != Ordering::Less)
+    }
+
+    fn is_current(&self, e: &ComponentEntry) -> bool {
+        match self.read_pointer(e) {
+            Ok(Some(p)) => {
+                p.current == e.version
+                    && self.store().join(&e.name).join(&p.current).join(Self::entry_path(e)).is_file()
+            }
+            _ => false,
+        }
+    }
+
+    fn status_of(&self, e: &ComponentEntry) -> ComponentStatus {
+        let (ptr, error) = match self.read_pointer(e) {
+            Ok(p) => (p, None),
+            Err(x) => (None, Some(x.to_string())),
+        };
+        let mut hints = (self.hints)(&e.name);
+        let have = ptr
+            .as_ref()
+            .map(|p| p.current.clone())
+            .into_iter()
+            .chain(hints.bundled.as_ref().filter(|b| b.path.is_file()).map(|b| b.version.clone()))
+            .max_by(|a, b| version_cmp(a, b));
+        // A manual path is only reported as "set": whether a file is there is not told to the window.
+        let manual_set = hints.manual.take().is_some();
+        let resolved = self.resolve_from(e, hints, ptr.clone());
+        ComponentStatus {
+            name: e.name.clone(),
+            installed: ptr.as_ref().map(|p| p.current.clone()),
+            previous: ptr.and_then(|p| p.previous),
+            available: e.version.clone(),
+            update_available: have.is_none_or(|h| version_cmp(&e.version, &h) == Ordering::Greater),
+            compatible: self.compatible(e),
+            busy: self.busy.is_busy(&e.name),
+            source: if manual_set { Some(Source::Manual) } else { resolved.as_ref().map(|r| r.source) },
+            active_version: if manual_set { None } else { resolved.and_then(|r| r.version) },
+            error,
+        }
+    }
+
+    fn resolve_from(&self, e: &ComponentEntry, hints: SourceHints, ptr: Option<Pointer>) -> Option<Resolved> {
+        if let Some(path) = hints.manual.filter(|p| p.is_file()) {
+            return Some(Resolved { path, version: None, source: Source::Manual });
+        }
+        let downloaded = ptr.and_then(|p| {
+            let path = self.store().join(&e.name).join(&p.current).join(Self::entry_path(e));
+            path.is_file().then_some(Resolved {
+                path,
+                version: Some(p.current),
+                source: Source::Downloaded,
+            })
+        });
+        let bundled = hints.bundled.filter(|b| b.path.is_file()).map(|b| Resolved {
+            path: b.path,
+            version: Some(b.version),
+            source: Source::Bundled,
+        });
+        match (downloaded, bundled) {
+            (Some(d), Some(b)) => {
+                let newer = version_cmp(d.version.as_deref().unwrap_or(""), b.version.as_deref().unwrap_or(""));
+                Some(if newer == Ordering::Greater { d } else { b })
+            }
+            (Some(one), None) | (None, Some(one)) => Some(one),
+            (None, None) => hints.legacy.filter(|p| p.is_file()).map(|path| Resolved {
+                path,
+                version: None,
+                source: Source::Legacy,
+            }),
+        }
+    }
+
+    /// Sweep the temp folders of dead runs, then make a fresh one for this update. `None` when the
+    /// version is already installed and intact.
+    fn start_update(&self, e: &ComponentEntry) -> Result<Option<PathBuf>, ComponentError> {
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        sweep_orphans_in(&self.store());
+        if self.is_current(e) {
+            return Ok(None);
+        }
+        let tmp_root = self.store().join(".tmp");
+        std::fs::create_dir_all(&tmp_root).map_err(|x| io_err("create", x))?;
+        let n = COUNTER.fetch_add(1, AtomicOrdering::Relaxed);
+        let tmp = tmp_root.join(format!("dl-{}-{n}", std::process::id()));
+        std::fs::create_dir(&tmp).map_err(|x| io_err("create", x))?;
+        Ok(Some(tmp))
+    }
+
+    /// Move the unpacked folder to `components/<name>/<version>/`. A folder of the same version is
+    /// first set aside as `.displaced-<version>` (inside the component folder, so no temp cleanup
+    /// can drop it); its path is returned and `undo_place` puts it back.
+    fn place(&self, e: &ComponentEntry, unpacked: &Path, hook: &Hook) -> Result<Option<PathBuf>, ComponentError> {
+        let comp_dir = self.store().join(&e.name);
+        std::fs::create_dir_all(&comp_dir).map_err(|x| io_err("create", x))?;
+        let ver_dir = self.ver_dir(e);
+        let displaced = comp_dir.join(format!(".displaced-{}", e.version));
+        if displaced.exists() {
+            // A crash once left it. Without the live folder it is the only copy: put it back.
+            if ver_dir.exists() {
+                return Err(ComponentError::Io(format!(
+                    "a set-aside folder is left at {}; check it and remove it by hand",
+                    displaced.display()
+                )));
+            }
+            rename_retry(&displaced, &ver_dir).map_err(|x| io_err("move", x))?;
+        }
+        let had_old = ver_dir.exists();
+        if had_old {
+            rename_retry(&ver_dir, &displaced).map_err(|x| io_err("move", x))?;
+        }
+        let kept = had_old.then_some(displaced);
+        if let Err(x) = rename_retry(unpacked, &ver_dir) {
+            self.undo_place(e, kept, hook)?;
+            return Err(io_err("move", x));
+        }
+        Ok(kept)
+    }
+
+    /// Remove the new version folder and put the set-aside one back. When that is impossible the
+    /// set-aside folder stays where it is and the error says where.
+    fn undo_place(&self, e: &ComponentEntry, displaced: Option<PathBuf>, hook: &Hook) -> Result<(), ComponentError> {
+        let ver_dir = self.ver_dir(e);
+        let _ = std::fs::remove_dir_all(&ver_dir);
+        let Some(kept) = displaced else { return Ok(()) };
+        if let Some(h) = hook {
+            h(Stage::Restoring);
+        }
+        rename_retry(&kept, &ver_dir).map_err(|_| ComponentError::RestoreFailed {
+            version: e.version.clone(),
+            kept_at: kept.display().to_string(),
+        })
+    }
+
+    /// Write the new pointer, then prune. A damaged old pointer is replaced, but nothing is pruned
+    /// then: the folders cannot be accounted for.
+    fn switch(&self, e: &ComponentEntry, alone: &AloneCheck) -> Result<(), ComponentError> {
+        alone.verify()?;
+        let old = self.read_pointer(e);
+        let previous = match &old {
+            Ok(Some(p)) if p.current == e.version => p.previous.clone(),
+            Ok(Some(p)) => Some(p.current.clone()),
+            _ => None,
+        }
+        .filter(|v| v != &e.version);
+        self.write_pointer(e, &e.version, previous.as_deref())?;
+        if old.is_ok() && alone.verify().is_ok() {
+            let next = Pointer { version: POINTER_FORMAT, current: e.version.clone(), previous };
+            self.prune(e, &next);
+        }
+        Ok(())
+    }
+
+    fn rollback(&self, e: &ComponentEntry, alone: &AloneCheck) -> Result<ComponentStatus, ComponentError> {
+        alone.verify()?;
+        let p = self.read_pointer(e)?.ok_or(ComponentError::NoPrevious)?;
+        let prev = p.previous.clone().ok_or(ComponentError::NoPrevious)?;
+        let file = self.store().join(&e.name).join(&prev).join(Self::entry_path(e));
+        if !file.is_file() {
+            return Err(ComponentError::MissingFile(prev));
+        }
+        self.write_pointer(e, &prev, Some(&p.current))?;
+        Ok(self.status_of(e))
+    }
+}
+
+// ---------- the manager ----------
+
+pub struct ComponentManager<F: Fetch, L: Launch> {
+    core: Arc<Core>,
+    fetch: F,
+    launch: L,
+    hook: Hook,
+}
+
+impl<F: Fetch, L: Launch + Clone + 'static> ComponentManager<F, L> {
+    /// `root` is the data folder; the store lives in `root/components`.
+    pub fn new(
+        root: PathBuf,
+        manifest: Manifest,
+        app_version: &str,
+        fetch: F,
+        launch: L,
+        busy: BusyRegistry,
+    ) -> Self {
+        Self {
+            core: Arc::new(Core {
+                root,
+                manifest,
+                app_version: app_version.to_string(),
+                busy,
+                hints: Box::new(|_| SourceHints::default()),
+            }),
+            fetch,
+            launch,
+            hook: None,
+        }
+    }
+
+    pub fn with_hints(mut self, hints: Hints) -> Self {
+        Arc::get_mut(&mut self.core).expect("hints are set before the manager is shared").hints = hints;
+        self
+    }
+
+    /// Tests only: `f` runs at each `Stage` of `update`.
+    #[cfg(test)]
+    pub fn with_checkpoint(mut self, f: impl Fn(Stage) + Send + Sync + 'static) -> Self {
+        self.hook = Some(Arc::new(f));
+        self
+    }
+
+    fn checkpoint(&self, stage: Stage) {
+        if let Some(h) = &self.hook {
+            h(stage);
+        }
+    }
+
+    pub async fn statuses(&self) -> Vec<ComponentStatus> {
+        let core = self.core.clone();
+        blocking(move || core.manifest.components.iter().map(|e| core.status_of(e)).collect())
+            .await
+            .unwrap_or_default()
+    }
+
+    /// The state of one component; a damaged pointer is an error.
+    pub async fn check(&self, name: &str) -> Result<ComponentStatus, ComponentError> {
+        let e = self.core.entry_of(name)?.clone();
+        let core = self.core.clone();
+        let status = blocking(move || core.status_of(&e)).await?;
+        if status.error.is_some() {
+            return Err(ComponentError::PointerCorrupt(name.to_string()));
+        }
+        Ok(status)
+    }
+
+    /// Remove the temp folders a crashed run left in `components/.tmp` (none of this process's).
+    // The app start uses `sweep_orphans_in` (no settings needed); this is the same for a manager.
+    #[allow(dead_code)]
+    pub async fn sweep_orphans(&self) {
+        let store = self.core.store();
+        let _ = blocking(move || sweep_orphans_in(&store)).await;
+    }
+
+    /// The file to run: manual path > the newer of downloaded and bundled (a tie goes to bundled)
+    /// > an old `v2t/bin` file. The version is the manifest's, never `--version`.
+    ///
+    /// Order for a job: **first `busy_guard`, then `resolve`**, and keep the guard until the job
+    /// ends. Resolving first leaves a gap in which an update may switch the file away. This does
+    /// a few `is_file` checks: call it from a blocking context.
+    // Not used yet: the pipeline (cards 112/114) takes the file through it.
+    #[allow(dead_code)]
+    pub fn resolve(&self, name: &str) -> Option<Resolved> {
+        let e = self.core.manifest.get(name)?;
+        let hints = (self.core.hints)(name);
+        let ptr = self.core.read_pointer(e).ok().flatten();
+        self.core.resolve_from(e, hints, ptr)
+    }
+
+    /// A running job holds the component for as long as it keeps the guard; refused (`Busy`) while
+    /// the component is being updated or rolled back. Take it before `resolve`.
+    // Not used yet: the pipeline (cards 112/114) and the screen (115) take it.
+    #[allow(dead_code)]
+    pub fn busy_guard(&self, name: &str) -> Result<BusyGuard, ComponentError> {
+        self.core.busy.hold(name)
+    }
+
+    pub async fn update(
+        &self,
+        name: &str,
+        cancel: &CancellationToken,
+    ) -> Result<ComponentStatus, ComponentError> {
+        let e = self.core.entry_of(name)?.clone();
+        validate_entry(&e)?;
+        if !self.core.compatible(&e) {
+            return Err(ComponentError::Incompatible {
+                need: e.min_app_version.clone().unwrap_or_default(),
+                have: self.core.app_version.clone(),
+            });
+        }
+        let hold = self.core.busy.hold_exclusive(name)?;
+        not_cancelled(cancel)?;
+
+        let core = self.core.clone();
+        let e2 = e.clone();
+        let started = blocking(move || core.start_update(&e2)).await??;
+        if let Some(tmp) = started {
+            let result = self.run_update(&e, &tmp, cancel, &hold).await;
+            // Removed on every exit; a run that dies before this leaves `dl-*` for the next sweep.
+            let _ = blocking(move || std::fs::remove_dir_all(tmp)).await;
+            result?;
+        }
+        let core = self.core.clone();
+        blocking(move || core.status_of(&e)).await
+    }
+
+    async fn run_update(
+        &self,
+        e: &ComponentEntry,
+        tmp: &Path,
+        cancel: &CancellationToken,
+        hold: &BusyGuard,
+    ) -> Result<(), ComponentError> {
+        let payload = tmp.join("payload");
+        self.fetch.download(&e.url, &payload, e.size, cancel).await?;
+        self.checkpoint(Stage::Downloaded);
+        not_cancelled(cancel)?;
+
+        // The checksum first; nothing is unpacked or run before it matches.
+        let unpacked = tmp.join("unpacked");
+        {
+            let (payload, unpacked, e) = (payload.clone(), unpacked.clone(), e.clone());
+            blocking(move || verify_and_unpack(&payload, &unpacked, &e)).await??;
+        }
+        self.checkpoint(Stage::Unpacked);
+        not_cancelled(cancel)?;
+
+        let (core, e2, hook) = (self.core.clone(), e.clone(), self.hook.clone());
+        let displaced = blocking(move || core.place(&e2, &unpacked, &hook)).await??;
+
+        match self.test_and_switch(e, hold, cancel).await {
+            Ok(()) => Ok(()),
+            Err(err) => {
+                let (core, e2, hook) = (self.core.clone(), e.clone(), self.hook.clone());
+                blocking(move || core.undo_place(&e2, displaced, &hook)).await??;
+                Err(err)
+            }
+        }
+    }
+
+    async fn test_and_switch(
+        &self,
+        e: &ComponentEntry,
+        hold: &BusyGuard,
+        cancel: &CancellationToken,
+    ) -> Result<(), ComponentError> {
+        self.checkpoint(Stage::Placed);
+        not_cancelled(cancel)?;
+        let ver_dir = self.core.ver_dir(e);
+        let exe = ver_dir.join(Core::entry_path(e));
+        let (launch, args) = (self.launch.clone(), e.probe_args.clone());
+        blocking(move || launch.probe(&exe, &args, &ver_dir, PROBE_TIMEOUT))
+            .await?
+            .map_err(ComponentError::ProbeFailed)?;
+        self.checkpoint(Stage::Probed);
+        not_cancelled(cancel)?;
+        let (core, e2, alone) = (self.core.clone(), e.clone(), hold.alone_check());
+        blocking(move || core.switch(&e2, &alone)).await?
+    }
+
+    /// One after another; a failure of one stops nothing. One token for the whole batch: cancelling
+    /// it stops the running component and every one after it.
+    pub async fn update_all(
+        &self,
+        cancel: &CancellationToken,
+    ) -> Vec<(String, Result<ComponentStatus, ComponentError>)> {
+        let names: Vec<String> = self.core.manifest.components.iter().map(|c| c.name.clone()).collect();
+        let mut out = Vec::new();
+        for name in names {
+            let r = self.update(&name, cancel).await;
+            out.push((name, r));
+        }
+        out
+    }
+
+    /// Current and previous trade places; the replaced one stays stored as the previous.
+    pub async fn rollback(&self, name: &str) -> Result<ComponentStatus, ComponentError> {
+        let e = self.core.entry_of(name)?.clone();
+        let hold = self.core.busy.hold_exclusive(name)?;
+        let (core, alone) = (self.core.clone(), hold.alone_check());
+        blocking(move || core.rollback(&e, &alone)).await?
+    }
+}
+
+// ---------- checksum and unpacking (blocking) ----------
+
+fn verify_and_unpack(payload: &Path, unpacked: &Path, e: &ComponentEntry) -> Result<(), ComponentError> {
+    let mut hasher = Sha256::new();
+    let mut f = std::fs::File::open(payload).map_err(|x| io_err("open", x))?;
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        let n = f.read(&mut buf).map_err(|x| io_err("read", x))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    let got = hex::encode(hasher.finalize());
+    let expected = e.sha256.trim().to_ascii_lowercase();
+    if got != expected {
+        return Err(ComponentError::Checksum { expected, got });
+    }
+    std::fs::create_dir_all(unpacked).map_err(|x| io_err("create", x))?;
+    let modes = match e.archive {
+        ArchiveKind::File => {
+            let rel = safe_rel_path(&e.files[0]).ok_or_else(|| bad("unsafe file name"))?;
+            let dest = unpacked.join(rel);
+            if let Some(parent) = dest.parent() {
+                std::fs::create_dir_all(parent).map_err(|x| io_err("create", x))?;
+            }
+            std::fs::copy(payload, &dest).map_err(|x| io_err("copy", x))?;
+            HashMap::new()
+        }
+        ArchiveKind::Zip => unpack_zip(payload, unpacked)?,
+    };
+    for name in &e.files {
+        let rel = safe_rel_path(name).ok_or_else(|| bad("unsafe file name"))?;
+        if !unpacked.join(rel).is_file() {
+            return Err(ComponentError::MissingFile(name.clone()));
+        }
+    }
+    apply_modes(unpacked, e, &modes)
+}
+
+/// Unpack and report the unix mode of each file (by relative path).
+fn unpack_zip(zip_path: &Path, dest: &Path) -> Result<HashMap<PathBuf, Option<u32>>, ComponentError> {
+    let unsafe_entry = |n: &str| ComponentError::UnsafeArchive(format!("path {n:?}"));
+    let file = std::fs::File::open(zip_path).map_err(|x| io_err("open", x))?;
+    let mut archive = zip::ZipArchive::new(file)
+        .map_err(|x| ComponentError::UnsafeArchive(format!("not a readable zip: {x}")))?;
+    // All names are judged before the first byte is written.
+    let mut plan = Vec::new();
+    for i in 0..archive.len() {
+        let entry = archive
+            .by_index(i)
+            .map_err(|x| ComponentError::UnsafeArchive(format!("entry {i}: {x}")))?;
+        let raw = entry.name().to_string();
+        let rel = safe_rel_path(&raw).ok_or_else(|| unsafe_entry(&raw))?;
+        let mode = entry.unix_mode();
+        if mode.is_some_and(|m| m & 0o170000 == 0o120000) {
+            return Err(ComponentError::UnsafeArchive(format!("link {raw:?}")));
+        }
+        plan.push((i, rel, raw.ends_with('/') || raw.ends_with('\\'), mode));
+    }
+    let mut modes = HashMap::new();
+    let mut budget = MAX_UNPACKED;
+    for (i, rel, is_dir, mode) in plan {
+        let target = dest.join(&rel);
+        if is_dir {
+            std::fs::create_dir_all(&target).map_err(|x| io_err("create", x))?;
+            continue;
+        }
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent).map_err(|x| io_err("create", x))?;
+        }
+        let mut entry = archive.by_index(i).map_err(|x| io_err("zip", x))?;
+        let mut out = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&target)
+            .map_err(|x| io_err("create", x))?;
+        let copied = std::io::copy(&mut (&mut entry).take(budget + 1), &mut out)
+            .map_err(|x| io_err("unpack", x))?;
+        if copied > budget {
+            return Err(ComponentError::TooLarge);
+        }
+        budget -= copied;
+        modes.insert(rel, mode);
+    }
+    Ok(modes)
+}
+
+/// Unix: files named in the manifest may be executable (the entry always is); all others 0o644.
+#[cfg(unix)]
+fn apply_modes(unpacked: &Path, e: &ComponentEntry, modes: &HashMap<PathBuf, Option<u32>>) -> Result<(), ComponentError> {
+    use std::os::unix::fs::PermissionsExt;
+    fn walk(dir: &Path, base: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
+        for item in std::fs::read_dir(dir)? {
+            let p = item?.path();
+            if p.is_dir() {
+                walk(&p, base, out)?;
+            } else if let Ok(rel) = p.strip_prefix(base) {
+                out.push(rel.to_path_buf());
+            }
+        }
+        Ok(())
+    }
+    let named: HashSet<PathBuf> = e.files.iter().filter_map(|f| safe_rel_path(f)).collect();
+    let entry = safe_rel_path(&e.entry);
+    let mut all = Vec::new();
+    walk(unpacked, unpacked, &mut all).map_err(|x| io_err("walk", x))?;
+    for rel in all {
+        let mode = final_mode(
+            named.contains(&rel),
+            entry.as_ref() == Some(&rel),
+            modes.get(&rel).copied().flatten(),
+        );
+        std::fs::set_permissions(unpacked.join(&rel), std::fs::Permissions::from_mode(mode))
+            .map_err(|x| io_err("chmod", x))?;
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn apply_modes(_: &Path, _: &ComponentEntry, _: &HashMap<PathBuf, Option<u32>>) -> Result<(), ComponentError> {
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "components_tests.rs"]
+mod tests;
