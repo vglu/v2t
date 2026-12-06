@@ -40,7 +40,7 @@ fn apply_win_no_window(cmd: &mut std::process::Command) {
 pub fn kill_process_tree(pid: u32) {
     #[cfg(windows)]
     {
-        let mut c = std::process::Command::new("taskkill");
+        let mut c = std::process::Command::new(crate::hardening::windows_system_tool("taskkill.exe"));
         c.args(["/PID", &pid.to_string(), "/T", "/F"]);
         apply_win_no_window(&mut c);
         let _ = c.status();

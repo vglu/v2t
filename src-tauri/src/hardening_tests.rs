@@ -17,7 +17,7 @@ fn csp_is_set_and_closed() {
         .expect("csp must be a string, not null")
         .to_string();
     assert!(csp.contains("default-src 'self'"), "{csp}");
-    assert!(!csp.contains("unsafe-eval"), "{csp}");
+    assert!(!csp.replace("wasm-unsafe-eval", "").contains("unsafe-eval"), "{csp}");
     assert!(csp.contains("'wasm-unsafe-eval'"), "{csp}");
     assert!(!csp.contains("script-src 'self' 'unsafe-inline'"), "{csp}");
     assert!(csp.contains("object-src 'none'"), "{csp}");

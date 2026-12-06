@@ -204,15 +204,12 @@ fn only_the_settings_decide_whether_config_files_are_read() {
         for _ in text.matches("from_ignore_setting(") {
             conversions.push(name.clone());
         }
-        // The bare command gets no settings: unless told otherwise, it ignores.
-        if name == "lib.rs" {
-            assert!(text.contains("from_ignore_setting(yt_dlp_ignore_config.unwrap_or(true))"));
-        }
+        // The bare `prepare_media_audio` command is gone (card 63): only the settings convert.
         if name == "settings.rs" {
             assert!(text.contains("from_ignore_setting(self.yt_dlp_ignore_config)"));
         }
     }
     conversions.sort();
     assert_eq!(literals, Vec::<String>::new());
-    assert_eq!(conversions, ["lib.rs", "settings.rs"]);
+    assert_eq!(conversions, ["settings.rs"]);
 }

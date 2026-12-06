@@ -99,11 +99,18 @@ pub fn resolve_diarize_script(settings: &AppSettings, python: &Path) -> Option<P
         .find(|c| c.is_file())
 }
 
-/// Dev / portable places for `run_diarize.py`.
+/// Portable (`tools/diarize` next to the exe) and, in debug builds, the repository
+/// root above `src-tauri/target/debug`. All absolute: the working directory is never
+/// searched, because a script planted there would run with the Hugging Face token.
 pub(crate) fn diarize_script_candidates(exe: Option<&Path>) -> Vec<PathBuf> {
-    let mut list = vec![PathBuf::from("tools/diarize/run_diarize.py")];
-    if let Some(dir) = exe.and_then(Path::parent) {
-        list.push(dir.join("tools/diarize/run_diarize.py"));
+    let Some(dir) = exe.and_then(Path::parent) else {
+        return Vec::new();
+    };
+    let tail = "tools/diarize/run_diarize.py";
+    let mut list = vec![dir.join(tail)];
+    #[cfg(debug_assertions)]
+    if let Some(root) = dir.ancestors().nth(3) {
+        list.push(root.join(tail));
     }
     list
 }

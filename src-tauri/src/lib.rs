@@ -191,34 +191,14 @@ fn save_failed_links(
     failed_links::save_failed_links_sidecar(&p, &failed_urls, &unsupported_urls, copy.as_deref())
 }
 
+/// "Open file" for a result: only an existing document of a type the app writes.
 #[tauri::command]
-async fn prepare_media_audio(
-    source: String,
-    source_kind: String,
-    ffmpeg_path_override: Option<String>,
-    yt_dlp_path_override: Option<String>,
-    yt_dlp_js_runtimes: Option<String>,
-    // The command gets no settings; a caller that does not say gets the default.
-    yt_dlp_ignore_config: Option<bool>,
-) -> Result<pipeline::PrepareAudioResult, String> {
-    let never = CancellationToken::new();
-    pipeline::prepare_media_audio(
-        None,
-        source,
-        source_kind,
-        ffmpeg_path_override,
-        yt_dlp_path_override,
-        yt_dlp_js_runtimes,
-        None,
-        yt_dlp_args::YtDlpConfigFiles::from_ignore_setting(yt_dlp_ignore_config.unwrap_or(true)),
-        &never,
-        false,
-        None,
-        None,
-        None,
-        None,
-    )
-    .await
+fn open_result_file(path: String) -> Result<(), String> {
+    let path = std::path::Path::new(&path);
+    if !hardening::is_openable_result(path) {
+        return Err(format!("Not an openable result file: {}", path.display()));
+    }
+    tauri_plugin_opener::open_path(path, None::<&str>).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -989,7 +969,7 @@ pub fn run() {
             check_dependencies,
             scan_media_folder,
             expand_media_paths,
-            prepare_media_audio,
+            open_result_file,
             browser_queue_job_finish,
             release_queue_job_slot,
             begin_browser_queue_job,

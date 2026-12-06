@@ -80,7 +80,13 @@ pub fn default_documents_dir(app: &AppHandle) -> Result<PathBuf, String> {
 /// Used in Preferences → Tools to warn if the binary is older than 60 days.
 #[tauri::command]
 pub async fn yt_dlp_version(yt_dlp_path_override: Option<String>) -> Result<String, String> {
-    let yt_dlp = deps::resolve_tool_path(yt_dlp_path_override.as_deref(), "yt-dlp")
+    // The webview sends this path: it runs only if it looks like yt-dlp itself,
+    // otherwise the app's own copy is used (card 63).
+    let override_ok = yt_dlp_path_override
+        .as_deref()
+        .map(str::trim)
+        .filter(|p| crate::hardening::is_yt_dlp_candidate(Path::new(p)));
+    let yt_dlp = deps::resolve_tool_path(override_ok, "yt-dlp")
         .ok_or_else(|| {
             "yt-dlp not found (set yt-dlp path in Preferences → Tools)".to_string()
         })?;

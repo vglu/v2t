@@ -202,13 +202,23 @@ async fn rest_keeps_its_other_answers() {
     );
 }
 
-/// The real `prepare_media_audio` command. The tool overrides point nowhere and
-/// no tool lies next to the test binary, so no process can be started.
+/// The real `pipeline::prepare_media_audio` (the Tauri command is gone, card 63).
+/// The tool overrides point nowhere and no tool lies next to the test binary, so no
+/// process can be started.
 #[tokio::test]
 async fn interface_command_refuses_a_url_source_starting_with_dash() {
-    let error = crate::prepare_media_audio(
+    let never = tokio_util::sync::CancellationToken::new();
+    let error = crate::pipeline::prepare_media_audio(
+        None,
         "  --exec=calc".to_string(),
         "url".to_string(),
+        None,
+        None,
+        None,
+        None,
+        crate::yt_dlp_args::YtDlpConfigFiles::from_ignore_setting(true),
+        &never,
+        false,
         None,
         None,
         None,
