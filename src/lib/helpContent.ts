@@ -21,6 +21,8 @@ export type HelpBlock =
   | { p: string }
   | { h: string }
   | { list: string[]; ordered?: boolean }
+  /** A paragraph that is a link to another section of the help. */
+  | { to: HelpSectionId; label: string }
   /** Buttons "Open in settings". */
   | { links: SettingKey[] }
   /** One frequent failure, headed by the words the screen itself uses. */
@@ -51,6 +53,7 @@ const section = (id: HelpSectionId, blocks: HelpBlock[], title = `guide.${id}.ti
 
 export const HELP_SECTIONS: readonly HelpSection[] = [
   section("text", [
+    { p: "guide.text.simple" },
     { p: "guide.text.intro" },
     { list: numbered("guide.text.step", 5), ordered: true },
     { p: "guide.text.subtitles" },
@@ -59,18 +62,23 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
   section(
     "summary",
     [
+      { p: "guide.summary.audience" },
       { p: "brief.intro" },
       { h: "brief.requirements_title" },
       { list: ["brief.req_key", "brief.req_video", "brief.req_vtt"] },
+      { h: "brief.privacy_title" },
+      { p: "brief.privacy" },
+      { to: "internet", label: "guide.summary.to_internet" },
       { h: "guide.summary.choose_title" },
       { list: numbered("guide.summary.choose", 3) },
       { links: ["briefProvider"] },
       { h: "guide.summary.steps_title" },
       { list: numbered("guide.summary.step", 3), ordered: true },
-      { h: "brief.privacy_title" },
-      { p: "brief.privacy" },
       { h: "brief.output_title" },
       { p: "brief.output" },
+      { h: "guide.summary.wrong_title" },
+      { p: "guide.summary.wrong" },
+      { p: "guide.summary.speakers" },
       { h: "brief.cost_title" },
       { p: "brief.cost" },
     ],
@@ -85,7 +93,17 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
   ]),
   section("internet", [
     { p: "guide.internet.intro" },
-    { list: numbered("guide.internet.item", 7) },
+    { h: "guide.internet.usual_title" },
+    { list: ["guide.internet.item1", "guide.internet.item2", "guide.internet.item6"] },
+    { h: "guide.internet.optional_title" },
+    {
+      list: [
+        "guide.internet.item3",
+        "guide.internet.item5",
+        "guide.internet.item4",
+        "guide.internet.item7",
+      ],
+    },
     { p: "guide.internet.ask" },
     { links: ["transcriptionMode", "briefProvider", "visionMode", "apiServer"] },
   ]),
@@ -93,22 +111,28 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
     { p: "guide.youtube.when" },
     { p: "guide.youtube.reads" },
     { h: "guide.youtube.account_title" },
+    { p: "guide.youtube.account_note" },
     { list: numbered("guide.youtube.step", 4), ordered: true },
     { p: "guide.youtube.browsers" },
     { links: ["cookiesFromBrowser"] },
   ]),
   section("limits", [
-    { list: numbered("guide.limits.item", 7) },
+    { h: "guide.limits.everyone_title" },
+    { list: [6, 1, 2, 7, 5].map((n) => `guide.limits.item${n}`) },
+    { h: "guide.limits.more_title" },
+    { list: ["guide.limits.item3", "guide.limits.item4"] },
     { h: "guide.limits.systems_title" },
     { list: numbered("guide.limits.system", 3) },
   ]),
   section("trouble", [
     { p: "guide.trouble.intro" },
+    { h: "guide.trouble.everyone_title" },
     ...failure("botCheck", ["cookiesFromBrowser"]),
     ...failure("rateLimited", []),
     ...failure("componentMissing", []),
-    ...failure("badKey", ["briefProvider", "transcriptionMode"]),
     ...failure("noSpeech", ["language"]),
+    { h: "guide.trouble.more_title" },
+    ...failure("badKey", ["briefProvider", "transcriptionMode"]),
   ]),
 ];
 

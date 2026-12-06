@@ -102,7 +102,7 @@ describe("help statements", () => {
     // The default recognition is the online service (`transcriptionMode: "httpApi"`).
     expect(defaultAppSettings.transcriptionMode).toBe("httpApi");
     expect(words.guide.internet.intro).toMatch(/by default|изначально|спочатку/i);
-    expect(words.guide.internet.intro).toMatch(/online service|онлайн-сервис/i);
+    expect(words.guide.internet.intro).toMatch(/online service|онлайн-серв[иі]с/i);
     expect(words.guide.internet.item1).not.toMatch(
       /passed to the site|передаётся сайту|передається сайту/i,
     );

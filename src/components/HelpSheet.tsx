@@ -93,9 +93,25 @@ export function HelpSheet({
     }
     if ("error" in item) {
       return (
-        <h4 key={at}>
+        <h5 key={at}>
           {other(`shell:errors.${item.error}.what`, { service: t("guide.trouble.service") })}
-        </h4>
+        </h5>
+      );
+    }
+    if ("to" in item) {
+      return (
+        <p key={at}>
+          <a
+            href={`#help-${item.to}`}
+            className="help-jump"
+            onClick={(e) => {
+              e.preventDefault();
+              goTo(item.to);
+            }}
+          >
+            {t(item.label)}
+          </a>
+        </p>
       );
     }
     if (!onOpenSetting) return null;

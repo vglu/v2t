@@ -1832,6 +1832,19 @@ button.preferences-depth-tab--active:hover:not(:disabled) {
   font-size: 15px;
 }
 
+.help-article h5 {
+  margin: var(--space-3) 0 var(--space-1);
+  font-size: 14px;
+}
+
+.help-jump {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: inherit;
+  text-decoration: underline;
+}
+
 .help-article p,
 .help-steps,
 .help-list {
