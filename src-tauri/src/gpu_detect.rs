@@ -88,7 +88,9 @@ fn detect_gpu_names_windows() -> Vec<String> {
 
     // PowerShell is present on every supported Windows. Avoids pulling in a WMI crate
     // (which would add COM/winapi dependencies) for a one-line query.
-    let mut cmd = Command::new("powershell");
+    let mut cmd = Command::new(crate::hardening::windows_system_tool(
+        r"WindowsPowerShell\v1.0\powershell.exe",
+    ));
     cmd.args([
         "-NoProfile",
         "-NonInteractive",

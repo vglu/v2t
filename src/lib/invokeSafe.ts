@@ -5,7 +5,6 @@ import type {
   StageFailure,
 } from "../types/job";
 import { StageError } from "../types/job";
-import type { PrepareAudioResult } from "../types/pipeline";
 import type {
   AppSettings,
   CostEstimate,
@@ -113,33 +112,6 @@ export async function expandMediaPaths(
     });
   } catch {
     return null;
-  }
-}
-
-export async function prepareMediaAudio(
-  source: string,
-  sourceKind: "url" | "file",
-  ffmpegPath: string | null,
-  ytDlpPath: string | null,
-  ytDlpJsRuntimes: string | null = null,
-): Promise<PrepareAudioResult> {
-  try {
-    const { invoke } = await import("@tauri-apps/api/core");
-    return await invoke<PrepareAudioResult>("prepare_media_audio", {
-      source,
-      sourceKind,
-      ffmpegPathOverride: ffmpegPath,
-      ytDlpPathOverride: ytDlpPath,
-      ytDlpJsRuntimes,
-    });
-  } catch (e) {
-    const msg =
-      typeof e === "string"
-        ? e
-        : e instanceof Error
-          ? e.message
-          : "invoke failed (run inside Tauri app)";
-    throw new Error(msg);
   }
 }
 

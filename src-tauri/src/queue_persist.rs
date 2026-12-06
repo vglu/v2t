@@ -389,6 +389,30 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// "Open file" trusts the `transcriptPath` of readable rows only (card 63): a row
+    /// the window saved without the stage statuses is set aside, so it names no file.
+    #[test]
+    fn only_a_complete_row_can_name_the_file_of_a_record() {
+        let (dir, conn) = temp_db();
+        let mut complete = sample_item("complete", "done", "done");
+        complete["transcriptPath"] = json!("C:\\Elsewhere\\a.txt");
+        let incomplete = json!({
+            "id": "incomplete", "source": "s", "status": "done",
+            "transcriptPath": "C:\\Elsewhere\\b.txt",
+        });
+        save_queue(&conn, &[complete, incomplete]).unwrap();
+
+        let paths: Vec<String> = load_queue_state(&conn)
+            .unwrap()
+            .items
+            .iter()
+            .filter_map(|item| item["transcriptPath"].as_str().map(str::to_string))
+            .collect();
+        assert_eq!(paths, ["C:\\Elsewhere\\a.txt"]);
+        assert_eq!(unread_row_count(&conn).unwrap(), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn empty_save_clears() {
         let (dir, conn) = temp_db();

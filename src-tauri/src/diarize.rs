@@ -93,29 +93,26 @@ pub fn resolve_diarize_script(settings: &AppSettings, python: &Path) -> Option<P
             return Some(scripts);
         }
     }
-    // Dev / portable: tools/diarize next to repo or next to the executable.
-    let candidates = [
-        PathBuf::from("tools/diarize/run_diarize.py"),
-        std::env::current_exe()
-            .ok()
-            .and_then(|e| e.parent().map(|p| p.join("tools/diarize/run_diarize.py")))
-            .unwrap_or_default(),
-        std::env::current_exe()
-            .ok()
-            .and_then(|e| {
-                e.parent()
-                    .and_then(|p| p.parent())
-                    .and_then(|p| p.parent())
-                    .map(|p| p.join("tools/diarize/run_diarize.py"))
-            })
-            .unwrap_or_default(),
-    ];
-    for c in candidates {
-        if c.is_file() {
-            return Some(c);
-        }
+    let exe = std::env::current_exe().ok();
+    diarize_script_candidates(exe.as_deref())
+        .into_iter()
+        .find(|c| c.is_file())
+}
+
+/// Portable (`tools/diarize` next to the exe) and, in debug builds, the repository
+/// root above `src-tauri/target/debug`. All absolute: the working directory is never
+/// searched, because a script planted there would run with the Hugging Face token.
+pub(crate) fn diarize_script_candidates(exe: Option<&Path>) -> Vec<PathBuf> {
+    let Some(dir) = exe.and_then(Path::parent) else {
+        return Vec::new();
+    };
+    let tail = "tools/diarize/run_diarize.py";
+    let mut list = vec![dir.join(tail)];
+    #[cfg(debug_assertions)]
+    if let Some(root) = dir.ancestors().nth(3) {
+        list.push(root.join(tail));
     }
-    None
+    list
 }
 
 /// Run the Python sidecar and return speaker turns.

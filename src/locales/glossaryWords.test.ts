@@ -71,7 +71,7 @@ export function usedPatterns(codes: Record<string, string>): RegExp[] {
 }
 
 function forbidden(lang: string): { words: RegExp[]; except: string[] } {
-  const block = glossary.match(/```forbidden\n([\s\S]*?)```/)?.[1] ?? "";
+  const block = glossary.replace(/\r\n/g, "\n").match(/```forbidden\n([\s\S]*?)```/)?.[1] ?? "";
   const line = (name: string) =>
     (block.split("\n").find((l) => l.startsWith(`${name}:`)) ?? "").slice(name.length + 1).split(" | ").map((s) => s.trim()).filter(Boolean);
   return {

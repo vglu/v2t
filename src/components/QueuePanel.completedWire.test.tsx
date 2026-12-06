@@ -92,8 +92,8 @@ describe("a completed Acquire answer keeps the transcript path", () => {
     openRecord();
     await click(screen.getByRole("button", { name: "Open text file" }));
 
-    // The opener plugin is imported on first use, which can be slow.
-    await waitFor(() => expect(argsOf("plugin:opener|open_path")).toMatchObject({ path: PATH }), {
+    // The app's own command, not the opener plugin's open_path (card 63).
+    await waitFor(() => expect(argsOf("open_result_file")).toMatchObject({ path: PATH }), {
       timeout: WAIT_MS,
     });
   });

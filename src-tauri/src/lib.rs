@@ -98,6 +98,9 @@ mod whisper_bottle_macos;
 mod whisper_catalog;
 mod whisper_local;
 mod net_pacing;
+mod hardening;
+#[cfg(test)]
+mod hardening_tests;
 mod yt_dlp_args;
 #[cfg(test)]
 mod yt_dlp_args_tests;
@@ -179,43 +182,27 @@ fn save_failed_links(
     failed_urls: Vec<String>,
     unsupported_urls: Vec<String>,
     copy_to_dir: Option<String>,
+    app: tauri::AppHandle,
 ) -> Result<u32, String> {
     let p = std::path::PathBuf::from(links_file_path.trim());
     let copy = copy_to_dir
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .map(|s| std::path::PathBuf::from(s));
+    // The window names the paths, so they are not trusted (card 63).
+    let settings = settings::load(&app)?;
+    hardening::check_links_target(&p, copy.as_deref(), settings.output_dir.as_deref())?;
     failed_links::save_failed_links_sidecar(&p, &failed_urls, &unsupported_urls, copy.as_deref())
 }
 
+/// "Open file" for a result: only a document of a type the app writes that lies in
+/// the results folder or is the file of a stored record (links are resolved).
 #[tauri::command]
-async fn prepare_media_audio(
-    source: String,
-    source_kind: String,
-    ffmpeg_path_override: Option<String>,
-    yt_dlp_path_override: Option<String>,
-    yt_dlp_js_runtimes: Option<String>,
-    // The command gets no settings; a caller that does not say gets the default.
-    yt_dlp_ignore_config: Option<bool>,
-) -> Result<pipeline::PrepareAudioResult, String> {
-    let never = CancellationToken::new();
-    pipeline::prepare_media_audio(
-        None,
-        source,
-        source_kind,
-        ffmpeg_path_override,
-        yt_dlp_path_override,
-        yt_dlp_js_runtimes,
-        None,
-        yt_dlp_args::YtDlpConfigFiles::from_ignore_setting(yt_dlp_ignore_config.unwrap_or(true)),
-        &never,
-        false,
-        None,
-        None,
-        None,
-        None,
-    )
-    .await
+fn open_result_file(app: tauri::AppHandle, path: String) -> Result<(), String> {
+    let settings = settings::load(&app)?;
+    let records = record_transcripts(app);
+    let real = hardening::locate_openable_result(&path, settings.output_dir.as_deref(), &records)?;
+    tauri_plugin_opener::open_path(&real, None::<&str>).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -986,7 +973,7 @@ pub fn run() {
             check_dependencies,
             scan_media_folder,
             expand_media_paths,
-            prepare_media_audio,
+            open_result_file,
             browser_queue_job_finish,
             release_queue_job_slot,
             begin_browser_queue_job,

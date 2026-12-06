@@ -971,8 +971,9 @@ export function QueuePanel({
 
   async function openTranscriptFile(path: string) {
     try {
-      const { openPath } = await import("@tauri-apps/plugin-opener");
-      await openPath(path);
+      // Opened by the app itself: only a result document, never a program (card 63).
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke("open_result_file", { path });
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       appendLog(t("error.open_file", { message: msg }));
