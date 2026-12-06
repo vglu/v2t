@@ -3,8 +3,10 @@
 // Needs a build that opens the WebView2 debug port (the env var WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
 // does not reach this app: Tauri sets the browser arguments itself, see the report of card 63):
 //   CARGO_TARGET_DIR=target-live npx tauri build --debug --no-bundle --config e2e-live/tauri.live.conf.json
-// The exe lands in target-live/debug (git-ignored), so the usual src-tauri/target/debug build
-// never carries a debug port. The port is the one in that file (9223; 9222 is often taken by
+// (a relative CARGO_TARGET_DIR counts from src-tauri, so the exe lands in
+// src-tauri/target-live/debug/v2t.exe; an absolute one lands where it says: then set V2T_EXE).
+// Both src-tauri/target-live and target-live are git-ignored, and the usual src-tauri/target/debug
+// build never carries a debug port. The port is the one in that file (9223; 9222 is often taken by
 // someone's Chrome); WebView2 listens on 127.0.0.1 only (see the "listens on" step).
 // V2T_EXE=<path to the exe> overrides the exe.
 import { spawn, spawnSync } from "node:child_process";
@@ -17,7 +19,13 @@ const PORT = Number(
   /remote-debugging-port=(\d+)/.exec(fs.readFileSync(path.join(import.meta.dirname, "tauri.live.conf.json"), "utf8"))?.[1],
 );
 const root = path.resolve(import.meta.dirname, "..");
-const exe = process.env.V2T_EXE ?? path.join(root, "target-live", "debug", "v2t.exe");
+// A relative CARGO_TARGET_DIR is taken from src-tauri, so the build lands in src-tauri/target-live.
+const exe =
+  process.env.V2T_EXE ??
+  [path.join(root, "src-tauri", "target-live", "debug", "v2t.exe"), path.join(root, "target-live", "debug", "v2t.exe")].find((p) =>
+    fs.existsSync(p),
+  ) ??
+  path.join(root, "src-tauri", "target-live", "debug", "v2t.exe");
 const stamp = new Date().toISOString().replace(/[:.]/g, "-");
 const iso = path.join(root, ".scratch", "live-run", stamp);
 // A profile with the standard layout: Windows expands the known folders (AppData, Documents)
@@ -295,14 +303,35 @@ try {
   const sNow = await invoke("load_settings");
   if (sNow.ok) {
     await invoke("save_settings", { settings: { ...sNow.value, outputDir: resultsDir } });
-    const sv = await invoke("save_ui_queue", {
-      items: [{ id: "live-open-1", source: "live-open", status: "done", transcriptPath: ofRecord }],
-    });
-    step("Open file: a queue record with transcriptPath is saved", sv.ok, sv.error ?? "");
+    // The window owns the stored queue and saves its own rows again from time to time, which
+    // drops this one (seen live: the row was gone 3 s later). So the record is stored right
+    // before each open, and read back as the app reads it: id, source and both stage
+    // statuses are needed, else the row is set aside unread.
+    const storeRecord = async (label) => {
+      const sv = await invoke("save_ui_queue", {
+        items: [
+          {
+            id: "live-open-1",
+            kind: "url",
+            source: "live-open",
+            displayLabel: "live-open",
+            language: null,
+            acquire: { status: "done", attempts: 1 },
+            transcribe: { status: "done", attempts: 1 },
+            transcriptPath: ofRecord,
+          },
+        ],
+      });
+      const back = await invoke("load_ui_queue_state");
+      const stored = back.ok && back.value.items.some((i) => i.transcriptPath === ofRecord);
+      step(`Open file: a queue record with transcriptPath is stored and read back (${label})`, sv.ok && stored, sv.error ?? back.error ?? "");
+    };
     const o1 = await openAndClose(inResults);
     step("Open file: a .txt in the results folder opens (command succeeds)", o1.r.ok, `${o1.r.error ?? ""} new notepad closed: ${o1.fresh.length}`);
+    await storeRecord("file of the record");
     const o2 = await openAndClose(ofRecord);
     step("Open file: the .txt of a stored record opens (command succeeds)", o2.r.ok, `${o2.r.error ?? ""} new notepad closed: ${o2.fresh.length}`);
+    await storeRecord("a stranger beside it");
     const o3 = await openAndClose(stranger);
     step("Open file: a .txt outside the results folder and not of a record is refused", !o3.r.ok && o3.fresh.length === 0, o3.r.error ?? "");
     console.log("NOTE Open file: success means the command returned no error; a window of a default program other than notepad.exe is not closed by this check.");

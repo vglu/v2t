@@ -53,6 +53,18 @@ fn open_result_accepts_a_document_of_the_results_folder_or_of_a_record() {
     assert!(locate_openable_result(text(&neighbour), Some(text(&out)), &records).is_err());
 }
 
+/// The queue holds the path as the window wrote it, not the canonical form (live check).
+#[test]
+fn open_result_accepts_the_file_of_a_record_stored_as_written() {
+    let (_tmp, out, other) = disk();
+    let moved = put(&other, "of-record.txt");
+    let records = vec![text(&moved).to_string()];
+    assert!(locate_openable_result(text(&moved), Some(text(&out)), &records).is_ok());
+    // Slashes and another letter case spell the same file.
+    let spelled = text(&moved).replace('\\', "/").to_uppercase();
+    assert!(locate_openable_result(&spelled, Some(text(&out)), &records).is_ok());
+}
+
 #[test]
 fn open_result_refuses_a_link_that_leads_out_of_the_results_folder() {
     let (_tmp, out, other) = disk();
