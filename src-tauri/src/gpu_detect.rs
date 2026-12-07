@@ -4,6 +4,9 @@
 //! macOS / Linux the helper returns no names — `Auto` then resolves to CPU. The classifier
 //! itself is platform-agnostic and unit-tested.
 
+#[cfg(any(windows, test))]
+use std::time::Duration;
+
 use serde::Serialize;
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
@@ -80,10 +83,34 @@ pub fn classify_gpu_set(names: &[String]) -> GpuKind {
     }
 }
 
+/// How long Windows may take to name the video cards.
+#[cfg(windows)]
+const GPU_QUERY_LIMIT: Duration = Duration::from_secs(10);
+
+/// Ask `poll` every `step` until it answers; `None` when `limit` has passed without an answer.
+#[cfg(any(windows, test))]
+fn poll_within<T>(
+    limit: Duration,
+    step: Duration,
+    mut poll: impl FnMut() -> Option<T>,
+) -> Option<T> {
+    let started = std::time::Instant::now();
+    loop {
+        if let Some(answer) = poll() {
+            return Some(answer);
+        }
+        if started.elapsed() >= limit {
+            return None;
+        }
+        std::thread::sleep(step);
+    }
+}
+
 #[cfg(windows)]
 fn detect_gpu_names_windows() -> Vec<String> {
+    use std::io::Read;
     use std::os::windows::process::CommandExt;
-    use std::process::Command;
+    use std::process::{Command, Stdio};
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
     // PowerShell is present on every supported Windows. Avoids pulling in a WMI crate
@@ -98,13 +125,30 @@ fn detect_gpu_names_windows() -> Vec<String> {
         "Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty Name",
     ]);
     cmd.creation_flags(CREATE_NO_WINDOW);
-    let Ok(out) = cmd.output() else {
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let Ok(mut child) = cmd.spawn() else {
         return vec![];
     };
-    if !out.status.success() {
+    // A few adapter names fit in the pipe, so it is read after the exit.
+    let status = poll_within(GPU_QUERY_LIMIT, Duration::from_millis(50), || {
+        child.try_wait().transpose()
+    });
+    let Some(Ok(status)) = status else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return vec![];
+    };
+    let mut stdout = Vec::new();
+    let read = child
+        .stdout
+        .take()
+        .map(|mut pipe| pipe.read_to_end(&mut stdout));
+    if !status.success() || !matches!(read, Some(Ok(_))) {
         return vec![];
     }
-    String::from_utf8_lossy(&out.stdout)
+    String::from_utf8_lossy(&stdout)
         .lines()
         .map(str::trim)
         .filter(|l| !l.is_empty())

@@ -128,7 +128,7 @@ pub(crate) fn looks_like_gpu_init_failure(stderr: &str) -> bool {
 }
 
 /// [`run_whisper_cli_with_progress`] with the one repeat on the processor (see `whisper_accel`).
-/// `on_fallback` runs when that repeat is about to start.
+/// `cpu_cli` is the installed processor build; `on_fallback` runs when that repeat is about to start.
 #[allow(clippy::too_many_arguments)]
 async fn run_whisper_cli_accelerated(
     acceleration: &Acceleration,
@@ -136,8 +136,8 @@ async fn run_whisper_cli_accelerated(
     args: &[String],
     cancel: &CancellationToken,
     sink: &SinkHandle,
-    app: &tauri::AppHandle,
     job_id: &str,
+    cpu_cli: impl FnOnce() -> Option<PathBuf>,
     on_fallback: impl FnOnce(),
 ) -> Result<std::process::Output, String> {
     let mode = acceleration.mode;
@@ -163,7 +163,7 @@ async fn run_whisper_cli_accelerated(
                 .flatten()
             }
         },
-        || crate::tool_download::locate_installed_cpu_whisper_cli(app),
+        cpu_cli,
         |from, detail| {
             report_acceleration_failure(sink, job_id, from, detail);
             on_fallback();
@@ -558,8 +558,8 @@ async fn transcribe_one_wav_opts(
         &args,
         cancel,
         sink,
-        app,
         job_id,
+        || crate::tool_download::locate_installed_cpu_whisper_cli(app),
         || fell_back = true,
     )
     .await?;
@@ -602,7 +602,14 @@ async fn transcribe_one_wav_opts(
                 .lock()
                 .map_err(|e| format!("Decode provenance lock failed: {e}"))? = Some(index);
             let result = match run_whisper_cli_accelerated(
-                acceleration, cli, &retry_args, cancel, sink, app, job_id, || {},
+                acceleration,
+                cli,
+                &retry_args,
+                cancel,
+                sink,
+                job_id,
+                || crate::tool_download::locate_installed_cpu_whisper_cli(app),
+                || {},
             )
             .await
             {

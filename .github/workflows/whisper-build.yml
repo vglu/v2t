@@ -45,7 +45,8 @@ jobs:
         with:
           vulkan-query-version: 1.4.313.0
           vulkan-components: Vulkan-Headers, Vulkan-Loader, SPIRV-Headers, SPIRV-Tools, Glslang, Shaderc
-          vulkan-use-cache: true
+          # No cache: these files go into a release, and a cache can be filled by an earlier run.
+          vulkan-use-cache: false
 
       - name: Check the shader compiler
         if: matrix.variant == 'vulkan'

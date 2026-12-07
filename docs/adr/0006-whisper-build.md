@@ -64,3 +64,18 @@ Whether a run was accelerated: the folder of an installed variant; else a graphi
 output; else the saved setting; for `auto`, NVIDIA means CUDA, and AMD or Intel with `vulkan-1.dll`
 in `System32` means Vulkan. This `auto` rule only judges a failed run. Which build is **downloaded**
 for `auto` is unchanged (NVIDIA: CUDA, else CPU) until a Vulkan build can be downloaded.
+
+A cancel does not wait for the question about the video card, and PowerShell is stopped after 10 s
+without an answer (then no card is known).
+
+## Residual risks
+
+- The artifacts carry no proof of origin: `SHA256SUMS` comes from the same run as the zip.
+  **Proposed to the owner:** artifact attestation; it needs `id-token: write` and
+  `attestations: write`, so it is an owner/CI decision (cards 118, 123).
+- The macOS binaries are not signed or notarized (card 124).
+- The Vulkan SDK parts are downloaded and built by `humbletim/setup-vulkan-sdk` during the run;
+  no checksum of what it downloads is checked. The action is pinned, its downloads are not. The
+  SDK cache is off.
+- Any failure of a CUDA or Vulkan run costs one repeat on the processor, also a failure that has
+  nothing to do with the video card (a broken input file, a wrong model).

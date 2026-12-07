@@ -126,7 +126,13 @@ where
         Err(e) if e == JOB_CANCELLED_MSG || e.starts_with(TIMED_OUT_PREFIX) => return first,
         Err(e) => (String::new(), e.clone()),
     };
-    let Some(from) = accelerator(stderr).await else {
+    // Asking about the video card can take seconds; a cancel does not wait for it.
+    let from = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => return cancelled(),
+        from = accelerator(stderr) => from,
+    };
+    let Some(from) = from else {
         return first;
     };
     if cancel.is_cancelled() {
