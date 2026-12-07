@@ -796,8 +796,8 @@ const failures: Array<[string, "acquire" | "transcribe", string]> = [
   ["disk-full", "transcribe", "Failed to write transcript pair: not enough space (os error 112)"],
   ["no-write", "transcribe", "Failed to write transcript pair: Access is denied. (os error 5)"],
   ["no-folder", "acquire", "Choose output folder in Settings"],
-  ["component-missing", "acquire", "ffmpeg not found (settings or folder next to app)"],
-  ["component-broken", "transcribe", "Failed to spawn whisper-cli: not a valid Win32 application (os error 193)"],
+  ["component-missing", "acquire", "ffmpeg not found (settings or folder next to app) [componentMissing:ffmpeg]"],
+  ["component-broken", "transcribe", "Failed to spawn whisper-cli: not a valid Win32 application (os error 193) [componentBroken:whisper-cli]"],
   ["downloader-outdated", "acquire", "yt-dlp failed (exit 1) [extractorStale]: ERROR: unable to extract"],
   ["link-closed", "acquire", "yt-dlp failed (exit 1) [unavailable]: ERROR: This video is private"],
   ["link-unsupported", "acquire", "yt-dlp failed (exit 1) [unsupported]: ERROR: Unsupported URL"],
@@ -833,6 +833,54 @@ const errorScreens: Record<string, Screen> = Object.fromEntries(
     ];
   }),
 );
+
+/** A failure a component solves (card 116): the record, with the statuses that decide the button. */
+function fix(
+  detail: string,
+  statuses: ReturnType<typeof tools>,
+  own: Partial<AppSettings> = {},
+  after?: Screen["open"],
+): Screen {
+  const row = link({ acquire: { status: "error", attempts: 1, detail } });
+  const base = only(row, {}, async (page) => {
+    // The words under the buttons are final only once the statuses are read.
+    await page.locator(".record-problem-link").waitFor();
+    await page.waitForTimeout(200);
+    await after?.(page);
+  });
+  return {
+    ...base,
+    state: (s) =>
+      backend(
+        { ...s, ...own },
+        {
+          load_ui_queue_state: {
+            items: [row],
+            disk: { [row.id]: { artifact: "none", browser: "none", briefVideoOutsideWorkDir: false } },
+          },
+          components_statuses: statuses,
+        },
+      ),
+    skins: ["paper"],
+  };
+}
+
+const STALE = "yt-dlp failed (exit 1) [extractorStale]: ERROR: [youtube] demo: unable to extract";
+const NO_JS = "yt-dlp failed (exit 1) [noJsRuntime]: ERROR: Requested format is not available";
+const newer = () => tools({ updateAvailable: true, available: "2027.01.10" });
+
+const fixScreens: Record<string, Screen> = {
+  "error-fix-youtube": fix(STALE, newer()),
+  "error-fix-install": fix(NO_JS, tools(absent)),
+  "error-fix-no-update": fix(STALE, tools()),
+  "error-fix-own-path": fix(STALE, tools({ source: "manual", path: null }), {
+    ytDlpPath: "D:\\Tools\\yt-dlp.exe",
+  }),
+  "error-fix-updated": fix(STALE, newer(), {}, async (page) => {
+    await page.locator(".record-problem-action button.primary").click();
+    await page.locator('.record-problem-action button[title]').waitFor();
+  }),
+};
 
 /** Made-up secrets of each shape, for the screen with open details. */
 const LEAKED = [
@@ -995,6 +1043,7 @@ const rawScreens: Record<string, Screen> = {
   ),
   ...stateScreens,
   ...errorScreens,
+  ...fixScreens,
   ...summaryScreens,
   ...resultScreens,
   ...processingScreens,

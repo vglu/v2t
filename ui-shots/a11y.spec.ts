@@ -33,6 +33,7 @@ const SPREAD = [
   "result-copied", "summary-ready", "summary-incomplete", "consent", "service-failed", "setup",
   "settings-simple", "settings-advanced", "settings-save-failed", "settings-found", "settings-rest-port-taken",
   "help", "wizard", "prefs", "error-details", "proc-download", "proc-partial", "first-run",
+  "error-fix-youtube", "error-fix-no-update",
 ];
 
 async function open(page: Page, name: string, look: (typeof looks)[number], size: (typeof sizes)[number], language = "en") {
