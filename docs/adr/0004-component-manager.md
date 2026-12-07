@@ -92,6 +92,14 @@ Manual path from settings, always, if the file exists > the newer of (downloaded
 app; a tie goes to bundled) > an old file in `v2t/bin` (version unknown). Versions come from the
 manifest (the stored version folder, `bundled_version`), never from `--version`.
 
+Card 115 joined the pipeline to the store in one place: `deps::resolve_tool_path` takes the current
+downloaded version after the manual path and before the files next to the program, and yt-dlp is
+given the downloaded Deno when the setting names no runtime. Jobs do **not** hold `busy_guard` yet:
+the window refuses an update or a roll back while its own queue works, and the version a job runs
+stays on disk as the previous one. A job started over REST is not seen by the window.
+
+Free space is checked before a download (three times the archive size for a zip: an estimate).
+
 ## Seams
 
 - `Fetch` (network): the real `HttpFetch` (reqwest; https only). Tests run the real one against a

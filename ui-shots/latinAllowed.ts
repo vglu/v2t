@@ -35,6 +35,13 @@ export const LATIN_TECH_TOKENS: ReadonlySet<string> = new Set([
   // Names of models and of what they are written in.
   "whisper-1", "large-v3", "ggml-small.en-tdrz", "speaker-diarization-3.1", "gemini-3.1-flash-lite",
   "gemini-3.1-flash", "gemini-2.5-flash", "Whisper-medium",
+  // The files of the models as the section of components names them (card 115).
+  "ggml-large-v3-turbo.bin", "ggml-large-v3-turbo-q8_0.bin", "ggml-large-v3-turbo-q5_0.bin",
+  "ggml-large-v3-q5_0.bin", "ggml-large-v3.bin", "ggml-medium-q5_0.bin", "ggml-medium.bin",
+  "ggml-small-q5_1.bin", "ggml-small.bin", "ggml-small.en-tdrz.bin", "ggml-base-q5_1.bin",
+  "ggml-base.bin", "ggml-tiny-q5_1.bin", "ggml-tiny.bin", "Silero",
+  // The version of the pinned ffmpeg build.
+  "n9.1-10",
   // Addresses and paths as typed.
   "youtube.com", "tiktok.com", "huggingface.co", "ggml-org", "tools/diarize", "huggingface.co/settings/tokens",
   "ggml-org/whisper.cpp", "audio/transcriptions", "/audio/transcriptions", "tools/diarize/requirements.txt",

@@ -272,9 +272,9 @@ pub(crate) fn build_info_args(
         args.push("--cookies-from-browser".into());
         args.push(b.to_string());
     }
-    if let Some(j) = yt_dlp_js_runtimes.map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(j) = crate::components::js_runtimes_arg(yt_dlp_js_runtimes) {
         args.push("--js-runtimes".into());
-        args.push(j.to_string());
+        args.push(j);
     }
     args.extend([
         "--skip-download".into(),

@@ -4,8 +4,8 @@ import type { Page } from "@playwright/test";
 export type MockState = {
   /** Answer per command name. A command not named answers `null`. */
   replies: Record<string, unknown>;
-  /** Commands that fail, with their error text. */
-  failures?: Record<string, string>;
+  /** Commands that fail, with what they throw: an error text, or an error object. */
+  failures?: Record<string, unknown>;
   /** Commands that never answer: the state "still working". */
   hangs?: string[];
 };

@@ -209,13 +209,17 @@ export function ReadinessPanel({
               ? "apiKey"
               : null;
 
-  // Programs and models are downloaded in the old window, not typed into a field.
+  // Programs and models are downloaded in the section of components, not typed into a field.
+  const downloads = step === "ffmpeg" || step === "ytdlp" || step === "whisper";
   const field = step === "output" ? "outputDir" : step === "apiKey" ? "apiKey" : null;
   const action = !onGoToField
     ? { label: t("open_settings_btn"), run: () => onOpenPreferences(fixTarget()) }
     : field
       ? { label: tSettings("screen.go_to_field"), run: () => onGoToField(field) }
-      : { label: tSettings("screen.old_settings"), run: () => onOpenPreferences(fixTarget()) };
+      : {
+          label: tSettings(downloads ? "screen.go_to_components" : "screen.old_settings"),
+          run: () => onOpenPreferences(fixTarget()),
+        };
 
   if (allOk && hideWhenReady) {
     return (

@@ -49,6 +49,10 @@ pub fn resolve_tool_path(override_path: Option<&str>, default_stem: &str) -> Opt
             }
         }
     }
+    // Card 115: a version downloaded by the component manager (ADR 0004: manual path first).
+    if let Some(p) = crate::components::downloaded_tool(default_stem) {
+        return Some(p);
+    }
     let name = exe_file_name(default_stem);
     let dir = sidecar_dir()?;
     let c = dir.join(&name);

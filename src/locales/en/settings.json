@@ -515,7 +515,8 @@
     },
     "result_blog": "For a blog the text is usually enough; the rest is as you wish.",
     "old_settings": "Old settings window",
-    "old_settings_hint": "Downloading programs and speech models is still there.",
+    "old_settings_hint": "The setup as it was before. Downloads are in the Components section.",
+    "go_to_components": "Open components",
     "group": {
       "result": "Results",
       "recognition": "Speech recognition",
@@ -564,6 +565,77 @@
     },
     "suggest_smaller": "There is not enough memory for this model. Try: {{name}}.",
     "redownload": "Download again"
+  },
+  "components": {
+    "title": "Components",
+    "intro": "What the program needs besides itself. Nothing is downloaded until you press a button.",
+    "group": {
+      "download": "Video downloading",
+      "sound": "Sound processing",
+      "speech": "Speech to text",
+      "models": "Transcription models"
+    },
+    "name": {
+      "yt-dlp": "Downloading from links",
+      "deno": "Helper for YouTube",
+      "ffmpeg": "Work with sound and video",
+      "whisper-cli": "Transcription on this computer",
+      "silero-vad": "Finding speech in a recording"
+    },
+    "state": {
+      "ready": "Installed",
+      "missing": "Not downloaded",
+      "update": "Update available",
+      "damaged": "Damaged",
+      "manual": "Your own path",
+      "busy": "In use right now",
+      "unavailable": "Not available in this build",
+      "incompatible": "Needs a newer program",
+      "downloading": "Downloading"
+    },
+    "action": {
+      "download": "Download",
+      "update": "Update",
+      "update_all": "Update all",
+      "check": "Check",
+      "rollback": "Roll back",
+      "redownload": "Download again",
+      "cancel": "Cancel",
+      "retry": "Retry",
+      "change_path": "Change the path",
+      "choose": "Choose"
+    },
+    "download_needed": "Download what is needed ({{size}} MB) and get the text",
+    "task_running": "A record is being worked on. You can update or roll back when it finishes.",
+    "mb": "{{size}} MB",
+    "version": "Version {{version}}",
+    "version_new": "New version {{version}}",
+    "size": "Download: {{size}}",
+    "on_disk": "On the disk: {{size}}",
+    "checked": "Checked.",
+    "progress": "Downloading: {{name}}",
+    "whisper_unavailable": "This build cannot download it yet. Point to your own copy or choose an online service in the settings.",
+    "load_failed": "The list of components could not be read.",
+    "load_retry": "Read again",
+    "error": {
+      "checksum": "The downloaded file did not pass the check, so it was thrown away. Press “Retry” to download it again.",
+      "network": "The download did not get through. Check the internet connection and press “Retry”.",
+      "no_space": "Not enough free space: {{needed}} MB needed, {{free}} MB free. Free some space and press “Retry”.",
+      "probe_failed": "The new version did not start on this computer. See whether the antivirus blocks it, then press “Retry”.",
+      "busy": "It is in use right now. Wait until the work ends and press “Retry”.",
+      "disk": "A file could not be written. Check the disk and the access to it, then press “Retry”.",
+      "other": "It did not work. Press “Retry”; if it fails again, restart the program.",
+      "previous_works": "The previous version still works."
+    },
+    "model": {
+      "lead": "Choose the model that turns speech into text.",
+      "lead_not_here": "A model is used only for transcription on this computer.",
+      "recommended": "recommended",
+      "memory": "Memory: about {{size}} MB",
+      "cannot_download": "This model can no longer be downloaded. Choose another one.",
+      "use_recommended": "Use the recommended one",
+      "set_language": "Set the video language"
+    }
   },
   "btn_save": "Save settings",
   "btn_saving": "Saving…"

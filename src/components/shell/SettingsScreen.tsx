@@ -22,6 +22,7 @@ import {
 import type { SettingKey } from "../../lib/settingsFocus";
 import { SPEECH_LANGUAGE_OPTIONS } from "../../lib/speechLanguages";
 import type { AppSettings, WhisperModelMeta } from "../../types/settings";
+import { ComponentsSection, type ComponentsProps } from "./ComponentsSection";
 import { LogSettings } from "./LogSettings";
 import { RestSettings, type RestServer } from "./RestSettings";
 import { SendConsents } from "../SendConsents";
@@ -37,8 +38,8 @@ import {
 } from "./SettingField";
 import { settingNotes } from "./settingNotes";
 
-/** A request to show one field; `turn` tells two requests for it apart. */
-export type SettingFocus = { key: SettingKey; turn: number };
+/** A request to show one field, or the section of components; `turn` tells two requests apart. */
+export type SettingFocus = { key: SettingKey | "components"; turn: number };
 
 type Props = {
   settings: AppSettings;
@@ -53,6 +54,7 @@ type Props = {
   logLines: () => string[];
   /** Shows another field, from the reason beside this one. */
   onGo: (key: SettingKey) => void;
+  components: ComponentsProps;
 };
 
 const UI_LANGUAGES: Option[] = [
@@ -183,7 +185,7 @@ function FoldingGroup({
 const SAVED_SHOWN_MS = 2000;
 
 /** The field a request lands on: the sign-in block holds the profile too. */
-const landing = (key: SettingKey): SettingKey =>
+const landing = (key: SettingFocus["key"]): SettingFocus["key"] =>
   key === "cookiesProfile" ? "cookiesFromBrowser" : key;
 
 const asNumber = (text: string | boolean) => Math.max(0, Math.floor(Number(text) || 0));
@@ -208,11 +210,14 @@ export function SettingsScreen({
   onGo,
   rest,
   logLines,
+  components,
 }: Props) {
   const { t } = useTranslation("settings");
   const { t: tQueue } = useTranslation("queue");
   const target =focus ? landing(focus.key) : null;
-  const targetAdvanced = target !== null && SETTINGS_CATALOG[target].level === "advanced";
+  const targetAdvanced =
+    target !== null &&
+    (target === "components" || SETTINGS_CATALOG[target].level === "advanced");
   const [advanced, setAdvanced] = useState(targetAdvanced);
   const [setup, setSetup] = useState(false);
   /** Redraws the list of consents after the service changed. */
@@ -257,7 +262,15 @@ export function SettingsScreen({
       return;
     }
     if (arrived.current === focus.turn) return;
-    const box = root.current?.querySelector<HTMLElement>(`[data-setting="${target}"]`);
+    if (target === "components") {
+      const title = root.current?.querySelector<HTMLElement>('[data-testid="settings-components"] h3');
+      if (!title) return;
+      arrived.current = focus.turn;
+      title.parentElement?.scrollIntoView?.({ block: "start" });
+      title.focus({ preventScroll: true });
+      return;
+    }
+    const box =root.current?.querySelector<HTMLElement>(`[data-setting="${target}"]`);
     if (!box) return;
     arrived.current = focus.turn;
     const folded = box.closest("details");
@@ -657,6 +670,14 @@ export function SettingsScreen({
       </button>
       {advanced ? (
         <div data-testid="settings-advanced">
+          <ComponentsSection
+            {...components}
+            settings={settings}
+            onGo={onGo}
+            onChooseModel={(id) =>
+              void saves.save("whisperModel", id, () => ({ whisperModel: id }))
+            }
+          />
           {groups("advanced")}
           <LogSettings lines={logLines} />
           <section className="settings-group">

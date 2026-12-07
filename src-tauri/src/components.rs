@@ -42,6 +42,28 @@ pub enum ComponentError {
     PointerCorrupt(String),
     /// A same-version folder was set aside and could not be put back; it stays at `kept_at`.
     RestoreFailed { version: String, kept_at: String },
+    /// Not enough room for the download and what it unpacks to (bytes, an estimate).
+    NoSpace { needed: u64, free: u64 },
+}
+
+impl ComponentError {
+    /// The stable name of the failure for the window (card 115): it never reads the English text.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Unknown(_) | Self::Manifest(_) => "unknown",
+            Self::Busy(_) => "busy",
+            Self::Cancelled => "cancelled",
+            Self::Checksum { .. } | Self::TooLarge => "checksum",
+            Self::Network(_) => "network",
+            Self::UnsafeArchive(_) | Self::MissingFile(_) => "checksum",
+            Self::ProbeFailed(_) => "probe_failed",
+            Self::NoPrevious => "no_previous",
+            Self::Incompatible { .. } => "incompatible",
+            Self::Io(_) => "disk",
+            Self::PointerCorrupt(_) | Self::RestoreFailed { .. } => "damaged",
+            Self::NoSpace { .. } => "no_space",
+        }
+    }
 }
 
 impl std::fmt::Display for ComponentError {
@@ -71,6 +93,9 @@ impl std::fmt::Display for ComponentError {
                 f,
                 "Version {version} could not be put back; its files are kept in {kept_at}"
             ),
+            Self::NoSpace { needed, free } => {
+                write!(f, "Not enough free space: {needed} bytes needed, {free} free")
+            }
         }
     }
 }
@@ -328,6 +353,60 @@ pub struct ComponentStatus {
     pub active_version: Option<String>,
     /// Set when the store of this component is damaged (for example an unreadable pointer).
     pub error: Option<String>,
+    /// Size of the download the manifest offers.
+    pub size_bytes: u64,
+    /// What the folder of this component takes on the disk (current and previous).
+    pub disk_bytes: u64,
+}
+
+/// Bytes of the regular files under `dir`; links are not followed.
+fn folder_bytes(dir: &Path) -> u64 {
+    let Ok(rd) = std::fs::read_dir(dir) else { return 0 };
+    rd.flatten()
+        .map(|item| match item.metadata() {
+            Ok(m) if m.is_dir() => folder_bytes(&item.path()),
+            Ok(m) if m.is_file() => m.len(),
+            _ => 0,
+        })
+        .sum()
+}
+
+// ---------- the downloaded file the pipeline runs (card 115) ----------
+
+static STORE: OnceLock<PathBuf> = OnceLock::new();
+
+/// Called once at app start with `<data folder>/components`. Unit tests never set it.
+pub fn set_store(store: PathBuf) {
+    let _ = STORE.set(store);
+}
+
+/// The file of `stem` (`yt-dlp`, `ffmpeg`, `ffprobe`, `deno`) in the current downloaded version.
+pub(crate) fn downloaded_in(store: &Path, manifest: &Manifest, stem: &str) -> Option<PathBuf> {
+    let e = manifest.get(if stem == "ffprobe" { "ffmpeg" } else { stem })?;
+    let dir = store.join(&e.name);
+    let text = std::fs::read_to_string(dir.join("pointer.json")).ok()?;
+    let p: Pointer = serde_json::from_str(&text).ok()?;
+    if p.version != POINTER_FORMAT || !plain_token(&p.current) {
+        return None;
+    }
+    let mut path = dir.join(&p.current).join(safe_rel_path(&e.entry)?);
+    if stem == "ffprobe" {
+        path.set_file_name(if cfg!(windows) { "ffprobe.exe" } else { "ffprobe" });
+    }
+    path.is_file().then_some(path)
+}
+
+pub fn downloaded_tool(stem: &str) -> Option<PathBuf> {
+    downloaded_in(STORE.get()?, Manifest::embedded(), stem)
+}
+
+/// What yt-dlp is told about JavaScript runtimes: the setting, or else the downloaded Deno.
+pub fn js_runtimes_arg(setting: Option<&str>) -> Option<String> {
+    setting
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| downloaded_tool("deno").map(|p| format!("deno:{}", p.display())))
 }
 
 /// Points of `update` where a test may step in (a test-only seam, see `with_checkpoint`).
@@ -954,6 +1033,8 @@ impl Core {
             source: if manual_set { Some(Source::Manual) } else { resolved.as_ref().map(|r| r.source) },
             active_version: if manual_set { None } else { resolved.and_then(|r| r.version) },
             error,
+            size_bytes: e.size,
+            disk_bytes: folder_bytes(&self.store().join(&e.name)),
         }
     }
 
@@ -1088,6 +1169,7 @@ pub struct ComponentManager<F: Fetch, L: Launch> {
     fetch: F,
     launch: L,
     hook: Hook,
+    space: Box<dyn crate::model_store::FreeSpace>,
 }
 
 impl<F: Fetch, L: Launch + Clone + 'static> ComponentManager<F, L> {
@@ -1111,7 +1193,15 @@ impl<F: Fetch, L: Launch + Clone + 'static> ComponentManager<F, L> {
             fetch,
             launch,
             hook: None,
+            space: Box::new(crate::model_store::OsFreeSpace),
         }
+    }
+
+    /// Tests only: another answer about the free space.
+    #[cfg(test)]
+    pub fn with_free_space(mut self, space: Box<dyn crate::model_store::FreeSpace>) -> Self {
+        self.space = space;
+        self
     }
 
     pub fn with_hints(mut self, hints: Hints) -> Self {
@@ -1201,6 +1291,14 @@ impl<F: Fetch, L: Launch + Clone + 'static> ComponentManager<F, L> {
         let e2 = e.clone();
         let started = blocking(move || core.start_update(&e2)).await??;
         if let Some(tmp) = started {
+            // Refused before a byte is asked for. An archive needs room for itself and for what
+            // it unpacks to: three times its size is an estimate, not a measurement.
+            let times = if e.archive == ArchiveKind::Zip { 3 } else { 1 };
+            let needed = e.size.saturating_mul(times).saturating_add(crate::model_store::SPACE_MARGIN_BYTES);
+            if let Some(free) = self.space.free_bytes(&tmp).filter(|free| *free < needed) {
+                let _ = blocking(move || std::fs::remove_dir_all(tmp)).await;
+                return Err(ComponentError::NoSpace { needed, free });
+            }
             let result = self.run_update(&e, &tmp, cancel, &hold).await;
             // Removed on every exit; a run that dies before this leaves `dl-*` for the next sweep.
             let _ = blocking(move || std::fs::remove_dir_all(tmp)).await;

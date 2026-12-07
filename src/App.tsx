@@ -8,7 +8,7 @@ import { QueuePanel } from "./components/QueuePanel";
 import { SettingsScreen, type SettingFocus } from "./components/shell/SettingsScreen";
 import type { Blocker, FixTarget } from "./lib/addInput";
 import { useFieldSaves, type SettingsChange } from "./lib/fieldSaves";
-import type { SettingKey } from "./lib/settingsFocus";
+import { useComponents } from "./lib/useComponents";
 import { ReadinessPanel } from "./components/ReadinessPanel";
 import { CookiesAutoNotice, SettingsLoadError, UnreadSecretsNotice } from "./components/SettingsNotices";
 import { SUPPORTED_LANGUAGES, type SupportedLanguage } from "./i18n";
@@ -230,6 +230,11 @@ export default function App() {
     setDeps(r);
   }, []);
 
+  const componentsStore = useComponents(() => void refreshDeps(settingsRef.current));
+  const [jobRunning, setJobRunning] = useState(false);
+  /** A number per "download and get the text": the queue starts once when it can. */
+  const [startRequest, setStartRequest] = useState(0);
+
   /** Read the stored settings. Resolves to false when they could not be read. */
   const hydrate = useCallback(async (): Promise<boolean> => {
     const result = await loadSettings();
@@ -352,14 +357,8 @@ export default function App() {
     if (target === "output") return focusSetting("outputDir");
     if (target === "apiKey") return focusSetting("apiKey");
     if (target === "summary") return focusSetting("briefProvider");
-    // Components and models are still downloaded in the old window.
-    const places: Record<"ffmpeg" | "ytdlp" | "whisper" | "setup", PrefsTarget> = {
-      ffmpeg: { depth: "advanced", focus: "ffmpeg" },
-      ytdlp: { depth: "advanced", focus: "yt-dlp" },
-      whisper: { depth: "engine", focus: "whisper-model" },
-      setup: { depth: "essentials" },
-    };
-    openPreferences(places[target]);
+    if (target === "setup") return openPreferences({ depth: "essentials" });
+    focusSetting("components");
   }
 
   /** From a notice: the new screen where it has the field. */
@@ -367,6 +366,9 @@ export default function App() {
     if (!target) return openSettings();
     if (target.focus === "output-dir") return focusSetting("outputDir");
     if (target.focus === "api-credentials") return focusSetting("apiKey");
+    if (["ffmpeg", "yt-dlp", "whisper-model"].includes(target.focus ?? "")) {
+      return focusSetting("components");
+    }
     openPreferences(target);
   }
 
@@ -517,7 +519,7 @@ export default function App() {
   }
 
   /** Open the settings on one field: shown, highlighted and focused. */
-  function focusSetting(key: SettingKey) {
+  function focusSetting(key: SettingFocus["key"]) {
     openSettings();
     focusTurn.current += 1;
     setSettingFocus({ key, turn: focusTurn.current });
@@ -637,6 +639,15 @@ export default function App() {
               onRegenerate: regenerateApiToken,
             }}
             logLines={() => logLinesRef.current}
+            components={{
+              store: componentsStore,
+              deps,
+              jobRunning,
+              onGetText: () => {
+                setView("queue");
+                setStartRequest((n) => n + 1);
+              },
+            }}
           />
         ) : null}
         <QueuePanel
@@ -644,6 +655,8 @@ export default function App() {
           settings={settings}
           readinessComplete={readinessComplete}
           settingsReady={settingsHydrated}
+          startRequest={startRequest}
+          onBusyChange={setJobRunning}
           ytDlpAvailable={deps?.ytDlpFound ?? false}
           blocker={blocker}
           onFix={fixLack}
