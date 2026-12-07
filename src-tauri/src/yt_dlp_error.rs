@@ -263,6 +263,39 @@ mod tests {
     }
 
     #[test]
+    fn classify_a_changed_youtube_as_a_stale_extractor() {
+        for line in [
+            "ERROR: [youtube] x: Unable to extract initial player response",
+            "ERROR: [youtube] x: Signature extraction failed: some change",
+            "ERROR: [youtube] x: nsig extraction failed",
+        ] {
+            assert_eq!(classify(line.as_bytes()), DownloadFailureKind::ExtractorStale, "{line}");
+        }
+        // A warning that did not stop the download is not the reason of another failure.
+        assert_eq!(
+            classify(b"WARNING: [youtube] x: nsig extraction failed\nERROR: disk"),
+            DownloadFailureKind::Other
+        );
+    }
+
+    #[test]
+    fn classify_no_js_runtime() {
+        let warning = "WARNING: [youtube] No supported JavaScript runtime could be found.\n";
+        let kind = classify(format!("{warning}ERROR: Requested format is not available").as_bytes());
+        assert_eq!(kind, DownloadFailureKind::NoJsRuntime);
+        assert_eq!(kind.label(), "noJsRuntime");
+        assert!(!kind.is_retryable());
+        // The refusals of a site keep their own codes: no component would solve them.
+        for (line, expected) in [
+            ("ERROR: HTTP Error 429", DownloadFailureKind::RateLimited),
+            ("ERROR: Sign in to confirm you're not a bot", DownloadFailureKind::BotCheck),
+            ("ERROR: This video is private", DownloadFailureKind::Unavailable),
+        ] {
+            assert_eq!(classify(format!("{warning}{line}").as_bytes()), expected);
+        }
+    }
+
+    #[test]
     fn classify_stalled_via_runner_error() {
         let kind = classify_runner_error("yt-dlp stalled (no output for 120s) — network issue");
         assert_eq!(kind, DownloadFailureKind::Stalled);

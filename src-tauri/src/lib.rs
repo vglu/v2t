@@ -43,6 +43,9 @@ mod close_guard;
 // `resolve` and `busy_guard` are joined to the pipeline by cards 112/114/115.
 mod components;
 mod components_commands;
+mod component_fault;
+#[cfg(test)]
+mod component_fault_tests;
 pub mod deps;
 mod diarize;
 mod doc_extract;
