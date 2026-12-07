@@ -306,6 +306,18 @@ describe("what else the record says", () => {
     expect(note).not.toHaveTextContent(/generateBrief|browserWhisper|visionInput|someNew|json/);
   });
 
+  it("says it will be slower when the graphics card failed", () => {
+    view(
+      item("done", "running", {
+        reasons: [{ field: "whisperAcceleration", reasonCode: "accelerationFailed" }],
+      }),
+      { inRun: true },
+    );
+    const note = screen.getByTestId("record-not-applied");
+    expect(note).toHaveTextContent("will be slower");
+    expect(note).not.toHaveTextContent(/Will not be made|whisperAcceleration|accelerationFailed/);
+  });
+
   it("says the text is ready when only the summary failed", () => {
     view(item("done", "done", { summaryIssue: "summaryFailed", transcriptPath: "C:\\Out\\a.txt" }));
     expect(document.body).toHaveTextContent("The text is ready, but the summary did not work");
