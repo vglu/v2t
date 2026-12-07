@@ -1415,3 +1415,7 @@ fn apply_modes(_: &Path, _: &ComponentEntry, _: &HashMap<PathBuf, Option<u32>>) 
 #[cfg(test)]
 #[path = "components_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "components_screen_tests.rs"]
+mod screen_tests;
