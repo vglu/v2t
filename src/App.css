@@ -4667,3 +4667,11 @@ summary,
   min-width: 0;
   overflow-wrap: anywhere;
 }
+
+/* The rule above must not take back the 44px targets of a narrow window. */
+@media (max-width: 759px) {
+  button,
+  summary {
+    min-width: 44px;
+  }
+}
