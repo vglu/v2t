@@ -102,6 +102,11 @@ mod webhook;
 #[cfg(any(target_os = "macos", all(test, windows)))]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod whisper_bottle_macos;
+mod whisper_accel;
+#[cfg(test)]
+mod whisper_accel_tests;
+#[cfg(test)]
+mod whisper_build_workflow_tests;
 mod whisper_catalog;
 mod whisper_local;
 mod net_pacing;

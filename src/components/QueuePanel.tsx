@@ -536,10 +536,12 @@ export function QueuePanel({
           const { jobId, field, reasonCode } = ev.payload;
           if (!jobId || !field) return;
           appendLog(
-            t("msg.setting_not_applied", {
-              what: t(`not_applied.${field}`, { defaultValue: field }),
-              why: t(`not_applied.${reasonCode}`, { defaultValue: reasonCode }),
-            }),
+            reasonCode === "accelerationFailed"
+              ? t("msg.acceleration_failed")
+              : t("msg.setting_not_applied", {
+                  what: t(`not_applied.${field}`, { defaultValue: field }),
+                  why: t(`not_applied.${reasonCode}`, { defaultValue: reasonCode }),
+                }),
           );
           queue.applyBackendEvent({ type: "settingNotApplied", jobId, field, reasonCode });
         });

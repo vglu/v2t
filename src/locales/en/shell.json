@@ -395,6 +395,7 @@
       "earlier": "made earlier",
       "subtitles": "taken from subtitles"
     },
+    "acceleration_failed": "The video card could not be used. Transcribing continues on the processor and will be slower.",
     "not_applied": {
       "line": "Will not be made: {{what}}. Reason: {{why}}.",
       "field": {

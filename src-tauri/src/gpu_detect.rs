@@ -4,6 +4,9 @@
 //! macOS / Linux the helper returns no names — `Auto` then resolves to CPU. The classifier
 //! itself is platform-agnostic and unit-tested.
 
+#[cfg(any(windows, test))]
+use std::time::Duration;
+
 use serde::Serialize;
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
@@ -80,10 +83,34 @@ pub fn classify_gpu_set(names: &[String]) -> GpuKind {
     }
 }
 
+/// How long Windows may take to name the video cards.
+#[cfg(windows)]
+const GPU_QUERY_LIMIT: Duration = Duration::from_secs(10);
+
+/// Ask `poll` every `step` until it answers; `None` when `limit` has passed without an answer.
+#[cfg(any(windows, test))]
+fn poll_within<T>(
+    limit: Duration,
+    step: Duration,
+    mut poll: impl FnMut() -> Option<T>,
+) -> Option<T> {
+    let started = std::time::Instant::now();
+    loop {
+        if let Some(answer) = poll() {
+            return Some(answer);
+        }
+        if started.elapsed() >= limit {
+            return None;
+        }
+        std::thread::sleep(step);
+    }
+}
+
 #[cfg(windows)]
 fn detect_gpu_names_windows() -> Vec<String> {
+    use std::io::Read;
     use std::os::windows::process::CommandExt;
-    use std::process::Command;
+    use std::process::{Command, Stdio};
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
     // PowerShell is present on every supported Windows. Avoids pulling in a WMI crate
@@ -98,18 +125,48 @@ fn detect_gpu_names_windows() -> Vec<String> {
         "Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty Name",
     ]);
     cmd.creation_flags(CREATE_NO_WINDOW);
-    let Ok(out) = cmd.output() else {
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let Ok(mut child) = cmd.spawn() else {
         return vec![];
     };
-    if !out.status.success() {
+    // A few adapter names fit in the pipe, so it is read after the exit.
+    let status = poll_within(GPU_QUERY_LIMIT, Duration::from_millis(50), || {
+        child.try_wait().transpose()
+    });
+    let Some(Ok(status)) = status else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return vec![];
+    };
+    let mut stdout = Vec::new();
+    let read = child
+        .stdout
+        .take()
+        .map(|mut pipe| pipe.read_to_end(&mut stdout));
+    if !status.success() || !matches!(read, Some(Ok(_))) {
         return vec![];
     }
-    String::from_utf8_lossy(&out.stdout)
+    String::from_utf8_lossy(&stdout)
         .lines()
         .map(str::trim)
         .filter(|l| !l.is_empty())
         .map(str::to_string)
         .collect()
+}
+
+/// Whether the Vulkan loader of a video driver is installed. Windows only (elsewhere `false`):
+/// it does not prove that a device can run Vulkan, only that one may.
+pub fn vulkan_loader_present() -> bool {
+    #[cfg(windows)]
+    {
+        crate::hardening::windows_system_tool("vulkan-1.dll").is_file()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
 }
 
 pub fn detect_gpu() -> GpuInfo {
@@ -125,6 +182,7 @@ pub fn detect_gpu() -> GpuInfo {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
 
     #[test]
     fn detects_nvidia_geforce() {
@@ -175,6 +233,27 @@ mod tests {
     #[test]
     fn empty_returns_none() {
         assert_eq!(classify_gpu_set(&[]), GpuKind::None);
+    }
+
+    #[test]
+    fn card114_a_question_without_an_answer_is_given_up() {
+        let mut asked = 0;
+        let got: Option<()> = poll_within(Duration::from_millis(30), Duration::from_millis(1), || {
+            asked += 1;
+            None
+        });
+        assert!(got.is_none());
+        assert!(asked > 1);
+    }
+
+    #[test]
+    fn card114_an_answer_within_the_limit_is_returned() {
+        let mut asked = 0;
+        let got = poll_within(Duration::from_secs(60), Duration::from_millis(1), || {
+            asked += 1;
+            (asked == 3).then_some(asked)
+        });
+        assert_eq!(got, Some(3));
     }
 
     #[test]

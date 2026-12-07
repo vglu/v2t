@@ -224,14 +224,17 @@ export function RecordView({
   const notApplied = [
     ...new Set(
       reasons.map(({ field, reasonCode }) =>
-        t("processing.not_applied.line", {
-          what: t(`processing.not_applied.field.${field}`, {
-            defaultValue: t("processing.not_applied.field.other"),
-          }),
-          why: t(`processing.not_applied.why.${reasonCode}`, {
-            defaultValue: t("processing.not_applied.why.other"),
-          }),
-        }),
+        // Nothing is left out here: the result comes, only later.
+        reasonCode === "accelerationFailed"
+          ? t("processing.acceleration_failed")
+          : t("processing.not_applied.line", {
+              what: t(`processing.not_applied.field.${field}`, {
+                defaultValue: t("processing.not_applied.field.other"),
+              }),
+              why: t(`processing.not_applied.why.${reasonCode}`, {
+                defaultValue: t("processing.not_applied.why.other"),
+              }),
+            }),
       ),
     ),
   ];

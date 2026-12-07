@@ -8,9 +8,14 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::Command as TokioCommand;
 use tokio_util::sync::CancellationToken;
 
+use crate::effective_settings::{Reason, ReasonCode};
 use crate::pipeline::{self, JOB_CANCELLED_MSG};
 use crate::process_kill;
-use crate::progress::{JobEvent, QueueJobProgressEvent, SinkHandle};
+use crate::progress::{JobEvent, QueueJobProgressEvent, SettingNotAppliedEvent, SinkHandle};
+use crate::settings::WhisperAcceleration;
+use crate::whisper_accel::{
+    launch_with_cpu_fallback, run_accelerator, Acceleration, TIMED_OUT_PREFIX,
+};
 use crate::timed_transcript::{
     build_cues_from_words, clip_segments_to_range, collapse_hallucination_loops,
     collect_loop_recovery_targets, compute_asr_vad_quality, find_loop_spans, has_hallucination_loops,
@@ -120,6 +125,82 @@ pub(crate) fn looks_like_gpu_init_failure(stderr: &str) -> bool {
         "vulkan loader",
     ];
     NEEDLES.iter().any(|n| s.contains(n))
+}
+
+/// [`run_whisper_cli_with_progress`] with the one repeat on the processor (see `whisper_accel`).
+/// `cpu_cli` is the installed processor build; `on_fallback` runs when that repeat is about to start.
+#[allow(clippy::too_many_arguments)]
+async fn run_whisper_cli_accelerated(
+    acceleration: &Acceleration,
+    cli: &Path,
+    args: &[String],
+    cancel: &CancellationToken,
+    sink: &SinkHandle,
+    job_id: &str,
+    cpu_cli: impl FnOnce() -> Option<PathBuf>,
+    on_fallback: impl FnOnce(),
+) -> Result<std::process::Output, String> {
+    let mode = acceleration.mode;
+    launch_with_cpu_fallback(
+        acceleration,
+        cli,
+        args,
+        cancel,
+        |stderr| {
+            let cli = cli.to_path_buf();
+            async move {
+                // Asking Windows about the video card blocks.
+                tokio::task::spawn_blocking(move || {
+                    run_accelerator(mode, &cli, &stderr, || {
+                        (
+                            crate::gpu_detect::detect_gpu().kind,
+                            crate::gpu_detect::vulkan_loader_present(),
+                        )
+                    })
+                })
+                .await
+                .ok()
+                .flatten()
+            }
+        },
+        cpu_cli,
+        |from, detail| {
+            report_acceleration_failure(sink, job_id, from, detail);
+            on_fallback();
+        },
+        |cli, args| async move {
+            run_whisper_cli_with_progress(&cli, &args, WHISPER_TIMEOUT, cancel, sink, job_id).await
+        },
+    )
+    .await
+}
+
+/// The reason goes into the state of the job (window and REST), the details into the log.
+fn report_acceleration_failure(
+    sink: &SinkHandle,
+    job_id: &str,
+    from: WhisperAcceleration,
+    detail: &str,
+) {
+    sink.emit(JobEvent::SettingNotApplied(SettingNotAppliedEvent {
+        job_id: job_id.to_string(),
+        reason: Reason {
+            field: "whisperAcceleration",
+            requested: serde_json::to_value(from).unwrap_or_default(),
+            effective: serde_json::Value::from("cpu"),
+            reason_code: ReasonCode::AccelerationFailed,
+        },
+    }));
+    // The window knows the fall-back by the words "falling back to CPU" in a progress line.
+    sink.emit(JobEvent::QueueJobProgress(QueueJobProgressEvent {
+        job_id: job_id.to_string(),
+        phase: "whisper".to_string(),
+        message: "[whisper] Accelerated run failed, falling back to CPU (slower)".to_string(),
+        subtask_index: None,
+        subtask_total: None,
+        subtask_percent: None,
+    }));
+    pipeline::emit_pipeline_text(sink, job_id, "whisper", detail);
 }
 
 /// Parse a line like `whisper_print_progress_callback: 10% done` or `45%`.
@@ -239,7 +320,7 @@ async fn run_whisper_cli_with_progress(
                     }
                     stderr_task.abort();
                     stdout_task.abort();
-                    return Err(format!("whisper-cli timed out after {:?}", timeout));
+                    return Err(format!("{TIMED_OUT_PREFIX} {:?}", timeout));
                 }
             }
         }
@@ -356,6 +437,7 @@ async fn transcribe_one_wav(
     app: &tauri::AppHandle,
     job_id: &str,
     runs: &DecodeRuns,
+    acceleration: &Acceleration,
 ) -> Result<(TimedTranscript, Vec<SegmentQualitySample>), String> {
     transcribe_one_wav_opts(
         wav_path,
@@ -372,6 +454,7 @@ async fn transcribe_one_wav(
         app,
         job_id,
         runs,
+        acceleration,
     )
     .await
 }
@@ -455,6 +538,7 @@ async fn transcribe_one_wav_opts(
     app: &tauri::AppHandle,
     job_id: &str,
     runs: &DecodeRuns,
+    acceleration: &Acceleration,
 ) -> Result<(TimedTranscript, Vec<SegmentQualitySample>), String> {
     let args = build_whisper_args(
         wav_path,
@@ -467,45 +551,28 @@ async fn transcribe_one_wav_opts(
         force_no_vad,
     );
     let mut primary_run = record_decode_run(runs, &args, force_no_vad)?;
-    let mut out =
-        run_whisper_cli_with_progress(cli, &args, WHISPER_TIMEOUT, cancel, sink, job_id).await?;
+    let mut fell_back = false;
+    let out = run_whisper_cli_accelerated(
+        acceleration,
+        cli,
+        &args,
+        cancel,
+        sink,
+        job_id,
+        || crate::tool_download::locate_installed_cpu_whisper_cli(app),
+        || fell_back = true,
+    )
+    .await?;
+    if fell_back {
+        // The repeat is a decode of its own; the failed one stays unselected.
+        primary_run = record_decode_run(runs, &args, force_no_vad)?;
+    }
     if !out.status.success() {
-        let stderr_text = String::from_utf8_lossy(&out.stderr).to_string();
-        if looks_like_gpu_init_failure(&stderr_text) {
-            if let Some(cpu_cli) = crate::tool_download::locate_installed_cpu_whisper_cli(app) {
-                if cpu_cli != cli {
-                    let msg = format!(
-                        "[whisper] GPU init failed (driver/SDK mismatch?), falling back to CPU build at {}",
-                        cpu_cli.display()
-                    );
-                    sink.emit(JobEvent::QueueJobProgress(QueueJobProgressEvent {
-                        job_id: job_id.to_string(),
-                        phase: "whisper".to_string(),
-                        message: msg,
-                        subtask_index: None,
-                        subtask_total: None,
-                        subtask_percent: None,
-                    }));
-                    primary_run = record_decode_run(runs, &args, force_no_vad)?;
-                    out = run_whisper_cli_with_progress(
-                        &cpu_cli,
-                        &args,
-                        WHISPER_TIMEOUT,
-                        cancel,
-                        sink,
-                        job_id,
-                    )
-                    .await?;
-                }
-            }
-        }
-        if !out.status.success() {
-            return Err(format!(
-                "whisper-cli failed (exit {}): {}",
-                out.status.code().unwrap_or(-1),
-                pipeline::tail_stderr(&out.stderr)
-            ));
-        }
+        return Err(format!(
+            "whisper-cli failed (exit {}): {}",
+            out.status.code().unwrap_or(-1),
+            pipeline::tail_stderr(&out.stderr)
+        ));
     }
 
     let (transcript, quality_samples) =
@@ -534,8 +601,15 @@ async fn transcribe_one_wav_opts(
             *retry_run
                 .lock()
                 .map_err(|e| format!("Decode provenance lock failed: {e}"))? = Some(index);
-            let result = match run_whisper_cli_with_progress(
-                cli, &retry_args, WHISPER_TIMEOUT, cancel, sink, job_id,
+            let result = match run_whisper_cli_accelerated(
+                acceleration,
+                cli,
+                &retry_args,
+                cancel,
+                sink,
+                job_id,
+                || crate::tool_download::locate_installed_cpu_whisper_cli(app),
+                || {},
             )
             .await
             {
@@ -1428,6 +1502,7 @@ pub async fn transcribe_wav_maybe_split_whisper(
     sink: &SinkHandle,
     app: &tauri::AppHandle,
     job_id: &str,
+    acceleration: &Acceleration,
 ) -> Result<TimedTranscribeOutcome, String> {
     if cancel.is_cancelled() {
         return Err(JOB_CANCELLED_MSG.to_string());
@@ -1458,6 +1533,7 @@ pub async fn transcribe_wav_maybe_split_whisper(
                 app,
                 job_id,
                 &runs,
+                acceleration,
             )
             .await?;
             let transcript = if export_webvtt {
@@ -1482,6 +1558,7 @@ pub async fn transcribe_wav_maybe_split_whisper(
                     job_id,
                     &token,
                     &runs,
+                    acceleration,
                 )
                 .await?
             } else {
@@ -1603,6 +1680,7 @@ pub async fn transcribe_wav_maybe_split_whisper(
             app,
             job_id,
             &runs,
+            acceleration,
         )
         .await?;
         let piece = if export_webvtt {
@@ -1681,6 +1759,7 @@ pub async fn transcribe_wav_maybe_split_whisper(
             job_id,
             &token,
             &runs,
+            acceleration,
         )
         .await?
     } else {
@@ -1736,6 +1815,7 @@ async fn recover_loop_spans_with_clip_retry(
     job_id: &str,
     token: &str,
     runs: &DecodeRuns,
+    acceleration: &Acceleration,
 ) -> Result<(TimedTranscript, AsrLoopQuality), String> {
     recover_loop_spans_with(
         transcript, wav_path, work_dir, cancel, sink, job_id, token,
@@ -1747,7 +1827,7 @@ async fn recover_loop_spans_with_clip_retry(
         |clip_path, out_base| async move {
             transcribe_one_wav_opts(
                 &clip_path, cli, model_path, vad_model, language, &out_base, true, label_speakers,
-                true, cancel, sink, app, job_id, runs,
+                true, cancel, sink, app, job_id, runs, acceleration,
             ).await
         },
     ).await
@@ -2028,6 +2108,10 @@ pub fn cleanup_whisper_chunk_checkpoints(checkpoint_dir: &Path) {
     }
     let _ = std::fs::remove_dir(checkpoint_dir);
 }
+
+#[cfg(test)]
+#[path = "whisper_report_tests.rs"]
+mod report_tests;
 
 #[cfg(test)]
 mod tests {

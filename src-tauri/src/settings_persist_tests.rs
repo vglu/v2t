@@ -707,6 +707,23 @@ fn card79_settings_of_2x_keep_their_values_through_load_and_save() {
 }
 
 #[test]
+fn card114_acceleration_of_a_2x_file_is_read_as_it_is() {
+    for mode in [Some("auto"), Some("cpu"), Some("cuda"), Some("vulkan"), None] {
+        let fx = Fixture::new();
+        let mut doc = write_2x_file(&fx, true);
+        if let Some(mode) = mode {
+            doc["whisperAcceleration"] = mode.into();
+        }
+        fs::write(fx.path(), serde_json::to_vec_pretty(&doc).unwrap()).unwrap();
+
+        let loaded = load_with_documents(&fx.path(), &FakeStore::default(), None).unwrap();
+
+        let wire = serde_json::to_value(&loaded).unwrap();
+        assert_eq!(wire["whisperAcceleration"], mode.unwrap_or("auto"));
+    }
+}
+
+#[test]
 fn card79_saved_file_carries_the_schema_number() {
     let fx = Fixture::new();
     write_2x_file(&fx, false);

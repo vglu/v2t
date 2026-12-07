@@ -22,6 +22,18 @@ Domain terms of the queue. Design: `docs/adr/0001-queue-lifecycle-and-artifact-o
 - **Run** (запуск) — everything one Start does until nothing is running and nothing can start. Its
   set of items is fixed at Start.
 
+## Local recognition
+
+- **Acceleration** (ускорение (видеокарта)) — local Whisper running on the graphics card (CUDA,
+  Vulkan) instead of the processor; the setting `whisperAcceleration`. In the interface:
+  ru «Ускорение», «ускорение видеокартой»; uk «Прискорення», «прискорення відеокартою»;
+  en "Acceleration", "graphics card acceleration".
+- **Fall-back to the processor** (откат на процессор) — after a failed accelerated run, one repeat
+  on the processor; the rest of the job stays there (`accelerationFailed`). In the interface:
+  ru «Не удалось использовать видеокарту. Расшифровка идёт на процессоре и будет медленнее.»;
+  uk «Не вдалося використати відеокарту. Розшифровка триває на процесорі й буде повільнішою.»;
+  en "The video card could not be used. Transcribing continues on the processor and will be slower."
+
 ## Queue item states
 
 | State | Acquire | Transcribe | Holding |
