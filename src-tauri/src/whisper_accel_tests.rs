@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Output;
 use std::sync::Mutex;
+use std::time::Duration;
 
 use tokio_util::sync::CancellationToken;
 
@@ -157,6 +158,66 @@ async fn card114_cancel_is_not_repeated() {
     fake.cancel.cancel();
     assert_eq!(fake.run(&vulkan_job()).await.unwrap_err(), JOB_CANCELLED_MSG);
     assert!(fake.started().is_empty());
+}
+
+/// The check right after the first run: the run itself ended well, the job was cancelled.
+#[tokio::test]
+async fn card114_cancel_right_after_the_first_run_drops_its_result() {
+    let mut fake = Fake::new(vec![Ok(output(0))]);
+    fake.cancel_during_run = true;
+    assert_eq!(fake.run(&vulkan_job()).await.unwrap_err(), JOB_CANCELLED_MSG);
+    assert_eq!(fake.started().len(), 1);
+}
+
+/// The check before the second run: cancelled while the answer about the video card arrived.
+#[tokio::test]
+async fn card114_cancel_before_the_second_run_starts_nothing() {
+    let cancel = CancellationToken::new();
+    let started = Mutex::new(0);
+    let result = launch_with_cpu_fallback(
+        &vulkan_job(),
+        Path::new(GPU_CLI),
+        &[],
+        &cancel,
+        |_stderr| async {
+            cancel.cancel();
+            Some(WhisperAcceleration::Vulkan)
+        },
+        || None,
+        |_, _| panic!("a cancelled job does not fall back"),
+        |_, _| {
+            *started.lock().unwrap() += 1;
+            async { Ok(output(1)) }
+        },
+    )
+    .await;
+    assert_eq!(result.unwrap_err(), JOB_CANCELLED_MSG);
+    assert_eq!(*started.lock().unwrap(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn card114_cancel_does_not_wait_for_the_video_card_question() {
+    let cancel = CancellationToken::new();
+    let job = vulkan_job();
+    let run = launch_with_cpu_fallback(
+        &job,
+        Path::new(GPU_CLI),
+        &[],
+        &cancel,
+        |_stderr| std::future::pending::<Option<WhisperAcceleration>>(),
+        || None,
+        |_, _| panic!("a cancelled job does not fall back"),
+        |_, _| async { Ok(output(1)) },
+    );
+    let stop = async {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        cancel.cancel();
+    };
+    let (result, ()) = tokio::join!(tokio::time::timeout(Duration::from_secs(60), run), stop);
+    assert_eq!(
+        result.expect("the cancel must end the wait").unwrap_err(),
+        JOB_CANCELLED_MSG
+    );
 }
 
 #[tokio::test]

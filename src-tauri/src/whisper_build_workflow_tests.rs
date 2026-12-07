@@ -65,10 +65,20 @@ fn card114_workflow_builds_the_pinned_whisper_commit() {
     let text = workflow();
     assert!(text.contains(&format!("WHISPER_COMMIT: {WHISPER_COMMIT}")));
     assert!(text.contains("repository: ggml-org/whisper.cpp"));
-    assert!(text.contains("ref: ${{ env.WHISPER_COMMIT }}"));
-    // Every job that checks out also checks what it got.
+    // Every checkout is whisper.cpp at the commit (not a tag), and is checked.
     let checkouts = text.matches("uses: actions/checkout@").count();
+    assert_eq!(text.matches("repository: ggml-org/whisper.cpp").count(), checkouts);
+    assert_eq!(text.matches("ref: ${{ env.WHISPER_COMMIT }}").count(), checkouts);
     assert_eq!(text.matches("rev-parse HEAD").count(), checkouts);
+}
+
+/// What goes into a release is not built from a cache an earlier run could have filled.
+#[test]
+fn card114_workflow_does_not_cache_the_vulkan_sdk() {
+    let text = workflow();
+    let setups = text.matches("uses: humbletim/setup-vulkan-sdk@").count();
+    assert_eq!(text.matches("vulkan-use-cache: false").count(), setups);
+    assert!(!text.contains("vulkan-use-cache: true"));
 }
 
 #[test]

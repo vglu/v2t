@@ -138,6 +138,7 @@ pub fn detect_gpu() -> GpuInfo {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
 
     #[test]
     fn detects_nvidia_geforce() {
@@ -188,6 +189,27 @@ mod tests {
     #[test]
     fn empty_returns_none() {
         assert_eq!(classify_gpu_set(&[]), GpuKind::None);
+    }
+
+    #[test]
+    fn card114_a_question_without_an_answer_is_given_up() {
+        let mut asked = 0;
+        let got: Option<()> = poll_within(Duration::from_millis(30), Duration::from_millis(1), || {
+            asked += 1;
+            None
+        });
+        assert!(got.is_none());
+        assert!(asked > 1);
+    }
+
+    #[test]
+    fn card114_an_answer_within_the_limit_is_returned() {
+        let mut asked = 0;
+        let got = poll_within(Duration::from_secs(60), Duration::from_millis(1), || {
+            asked += 1;
+            (asked == 3).then_some(asked)
+        });
+        assert_eq!(got, Some(3));
     }
 
     #[test]
