@@ -191,6 +191,10 @@ pub struct ModelStatus {
     /// A model 2.x offered: picked up by its file name, never downloaded.
     #[serde(rename = "legacy2x")]
     pub legacy_2x: bool,
+    /// The model file, when it is there.
+    pub path: Option<String>,
+    /// The host the download comes from.
+    pub source_host: Option<String>,
 }
 
 pub(crate) fn part_path(dir: &Path, entry: &WhisperModelCatalogEntry) -> PathBuf {
@@ -248,6 +252,8 @@ fn status_blocking(dir: &Path, entry: &WhisperModelCatalogEntry) -> ModelStatus 
         downloadable: entry.downloadable(),
         is_default: entry.id == DEFAULT_MODEL_ID,
         legacy_2x: !entry.downloadable(),
+        path: None,
+        source_host: None,
     }
 }
 

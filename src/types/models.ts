@@ -19,6 +19,10 @@ export interface ModelStatus {
   isDefault: boolean;
   /** Offered by 2.x: picked up by its file name, never downloaded. */
   legacy2x: boolean;
+  /** The model file, when it is there. */
+  path?: string | null;
+  /** The host the download comes from. */
+  sourceHost?: string | null;
 }
 
 export interface ModelErrorView {
@@ -27,6 +31,7 @@ export interface ModelErrorView {
   message: string;
   neededMb?: number | null;
   freeMb?: number | null;
+  place?: string | null;
 }
 
 export interface ModelChoice {

@@ -26,9 +26,7 @@ fn exe_file_name(stem: &str) -> String {
 }
 
 fn sidecar_dir() -> Option<PathBuf> {
-    std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+    crate::components::exe_dir()
 }
 
 /// Resolve a tool: use override if the path exists, else look next to the executable.

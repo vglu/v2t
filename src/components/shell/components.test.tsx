@@ -3,9 +3,11 @@
  * the Tauri transport is replaced.
  */
 import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../../App";
+import { useComponents } from "../../lib/useComponents";
+import enReadiness from "../../locales/en/readiness.json";
 import en from "../../locales/en/settings.json";
 import ru from "../../locales/ru/settings.json";
 import uk from "../../locales/uk/settings.json";
@@ -72,6 +74,12 @@ type World = {
   fail: Record<string, unknown>;
   hang: string[];
   hint: string | null;
+  /** What hangs, by `command:name-or-id`, to be answered by the test. */
+  pending: Record<string, { resolve: (v: unknown) => void; reject: (e: unknown) => void }>;
+  cancelAnswer: boolean;
+  /** `models_statuses` answers only when the test says so. */
+  slowModels: boolean;
+  slow: Array<(v: unknown) => void>;
 };
 let world: World;
 
@@ -89,7 +97,11 @@ function mockBackend() {
       const args = (raw ?? {}) as Record<string, unknown>;
       world.calls.push([cmd, args]);
       if (cmd in world.fail) throw world.fail[cmd];
-      if (world.hang.includes(cmd)) return new Promise(() => {});
+      if (world.hang.includes(cmd)) {
+        return new Promise((resolve, reject) => {
+          world.pending[`${cmd}:${String(args.name ?? args.id ?? "")}`] = { resolve, reject };
+        });
+      }
       switch (cmd) {
         case "load_settings":
           return structuredClone(world.settings);
@@ -107,7 +119,16 @@ function mockBackend() {
         case "components_statuses":
           return structuredClone(world.components);
         case "models_statuses":
+          if (world.slowModels) return new Promise((resolve) => world.slow.push(resolve));
           return structuredClone(world.models);
+        case "components_cancel":
+        case "models_cancel":
+          return world.cancelAnswer;
+        case "models_remove": {
+          const gone = model(String(args.id));
+          world.models = world.models.map((m) => (m.id === args.id ? gone : m));
+          return gone;
+        }
         case "models_language_hint":
           return world.hint;
         case "models_memory_advice":
@@ -191,6 +212,10 @@ beforeEach(() => {
     fail: {},
     hang: [],
     hint: null,
+    pending: {},
+    cancelAnswer: true,
+    slowModels: false,
+    slow: [],
   };
 });
 
@@ -234,11 +259,83 @@ describe("every state of a component has words and an action", () => {
     expect(ffmpeg).toHaveTextContent("20 ");
   });
 
-  it("offers going back where there is a version before, and calls it", async () => {
-    world.components = [component("ffmpeg", { previous: "0.9" })];
+  it("offers going back to a named version, and asks before doing it", async () => {
+    world.components = [component("ffmpeg", { previous: "0.9" }), component("deno")];
     await openSection();
+    noButton("deno", "rollback");
+    expect(button("ffmpeg", "rollback")).toHaveTextContent("0.9");
     await click(button("ffmpeg", "rollback"));
+    expect(called("components_rollback")).toEqual([]);
+    await click(button("ffmpeg", "confirm_rollback"));
     expect(called("components_rollback")).toEqual([{ name: "ffmpeg" }]);
+  });
+
+  it("does not say that an absent component was checked", async () => {
+    world.components = [{ ...absent("ffmpeg"), compatible: false }];
+    await openSection();
+    await click(button("ffmpeg", "check"));
+    expect(row("ffmpeg")).not.toHaveTextContent(words.checked);
+    expect(row("ffmpeg")).toHaveTextContent(words.checked_absent);
+    expect(row("ffmpeg")).not.toHaveTextContent(say(words.last_check, { time: "" }));
+  });
+
+  it("shows no download size for what is installed, only what it takes on the disk", async () => {
+    await openSection();
+    expect(row("ffmpeg")).not.toHaveTextContent(say(words.size, { size: "10 MB" }));
+    expect(row("ffmpeg")).toHaveTextContent(say(words.on_disk, { size: "20 MB" }));
+    cleanup();
+    clearMocks();
+    world.components = [absent("ffmpeg")];
+    await openSection();
+    expect(row("ffmpeg")).toHaveTextContent(say(words.size, { size: "10 MB" }));
+  });
+
+  it("says that Deno is only for YouTube and where a download comes from", async () => {
+    world.components = [component("deno"), absent("ffmpeg")];
+    world.components[1].sourceHost = "github.com";
+    await openSection();
+    expect(row("deno")).toHaveTextContent(words.only_youtube);
+    expect(row("ffmpeg")).toHaveTextContent(say(words.source, { host: "github.com" }));
+  });
+
+  it("shows where it is installed, opens the folder and offers a path of one's own", async () => {
+    world.components = [component("ffmpeg", { path: "C:\\data\\ffmpeg.exe" })];
+    await openSection();
+    expect(row("ffmpeg")).toHaveTextContent("C:\\data\\ffmpeg.exe");
+    await click(button("ffmpeg", "open_folder"));
+    expect(JSON.stringify(called("plugin:opener|reveal_item_in_dir"))).toContain("ffmpeg.exe");
+    await click(button("ffmpeg", "own_path"));
+    expect(document.querySelector('[data-setting="ffmpegPath"]')?.contains(document.activeElement)).toBe(true);
+  });
+
+  it("remembers when a component was checked", async () => {
+    await openSection();
+    await click(button("ffmpeg", "check"));
+    expect(row("ffmpeg")).toHaveTextContent(words.last_check.split("{{")[0]);
+  });
+
+  it("deletes a model only after a yes", async () => {
+    await openSection();
+    await click(button("large-v3-turbo", "remove"));
+    expect(called("models_remove")).toEqual([]);
+    await click(button("large-v3-turbo", "confirm_remove"));
+    expect(called("models_remove")).toEqual([{ id: "large-v3-turbo" }]);
+  });
+
+  it("says for a model that is not here that choosing it does not download it", async () => {
+    await openSection();
+    expect(row("small")).toHaveTextContent(words.model.choose_hint);
+    expect(row("large-v3-turbo")).not.toHaveTextContent(words.model.choose_hint);
+  });
+
+  it("does not speak of the speech finder as of a model", async () => {
+    world.settings.uiLanguage = "ru";
+    world.models = [model("large-v3-turbo", ready), model("silero-vad")];
+    await openSection();
+    const state = row("silero-vad").querySelector(".component-state");
+    expect(state).toHaveTextContent(
+      (ru as unknown as { components: { state: Words } }).components.state.missing,
+    );
   });
 
   it("checks a component and says so", async () => {
@@ -316,6 +413,35 @@ describe("while a task runs", () => {
     expect(button("ffmpeg", "update")).toHaveAccessibleDescription(words.task_running);
     expect(within(section()).getByRole("button", { name: words.action.update_all })).toBeDisabled();
   });
+
+  it("holds back Retry, a new copy and the main button, and leaves a damaged model out", async () => {
+    world.components = [component("ffmpeg", { updateAvailable: true }), absent("deno")];
+    world.models = [model("large-v3-turbo", { state: "damaged", bytesOnDisk: 5 * MB })];
+    world.fail = { components_update: { code: "network", message: "" } };
+    world.queue = [
+      {
+        id: "one",
+        kind: "file",
+        source: "D:\\a.mp4",
+        displayLabel: "a",
+        language: null,
+        acquire: { status: "pending", attempts: 0 },
+        transcribe: { status: "pending", attempts: 0 },
+      },
+    ];
+    await openSection();
+    await click(button("ffmpeg", "update"));
+    await click(screen.getByTestId("settings-back"));
+    await click(screen.getByTestId("start-queue"));
+    await click(screen.getByTestId("open-preferences-header"));
+    await click(screen.getByTestId("settings-advanced-toggle"));
+
+    expect(button("ffmpeg", "retry")).toBeDisabled();
+    expect(button("large-v3-turbo", "redownload")).toBeDisabled();
+    const main = within(section()).getByRole("button", { name: say(words.download_needed, { size: 10 }) });
+    expect(main).toBeDisabled();
+    expect(main).toHaveAccessibleDescription(words.task_running);
+  });
 });
 
 describe("a failure says what to do next, and that the old version still works", () => {
@@ -324,7 +450,6 @@ describe("a failure says what to do next, and that the old version still works",
   it.each([
     ["checksum", view("checksum"), words.error.checksum],
     ["network", view("network"), words.error.network],
-    ["no_space", view("no_space", { neededMb: 540, freeMb: 12 }), say(words.error.no_space, { needed: 540, free: 12 })],
     ["probe_failed", view("probe_failed"), words.error.probe_failed],
   ])("%s", async (_code, thrown, text) => {
     world.components = [component("ffmpeg", { updateAvailable: true })];
@@ -336,6 +461,19 @@ describe("a failure says what to do next, and that the old version still works",
     expect(alert).toHaveTextContent(words.error.previous_works);
     expect(alert).not.toHaveTextContent("raw words");
     expect(button("ffmpeg", "retry")).toBeInTheDocument();
+  });
+
+  it("no_space names the disk, says nothing must be done, and only offers to close", async () => {
+    world.components = [component("ffmpeg", { updateAvailable: true })];
+    world.fail = { components_update: view("no_space", { neededMb: 540, freeMb: 12, place: "C:" }) };
+    await openSection();
+    await click(button("ffmpeg", "update"));
+    const alert = within(row("ffmpeg")).getByRole("alert");
+    expect(alert).toHaveTextContent(say(words.error.no_space, { needed: 540, free: 12, place: "C:" }));
+    expect(alert).toHaveTextContent(words.error.nothing_to_do);
+    noButton("ffmpeg", "retry");
+    await click(button("ffmpeg", "close"));
+    expect(within(row("ffmpeg")).queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("has four different texts", () => {
@@ -354,13 +492,38 @@ describe("a failure says what to do next, and that the old version still works",
   it("reads the code of a model failure from its key", async () => {
     world.models = [model("large-v3-turbo")];
     world.fail = {
-      models_install: { key: "settings.models.error.no_space", message: "x", neededMb: 90, freeMb: 3 },
+      models_install: {
+        key: "settings.models.error.no_space",
+        message: "x",
+        neededMb: 90,
+        freeMb: 3,
+        place: "D:",
+      },
     };
     await openSection();
     await click(button("large-v3-turbo", "download"));
     expect(within(row("large-v3-turbo")).getByRole("alert")).toHaveTextContent(
-      say(words.error.no_space, { needed: 90, free: 3 }),
+      say(words.error.no_space_model, { needed: 90, free: 3, place: "D:" }),
     );
+  });
+
+  it.each(["damaged", "not_downloadable", "too_large"] as const)(
+    "says its own words for the model failure %s",
+    async (code) => {
+      world.models = [model("large-v3-turbo")];
+      world.fail = { models_install: { key: `settings.models.error.${code}`, message: "x" } };
+      await openSection();
+      await click(button("large-v3-turbo", "download"));
+      expect(within(row("large-v3-turbo")).getByRole("alert")).toHaveTextContent(
+        (en as unknown as { models: { error: Words } }).models.error[code],
+      );
+    },
+  );
+
+  it("does not call unreadable settings a file that could not be written", async () => {
+    world.fail = { components_statuses: view("settings") };
+    await openSection();
+    expect(within(section()).getByRole("alert")).toHaveTextContent(words.load_failed_settings);
   });
 });
 
@@ -415,6 +578,207 @@ describe("the first download", () => {
     await openSection();
     expect(called("components_update")).toEqual([]);
     expect(called("models_install")).toEqual([]);
+  });
+
+  const needed = (size: number) =>
+    within(section()).queryByRole("button", { name: say(words.download_needed, { size }) });
+
+  // QA2: of a cut download only the rest is counted, of a damaged file all of it.
+  it.each([
+    ["partial", 830],
+    ["damaged", 1230],
+  ] as const)("counts a %s model in the sum", async (state, sum) => {
+    lite();
+    world.models = [
+      model("large-v3-turbo", { state, sizeBytes: 1000 * MB, bytesOnDisk: 400 * MB }),
+      model("silero-vad"),
+    ];
+    await openSection();
+    expect(needed(sum)).toBeInTheDocument();
+  });
+
+  it("says how much of the sum is the model", async () => {
+    lite();
+    await openSection();
+    expect(section()).toHaveTextContent(say(words.breakdown, { size: 1000 }));
+  });
+
+  // F3: a request that cannot be met is told and dropped, it never starts later by itself.
+  it("does not start the queue later when something is still missing", async () => {
+    lite();
+    world.deps = { ...world.deps, whisperCliFound: false };
+    await openSection();
+    await click(needed(1230)!);
+    await settle();
+    expect(called("acquire_media_item")).toEqual([]);
+    expect(screen.getByTestId("settings-screen")).toBeInTheDocument();
+    expect(section()).toHaveTextContent(words.lack.whisper);
+    world.deps = { ...world.deps, whisperCliFound: true };
+    await click(within(section()).getAllByRole("radio").find((r) => (r as HTMLInputElement).value === "silero-vad") ?? within(section()).getAllByRole("radio")[0]);
+    await click(screen.getByTestId("settings-back"));
+    await settle();
+    expect(called("acquire_media_item")).toEqual([]);
+  });
+});
+
+describe("operations that run together", () => {
+  const live = () => within(section()).getByTestId("components-live");
+  const finish = async (key: string, value: unknown = null) => {
+    await act(async () => world.pending[key].resolve(value));
+    await settle();
+  };
+
+  it("asks the engine once for a thing that already runs and keeps its progress", async () => {
+    mockBackend();
+    world.hang = ["components_update"];
+    const { result } = renderHook(() => useComponents(() => {}));
+    await act(async () => {
+      void result.current.update("ffmpeg");
+      void result.current.update("ffmpeg");
+    });
+    expect(called("components_update")).toHaveLength(1);
+    expect(result.current.running["component:ffmpeg"]).toBe("download");
+  });
+
+  it("does not offer to update all while anything runs", async () => {
+    world.components = [component("ffmpeg", { updateAvailable: true })];
+    world.models = [model("large-v3-turbo")];
+    world.hang = ["models_install"];
+    await openSection();
+    await click(button("large-v3-turbo", "download"));
+    expect(within(section()).getByRole("button", { name: words.action.update_all })).toBeDisabled();
+  });
+
+  it("does not ask for statuses again before the answer came", async () => {
+    world.models = [model("large-v3-turbo")];
+    world.hang = ["models_install"];
+    await openSection();
+    world.slowModels = true;
+    const before = called("models_statuses").length;
+    await click(button("large-v3-turbo", "download"));
+    await act(async () => new Promise((r) => setTimeout(r, 2300)));
+    expect(called("models_statuses").length - before).toBe(1);
+  });
+
+  it("drops a late answer of a look that a newer read has replaced", async () => {
+    world.models = [model("large-v3-turbo")];
+    world.hang = ["models_install"];
+    await openSection();
+    await click(button("large-v3-turbo", "download"));
+    world.slowModels = true;
+    await act(async () => new Promise((r) => setTimeout(r, 900)));
+    const late = world.slow.shift()!;
+    world.slowModels = false;
+    world.models = [model("large-v3-turbo", ready)];
+    await finish("models_install:large-v3-turbo");
+    await act(async () => late([model("large-v3-turbo")]));
+    await settle();
+    expect(row("large-v3-turbo").querySelector(".component-state")).toHaveClass("component-state--ok");
+  });
+
+  it("a cancel ends only its own download, not the batch beside it", async () => {
+    world.components = [absent("ffmpeg")];
+    world.models = [model("large-v3-turbo"), model("small")];
+    world.hang = ["components_update", "models_install"];
+    await openSection();
+    await click(within(section()).getByRole("button", { name: say(words.download_needed, { size: 110 }) }));
+    await click(button("small", "download"));
+    await click(button("small", "cancel"));
+    await act(async () =>
+      world.pending["models_install:small"].reject({ key: "settings.models.error.cancelled", message: "" }),
+    );
+    await finish("components_update:ffmpeg");
+    expect(called("models_install").map((a) => a.id)).toEqual(["small", "large-v3-turbo"]);
+  });
+
+  it("says when the engine could not cancel", async () => {
+    world.components = [absent("ffmpeg")];
+    world.hang = ["components_update"];
+    world.cancelAnswer = false;
+    await openSection();
+    await click(button("ffmpeg", "download"));
+    await click(button("ffmpeg", "cancel"));
+    expect(row("ffmpeg")).toHaveTextContent(words.cancel_failed);
+  });
+
+  it("moves the focus to Cancel, and back to the row's button at the end", async () => {
+    world.components = [absent("ffmpeg")];
+    world.hang = ["components_update"];
+    await openSection();
+    button("ffmpeg", "download").focus();
+    await click(button("ffmpeg", "download"));
+    expect(document.activeElement).toBe(button("ffmpeg", "cancel"));
+    world.components = [component("ffmpeg")];
+    await finish("components_update:ffmpeg");
+    expect(document.activeElement).toBe(button("ffmpeg", "check"));
+  });
+
+  it("announces that a download is done", async () => {
+    world.components = [absent("ffmpeg")];
+    await openSection();
+    await click(button("ffmpeg", "download"));
+    expect(live()).toHaveTextContent(say(words.done, { name: words.name.ffmpeg }));
+  });
+
+  it("explains a main button that cannot be pressed", async () => {
+    world.components = [absent("ffmpeg")];
+    world.hang = ["components_update"];
+    await openSection();
+    const main = within(section()).getByRole("button", { name: say(words.download_needed, { size: 10 }) });
+    await click(main);
+    expect(main).toBeDisabled();
+    expect(main).toHaveAccessibleDescription(words.needed_running);
+  });
+
+  it("says that the list is being read before the first answer", async () => {
+    world.hang = ["components_statuses"];
+    await openSection();
+    expect(section()).toHaveTextContent(words.loading);
+  });
+
+  it("says how much of a model has arrived", async () => {
+    world.models = [model("large-v3-turbo", { state: "partial", bytesOnDisk: 40 * MB })];
+    world.hang = ["models_install"];
+    await openSection();
+    await click(button("large-v3-turbo", "download"));
+    expect(row("large-v3-turbo")).toHaveTextContent(say(words.downloaded_of, { done: 40, total: 100 }));
+    expect(row("large-v3-turbo")).not.toHaveTextContent(words.on_disk.split("{{")[0]);
+  });
+});
+
+describe("the notice above the screens", () => {
+  const notice = () => screen.queryByTestId("readiness-open-settings");
+  const missing = () => {
+    world.components = [absent("ffmpeg")];
+    world.deps = { ...allFound, ffmpegFound: false };
+  };
+
+  it("is not shown where the section of components is already open", async () => {
+    missing();
+    await openSection();
+    expect(notice()).not.toBeInTheDocument();
+    await click(screen.getByTestId("settings-back"));
+    expect(notice()).toBeInTheDocument();
+    expect(screen.getByTestId("readiness-panel")).toHaveTextContent(
+      (enReadiness.simple.step as Words).ffmpeg,
+    );
+    expect((enReadiness.simple.step as Words).ffmpeg).not.toContain("ffmpeg");
+    expect(screen.getByTestId("readiness-panel").querySelector("small")).toHaveTextContent("ffmpeg");
+  });
+
+  it("says that a download goes on, and that it did not work", async () => {
+    missing();
+    world.hang = ["components_update"];
+    await openSection();
+    await click(button("ffmpeg", "download"));
+    await click(screen.getByTestId("settings-back"));
+    const simple = enReadiness.simple as unknown as Words;
+    expect(screen.getByTestId("readiness-panel")).toHaveTextContent(
+      say(simple.downloading, { names: words.name.ffmpeg }),
+    );
+    await act(async () => world.pending["components_update:ffmpeg"].reject({ code: "network", message: "" }));
+    await settle();
+    expect(screen.getByTestId("readiness-panel")).toHaveTextContent(simple.download_failed);
   });
 });
 

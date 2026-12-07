@@ -17,6 +17,10 @@ export interface ComponentStatus {
   sizeBytes: number;
   /** What the folder of the component takes on the disk. */
   diskBytes: number;
+  /** The file in use; never for a manual path. */
+  path?: string | null;
+  /** The host the download comes from. */
+  sourceHost?: string;
 }
 
 export interface ComponentErrorView {
@@ -25,4 +29,6 @@ export interface ComponentErrorView {
   message: string;
   neededMb?: number | null;
   freeMb?: number | null;
+  /** For `no_space`: the disk or folder to free. */
+  place?: string | null;
 }

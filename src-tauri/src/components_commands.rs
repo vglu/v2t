@@ -21,6 +21,19 @@ pub struct ComponentErrorView {
     /// For `no_space`: MB needed and MB free.
     pub needed_mb: Option<u64>,
     pub free_mb: Option<u64>,
+    /// For `no_space`: the disk (or folder) to free.
+    pub place: Option<String>,
+}
+
+impl ComponentErrorView {
+    /// The failure happened while writing under `dir`.
+    pub(crate) fn at(self, _dir: &std::path::Path) -> Self {
+        self
+    }
+
+    pub(crate) fn settings_unreadable(detail: String) -> Self {
+        Self::from(ComponentError::Io(format!("settings unreadable: {detail}")))
+    }
 }
 
 impl From<ComponentError> for ComponentErrorView {
@@ -31,7 +44,7 @@ impl From<ComponentError> for ComponentErrorView {
             }
             _ => (None, None),
         };
-        Self { code: e.code().to_string(), message: e.to_string(), needed_mb, free_mb }
+        Self { code: e.code().to_string(), message: e.to_string(), needed_mb, free_mb, place: None }
     }
 }
 
@@ -90,6 +103,10 @@ fn manager(app: &AppHandle, busy: &BusyRegistry) -> Result<Manager_, ComponentEr
 pub fn sweep_on_start(app: &AppHandle) {
     let Ok(bin) = crate::tool_download::managed_bin_dir(app) else { return };
     let Some(root) = bin.parent().map(|p| p.to_path_buf()) else { return };
+    start_in(root);
+}
+
+pub(crate) fn start_in(root: std::path::PathBuf) {
     // Card 115: from now on the pipeline and the readiness check see the downloaded versions.
     crate::components::set_store(root.join("components"));
     tauri::async_runtime::spawn_blocking(move || {
@@ -179,5 +196,20 @@ mod tests {
         assert_eq!((v.needed_mb, v.free_mb), (Some(4), Some(2)));
         let v = ComponentErrorView::from(ComponentError::Network("x".into()));
         assert_eq!((v.code.as_str(), v.needed_mb, v.free_mb), ("network", None, None));
+    }
+
+    #[test]
+    fn a_short_disk_names_the_disk_to_free_and_nothing_else_does() {
+        let full = || ComponentErrorView::from(ComponentError::NoSpace { needed: 2, free: 1 });
+        let dir = std::path::Path::new(if cfg!(windows) { r"D:\data\v2t\components" } else { "/data/v2t" });
+        let want = if cfg!(windows) { "D:" } else { "/data/v2t" };
+        assert_eq!(full().at(dir).place.as_deref(), Some(want));
+        let other = ComponentErrorView::from(ComponentError::Network("x".into()));
+        assert_eq!(other.at(dir).place, None);
+    }
+
+    #[test]
+    fn unreadable_settings_are_not_told_as_a_file_that_could_not_be_written() {
+        assert_eq!(ComponentErrorView::settings_unreadable("bad json".into()).code, "settings");
     }
 }

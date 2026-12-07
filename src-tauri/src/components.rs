@@ -357,6 +357,10 @@ pub struct ComponentStatus {
     pub size_bytes: u64,
     /// What the folder of this component takes on the disk (current and previous).
     pub disk_bytes: u64,
+    /// The file `source` names; never for a manual path.
+    pub path: Option<String>,
+    /// The host the download comes from.
+    pub source_host: String,
 }
 
 /// Bytes of the regular files under `dir`; links are not followed.
@@ -375,9 +379,85 @@ fn folder_bytes(dir: &Path) -> u64 {
 
 static STORE: OnceLock<PathBuf> = OnceLock::new();
 
-/// Called once at app start with `<data folder>/components`. Unit tests never set it.
+/// Called once at app start with `<data folder>/components`.
 pub fn set_store(store: PathBuf) {
+    #[cfg(test)]
+    if test_env::take_store(&store) {
+        return;
+    }
     let _ = STORE.set(store);
+}
+
+fn store_dir() -> Option<PathBuf> {
+    #[cfg(test)]
+    if let Some(env) = test_env::get() {
+        return env.store;
+    }
+    STORE.get().cloned()
+}
+
+/// The manifest the pipeline resolves by.
+fn manifest_in_use() -> Manifest {
+    #[cfg(test)]
+    if let Some(m) = test_env::get().and_then(|env| env.manifest) {
+        return m;
+    }
+    Manifest::embedded().clone()
+}
+
+/// The folder of the program: where bundled files lie.
+pub(crate) fn exe_dir() -> Option<PathBuf> {
+    #[cfg(test)]
+    if let Some(d) = test_env::get().and_then(|env| env.exe_dir) {
+        return Some(d);
+    }
+    std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf))
+}
+
+/// Tests only: another store, manifest and program folder for the thread of the test. Without it
+/// a test sees what the app sees.
+#[cfg(test)]
+pub(crate) mod test_env {
+    use super::Manifest;
+    use std::cell::RefCell;
+    use std::path::{Path, PathBuf};
+
+    #[derive(Clone, Default)]
+    pub struct Env {
+        pub store: Option<PathBuf>,
+        pub manifest: Option<Manifest>,
+        pub exe_dir: Option<PathBuf>,
+    }
+
+    thread_local!(static ENV: RefCell<Option<Env>> = const { RefCell::new(None) });
+
+    pub struct Guard;
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            ENV.with(|e| *e.borrow_mut() = None);
+        }
+    }
+
+    pub fn enter(env: Env) -> Guard {
+        ENV.with(|e| *e.borrow_mut() = Some(env));
+        Guard
+    }
+
+    pub fn get() -> Option<Env> {
+        ENV.with(|e| e.borrow().clone())
+    }
+
+    /// `set_store` inside a test goes here, not into the store of the process.
+    pub fn take_store(store: &Path) -> bool {
+        ENV.with(|e| match e.borrow_mut().as_mut() {
+            Some(env) => {
+                env.store = Some(store.to_path_buf());
+                true
+            }
+            None => false,
+        })
+    }
 }
 
 /// The file of `stem` (`yt-dlp`, `ffmpeg`, `ffprobe`, `deno`) in the current downloaded version.
@@ -397,7 +477,7 @@ pub(crate) fn downloaded_in(store: &Path, manifest: &Manifest, stem: &str) -> Op
 }
 
 pub fn downloaded_tool(stem: &str) -> Option<PathBuf> {
-    downloaded_in(STORE.get()?, Manifest::embedded(), stem)
+    downloaded_in(&store_dir()?, &manifest_in_use(), stem)
 }
 
 /// What yt-dlp is told about JavaScript runtimes: the setting, or else the downloaded Deno.
@@ -1031,10 +1111,12 @@ impl Core {
             compatible: self.compatible(e),
             busy: self.busy.is_busy(&e.name),
             source: if manual_set { Some(Source::Manual) } else { resolved.as_ref().map(|r| r.source) },
-            active_version: if manual_set { None } else { resolved.and_then(|r| r.version) },
+            active_version: if manual_set { None } else { resolved.and_then(|r| r.version.clone()) },
             error,
             size_bytes: e.size,
             disk_bytes: folder_bytes(&self.store().join(&e.name)),
+            path: None,
+            source_host: String::new(),
         }
     }
 
