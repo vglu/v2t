@@ -1223,6 +1223,8 @@ pub async fn run_transcribe_stage(
 
     // Track number and transcript, one for every track.
     let mut transcripts: Vec<(u32, PathBuf)> = Vec::new();
+    // One for the job: after a failed run on the graphics card the other tracks do not try it.
+    let acceleration = crate::whisper_accel::Acceleration::new(settings.whisper_acceleration);
 
     for (ti, wav_s) in artifact.wav_paths.iter().enumerate() {
         if cancel.is_cancelled() {
@@ -1398,6 +1400,7 @@ pub async fn run_transcribe_stage(
                             &sink,
                             &app,
                             &job_id,
+                            &acceleration,
                         )
                         .await
                     }

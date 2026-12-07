@@ -112,6 +112,19 @@ fn detect_gpu_names_windows() -> Vec<String> {
         .collect()
 }
 
+/// Whether the Vulkan loader of a video driver is installed. Windows only (elsewhere `false`):
+/// it does not prove that a device can run Vulkan, only that one may.
+pub fn vulkan_loader_present() -> bool {
+    #[cfg(windows)]
+    {
+        crate::hardening::windows_system_tool("vulkan-1.dll").is_file()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
 pub fn detect_gpu() -> GpuInfo {
     #[cfg(windows)]
     let names = detect_gpu_names_windows();

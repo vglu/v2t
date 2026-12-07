@@ -197,7 +197,8 @@
     "broken_links_saving": "Сохраняем битые ссылки → {{file}}",
     "broken_links_saved": "Битые ссылки сохранены: записей в файле {{count}} → {{file}}",
     "session_log_unavailable": "Не удалось открыть файл журнала сессии (запустите внутри программы или журнал недоступен)",
-    "setting_not_applied": "Не будет создано: {{what}} — {{why}}"
+    "setting_not_applied": "Не будет создано: {{what}} — {{why}}",
+    "acceleration_failed": "Не удалось использовать видеокарту. Расшифровка идёт на процессоре и будет медленнее."
   },
   "not_applied": {
     "generateBrief": "Итоги",

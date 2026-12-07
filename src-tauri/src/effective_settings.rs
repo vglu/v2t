@@ -42,6 +42,9 @@ pub enum ReasonCode {
     LinkOnly,
     AccurateOnlyForFdd,
     RestSpeakerLabelsNeedWebvtt,
+    /// The run on the graphics card failed; recognition goes on on the processor, slower.
+    /// Only a running job learns this, so it is not in the TypeScript mirror of these rules.
+    AccelerationFailed,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]

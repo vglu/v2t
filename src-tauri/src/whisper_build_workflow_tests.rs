@@ -76,8 +76,10 @@ fn card114_workflow_publishes_sums_and_licenses_for_both_systems() {
     let text = workflow();
     let uploads = text.matches("uses: actions/upload-artifact@").count();
     assert_eq!(uploads, 2, "one for the Windows matrix, one for the macOS matrix");
-    assert_eq!(text.matches("out/SHA256SUMS").count(), uploads);
-    assert_eq!(text.matches("out/LICENSES.txt").count(), uploads);
+    // Lines of the upload lists, not the steps that write these files.
+    let published = |file: &str| text.lines().filter(|l| l.trim() == file).count();
+    assert_eq!(published("out/SHA256SUMS"), uploads);
+    assert_eq!(published("out/LICENSES.txt"), uploads);
     assert!(text.contains("-DGGML_VULKAN=1"));
     assert!(text.contains("-DBUILD_SHARED_LIBS=OFF"));
     // A build tied to the processor of the runner would crash on other computers.

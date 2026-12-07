@@ -197,7 +197,8 @@
     "broken_links_saving": "Saving broken links → {{file}}",
     "broken_links_saved": "Broken links saved: {{count}} entries in the file → {{file}}",
     "session_log_unavailable": "Could not open session log file (run inside the app or log unavailable)",
-    "setting_not_applied": "Will not be created: {{what}} — {{why}}"
+    "setting_not_applied": "Will not be created: {{what}} — {{why}}",
+    "acceleration_failed": "The video card could not be used. Transcribing continues on the processor and will be slower."
   },
   "not_applied": {
     "generateBrief": "Brief",

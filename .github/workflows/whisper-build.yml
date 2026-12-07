@@ -1,0 +1,192 @@
+# Builds whisper-cli from one pinned commit of whisper.cpp (card 114, docs/adr/0006-whisper-build.md).
+# Upstream publishes no Vulkan build and no command line tool for macOS.
+# Started by hand only. It publishes workflow artifacts, never a release.
+name: whisper-cli build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  WHISPER_TAG: v1.9.6
+  # The commit behind the annotated tag v1.9.6.
+  WHISPER_COMMIT: 96ec4d9823e9d0211944172da35f9f29134af990
+
+jobs:
+  windows:
+    name: Windows x64 ${{ matrix.variant }}
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: cpu
+            flags: ""
+          - variant: vulkan
+            flags: "-DGGML_VULKAN=1"
+    steps:
+      - name: Check out whisper.cpp
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ggml-org/whisper.cpp
+          ref: ${{ env.WHISPER_COMMIT }}
+          path: whisper.cpp
+          persist-credentials: false
+
+      - name: Verify the commit
+        shell: bash
+        run: test "$(git -C whisper.cpp rev-parse HEAD)" = "$WHISPER_COMMIT"
+
+      - name: Vulkan SDK
+        if: matrix.variant == 'vulkan'
+        uses: humbletim/setup-vulkan-sdk@c25f41106918cde0bf347e6f201277392b3a9e9d # v1.2.1
+        with:
+          vulkan-query-version: 1.4.313.0
+          vulkan-components: Vulkan-Headers, Vulkan-Loader, SPIRV-Headers, SPIRV-Tools, Glslang, Shaderc
+          vulkan-use-cache: true
+
+      - name: Check the shader compiler
+        if: matrix.variant == 'vulkan'
+        shell: bash
+        run: glslc --version
+
+      # Static runtime and no OpenMP: no Visual C++ package needed on the user's computer.
+      # GGML_NATIVE=OFF: not tied to the processor of the build machine.
+      - name: Build
+        shell: bash
+        run: >
+          cmake -S whisper.cpp -B build -A x64
+          -DBUILD_SHARED_LIBS=OFF
+          -DCMAKE_POLICY_DEFAULT_CMP0091=NEW
+          -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+          -DGGML_NATIVE=OFF
+          -DGGML_OPENMP=OFF
+          -DWHISPER_BUILD_TESTS=OFF
+          ${{ matrix.flags }}
+          && cmake --build build --config Release --target whisper-cli --parallel
+
+      - name: Test run
+        if: matrix.variant == 'cpu'
+        shell: bash
+        run: build/bin/Release/whisper-cli.exe --help
+
+      - name: Package
+        shell: pwsh
+        env:
+          VARIANT: ${{ matrix.variant }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory out, stage | Out-Null
+          Copy-Item build/bin/Release/whisper-cli.exe stage/
+          Get-ChildItem build/bin/Release -Filter *.dll | Copy-Item -Destination stage/
+
+          $notes = @(
+            "whisper-cli $env:WHISPER_TAG ($env:WHISPER_COMMIT), Windows x64 $env:VARIANT",
+            "",
+            "whisper.cpp - MIT (text below)",
+            "ggml (in the whisper.cpp sources) - MIT, the ggml authors",
+            "Microsoft Visual C++ runtime, linked statically - Microsoft Visual Studio license terms"
+          )
+          if ($env:VARIANT -eq 'vulkan') {
+            $notes += "Vulkan-Headers (compiled in) - Apache-2.0 OR MIT, The Khronos Group"
+            $notes += "Vulkan loader (vulkan-1.dll) - Apache-2.0; not packed, comes with the video driver"
+            $notes += "SPIRV-Headers, shader compiler output - see DEPENDENCIES.txt and docs/adr/0006"
+          }
+          $notes += ""
+          $notes += Get-Content whisper.cpp/LICENSE
+          $notes | Set-Content out/LICENSES.txt -Encoding utf8
+          Copy-Item out/LICENSES.txt stage/
+
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -Last 1
+          & $dumpbin.FullName /dependents stage/whisper-cli.exe | Set-Content out/DEPENDENCIES.txt
+
+          $zip = "whisper-cli-$env:WHISPER_TAG-windows-x64-$env:VARIANT.zip"
+          Compress-Archive -Path stage/* -DestinationPath "out/$zip"
+          $sum = (Get-FileHash "out/$zip" -Algorithm SHA256).Hash.ToLower()
+          "$sum  $zip`n" | Set-Content out/SHA256SUMS -NoNewline -Encoding ascii
+
+      - name: Publish
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: whisper-cli-windows-x64-${{ matrix.variant }}
+          if-no-files-found: error
+          path: |
+            out/*.zip
+            out/SHA256SUMS
+            out/LICENSES.txt
+            out/DEPENDENCIES.txt
+
+  macos:
+    name: macOS ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-14
+          - arch: x64
+            runner: macos-15-intel
+    steps:
+      - name: Check out whisper.cpp
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ggml-org/whisper.cpp
+          ref: ${{ env.WHISPER_COMMIT }}
+          path: whisper.cpp
+          persist-credentials: false
+
+      - name: Verify the commit
+        run: test "$(git -C whisper.cpp rev-parse HEAD)" = "$WHISPER_COMMIT"
+
+      # Metal with the shader library inside the binary: one file to ship.
+      - name: Build
+        run: >
+          cmake -S whisper.cpp -B build
+          -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0
+          -DBUILD_SHARED_LIBS=OFF
+          -DGGML_NATIVE=OFF
+          -DGGML_OPENMP=OFF
+          -DGGML_METAL_EMBED_LIBRARY=ON
+          -DWHISPER_BUILD_TESTS=OFF
+          && cmake --build build --target whisper-cli --parallel
+
+      - name: Test run
+        run: build/bin/whisper-cli --help
+
+      - name: Package
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          mkdir out stage
+          cp build/bin/whisper-cli stage/
+          {
+            echo "whisper-cli $WHISPER_TAG ($WHISPER_COMMIT), macOS $ARCH"
+            echo
+            echo "whisper.cpp - MIT (text below)"
+            echo "ggml (in the whisper.cpp sources) - MIT, the ggml authors"
+            echo "Apple system frameworks - part of macOS, not packed"
+            echo
+            cat whisper.cpp/LICENSE
+          } > out/LICENSES.txt
+          cp out/LICENSES.txt stage/
+          otool -L stage/whisper-cli > out/DEPENDENCIES.txt
+          zip="whisper-cli-$WHISPER_TAG-macos-$ARCH.zip"
+          (cd stage && zip -r "../out/$zip" .)
+          (cd out && shasum -a 256 "$zip" > SHA256SUMS)
+
+      - name: Publish
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: whisper-cli-macos-${{ matrix.arch }}
+          if-no-files-found: error
+          path: |
+            out/*.zip
+            out/SHA256SUMS
+            out/LICENSES.txt
+            out/DEPENDENCIES.txt
