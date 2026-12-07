@@ -200,10 +200,11 @@ fn the_pipeline_finds_a_downloaded_tool_and_its_neighbour() {
     let files: Vec<&str> = files.iter().map(String::as_str).collect();
     let manifest = Manifest { components: vec![entry("ffmpeg", &files)] };
     let store = tmp.path().join("components");
-    assert_eq!(downloaded_in(&store, &manifest, "ffmpeg"), None);
+    let find = |stem| tool_in(Some(&store), &manifest, stem, None);
+    assert_eq!(find("ffmpeg"), None);
     install(tmp.path(), "ffmpeg", &files);
     let dir = store.join("ffmpeg").join("1.0.0").join("pkg").join("bin");
-    assert_eq!(downloaded_in(&store, &manifest, "ffmpeg"), Some(dir.join(format!("ffmpeg{ext}"))));
-    assert_eq!(downloaded_in(&store, &manifest, "ffprobe"), Some(dir.join(format!("ffprobe{ext}"))));
-    assert_eq!(downloaded_in(&store, &manifest, "yt-dlp"), None);
+    assert_eq!(find("ffmpeg"), Some(dir.join(format!("ffmpeg{ext}"))));
+    assert_eq!(find("ffprobe"), Some(dir.join(format!("ffprobe{ext}"))));
+    assert_eq!(find("yt-dlp"), None);
 }

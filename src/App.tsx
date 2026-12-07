@@ -77,6 +77,16 @@ const HEADER_LANG_OPTIONS: ReadonlyArray<{ value: UiLanguage; label: string }> =
   { value: "pt", label: "PT" },
 ];
 
+/** The first thing a run still lacks, or null. */
+function lackOf(deps: DependencyReport | null, settings: AppSettings): Blocker | null {
+  if (!deps) return "setup";
+  if (!deps.ffmpegFound) return "ffmpeg";
+  if (!settings.outputDir?.trim()) return "output";
+  if (settings.transcriptionMode === "httpApi") return settings.apiKey?.trim() ? null : "apiKey";
+  if (settings.transcriptionMode === "browserWhisper") return null;
+  return deps.whisperCliFound && deps.whisperModelReady ? null : "whisper";
+}
+
 export default function App() {
   const { t } = useTranslation("common");
   const [settings, setSettings] = useState<AppSettings>(defaultAppSettings);
@@ -228,9 +238,12 @@ export default function App() {
       whisperModelsDir: s.whisperModelsDir,
     });
     setDeps(r);
+    return r;
   }, []);
 
   const componentsStore = useComponents(() => void refreshDeps(settingsRef.current));
+  /** The section of components is on the screen. */
+  const [componentsShown, setComponentsShown] = useState(false);
   const [jobRunning, setJobRunning] = useState(false);
   /** A number per "download and get the text": the queue starts once when it can. */
   const [startRequest, setStartRequest] = useState(0);
@@ -326,32 +339,21 @@ export default function App() {
     });
   }, [runSettingsOperation, settingsHydrated]);
 
-  const readinessComplete = useMemo(() => {
-    if (!deps) return false;
-    const tools = deps.ffmpegFound;
-    const out = Boolean(settings.outputDir?.trim());
-    if (!tools || !out) return false;
-    if (settings.transcriptionMode === "httpApi") {
-      return Boolean(settings.apiKey?.trim());
-    }
-    if (settings.transcriptionMode === "browserWhisper") {
-      return true;
-    }
-    return deps.whisperCliFound && deps.whisperModelReady;
-  }, [deps, settings.outputDir, settings.apiKey, settings.transcriptionMode]);
+  const blocker = useMemo(
+    () => lackOf(deps, settings),
+    [deps, settings.outputDir, settings.apiKey, settings.transcriptionMode],
+  );
+  const readinessComplete = blocker === null;
 
-  /** The first thing `readinessComplete` lacks. */
-  const blocker: Blocker | null = readinessComplete
-    ? null
-    : !deps
-      ? "setup"
-      : !deps.ffmpegFound
-        ? "ffmpeg"
-        : !settings.outputDir?.trim()
-          ? "output"
-          : settings.transcriptionMode === "httpApi"
-            ? "apiKey"
-            : "whisper";
+  /** "Download and get the text": asked of a fresh report, and dropped when it cannot be met. */
+  async function getTextAfterDownload(): Promise<Blocker | null> {
+    const report = await refreshDeps(settingsRef.current);
+    const lack = lackOf(report, settingsRef.current);
+    if (lack) return lack;
+    setView("queue");
+    setStartRequest((n) => n + 1);
+    return null;
+  }
 
   function fixLack(target: FixTarget) {
     if (target === "output") return focusSetting("outputDir");
@@ -607,6 +609,8 @@ export default function App() {
         onOpenPreferences={openSettingsAt}
         onGoToField={view === "settings" ? focusSetting : undefined}
         hideWhenReady={view === "settings"}
+        componentsShown={view === "settings" && componentsShown}
+        downloads={componentsStore}
       />
 
       {toast ? (
@@ -643,10 +647,8 @@ export default function App() {
               store: componentsStore,
               deps,
               jobRunning,
-              onGetText: () => {
-                setView("queue");
-                setStartRequest((n) => n + 1);
-              },
+              onGetText: getTextAfterDownload,
+              onShown: setComponentsShown,
             }}
           />
         ) : null}

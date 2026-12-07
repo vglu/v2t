@@ -8,7 +8,7 @@ import type { ComponentStatus } from "../types/components";
 import type { ModelStatus } from "../types/models";
 import { failureOf, type Failure, type Needed } from "./componentsView";
 
-export type Operation = "download" | "rollback" | "check";
+export type Operation = "download" | "rollback" | "check" | "remove";
 /** Keys are `component:<name>` and `model:<id>`. */
 export const keyOf = (kind: "component" | "model", id: string) => `${kind}:${id}`;
 
@@ -18,7 +18,18 @@ export type Problem = Failure & {
   retry: () => void;
 };
 
+/** The answer of the last check; `absent` when there was nothing to check. */
+export type Checked = { at: number; absent: boolean };
+
+/** One press: its own cancel, shared by the steps of a batch. */
+type Cancel = { cancelled: boolean };
+
 const POLL_MS = 700;
+
+const without = <T,>(map: Record<string, T>, key: string): Record<string, T> => {
+  const { [key]: _, ...rest } = map;
+  return rest;
+};
 
 /** `onChanged` runs after every step: the readiness of the app may have changed. */
 export function useComponents(onChanged: () => void) {
@@ -28,45 +39,63 @@ export function useComponents(onChanged: () => void) {
   const [models, setModels] = useState<ModelStatus[]>([]);
   const [running, setRunning] = useState<Record<string, Operation>>({});
   const [problems, setProblems] = useState<Record<string, Problem>>({});
-  const [checked, setChecked] = useState<Record<string, boolean>>({});
-  const [loadFailed, setLoadFailed] = useState(false);
+  const [checked, setChecked] = useState<Record<string, Checked>>({});
+  const [cancelFailed, setCancelFailed] = useState<Record<string, boolean>>({});
+  /** The last download that ended well, to be announced. */
+  const [done, setDone] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  /** The code of the failed read of the lists. */
+  const [loadFailed, setLoadFailed] = useState<string | null>(null);
   const now = useRef(components);
   now.current = components;
-  const cancelled = useRef(false);
+  /** What runs, known before the state is drawn: a second press finds it here. */
+  const active = useRef(new Map<string, Cancel>());
+  /** The number of the newest full read: an older answer is dropped. */
+  const reading = useRef(0);
 
   const refresh = useCallback(async () => {
+    const turn = ++reading.current;
     try {
       const [c, m] = await Promise.all([
         invoke<ComponentStatus[] | null>("components_statuses"),
         invoke<ModelStatus[] | null>("models_statuses"),
       ]);
+      if (turn !== reading.current) return;
       setComponents(c ?? []);
       setModels(m ?? []);
-      setLoadFailed(false);
-    } catch {
-      setLoadFailed(true);
+      setLoadFailed(null);
+    } catch (e) {
+      if (turn !== reading.current) return;
+      setLoadFailed(failureOf(e).code);
     }
+    setLoaded(true);
   }, []);
 
-  /** One step on one thing; resolves to false when it failed or was cancelled. */
+  /** One step on one thing; resolves to false when it failed, was cancelled or already runs. */
   const run = useCallback(
     async (
       key: string,
       operation: Operation,
       step: () => Promise<unknown>,
       previousWorks: boolean,
+      cancel: Cancel = { cancelled: false },
     ): Promise<boolean> => {
+      if (active.current.has(key)) return false;
+      active.current.set(key, cancel);
       setRunning((was) => ({ ...was, [key]: operation }));
-      setProblems(({ [key]: _, ...rest }) => rest);
-      setChecked(({ [key]: _, ...rest }) => rest);
+      setProblems((was) => without(was, key));
+      setDone(null);
       let ok = true;
       try {
-        await step();
-        if (operation === "check") setChecked((was) => ({ ...was, [key]: true }));
+        const answer = await step();
+        if (operation === "check") {
+          const absent = !(answer as ComponentStatus | null)?.source;
+          setChecked((was) => ({ ...was, [key]: { at: Date.now(), absent } }));
+        }
       } catch (e) {
         ok = false;
         const failure = failureOf(e);
-        if (failure.code === "cancelled") cancelled.current = true;
+        if (failure.code === "cancelled") cancel.cancelled = true;
         else {
           setProblems((was) => ({
             ...was,
@@ -79,7 +108,10 @@ export function useComponents(onChanged: () => void) {
         }
       }
       await refresh();
-      setRunning(({ [key]: _, ...rest }) => rest);
+      active.current.delete(key);
+      setRunning((was) => without(was, key));
+      setCancelFailed((was) => without(was, key));
+      if (ok && operation === "download") setDone(key);
       if (operation !== "check") changed.current();
       return ok;
     },
@@ -89,8 +121,14 @@ export function useComponents(onChanged: () => void) {
   const worked = (name: string) => Boolean(now.current.find((c) => c.name === name)?.source);
 
   const update = useCallback(
-    (name: string) =>
-      run(keyOf("component", name), "download", () => invoke("components_update", { name }), worked(name)),
+    (name: string, cancel?: Cancel) =>
+      run(
+        keyOf("component", name),
+        "download",
+        () => invoke("components_update", { name }),
+        worked(name),
+        cancel,
+      ),
     [run],
   );
   const rollback = useCallback(
@@ -104,50 +142,83 @@ export function useComponents(onChanged: () => void) {
     [run],
   );
   const install = useCallback(
-    (id: string, redownload = false) =>
+    (id: string, redownload = false, cancel?: Cancel) =>
       run(
         keyOf("model", id),
         "download",
         () => invoke("models_install", redownload ? { id, redownload } : { id }),
         false,
+        cancel,
       ),
     [run],
   );
+  const remove = useCallback(
+    (id: string) =>
+      run(keyOf("model", id), "remove", () => invoke("models_remove", { id }), false),
+    [run],
+  );
+
   const cancel = useCallback(async (kind: "component" | "model", id: string) => {
-    cancelled.current = true;
-    await invoke(
-      kind === "component" ? "components_cancel" : "models_cancel",
-      kind === "component" ? { name: id } : { id },
-    ).catch(() => {});
+    const key = keyOf(kind, id);
+    const own = active.current.get(key);
+    let answer: unknown;
+    try {
+      answer = await invoke(
+        kind === "component" ? "components_cancel" : "models_cancel",
+        kind === "component" ? { name: id } : { id },
+      );
+    } catch {
+      answer = false;
+    }
+    if (answer === false) setCancelFailed((was) => ({ ...was, [key]: true }));
+    else if (own) own.cancelled = true;
   }, []);
 
-  /** One after another; a cancel ends the whole batch. True when all of it worked. */
+  const dismiss = useCallback((key: string) => setProblems((was) => without(was, key)), []);
+
+  /** One after another; a cancel ends this batch only. True when all of it worked. */
   const downloadAll = useCallback(
     async (list: Needed[]) => {
-      cancelled.current = false;
+      const batch: Cancel = { cancelled: false };
       let ok = true;
       for (const item of list) {
         const done =
-          item.kind === "component" ? await update(item.id) : await install(item.id, item.redownload);
+          item.kind === "component"
+            ? await update(item.id, batch)
+            : await install(item.id, item.redownload, batch);
         ok = ok && done;
-        if (cancelled.current) return false;
+        if (batch.cancelled) return false;
       }
       return ok;
     },
     [update, install],
   );
 
-  // The engine sends no progress for these commands: the size on the disk is read again.
-  const modelRuns = Object.keys(running).some((key) => key.startsWith("model:"));
+  // The engine sends no progress for these commands: the size on the disk is read again. The next
+  // look is asked for only after the answer to this one.
+  const modelRuns = Object.entries(running).some(
+    ([key, operation]) => key.startsWith("model:") && operation === "download",
+  );
   useEffect(() => {
     if (!modelRuns) return;
-    const timer = setInterval(() => {
-      void invoke<ModelStatus[] | null>("models_statuses").then(
-        (m) => m && setModels(m),
-        () => {},
-      );
-    }, POLL_MS);
-    return () => clearInterval(timer);
+    let live = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const look = () => {
+      const turn = reading.current;
+      const next = () => {
+        if (live) timer = setTimeout(look, POLL_MS);
+      };
+      void invoke<ModelStatus[] | null>("models_statuses").then((m) => {
+        // A full read made meanwhile is newer than this answer.
+        if (live && m && turn === reading.current) setModels(m);
+        next();
+      }, next);
+    };
+    timer = setTimeout(look, POLL_MS);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
   }, [modelRuns]);
 
   return {
@@ -156,13 +227,18 @@ export function useComponents(onChanged: () => void) {
     running,
     problems,
     checked,
+    cancelFailed,
+    done,
+    loaded,
     loadFailed,
     refresh,
     update,
     rollback,
     check,
     install,
+    remove,
     cancel,
+    dismiss,
     downloadAll,
   };
 }

@@ -1,12 +1,14 @@
 /** The section of components on the settings screen (card 115). */
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import type { Blocker } from "../../lib/addInput";
 import {
   componentState,
-  failureWords,
+  failureKey,
   memoryMb,
   neededDownloads,
+  purposeKey,
   RECOMMENDED_MODEL,
   toMb,
   VAD_ID,
@@ -24,8 +26,10 @@ export type ComponentsProps = {
   deps: DependencyReport | null;
   /** A record is being worked on: nothing in use is replaced meanwhile. */
   jobRunning: boolean;
-  /** Everything that was missing is there: on to the text. */
-  onGetText: () => void;
+  /** Everything asked for was downloaded: on to the text, or else what is still missing. */
+  onGetText: () => Promise<Blocker | null>;
+  /** The section is on the screen: the notice above it has nothing to add. */
+  onShown: (shown: boolean) => void;
 };
 
 type Props = ComponentsProps & {
@@ -35,15 +39,15 @@ type Props = ComponentsProps & {
 };
 
 /** The technical names, as a note under the plain words. */
-const TECHNICAL: Record<string, string> = {
+const TECHNICAL = {
   "yt-dlp": "yt-dlp",
   deno: "Deno",
   ffmpeg: "ffmpeg, ffprobe",
   "whisper-cli": "whisper-cli",
   [VAD_ID]: "Silero VAD",
-};
+} as const;
 type Named = "yt-dlp" | "deno" | "ffmpeg" | "whisper-cli" | "silero-vad";
-const PATH_FIELD: Partial<Record<string, SettingKey>> = {
+const PATH_FIELD: Partial<Record<string, "ytDlpPath" | "ffmpegPath">> = {
   "yt-dlp": "ytDlpPath",
   ffmpeg: "ffmpegPath",
 };
@@ -51,11 +55,29 @@ const GROUPS: Array<["download" | "sound", string[]]> = [
   ["download", ["yt-dlp", "deno"]],
   ["sound", ["ffmpeg"]],
 ];
+type Group = "download" | "sound" | "speech" | "models";
+type Action =
+  | "download"
+  | "update"
+  | "check"
+  | "rollback"
+  | "confirm_rollback"
+  | "redownload"
+  | "cancel"
+  | "retry"
+  | "close"
+  | "keep"
+  | "change_path"
+  | "own_path"
+  | "open_folder"
+  | "remove"
+  | "confirm_remove";
 
 const OK_STATES: ReadonlySet<ComponentState> = new Set(["ready", "manual"]);
 
 function Row({
   id,
+  rowKey,
   state,
   stateText,
   head,
@@ -63,19 +85,20 @@ function Row({
   children,
 }: {
   id: string;
+  rowKey: string;
   state: string;
   stateText: string;
   head: ReactNode;
-  facts: string[];
+  facts: string;
   children?: ReactNode;
 }) {
   return (
-    <li className="component-row" data-testid={`component-${id}`}>
+    <li className="component-row" data-testid={`component-${id}`} data-key={rowKey}>
       <div className="component-head">
         {head}
         <span className={`component-state component-state--${state}`}>{stateText}</span>
       </div>
-      {facts.length > 0 ? <p className="component-facts">{facts.join(" · ")}</p> : null}
+      {facts ? <p className="component-facts">{facts}</p> : null}
       {children}
     </li>
   );
@@ -86,22 +109,55 @@ export function ComponentsSection({
   deps,
   jobRunning,
   onGetText,
+  onShown,
   settings,
   onGo,
   onChooseModel,
 }: Props) {
   const { t, i18n } = useTranslation("settings");
+  const { t: tQueue } = useTranslation("queue");
   const titleId = useId();
   const taskNoteId = useId();
+  const runNoteId = useId();
   const radioName = useId();
   const windows = isProbablyWindows();
-  const { components, models, running, problems, checked, refresh } = store;
+  const { components, models, running, problems, checked, cancelFailed, refresh } = store;
   const [advice, setAdvice] = useState<MemoryAdvice | null>(null);
   const [hint, setHint] = useState<string | null>(null);
+  const [lack, setLack] = useState<Blocker | null>(null);
+  const [openError, setOpenError] = useState<string | null>(null);
+  /** The question that waits for a yes: `rollback:<name>` or `remove:<id>`. */
+  const [asking, setAsking] = useState<string | null>(null);
+  const root = useRef<HTMLElement>(null);
+  /** The press the focus follows: to "Cancel" at the start, back to the row at the end. */
+  const follow = useRef<{ key: string | null; started: boolean } | null>(null);
+
+  useEffect(() => {
+    onShown(true);
+    return () => onShown(false);
+  }, [onShown]);
 
   useEffect(() => {
     void refresh();
   }, [refresh, settings.whisperModelsDir, settings.ffmpegPath, settings.ytDlpPath]);
+
+  useEffect(() => {
+    const press = follow.current;
+    if (!press || !root.current) return;
+    const key = press.key ?? Object.keys(running)[0] ?? null;
+    if (key === null) return;
+    const row = root.current.querySelector<HTMLElement>(`[data-key="${key}"]`);
+    // Never taken from a place outside the section the person has gone to.
+    const free =
+      document.activeElement === document.body || root.current.contains(document.activeElement);
+    if (running[key] && !press.started) {
+      follow.current = { key, started: true };
+      if (free) row?.querySelector<HTMLElement>("[data-cancel]")?.focus();
+    } else if (!running[key] && press.started) {
+      follow.current = null;
+      if (free) row?.querySelector<HTMLElement>(".component-actions button")?.focus();
+    }
+  });
 
   useEffect(() => {
     const available = memoryMb();
@@ -134,148 +190,300 @@ export function ComponentsSection({
     };
   }, [i18n.language, settings.language]);
 
-  const say = (key: string, values?: Record<string, unknown>) =>
-    String(t(key as "title", values as never));
-  const mb = (bytes: number) => say("components.mb", { size: toMb(bytes) });
+  const mb = (bytes: number) => t("components.mb", { size: toMb(bytes) });
+  const joined = (facts: Array<string | null>) =>
+    facts.filter((f): f is string => f !== null).join(t("components.separator"));
 
-  const needed = neededDownloads(components, models, settings, windows);
-  const neededRuns = needed.some((n) => running[keyOf(n.kind, n.id)]);
+  const needed = neededDownloads(components, models, settings, windows, jobRunning);
+  const neededModel = needed.find((n) => n.kind === "model");
+  const downloadRuns = Object.values(running).includes("download");
+  const anyRuns = Object.keys(running).length > 0;
   const updatable = components.filter((c) => componentState(c, windows) === "update");
   const blocked = jobRunning ? { disabled: true, "aria-describedby": taskNoteId } : {};
+  const held = (runs: boolean) =>
+    jobRunning
+      ? { disabled: true, "aria-describedby": taskNoteId }
+      : runs
+        ? { disabled: true, "aria-describedby": runNoteId }
+        : {};
 
   const action = (
-    key: "download" | "update" | "check" | "rollback" | "redownload" | "cancel" | "retry" | "change_path",
+    key: Action,
     name: string,
     run: () => void,
     more: Record<string, unknown> = {},
+    label: string = t(`components.action.${key}`),
   ) => (
     <button
       type="button"
       key={key}
-      aria-label={`${say(`components.action.${key}`)}: ${name}`}
+      aria-label={t("components.action_for", { action: label, name })}
       onClick={run}
       {...more}
     >
-      {say(`components.action.${key}`)}
+      {label}
     </button>
   );
 
-  const problem = (key: string, name: string) => {
+  /** A press that starts a download: the focus goes with it. */
+  const download = (key: string, run: () => Promise<unknown>) => () => {
+    follow.current = { key, started: false };
+    void run();
+  };
+
+  async function openFolder(path: string) {
+    setOpenError(null);
+    try {
+      const { revealItemInDir } = await import("@tauri-apps/plugin-opener");
+      await revealItemInDir(path);
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      setOpenError(tQueue("error.open_folder", { message }));
+    }
+  }
+
+  /** Where it lies, a path of one's own, and where a download comes from. */
+  const where = (
+    name: string,
+    path: string | null | undefined,
+    field: SettingKey | null,
+    manual: boolean,
+    host: string | null | undefined,
+  ) => (
+    <div className="component-where">
+      {path ? <p className="component-path">{path}</p> : null}
+      {path || field ? (
+        <div className="component-links">
+          {path ? action("open_folder", name, () => void openFolder(path)) : null}
+          {field
+            ? action(manual ? "change_path" : "own_path", name, () => onGo(field))
+            : null}
+        </div>
+      ) : null}
+      {host ? <p className="component-source">{t("components.source", { host })}</p> : null}
+    </div>
+  );
+
+  const question = (
+    text: string,
+    yes: "confirm_rollback" | "confirm_remove",
+    name: string,
+    run: () => void,
+  ) => (
+    <div className="component-problem" role="group" aria-label={text}>
+      <p>{text}</p>
+      <div className="component-actions">
+        {action(yes, name, () => {
+          setAsking(null);
+          run();
+        }, blocked)}
+        {action("keep", name, () => setAsking(null), { autoFocus: true })}
+      </div>
+    </div>
+  );
+
+  const problem = (kind: "component" | "model", key: string, name: string) => {
     const p = problems[key];
     if (!p) return null;
-    const words = say(`components.error.${failureWords(p.code)}`, {
+    const words = t(failureKey(kind, p.code), {
       needed: p.neededMb ?? "?",
       free: p.freeMb ?? "?",
+      place: p.place ?? t("components.error.this_disk"),
     });
+    const full = p.code === "no_space";
     return (
       <div className="component-problem" role="alert">
         <p>{words}</p>
-        {p.previousWorks ? <p>{say("components.error.previous_works")}</p> : null}
-        {action("retry", name, p.retry)}
+        {p.previousWorks ? (
+          <p>{t(full ? "components.error.nothing_to_do" : "components.error.previous_works")}</p>
+        ) : null}
+        {full
+          ? action("close", name, () => store.dismiss(key))
+          : action("retry", name, download(key, async () => p.retry()), blocked)}
       </div>
     );
   };
 
+  const notes = (key: string) => (
+    <>
+      {cancelFailed[key] ? (
+        <p className="component-note component-note--warn" role="alert">
+          {t("components.cancel_failed")}
+        </p>
+      ) : null}
+      {checked[key] ? (
+        <p className="component-note">
+          {checked[key].absent
+            ? t("components.checked_absent")
+            : joined([
+                t("components.checked"),
+                t("components.last_check", {
+                  time: new Date(checked[key].at).toLocaleTimeString(i18n.language, {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  }),
+                }),
+              ])}
+        </p>
+      ) : null}
+    </>
+  );
+
   const progress = (name: string, percent: number | null, cancel: () => void) => (
     <div className="component-progress">
       <progress
-        aria-label={say("components.progress", { name })}
+        aria-label={t("components.progress", { name })}
         max={100}
         {...(percent === null ? {} : { value: percent })}
       />
-      {percent === null ? null : <span>{percent}%</span>}
-      {action("cancel", name, cancel)}
+      {percent === null ? null : <span>{t("components.percent", { value: percent })}</span>}
+      {action("cancel", name, cancel, { "data-cancel": true })}
     </div>
   );
 
   const plainHead = (id: Named) => (
     <div className="component-name">
-      <span>{say(`components.name.${id}`)}</span>
+      <span>{t(`components.name.${id}`)}</span>
       <small>{TECHNICAL[id]}</small>
+      {id === "deno" ? <small>{t("components.only_youtube")}</small> : null}
     </div>
   );
 
   const componentRow = (c: ComponentStatus) => {
     const key = keyOf("component", c.name);
     const id = c.name as Named;
-    const name = say(`components.name.${id}`);
+    const name = t(`components.name.${id}`);
     const operation = running[key];
+    const downloading = operation === "download";
     const state = componentState(c, windows);
-    const shown = operation === "download" ? "downloading" : state;
     const version = c.activeVersion ?? c.installed;
-    const field = PATH_FIELD[c.name];
-    const facts = [
-      version ? say("components.version", { version }) : null,
-      state === "update" || state === "missing"
-        ? say("components.version_new", { version: c.available })
+    const field = PATH_FIELD[c.name] ?? null;
+    const manual = state === "manual";
+    const facts = joined([
+      version ? t("components.version", { version }) : null,
+      state === "update"
+        ? t("components.version_new_size", { version: c.available, size: mb(c.sizeBytes) })
         : null,
-      state === "manual" ? null : say("components.size", { size: mb(c.sizeBytes) }),
-      c.diskBytes > 0 ? say("components.on_disk", { size: mb(c.diskBytes) }) : null,
-    ].filter((f): f is string => f !== null);
+      state === "missing" ? t("components.version_new", { version: c.available }) : null,
+      state === "missing" || state === "damaged"
+        ? t("components.size", { size: mb(c.sizeBytes) })
+        : null,
+      c.diskBytes > 0 && !downloading
+        ? t("components.on_disk", { size: mb(c.diskBytes) })
+        : null,
+    ]);
     const cancel = () => void store.cancel("component", c.name);
+    const previous = c.previous;
     return (
       <Row
         key={c.name}
         id={c.name}
-        state={operation === "download" ? "running" : OK_STATES.has(state) ? "ok" : "attention"}
-        stateText={say(`components.state.${shown}`)}
+        rowKey={key}
+        state={downloading ? "running" : OK_STATES.has(state) ? "ok" : "attention"}
+        stateText={t(`components.state.${downloading ? "downloading" : state}`)}
         head={plainHead(id)}
         facts={facts}
       >
-        {operation === "download" ? (
+        {downloading ? (
           progress(name, null, cancel)
+        ) : asking === `rollback:${c.name}` && previous ? (
+          question(
+            t("components.rollback_question", { version: previous }),
+            "confirm_rollback",
+            name,
+            () => void store.rollback(c.name),
+          )
         ) : (
           <div className="component-actions">
-            {state === "missing" ? action("download", name, () => void store.update(c.name)) : null}
-            {state === "update" ? action("update", name, () => void store.update(c.name), blocked) : null}
+            {state === "missing"
+              ? action("download", name, download(key, () => store.update(c.name)))
+              : null}
+            {state === "update"
+              ? action("update", name, download(key, () => store.update(c.name)), blocked)
+              : null}
             {state === "damaged"
-              ? action("redownload", name, () => void store.update(c.name), blocked)
+              ? action("redownload", name, download(key, () => store.update(c.name)), blocked)
               : null}
             {state === "busy" ? action("cancel", name, cancel) : null}
-            {state === "manual" && field ? action("change_path", name, () => onGo(field)) : null}
             {state === "ready" || state === "update" || state === "incompatible"
-              ? action("check", name, () => void store.check(c.name))
+              ? action("check", name, () => void store.check(c.name), {
+                  title: t("components.check_hint"),
+                })
               : null}
-            {c.previous && state !== "busy" && state !== "manual"
-              ? action("rollback", name, () => void store.rollback(c.name), blocked)
+            {previous && state !== "busy" && !manual
+              ? action(
+                  "rollback",
+                  name,
+                  () => setAsking(`rollback:${c.name}`),
+                  blocked,
+                  t("components.rollback_to", { version: previous }),
+                )
               : null}
           </div>
         )}
-        {checked[key] ? <p className="component-note">{say("components.checked")}</p> : null}
-        {problem(key, name)}
+        {notes(key)}
+        {problem("component", key, name)}
+        {where(
+          name,
+          manual ? (field ? settings[field] : null) : c.path,
+          field,
+          manual,
+          manual ? null : c.sourceHost,
+        )}
       </Row>
     );
   };
 
   const cliState = !deps?.whisperCliFound ? "unavailable" : settings.whisperCliPath ? "manual" : "ready";
+  const cliName = t("components.name.whisper-cli");
 
-  const modelName = (m: ModelStatus) =>
-    m.id === VAD_ID ? say("components.name.silero-vad") : say(m.purposeKey.replace(/^settings\./, ""));
+  const modelName = (m: ModelStatus) => {
+    if (m.id === VAD_ID) return t("components.name.silero-vad");
+    const purpose = purposeKey(m.purposeKey);
+    return purpose ? t(purpose) : m.fileName;
+  };
   const percentOf = (m: ModelStatus) =>
     m.state === "partial" && m.sizeBytes > 0
       ? Math.min(99, Math.floor((m.bytesOnDisk / m.sizeBytes) * 100))
       : null;
 
+  const modelStateText = (m: ModelStatus) => {
+    if (running[keyOf("model", m.id)] === "download") return t("components.state.downloading");
+    // Silero VAD is not a model to a reader: it takes the words of a component.
+    if (m.id === VAD_ID) {
+      return m.state === "partial" ? t("models.state.partial") : t(`components.state.${m.state}`);
+    }
+    return t(`models.state.${m.legacy2x && m.state === "ready" ? "from_2x" : m.state}`);
+  };
+
   const modelRow = (m: ModelStatus) => {
     const key = keyOf("model", m.id);
     const vad = m.id === VAD_ID;
-    const name = vad ? modelName(m) : `${modelName(m)} (${m.fileName})`;
-    const operation = running[key];
-    const stateText = operation
-      ? say("components.state.downloading")
-      : say(`models.state.${m.legacy2x && m.state === "ready" ? "from_2x" : m.state}`);
-    const facts = [
-      m.sizeBytes > 0 ? say("components.size", { size: mb(m.sizeBytes) }) : null,
-      vad ? null : say("components.model.memory", { size: m.minMemoryMb }),
-      m.bytesOnDisk > 0 ? say("components.on_disk", { size: mb(m.bytesOnDisk) }) : null,
-    ].filter((f): f is string => f !== null);
+    const name = vad
+      ? modelName(m)
+      : t("components.model.named", { purpose: modelName(m), file: m.fileName });
+    const downloading = running[key] === "download";
+    const arriving = downloading || m.state === "partial";
+    const facts = joined([
+      arriving
+        ? t("components.downloaded_of", { done: toMb(m.bytesOnDisk), total: toMb(m.sizeBytes) })
+        : null,
+      !arriving && m.state === "missing" && m.sizeBytes > 0
+        ? t("components.size", { size: mb(m.sizeBytes) })
+        : null,
+      vad ? null : t("components.model.memory", { size: m.minMemoryMb }),
+      !arriving && m.bytesOnDisk > 0
+        ? t("components.on_disk", { size: mb(m.bytesOnDisk) })
+        : null,
+    ]);
     const chosen = settings.whisperModel === m.id;
     return (
       <Row
         key={m.id}
         id={m.id}
-        state={operation ? "running" : m.state === "ready" ? "ok" : "attention"}
-        stateText={stateText}
+        rowKey={key}
+        state={downloading ? "running" : m.state === "ready" ? "ok" : "attention"}
+        stateText={modelStateText(m)}
         head={
           vad ? (
             plainHead(VAD_ID)
@@ -291,33 +499,52 @@ export function ComponentsSection({
               <span>
                 <span>{modelName(m)}</span>
                 <small>
-                  {m.fileName}
-                  {m.id === RECOMMENDED_MODEL ? ` · ${say("components.model.recommended")}` : ""}
+                  {joined([
+                    m.fileName,
+                    m.id === RECOMMENDED_MODEL ? t("components.model.recommended") : null,
+                  ])}
                 </small>
+                {!chosen && m.downloadable && m.state !== "ready" ? (
+                  <small>{t("components.model.choose_hint")}</small>
+                ) : null}
               </span>
             </label>
           )
         }
         facts={facts}
       >
-        {operation ? (
+        {downloading ? (
           progress(name, percentOf(m), () => void store.cancel("model", m.id))
-        ) : m.downloadable && m.state !== "ready" ? (
+        ) : asking === `remove:${m.id}` ? (
+          question(
+            t("components.remove_question", { name }),
+            "confirm_remove",
+            name,
+            () => void store.remove(m.id),
+          )
+        ) : (
           <div className="component-actions">
-            {m.state === "damaged"
-              ? action("redownload", name, () => void store.install(m.id, true), blocked)
-              : action("download", name, () => void store.install(m.id))}
+            {m.downloadable && m.state !== "ready"
+              ? m.state === "damaged"
+                ? action("redownload", name, download(key, () => store.install(m.id, true)), blocked)
+                : action("download", name, download(key, () => store.install(m.id)))
+              : null}
+            {m.state !== "missing"
+              ? action("remove", name, () => setAsking(`remove:${m.id}`), blocked)
+              : null}
           </div>
-        ) : null}
+        )}
         {!m.downloadable && m.state !== "ready" ? (
           <div className="component-problem">
-            <p>{say("components.model.cannot_download")}</p>
+            <p>{t("components.model.cannot_download")}</p>
             <button type="button" onClick={() => onChooseModel(RECOMMENDED_MODEL)}>
-              {say("components.model.use_recommended")}
+              {t("components.model.use_recommended")}
             </button>
           </div>
         ) : null}
-        {problem(key, name)}
+        {notes(key)}
+        {problem("model", key, name)}
+        {where(name, m.path, null, false, m.downloadable ? m.sourceHost : null)}
       </Row>
     );
   };
@@ -329,52 +556,89 @@ export function ComponentsSection({
   const vad = models.find((m) => m.id === VAD_ID);
   const fileOf = (id: string) => models.find((m) => m.id === id)?.fileName ?? id;
 
+  const nameOfKey = (key: string) => {
+    const [kind, id] = key.split(":");
+    if (kind === "component") return t(`components.name.${id as Named}`);
+    const model = models.find((m) => m.id === id);
+    return model ? modelName(model) : id;
+  };
   const live = [
-    ...components
-      .filter((c) => running[keyOf("component", c.name)] === "download")
-      .map((c) => say("components.progress", { name: say(`components.name.${c.name as Named}`) })),
-    ...models
-      .filter((m) => running[keyOf("model", m.id)])
-      .map((m) => {
-        const percent = percentOf(m);
+    ...Object.keys(running)
+      .filter((key) => running[key] === "download")
+      .map((key) => {
+        const model = models.find((m) => keyOf("model", m.id) === key);
+        const percent = model ? percentOf(model) : null;
+        const words = t("components.progress", { name: nameOfKey(key) });
         // In tens, so a screen reader is not spoken to at every look at the disk.
-        const tens = percent === null ? "" : ` ${Math.floor(percent / 10) * 10}%`;
-        return say("components.progress", { name: modelName(m) }) + tens;
+        return percent === null
+          ? words
+          : `${words} ${t("components.percent", { value: Math.floor(percent / 10) * 10 })}`;
       }),
+    ...(store.done ? [t("components.done", { name: nameOfKey(store.done) })] : []),
   ].join(". ");
 
-  const group = (name: string, rows: ReactNode) => (
-    <div className="component-group" role="group" aria-label={say(`components.group.${name}`)}>
-      <h4>{say(`components.group.${name}`)}</h4>
+  const group = (name: Group, rows: ReactNode) => (
+    <div className="component-group" role="group" aria-label={t(`components.group.${name}`)}>
+      <h4>{t(`components.group.${name}`)}</h4>
       <ul>{rows}</ul>
     </div>
   );
 
   return (
-    <section className="settings-group components" data-testid="settings-components" aria-labelledby={titleId}>
+    <section
+      ref={root}
+      className="settings-group components"
+      data-testid="settings-components"
+      aria-labelledby={titleId}
+    >
       <h3 id={titleId} tabIndex={-1}>
-        {say("components.title")}
+        {t("components.title")}
       </h3>
-      <p className="hint">{say("components.intro")}</p>
+      <p className="hint">{t("components.intro")}</p>
+      {!store.loaded ? <p className="component-note">{t("components.loading")}</p> : null}
       {store.loadFailed ? (
         <div className="component-problem" role="alert">
-          <p>{say("components.load_failed")}</p>
+          <p>
+            {t(
+              store.loadFailed === "settings"
+                ? "components.load_failed_settings"
+                : "components.load_failed",
+            )}
+          </p>
           <button type="button" onClick={() => void refresh()}>
-            {say("components.load_retry")}
+            {t("components.load_retry")}
           </button>
         </div>
       ) : null}
       {needed.length > 0 ? (
-        <button
-          type="button"
-          className="primary components-needed"
-          disabled={neededRuns}
-          onClick={() => void store.downloadAll(needed).then((ok) => ok && onGetText())}
-        >
-          {say("components.download_needed", {
-            size: toMb(needed.reduce((sum, n) => sum + n.bytes, 0)),
-          })}
-        </button>
+        <>
+          <button
+            type="button"
+            className="primary components-needed"
+            {...held(downloadRuns)}
+            onClick={() => {
+              follow.current = { key: null, started: false };
+              setLack(null);
+              void store.downloadAll(needed).then(async (ok) => {
+                if (ok) setLack(await onGetText());
+              });
+            }}
+          >
+            {t("components.download_needed", {
+              size: toMb(needed.reduce((sum, n) => sum + n.bytes, 0)),
+            })}
+          </button>
+          {neededModel && needed.length > 1 ? (
+            <p className="component-note">
+              {t("components.breakdown", { size: toMb(neededModel.bytes) })}
+            </p>
+          ) : null}
+        </>
+      ) : null}
+      {lack ? (
+        <p className="component-note component-note--warn" role="alert">
+          {t("components.still_missing", { what: t(`components.lack.${lack}`) })}
+        </p>
       ) : null}
       {updatable.length > 0 ? (
         <button
@@ -384,14 +648,24 @@ export function ComponentsSection({
               updatable.map((c) => ({ kind: "component", id: c.name, bytes: 0, redownload: false })),
             )
           }
-          {...blocked}
+          {...held(anyRuns)}
         >
-          {say("components.action.update_all")}
+          {t("components.action.update_all")}
         </button>
       ) : null}
       {jobRunning ? (
         <p className="component-note component-note--warn" id={taskNoteId}>
-          {say("components.task_running")}
+          {t("components.task_running")}
+        </p>
+      ) : null}
+      {!jobRunning && (downloadRuns || (anyRuns && updatable.length > 0)) ? (
+        <p className="component-note" id={runNoteId}>
+          {t("components.needed_running")}
+        </p>
+      ) : null}
+      {openError ? (
+        <p className="component-note component-note--warn" role="alert">
+          {openError}
         </p>
       ) : null}
       <p className="sr-only" aria-live="polite" data-testid="components-live">
@@ -407,19 +681,22 @@ export function ComponentsSection({
         "speech",
         <Row
           id="whisper-cli"
+          rowKey="component:whisper-cli"
           state={cliState === "unavailable" ? "attention" : "ok"}
-          stateText={say(`components.state.${cliState}`)}
+          stateText={t(`components.state.${cliState}`)}
           head={plainHead("whisper-cli")}
-          facts={[]}
+          facts=""
         >
           {cliState === "unavailable" ? (
-            <p className="component-note">{say("components.whisper_unavailable")}</p>
+            <p className="component-note">{t("components.whisper_unavailable")}</p>
           ) : null}
-          {cliState !== "ready" ? (
-            <div className="component-actions">
-              {action("change_path", say("components.name.whisper-cli"), () => onGo("whisperCliPath"))}
-            </div>
-          ) : null}
+          {where(
+            cliName,
+            deps?.whisperCliFound ? deps.whisperCliPath : null,
+            "whisperCliPath",
+            cliState === "manual",
+            null,
+          )}
         </Row>,
       )}
 
@@ -429,7 +706,7 @@ export function ComponentsSection({
             <>
               <li className="component-lead">
                 <p className="hint">
-                  {say(
+                  {t(
                     settings.transcriptionMode === "localWhisper"
                       ? "components.model.lead"
                       : "components.model.lead_not_here",
@@ -437,17 +714,20 @@ export function ComponentsSection({
                 </p>
                 {hint ? (
                   <div className="component-problem" data-testid="components-language-warning">
-                    <p>{say(hint.replace(/^settings\./, ""))}</p>
+                    <p>{t("models.warn.uk_set_language")}</p>
                     <button type="button" onClick={() => onGo("language")}>
-                      {say("components.model.set_language")}
+                      {t("components.model.set_language")}
                     </button>
                   </div>
                 ) : null}
                 {advice && !advice.fits && advice.suggested ? (
                   <div className="component-problem">
-                    <p>{say("models.suggest_smaller", { name: fileOf(advice.suggested.id) })}</p>
+                    <p>{t("models.suggest_smaller", { name: fileOf(advice.suggested.id) })}</p>
                     <button type="button" onClick={() => onChooseModel(advice.suggested!.id)}>
-                      {say("components.action.choose")}: {fileOf(advice.suggested.id)}
+                      {t("components.action_for", {
+                        action: t("components.action.choose"),
+                        name: fileOf(advice.suggested.id),
+                      })}
                     </button>
                   </div>
                 ) : null}

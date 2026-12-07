@@ -131,7 +131,7 @@
     "browse": "Обзор…",
     "model_label": "Модель",
     "model_aria": "Модель Whisper GGML",
-    "model_option": "{{id}} — ~{{sizeMib}} MiB ({{fileName}})",
+    "model_option": "{{id}} — ~{{sizeMib}} МБ ({{fileName}})",
     "btn_download_model": "Скачать / проверить модель",
     "btn_downloading": "Загрузка…",
     "model_success": "<strong>Модель готова.</strong> Файл на диске и SHA-1 совпадают. Список проверки должен показать зеленую точку для <strong>модели Whisper (.bin)</strong>."

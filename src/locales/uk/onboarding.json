@@ -95,7 +95,7 @@
     "intro": "<strong>Whisper у застосунку</strong> використовує Transformers.js. Для посилань усе одно потрібні ffmpeg / yt-dlp; сама транскрипція лишається на пристрої, у вікні застосунку.",
     "model_size_label": "Розмір моделі",
     "model_aria": "Розмір моделі Whisper у застосунку",
-    "model_option": "{{id}} — ~{{sizeMib}} МіБ (у застосунку, приблизно)",
+    "model_option": "{{id}} — ~{{sizeMib}} МБ (у застосунку, приблизно)",
     "tip": "Назви збігаються з локальним каталогом; файли ggml <code>.bin</code> у цьому режимі не використовуються."
   },
   "cloud_step": {
@@ -131,7 +131,7 @@
     "browse": "Огляд…",
     "model_label": "Модель",
     "model_aria": "Модель Whisper GGML",
-    "model_option": "{{id}} — ~{{sizeMib}} МіБ ({{fileName}})",
+    "model_option": "{{id}} — ~{{sizeMib}} МБ ({{fileName}})",
     "btn_download_model": "Завантажити / перевірити модель",
     "btn_downloading": "Завантаження…",
     "model_success": "<strong>Модель готова.</strong> Файл на диску, SHA-1 збігається. У списку перевірки має бути зелена точка біля <strong>Модель Whisper (.bin)</strong>."

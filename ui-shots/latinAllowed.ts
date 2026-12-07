@@ -43,7 +43,7 @@ export const LATIN_TECH_TOKENS: ReadonlySet<string> = new Set([
   // The version of the pinned ffmpeg build.
   "n9.1-10",
   // Addresses and paths as typed.
-  "youtube.com", "tiktok.com", "huggingface.co", "ggml-org", "tools/diarize", "huggingface.co/settings/tokens",
+  "youtube.com", "tiktok.com", "huggingface.co", "github.com", "ggml-org", "tools/diarize", "huggingface.co/settings/tokens",
   "ggml-org/whisper.cpp", "audio/transcriptions", "/audio/transcriptions", "tools/diarize/requirements.txt",
   "tools/diarize/run_diarize.py", "pyannote/speaker-diarization-3.1", "BtbN/FFmpeg-Builds", "bestaudio",
   // Formats, checksums, encodings, language tags, protocol names.

@@ -29,7 +29,8 @@ fn sidecar_dir() -> Option<PathBuf> {
     crate::components::exe_dir()
 }
 
-/// Resolve a tool: use override if the path exists, else look next to the executable.
+/// Resolve a tool: use override if the path exists, else the rule of the component manager (ADR
+/// 0004), else look next to the executable.
 pub fn resolve_tool_path(override_path: Option<&str>, default_stem: &str) -> Option<PathBuf> {
     if let Some(p) = override_path {
         let trimmed = p.trim();
@@ -47,8 +48,8 @@ pub fn resolve_tool_path(override_path: Option<&str>, default_stem: &str) -> Opt
             }
         }
     }
-    // Card 115: a version downloaded by the component manager (ADR 0004: manual path first).
-    if let Some(p) = crate::components::downloaded_tool(default_stem) {
+    // Card 115: the same choice the screen of components shows.
+    if let Some(p) = crate::components::pipeline_tool(default_stem) {
         return Some(p);
     }
     let name = exe_file_name(default_stem);

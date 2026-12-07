@@ -30,7 +30,11 @@ const uk = locale("uk");
 const RUSSIAN_LETTERS_ALLOWED: string[] = [];
 
 /** Keys whose uk value of more than 3 words may equal en or ru. */
-const SAME_AS_SOURCE_ALLOWED: string[] = [];
+const SAME_AS_SOURCE_ALLOWED: string[] = [
+  // Only names and the unit «МБ», which ru and uk write alike (card 115).
+  "onboarding.local_step.model_option",
+  "settings.local_whisper.model_option",
+];
 
 const words = (value: string) => value.split(/\s+/).filter((w) => /\p{L}/u.test(w)).length;
 

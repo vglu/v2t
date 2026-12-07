@@ -37,13 +37,16 @@ export function neededDownloads(
   models: ModelStatus[],
   settings: Pick<AppSettings, "transcriptionMode" | "whisperModel">,
   windows: boolean,
+  /** While a record is worked on nothing in use is replaced: a damaged model waits. */
+  jobRunning = false,
 ): Needed[] {
   const list: Needed[] = components
     .filter((c) => componentState(c, windows) === "missing")
     .map((c) => ({ kind: "component", id: c.name, bytes: c.sizeBytes, redownload: false }));
   if (settings.transcriptionMode !== "localWhisper") return list;
   const model = models.find((m) => m.id === settings.whisperModel);
-  if (model && model.downloadable && model.state !== "ready") {
+  const waits = jobRunning && model?.state === "damaged";
+  if (model && model.downloadable && model.state !== "ready" && !waits) {
     const damaged = model.state === "damaged";
     const have = model.state === "partial" ? model.bytesOnDisk : 0;
     list.push({
@@ -56,23 +59,65 @@ export function neededDownloads(
   return list;
 }
 
-export type Failure = { code: string; neededMb?: number | null; freeMb?: number | null };
+export type Failure = {
+  code: string;
+  neededMb?: number | null;
+  freeMb?: number | null;
+  place?: string | null;
+};
 
 /** The code the engine gave; the words are never matched. */
 export function failureOf(thrown: unknown): Failure {
   const view = (thrown ?? {}) as Partial<ComponentErrorView & ModelErrorView>;
   const code = view.code ?? view.key?.split(".").pop() ?? "other";
-  return { code, neededMb: view.neededMb, freeMb: view.freeMb };
+  return { code, neededMb: view.neededMb, freeMb: view.freeMb, place: view.place };
 }
 
-/** The codes that have words of their own; the rest say "other". */
-export const FAILURE_WORDS = ["checksum", "network", "no_space", "probe_failed", "busy", "disk"] as const;
+const oneOf = <T extends string>(list: readonly T[], value: string): value is T =>
+  (list as readonly string[]).includes(value);
 
-export function failureWords(code: string): (typeof FAILURE_WORDS)[number] | "other" {
-  if (code === "too_large") return "checksum";
-  return (FAILURE_WORDS as readonly string[]).includes(code)
-    ? (code as (typeof FAILURE_WORDS)[number])
-    : "other";
+/** The codes of a component with words of their own; the rest say "other". */
+const COMPONENT_WORDS = ["checksum", "network", "probe_failed", "busy", "disk", "settings"] as const;
+/** The same for a model: the words of `models.error`. */
+const MODEL_WORDS = [
+  "not_downloadable",
+  "damaged",
+  "checksum",
+  "too_large",
+  "network",
+  "cancelled",
+  "disk",
+  "busy",
+  "settings",
+] as const;
+
+export function failureKey(kind: "component" | "model", code: string) {
+  if (code === "no_space") {
+    return kind === "model" ? ("components.error.no_space_model" as const) : ("components.error.no_space" as const);
+  }
+  if (kind === "model" && oneOf(MODEL_WORDS, code)) return `models.error.${code}` as const;
+  if (kind === "component" && oneOf(COMPONENT_WORDS, code)) return `components.error.${code}` as const;
+  return "components.error.other" as const;
+}
+
+const PURPOSES = [
+  "fast_accurate",
+  "balanced_light",
+  "saving",
+  "max_accuracy",
+  "middle",
+  "light",
+  "light_saving",
+  "weak_pc",
+  "weakest",
+  "english_speakers",
+  "vad",
+] as const;
+
+/** The text of the purpose the catalogue names (`settings.models.purpose.<name>`). */
+export function purposeKey(key: string) {
+  const name = key.split(".").pop() ?? "";
+  return oneOf(PURPOSES, name) ? (`models.purpose.${name}` as const) : null;
 }
 
 /**

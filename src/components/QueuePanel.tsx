@@ -1269,10 +1269,11 @@ export function QueuePanel({
 
   const startAsked = useRef(0);
   useEffect(() => {
-    if (startRequest === startAsked.current || notReady || queueLoad.status !== "ready") return;
+    if (startRequest === startAsked.current || queueLoad.status !== "ready") return;
+    // Taken once: a request that cannot be met now never starts the queue later by itself.
     startAsked.current = startRequest;
-    // Nothing to take: the person stays on the screen and adds it.
-    if (!startDisabled) void getText();
+    // Nothing to take, or something still missing: the person stays on the screen.
+    if (!notReady && !startDisabled) void getText();
   });
 
   const choose = (id: string) => {

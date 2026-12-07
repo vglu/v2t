@@ -95,7 +95,7 @@
     "intro": "<strong>In-app Whisper</strong> uses Transformers.js in the app. You still need ffmpeg / yt-dlp for links; transcription itself stays on-device in the webview.",
     "model_size_label": "Model size",
     "model_aria": "In-app Whisper model size",
-    "model_option": "{{id}} — ~{{sizeMib}} MiB (browser, approximate)",
+    "model_option": "{{id}} — ~{{sizeMib}} MB (browser, approximate)",
     "tip": "Labels match the local catalog; ggml <code>.bin</code> files are not used in this mode."
   },
   "cloud_step": {
@@ -131,7 +131,7 @@
     "browse": "Browse…",
     "model_label": "Model",
     "model_aria": "Whisper GGML model",
-    "model_option": "{{id}} — ~{{sizeMib}} MiB ({{fileName}})",
+    "model_option": "{{id}} — ~{{sizeMib}} MB ({{fileName}})",
     "btn_download_model": "Download / verify model",
     "btn_downloading": "Downloading…",
     "model_success": "<strong>Model ready.</strong> File is on disk and SHA-1 matches. The checklist should show a green dot for <strong>Whisper model (.bin)</strong>."

@@ -6,7 +6,7 @@ use tauri::{AppHandle, Manager, State};
 use tokio_util::sync::CancellationToken;
 
 use crate::components::{
-    Bundled, BusyRegistry, ComponentError, ComponentManager, ComponentStatus, HttpFetch, Manifest,
+    hints_for, BusyRegistry, ComponentError, ComponentManager, ComponentStatus, HttpFetch, Manifest,
     Operations, ProcessLaunch, SourceHints,
 };
 
@@ -27,12 +27,29 @@ pub struct ComponentErrorView {
 
 impl ComponentErrorView {
     /// The failure happened while writing under `dir`.
-    pub(crate) fn at(self, _dir: &std::path::Path) -> Self {
+    pub(crate) fn at(mut self, dir: &std::path::Path) -> Self {
+        if self.code == "no_space" {
+            self.place = Some(disk_of(dir));
+        }
         self
     }
 
     pub(crate) fn settings_unreadable(detail: String) -> Self {
-        Self::from(ComponentError::Io(format!("settings unreadable: {detail}")))
+        Self {
+            code: "settings".to_string(),
+            message: format!("settings unreadable: {detail}"),
+            needed_mb: None,
+            free_mb: None,
+            place: None,
+        }
+    }
+}
+
+/// The drive (`D:`) on Windows, else the folder itself.
+pub(crate) fn disk_of(dir: &std::path::Path) -> String {
+    match dir.components().next() {
+        Some(std::path::Component::Prefix(p)) => p.as_os_str().to_string_lossy().into_owned(),
+        _ => dir.display().to_string(),
     }
 }
 
@@ -56,12 +73,19 @@ pub struct UpdateOutcome {
     pub error: Option<ComponentErrorView>,
 }
 
-fn manager(app: &AppHandle, busy: &BusyRegistry) -> Result<Manager_, ComponentErrorView> {
+/// The data folder: the store is `components` in it.
+fn data_root(app: &AppHandle) -> Result<std::path::PathBuf, ComponentErrorView> {
     let io = |m: String| ComponentErrorView::from(ComponentError::Io(m));
     let bin = crate::tool_download::managed_bin_dir(app).map_err(io)?;
-    let root = bin.parent().map(|p| p.to_path_buf()).ok_or_else(|| io("no data folder".into()))?;
+    bin.parent().map(|p| p.to_path_buf()).ok_or_else(|| io("no data folder".into()))
+}
+
+fn manager(app: &AppHandle, busy: &BusyRegistry) -> Result<Manager_, ComponentErrorView> {
+    let root = data_root(app)?;
+    let bin = root.join("bin");
     // Unreadable settings are an error the window sees, not "no manual paths".
-    let settings = crate::settings::load(app).map_err(|e| io(format!("settings unreadable: {e}")))?;
+    let settings = crate::settings::load(app)
+        .map_err(|e| ComponentErrorView::settings_unreadable(e.to_string()))?;
     let manual = move |name: &str| -> Option<std::path::PathBuf> {
         let raw = match name {
             "yt-dlp" => settings.yt_dlp_path.as_deref(),
@@ -72,20 +96,12 @@ fn manager(app: &AppHandle, busy: &BusyRegistry) -> Result<Manager_, ComponentEr
         let raw = raw.trim();
         (!raw.is_empty()).then(|| raw.into())
     };
-    let exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf()));
+    let exe_dir = crate::components::exe_dir();
     let manifest = Manifest::embedded().clone();
     let by_name = manifest.clone();
     let hints = move |name: &str| -> SourceHints {
         let Some(entry) = by_name.get(name) else { return SourceHints::default() };
-        let file = std::path::Path::new(&entry.entry).file_name().map(|f| f.to_owned());
-        let bundled = exe_dir.as_ref().zip(file.as_ref()).zip(entry.bundled_version.as_ref()).map(
-            |((dir, f), version)| Bundled { version: version.clone(), path: dir.join(f) },
-        );
-        SourceHints {
-            manual: manual(name),
-            bundled,
-            legacy: file.map(|f| bin.join(f)),
-        }
+        hints_for(entry, manual(name), exe_dir.as_deref(), Some(&bin))
     };
     Ok(ComponentManager::new(
         root,
@@ -142,7 +158,8 @@ pub async fn components_update(
     let app_token = app.state::<CancellationToken>().inner().clone();
     // The token of this operation only; `components_cancel(name)` finds it by the name.
     let op = ops.begin(&app_token, &[name.as_str()])?;
-    Ok(m.update(&name, op.token()).await?)
+    let root = data_root(&app)?;
+    m.update(&name, op.token()).await.map_err(|e| ComponentErrorView::from(e).at(&root))
 }
 
 #[tauri::command]
@@ -157,12 +174,17 @@ pub async fn components_update_all(
     // One token for the batch, registered under every component of it: cancelling any of them
     // stops the whole update-all.
     let op = ops.begin(&app_token, &names)?;
+    let root = data_root(&app)?;
     Ok(m.update_all(op.token())
         .await
         .into_iter()
         .map(|(name, r)| match r {
             Ok(status) => UpdateOutcome { name, status: Some(status), error: None },
-            Err(e) => UpdateOutcome { name, status: None, error: Some(e.into()) },
+            Err(e) => UpdateOutcome {
+                name,
+                status: None,
+                error: Some(ComponentErrorView::from(e).at(&root)),
+            },
         })
         .collect())
 }

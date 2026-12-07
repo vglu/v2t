@@ -24,7 +24,7 @@ use serde::Serialize;
 use tokio_util::sync::CancellationToken;
 
 use crate::components::{ComponentError, Fetch};
-use crate::model_download::{file_matches_entry_cached, file_sha256};
+use crate::model_download::{file_matches_entry_cached, file_sha256, remember_match};
 use crate::whisper_catalog::{
     WhisperModelCatalogEntry, DEFAULT_MODEL_ID, SILERO_VAD_MODEL, WHISPER_MODEL_CATALOG,
 };
@@ -252,8 +252,8 @@ fn status_blocking(dir: &Path, entry: &WhisperModelCatalogEntry) -> ModelStatus 
         downloadable: entry.downloadable(),
         is_default: entry.id == DEFAULT_MODEL_ID,
         legacy_2x: !entry.downloadable(),
-        path: None,
-        source_host: None,
+        path: file_len(&file).is_some().then(|| file.display().to_string()),
+        source_host: crate::components::url_host(entry.url),
     }
 }
 
@@ -427,7 +427,10 @@ impl<F: Fetch, S: FreeSpace> ModelStore<F, S> {
                 return Err(ModelError::Checksum { expected, got });
             }
             ensure_plain_file(&dest)?;
-            crate::components::rename_retry(&part2, &dest).map_err(|e| io_err("move into place", e))
+            crate::components::rename_retry(&part2, &dest).map_err(|e| io_err("move into place", e))?;
+            // The sum was just counted: a look at the statuses must not count it again.
+            remember_match(&dest, entry);
+            Ok(())
         })
         .await?
     }

@@ -53,7 +53,7 @@ type Props = {
   /** The lines of the log of the main screen. */
   logLines: () => string[];
   /** Shows another field, from the reason beside this one. */
-  onGo: (key: SettingKey) => void;
+  onGo: (key: SettingFocus["key"]) => void;
   components: ComponentsProps;
 };
 
@@ -340,7 +340,10 @@ export function SettingsScreen({
           .filter((id) => !inApp || isBrowserWhisperModelSafe(id))
           .map((id) => {
             const size = models.find((m) => m.id === id)?.sizeMib;
-            return { value: id, label: size ? `${id} · ~${size} MiB` : id };
+            return {
+              value: id,
+              label: size ? `${id} · ${t("components.mb", { size: `~${size}` })}` : id,
+            };
           });
       }
       case "whisperAcceleration":
@@ -430,12 +433,18 @@ export function SettingsScreen({
                 : key === "whisperModel" && settings.transcriptionMode === "browserWhisper"
                   ? clampBrowserWhisperModel(settings.whisperModel)
                   : String(value ?? ""),
-      notes: settingNotes(settings, key).map(({ key: words, warn, go, name }) => ({
-        text: t(words, { name }),
-        warn,
-        // Not to the field the line already stands beside.
-        go: go && go !== key ? () => onGo(go) : undefined,
-      })),
+      notes: [
+        ...settingNotes(settings, key).map(({ key: words, warn, go, name }) => ({
+          text: t(words, { name }),
+          warn,
+          // Not to the field the line already stands beside.
+          go: go && go !== key ? () => onGo(go) : undefined,
+        })),
+        // One choice in two places: this list points at the other (card 115).
+        ...(key === "whisperModel" && settings.transcriptionMode === "localWhisper"
+          ? [{ text: t("screen.model_in_components"), warn: false, go: () => onGo("components") }]
+          : []),
+      ],
       change,
       options: options(key),
       pick: entry.control === "path" ? () => pickPath(FOLDERS.has(key)) : undefined,

@@ -50,9 +50,18 @@ const component = (name: string, version: string, size: number, over: Record<str
   error: null,
   sizeBytes: size * MB,
   diskBytes: size * 2 * MB,
+  path: `C:\\Users\\demo\\AppData\\Roaming\\v2t\\components\\${name}\\${version}\\${name}.exe`,
+  sourceHost: "github.com",
   ...over,
 });
-const absent = { installed: null, source: null, activeVersion: null, updateAvailable: true, diskBytes: 0 };
+const absent = {
+  installed: null,
+  source: null,
+  activeVersion: null,
+  updateAvailable: true,
+  diskBytes: 0,
+  path: null,
+};
 const tools = (over: Record<string, unknown> = {}) => [
   component("yt-dlp", "2026.12.06", 23, over),
   component("deno", "2.9.8", 41, over),
@@ -70,11 +79,17 @@ const model = (id: string, purpose: string, size: number, memory: number, over: 
   downloadable: true,
   isDefault: id === "large-v3-turbo",
   legacy2x: false,
+  sourceHost: "huggingface.co",
   ...over,
 });
-const installed = (size: number) => ({ state: "ready", bytesOnDisk: size * MB });
+const installed = (size: number) => ({
+  state: "ready",
+  bytesOnDisk: size * MB,
+  path: "C:\\Users\\demo\\models\\ggml-model.bin",
+});
 const models = (turbo: Record<string, unknown> = installed(1550), vad: Record<string, unknown> = installed(1)) => [
   model("large-v3-turbo", "fast_accurate", 1550, 2600, turbo),
+  model("large-v3-turbo-q8_0", "balanced_light", 834, 2200),
   model("large-v3-turbo-q5_0", "saving", 548, 1500),
   model("small", "light", 465, 1000),
   model("silero-vad", "vad", 1, 100, vad),
@@ -416,7 +431,7 @@ const componentScreens: Record<string, Screen> = {
   }),
   "components-error": componentsScreen(
     { components_statuses: tools({ updateAvailable: true, available: "2027.01.10" }) },
-    { failures: { components_update: { code: "no_space", message: "", neededMb: 540, freeMb: 12 } } },
+    { failures: { components_update: { code: "no_space", message: "", neededMb: 540, freeMb: 12, place: "C:" } } },
     pressIn("ffmpeg"),
   ),
   "components-models": componentsScreen({}, {}, async (page) => {

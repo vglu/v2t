@@ -249,13 +249,12 @@ describe("every state of a component has words and an action", () => {
     noButton("whisper-cli", "download");
   });
 
-  it("shows version, size, space taken and the technical name as a note", async () => {
+  it("shows version, space taken and the technical name as a note", async () => {
     await openSection();
     const ffmpeg = row("ffmpeg");
     expect(ffmpeg).toHaveTextContent(words.name.ffmpeg);
     expect(ffmpeg).toHaveTextContent("ffprobe");
     expect(ffmpeg).toHaveTextContent("1.0");
-    expect(ffmpeg).toHaveTextContent("10 ");
     expect(ffmpeg).toHaveTextContent("20 ");
   });
 

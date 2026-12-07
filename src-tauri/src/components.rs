@@ -375,7 +375,7 @@ fn folder_bytes(dir: &Path) -> u64 {
         .sum()
 }
 
-// ---------- the downloaded file the pipeline runs (card 115) ----------
+// ---------- the file the pipeline runs (card 115) ----------
 
 static STORE: OnceLock<PathBuf> = OnceLock::new();
 
@@ -460,33 +460,97 @@ pub(crate) mod test_env {
     }
 }
 
-/// The file of `stem` (`yt-dlp`, `ffmpeg`, `ffprobe`, `deno`) in the current downloaded version.
-pub(crate) fn downloaded_in(store: &Path, manifest: &Manifest, stem: &str) -> Option<PathBuf> {
-    let e = manifest.get(if stem == "ffprobe" { "ffmpeg" } else { stem })?;
-    let dir = store.join(&e.name);
-    let text = std::fs::read_to_string(dir.join("pointer.json")).ok()?;
-    let p: Pointer = serde_json::from_str(&text).ok()?;
-    if p.version != POINTER_FORMAT || !plain_token(&p.current) {
-        return None;
+/// Where a component may lie outside the store. The screen and the pipeline both ask here: the
+/// file beside the program is `bundled` when the manifest names its version, else an old file of
+/// unknown version, like those in `bin` beside the program or in the data folder.
+pub(crate) fn hints_for(
+    e: &ComponentEntry,
+    manual: Option<PathBuf>,
+    exe_dir: Option<&Path>,
+    old_bin: Option<&Path>,
+) -> SourceHints {
+    let Some(file) = Path::new(&e.entry).file_name() else {
+        return SourceHints { manual, ..Default::default() };
+    };
+    let beside = exe_dir.map(|d| d.join(file));
+    let bundled = beside
+        .clone()
+        .zip(e.bundled_version.clone())
+        .map(|(path, version)| Bundled { version, path });
+    let legacy = [beside, exe_dir.map(|d| d.join("bin").join(file)), old_bin.map(|d| d.join(file))]
+        .into_iter()
+        .flatten()
+        .find(|p| p.is_file());
+    SourceHints { manual, bundled, legacy }
+}
+
+/// Manual path > the newer of downloaded and bundled (a tie goes to bundled) > an old file.
+fn choose(
+    store: Option<&Path>,
+    e: &ComponentEntry,
+    hints: SourceHints,
+    ptr: Option<Pointer>,
+) -> Option<Resolved> {
+    if let Some(path) = hints.manual.filter(|p| p.is_file()) {
+        return Some(Resolved { path, version: None, source: Source::Manual });
     }
-    let mut path = dir.join(&p.current).join(safe_rel_path(&e.entry)?);
+    let downloaded = store.zip(ptr).and_then(|(store, p)| {
+        let path = store.join(&e.name).join(&p.current).join(safe_rel_path(&e.entry)?);
+        path.is_file().then_some(Resolved { path, version: Some(p.current), source: Source::Downloaded })
+    });
+    let bundled = hints.bundled.filter(|b| b.path.is_file()).map(|b| Resolved {
+        path: b.path,
+        version: Some(b.version),
+        source: Source::Bundled,
+    });
+    match (downloaded, bundled) {
+        (Some(d), Some(b)) => {
+            let newer = version_cmp(d.version.as_deref().unwrap_or(""), b.version.as_deref().unwrap_or(""));
+            Some(if newer == Ordering::Greater { d } else { b })
+        }
+        (Some(one), None) | (None, Some(one)) => Some(one),
+        (None, None) => hints.legacy.filter(|p| p.is_file()).map(|path| Resolved {
+            path,
+            version: None,
+            source: Source::Legacy,
+        }),
+    }
+}
+
+/// The file of `stem` (`yt-dlp`, `ffmpeg`, `ffprobe`, `deno`) when no manual path decides.
+pub(crate) fn tool_in(
+    store: Option<&Path>,
+    manifest: &Manifest,
+    stem: &str,
+    exe_dir: Option<&Path>,
+) -> Option<PathBuf> {
+    let e = manifest.get(if stem == "ffprobe" { "ffmpeg" } else { stem })?;
+    let ptr = store.and_then(|s| {
+        let text = std::fs::read_to_string(s.join(&e.name).join("pointer.json")).ok()?;
+        let p: Pointer = serde_json::from_str(&text).ok()?;
+        (p.version == POINTER_FORMAT && plain_token(&p.current)).then_some(p)
+    });
+    // The old loader of 2.x wrote beside the store, into `bin`.
+    let old_bin = store.and_then(Path::parent).map(|root| root.join("bin"));
+    let hints = hints_for(e, None, exe_dir, old_bin.as_deref());
+    let mut path = choose(store, e, hints, ptr)?.path;
     if stem == "ffprobe" {
         path.set_file_name(if cfg!(windows) { "ffprobe.exe" } else { "ffprobe" });
     }
     path.is_file().then_some(path)
 }
 
-pub fn downloaded_tool(stem: &str) -> Option<PathBuf> {
-    downloaded_in(&store_dir()?, &manifest_in_use(), stem)
+pub fn pipeline_tool(stem: &str) -> Option<PathBuf> {
+    tool_in(store_dir().as_deref(), &manifest_in_use(), stem, exe_dir().as_deref())
 }
 
-/// What yt-dlp is told about JavaScript runtimes: the setting, or else the downloaded Deno.
+/// What yt-dlp is told about JavaScript runtimes: the setting, or else the Deno the app has.
 pub fn js_runtimes_arg(setting: Option<&str>) -> Option<String> {
     setting
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string)
-        .or_else(|| downloaded_tool("deno").map(|p| format!("deno:{}", p.display())))
+        .or_else(|| pipeline_tool("deno").map(|p| format!("deno:{}", p.display())))
 }
 
 /// Points of `update` where a test may step in (a test-only seam, see `with_checkpoint`).
@@ -670,6 +734,11 @@ fn url_allowed(url: &reqwest::Url, allow_loopback_http: bool) -> bool {
         }
         _ => false,
     }
+}
+
+/// The host of a download address, for the window to name.
+pub(crate) fn url_host(url: &str) -> Option<String> {
+    reqwest::Url::parse(url).ok()?.host_str().map(str::to_string)
 }
 
 /// Hosts a model download may be redirected to: Hugging Face and its CDN (`us.aws.cdn.hf.co`).
@@ -1111,44 +1180,17 @@ impl Core {
             compatible: self.compatible(e),
             busy: self.busy.is_busy(&e.name),
             source: if manual_set { Some(Source::Manual) } else { resolved.as_ref().map(|r| r.source) },
-            active_version: if manual_set { None } else { resolved.and_then(|r| r.version.clone()) },
+            active_version: if manual_set { None } else { resolved.as_ref().and_then(|r| r.version.clone()) },
             error,
             size_bytes: e.size,
             disk_bytes: folder_bytes(&self.store().join(&e.name)),
-            path: None,
-            source_host: String::new(),
+            path: resolved.filter(|_| !manual_set).map(|r| r.path.display().to_string()),
+            source_host: url_host(&e.url).unwrap_or_default(),
         }
     }
 
     fn resolve_from(&self, e: &ComponentEntry, hints: SourceHints, ptr: Option<Pointer>) -> Option<Resolved> {
-        if let Some(path) = hints.manual.filter(|p| p.is_file()) {
-            return Some(Resolved { path, version: None, source: Source::Manual });
-        }
-        let downloaded = ptr.and_then(|p| {
-            let path = self.store().join(&e.name).join(&p.current).join(Self::entry_path(e));
-            path.is_file().then_some(Resolved {
-                path,
-                version: Some(p.current),
-                source: Source::Downloaded,
-            })
-        });
-        let bundled = hints.bundled.filter(|b| b.path.is_file()).map(|b| Resolved {
-            path: b.path,
-            version: Some(b.version),
-            source: Source::Bundled,
-        });
-        match (downloaded, bundled) {
-            (Some(d), Some(b)) => {
-                let newer = version_cmp(d.version.as_deref().unwrap_or(""), b.version.as_deref().unwrap_or(""));
-                Some(if newer == Ordering::Greater { d } else { b })
-            }
-            (Some(one), None) | (None, Some(one)) => Some(one),
-            (None, None) => hints.legacy.filter(|p| p.is_file()).map(|path| Resolved {
-                path,
-                version: None,
-                source: Source::Legacy,
-            }),
-        }
+        choose(Some(&self.store()), e, hints, ptr)
     }
 
     /// Sweep the temp folders of dead runs, then make a fresh one for this update. `None` when the

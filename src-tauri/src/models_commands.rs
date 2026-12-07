@@ -23,6 +23,28 @@ pub struct ModelErrorView {
     /// For `no_space`: MB still needed and MB free.
     pub needed_mb: Option<u64>,
     pub free_mb: Option<u64>,
+    /// For `no_space`: the disk (or folder) to free.
+    pub place: Option<String>,
+}
+
+impl ModelErrorView {
+    /// The failure happened while writing into `dir`.
+    fn at(mut self, dir: &std::path::Path) -> Self {
+        if self.needed_mb.is_some() {
+            self.place = Some(crate::components_commands::disk_of(dir));
+        }
+        self
+    }
+
+    fn named(code: &str, message: String) -> Self {
+        Self {
+            key: format!("settings.models.error.{code}"),
+            message,
+            needed_mb: None,
+            free_mb: None,
+            place: None,
+        }
+    }
 }
 
 impl From<ModelError> for ModelErrorView {
@@ -33,17 +55,12 @@ impl From<ModelError> for ModelErrorView {
             }
             _ => (None, None),
         };
-        Self { key: e.message_key().to_string(), message: e.to_string(), needed_mb, free_mb }
+        Self { key: e.message_key().to_string(), message: e.to_string(), needed_mb, free_mb, place: None }
     }
 }
 
 fn unknown(id: &str) -> ModelErrorView {
-    ModelErrorView {
-        key: "settings.models.error.not_downloadable".to_string(),
-        message: format!("Unknown model: {id}"),
-        needed_mb: None,
-        free_mb: None,
-    }
+    ModelErrorView::named("not_downloadable", format!("Unknown model: {id}"))
 }
 
 fn entry(id: &str) -> Result<&'static WhisperModelCatalogEntry, ModelErrorView> {
@@ -87,7 +104,8 @@ pub(crate) fn memory_advice(model_id: &str, available_mb: u64) -> Option<MemoryA
 fn store(app: &AppHandle) -> Result<ModelStore<HttpFetch, OsFreeSpace>, ModelErrorView> {
     let io = |m: String| ModelErrorView::from(ModelError::Io(m));
     // Unreadable settings are an error the window sees, not "the default folder".
-    let settings = crate::settings::load(app).map_err(|e| io(format!("settings unreadable: {e}")))?;
+    let settings = crate::settings::load(app)
+        .map_err(|e| ModelErrorView::named("settings", format!("settings unreadable: {e}")))?;
     let dir = crate::model_download::resolve_models_dir(app, settings.whisper_models_dir.as_deref()).map_err(io)?;
     Ok(ModelStore::new(dir, HttpFetch::for_models(), OsFreeSpace))
 }
@@ -109,13 +127,13 @@ pub async fn models_install(
     let store = store(&app)?;
     let app_token = app.state::<CancellationToken>().inner().clone();
     let name = format!("model:{}", entry.id);
-    let op = ops.begin(&app_token, &[name.as_str()]).map_err(|e| ModelErrorView {
-        key: "settings.models.error.busy".to_string(),
-        message: e.to_string(),
-        needed_mb: None,
-        free_mb: None,
-    })?;
-    store.install(entry, redownload.unwrap_or(false), op.token()).await?;
+    let op = ops
+        .begin(&app_token, &[name.as_str()])
+        .map_err(|e| ModelErrorView::named("busy", e.to_string()))?;
+    store
+        .install(entry, redownload.unwrap_or(false), op.token())
+        .await
+        .map_err(|e| ModelErrorView::from(e).at(store.dir()))?;
     Ok(store.status_of(entry).await)
 }
 
