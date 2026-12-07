@@ -1194,11 +1194,11 @@ impl Core {
     }
 
     /// Sweep the temp folders of dead runs, then make a fresh one for this update. `None` when the
-    /// version is already installed and intact.
-    fn start_update(&self, e: &ComponentEntry) -> Result<Option<PathBuf>, ComponentError> {
+    /// version is already installed and intact, unless `again` asks for it anew.
+    fn start_update(&self, e: &ComponentEntry, again: bool) -> Result<Option<PathBuf>, ComponentError> {
         static COUNTER: AtomicU64 = AtomicU64::new(0);
         sweep_orphans_in(&self.store());
-        if self.is_current(e) {
+        if !again && self.is_current(e) {
             return Ok(None);
         }
         let tmp_root = self.store().join(".tmp");
@@ -1400,6 +1400,25 @@ impl<F: Fetch, L: Launch + Clone + 'static> ComponentManager<F, L> {
         name: &str,
         cancel: &CancellationToken,
     ) -> Result<ComponentStatus, ComponentError> {
+        self.install(name, cancel, false).await
+    }
+
+    /// Like `update`, but the offered version is downloaded even when its file is there: it does
+    /// not start (card 116). The same checks and the same way back on a failure.
+    pub async fn redownload(
+        &self,
+        name: &str,
+        cancel: &CancellationToken,
+    ) -> Result<ComponentStatus, ComponentError> {
+        self.install(name, cancel, true).await
+    }
+
+    async fn install(
+        &self,
+        name: &str,
+        cancel: &CancellationToken,
+        again: bool,
+    ) -> Result<ComponentStatus, ComponentError> {
         let e = self.core.entry_of(name)?.clone();
         validate_entry(&e)?;
         if !self.core.compatible(&e) {
@@ -1413,7 +1432,7 @@ impl<F: Fetch, L: Launch + Clone + 'static> ComponentManager<F, L> {
 
         let core = self.core.clone();
         let e2 = e.clone();
-        let started = blocking(move || core.start_update(&e2)).await??;
+        let started = blocking(move || core.start_update(&e2, again)).await??;
         if let Some(tmp) = started {
             // Refused before a byte is asked for. An archive needs room for itself and for what
             // it unpacks to: three times its size is an estimate, not a measurement.

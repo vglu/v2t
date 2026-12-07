@@ -624,7 +624,7 @@ pub(crate) async fn run_cmd(
 
     let child = cmd
         .spawn()
-        .map_err(|e| format!("Failed to spawn process: {e}"))?;
+        .map_err(|e| crate::component_fault::spawn_failed(program, "Failed to spawn process", &e))?;
     let pid = child.id();
 
     let wait = tokio::spawn(async move {
@@ -781,7 +781,7 @@ pub(crate) async fn run_yt_dlp_streaming(
     });
 
     let (mut child, tree) = process_kill::StreamingProcessTree::spawn(&mut cmd)
-        .map_err(|e| format!("Failed to spawn process: {e}"))?;
+        .map_err(|e| crate::component_fault::spawn_failed(program, "Failed to spawn process", &e))?;
 
     let stderr = child.stderr.take().ok_or("yt-dlp: no stderr pipe")?;
     let stdout = child.stdout.take().ok_or("yt-dlp: no stdout pipe")?;
@@ -1545,7 +1545,7 @@ async fn prepare_media_audio_impl(
     crate::yt_dlp_args::check_url_source(&source, &source_kind)?;
 
     let ffmpeg = deps::resolve_tool_path(ffmpeg_override.as_deref(), "ffmpeg")
-        .ok_or_else(|| "ffmpeg not found (settings or folder next to app)".to_string())?;
+        .ok_or_else(|| crate::component_fault::missing("ffmpeg", "ffmpeg not found (settings or folder next to app)"))?;
 
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1558,7 +1558,7 @@ async fn prepare_media_audio_impl(
     let is_remote = source_kind == "url" || (source_kind != "file" && is_http_url(&source));
     let prepared = if is_remote {
         let yt_dlp = deps::resolve_tool_path(yt_dlp_override.as_deref(), "yt-dlp")
-            .ok_or_else(|| "yt-dlp not found (needed for URLs)".to_string())?;
+            .ok_or_else(|| crate::component_fault::missing("yt-dlp", "yt-dlp not found (needed for URLs)"))?;
         let js = yt_dlp_js_runtimes.as_deref();
         let cookies = cookies_from_browser.as_deref();
         let downloader = YtDlpVideoDownloader {

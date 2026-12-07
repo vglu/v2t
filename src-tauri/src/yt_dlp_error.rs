@@ -32,8 +32,10 @@ pub enum DownloadFailureKind {
     Unsupported,
     /// 404, private video, removed — permanently gone.
     Unavailable,
-    /// "Unable to extract universal data for rehydration" — yt-dlp is too old.
+    /// The site changed and yt-dlp can no longer read it: yt-dlp is too old.
     ExtractorStale,
+    /// YouTube needs a JavaScript runtime (Deno) and yt-dlp found none.
+    NoJsRuntime,
     /// Browser cookie DB locked or encrypted; handled separately by existing retry.
     CookieStore,
     /// YouTube asks to confirm that the client is not a bot.
@@ -121,7 +123,7 @@ pub fn classify(stderr: &[u8]) -> DownloadFailureKind {
     if text.contains("http error 403") {
         return DownloadFailureKind::Forbidden;
     }
-    if text.contains("unable to extract universal data for rehydration") {
+    if text.contains("unable to extract universal data for rehydration") || youtube_changed(&text) {
         return DownloadFailureKind::ExtractorStale;
     }
     if text.contains("unsupported url") {
@@ -135,8 +137,22 @@ pub fn classify(stderr: &[u8]) -> DownloadFailureKind {
     {
         return DownloadFailureKind::Unavailable;
     }
+    // Last: yt-dlp warns about it also when something else stops the download.
+    if text.contains("no supported javascript runtime") {
+        return DownloadFailureKind::NoJsRuntime;
+    }
 
     DownloadFailureKind::Other
+}
+
+/// An error line of the YouTube reader saying it no longer understands the page.
+fn youtube_changed(lowercase_stderr: &str) -> bool {
+    lowercase_stderr.lines().any(|line| {
+        line.trim_start().starts_with("error: [youtube")
+            && ["unable to extract", "signature extraction failed", "nsig extraction failed"]
+                .iter()
+                .any(|mark| line.contains(mark))
+    })
 }
 
 /// Classify a Rust-level error string returned by the yt-dlp runner (not stderr).
@@ -192,6 +208,7 @@ impl DownloadFailureKind {
             DownloadFailureKind::Unsupported => "unsupported",
             DownloadFailureKind::Unavailable => "unavailable",
             DownloadFailureKind::ExtractorStale => "extractorStale",
+            DownloadFailureKind::NoJsRuntime => "noJsRuntime",
             DownloadFailureKind::CookieStore => "cookieStore",
             DownloadFailureKind::BotCheck => "botCheck",
             DownloadFailureKind::Stalled => "stalled",

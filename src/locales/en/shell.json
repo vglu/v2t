@@ -139,7 +139,12 @@
       "what": "A part of the program is damaged and does not start.",
       "hint": "Opens the place where it is installed again. Then press “Retry” under “More”."
     },
+    "noJsRuntime": {
+      "what": "The YouTube helper is not there, and YouTube does not give the video without it.",
+      "hint": "Install it in Components, then press “Retry” under “More”."
+    },
     "downloaderOutdated": {
+      "what_youtube": "YouTube changed, and downloading by link is out of date.",
       "what": "The part that downloads from sites is out of date for this one.",
       "hint": "It is updated in the settings. Then press “Retry” under “More”."
     },
@@ -233,6 +238,45 @@
     },
     "unknown": {
       "hint": "Try once more. The text under “Details” helps when asking for help."
+    }
+  },
+  "fix": {
+    "button": {
+      "update_youtube": "Update the YouTube helper",
+      "update_links": "Update the link downloader",
+      "update": "Update the component",
+      "install": "Install the missing component",
+      "redownload": "Download again",
+      "again": "Try the download once more",
+      "cancel": "Cancel",
+      "own_path": "Set your own path",
+      "change_path": "Change the path",
+      "open": "Open Components"
+    },
+    "hint": {
+      "update": "A newer version will be downloaded. Then press “Retry”: the record does not start by itself.",
+      "install": "What is missing will be downloaded. Then press “Retry”: the record does not start by itself.",
+      "redownload": "A fresh copy will be downloaded. Then press “Retry”: the record does not start by itself."
+    },
+    "running": "Downloading…",
+    "fixed": "Done. Press “Retry”: the record does not start by itself.",
+    "present": "Everything needed is in place. Press “Retry”.",
+    "loading": "Checking what is installed…",
+    "busy": "It is busy now. Wait until the work ends.",
+    "none": "There is no newer update yet. Wait or set your own path.",
+    "none_no_path": "There is no newer update yet. Wait.",
+    "needsApp": "This needs a newer version of the program.",
+    "unavailable": "This build cannot download it. Set your own copy.",
+    "own": "Your program at {{path}} is used — we do not change it. Update it yourself or change the path.",
+    "own_gone": "There is no program at your path {{path}} — we do not change it. Correct the path.",
+    "own_runtime": "Your own setting of the YouTube helper is used ({{path}}) — we do not change it.",
+    "task_running": "Another record is being worked on. You can download when it ends.",
+    "failed": {
+      "network": "The download failed: no connection.",
+      "no_space": "Not enough space on the disk: {{needed}} MB needed, {{free}} MB free.",
+      "checksum": "The downloaded file did not pass the check and was deleted.",
+      "probe_failed": "The new version did not start on this computer.",
+      "other": "The download failed."
     }
   },
   "examples": {

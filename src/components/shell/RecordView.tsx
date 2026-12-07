@@ -1,4 +1,4 @@
-import { type ComponentProps, useCallback, useState } from "react";
+import { type ComponentProps, useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { errorReason, isImageOrDocument } from "../../lib/addInput";
 import {
@@ -8,6 +8,10 @@ import {
   errorEntry,
   redactSecrets,
 } from "../../lib/errorCatalog";
+import { componentFix } from "../../lib/componentFix";
+import { isProbablyWindows } from "../../lib/platform";
+import type { ComponentsStore } from "../../lib/useComponents";
+import { ComponentFix, useFixWords } from "./ComponentFix";
 import { serviceLabel } from "../../lib/addInput";
 import { recordTitle } from "../../lib/queueLifecycle/queue";
 import { fieldForError, type SettingKey } from "../../lib/settingsFocus";
@@ -75,7 +79,9 @@ type Props = {
   settings: AppSettings;
   onSwitchLocal?: () => void;
   /** Opens the settings on the field that solves a failure. */
-  onOpenSetting?: (key: SettingKey) => void;
+  onOpenSetting?: (key: SettingKey | "components") => void;
+  /** The components and their downloads; a failure of one is solved here (card 116). */
+  components?: ComponentsStore;
   onStop: () => void;
   onUseFirefox: (fields: SignInFields) => void;
   onContinue: () => void;
@@ -116,6 +122,7 @@ export function RecordView({
   settings,
   onSwitchLocal,
   onOpenSetting,
+  components,
   onStop,
   onUseFirefox,
   onContinue,
@@ -296,8 +303,22 @@ export function RecordView({
     openLink: item.kind === "url" ? () => onOpenSubtaskLink(item.source) : undefined,
     anotherLanguage: onRedo,
   };
-  const instead = failure ? way[errorEntry(failure.code).action] : undefined;
+  // A failure the program names a component for has the buttons of that component.
+  const component = components ? failure?.component : undefined;
+  const refresh = components?.refresh;
+  useEffect(() => {
+    if (component) void refresh?.();
+  }, [component, refresh]);
+  const fixWords = useFixWords();
+  const fix =
+    component && failure
+      ? componentFix(component, failure.code, failed.failedAt, settings, components!, isProbablyWindows())
+      : null;
+  const youtube = item.kind === "url" && /(^|\/\/|\.)(youtube\.com|youtu\.be)(\/|$)/i.test(item.source);
+  const instead = fix || !failure ? undefined : way[errorEntry(failure.code).action];
   const retryBeside = Boolean(failure && instead && errorEntry(failure.code).retryBeside);
+  // "Retry" is then in the block of the failure, or out of the way under "More".
+  const retryShown = fix?.kind === "fixed" || fix?.kind === "present";
   const service = ofSummary
     ? settings.briefProvider === "openaiCompatible"
       ? serviceLabel(settings.briefBaseUrl).name
@@ -313,6 +334,7 @@ export function RecordView({
       : t("errors.diskFull.folder", { path: settings.outputDir ?? "" }),
     // "Retry" goes on from what is kept only where there is something kept.
     ...(failure?.code === "diskFull" && keepsWork(item) && { context: "keeps" }),
+    ...(failure?.code === "downloaderOutdated" && youtube && { context: "youtube" }),
   };
   const summaryAction = briefRunning ? (
     <button type="button" onClick={onCancelBrief}>
@@ -410,8 +432,21 @@ export function RecordView({
             testId="record-problem"
             details={error}
             values={errorValues}
+            hint={fix ? fixWords(component!, fix) : undefined}
             button={(label, describedBy) =>
-              instead ? (
+              fix ? (
+                <ComponentFix
+                  component={component!}
+                  fix={fix}
+                  store={components!}
+                  youtube={youtube}
+                  blocked={retryDisabled}
+                  primary={primary === "retry"}
+                  describedBy={describedBy}
+                  retry={retryButton}
+                  onOpenSetting={onOpenSetting}
+                />
+              ) : instead ? (
                 <>
                   <button
                     type="button"
@@ -564,7 +599,7 @@ export function RecordView({
           ) : null}
           {ready || silent ? null : summaryAction}
           {/* With another way on, starting the step over is out of the way. */}
-          {(stopped || instead) && !retryBeside && retry ? (
+          {(stopped || instead || (fix && !retryShown)) && !retryBeside && retry ? (
             <details className="record-more">
               <summary>{t("record.more")}</summary>
               {retry}

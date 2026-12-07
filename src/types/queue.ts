@@ -28,6 +28,7 @@ export type DownloadFailureKind =
   | "unsupported"
   | "unavailable"
   | "extractorStale"
+  | "noJsRuntime"
   | "cookieStore"
   | "stalled"
   | "other";
@@ -42,6 +43,8 @@ export type StageState = {
   nextAttemptAt?: number;
   /** Classification of the latest acquire-stage error (for retry UX). */
   failureKind?: DownloadFailureKind;
+  /** Epoch ms of the latest error: a download made after it may have solved it (card 116). */
+  failedAt?: number;
 };
 
 /** One video inside a YouTube playlist, after pre-resolve. */

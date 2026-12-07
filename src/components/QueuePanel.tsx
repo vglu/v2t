@@ -59,6 +59,7 @@ import { processingOf, waitsForConsent } from "./shell/processing";
 import { ServiceSetup } from "./ServiceSetup";
 import { RecordFeed } from "./shell/RecordFeed";
 import { type RecordPrimary, RecordView } from "./shell/RecordView";
+import type { ComponentsStore } from "../lib/useComponents";
 import { Wave } from "./shell/StatusMark";
 
 type Props = {
@@ -72,7 +73,9 @@ type Props = {
   /** Opens the settings where who recognises the speech is chosen. */
   onOpenEngineSettings?: () => void;
   /** Open the settings on the field that solves a failure (card 102). */
-  onOpenSetting?: (key: keyof AppSettings) => void;
+  onOpenSetting?: (key: keyof AppSettings | "components") => void;
+  /** The components and their downloads, for a failure one of them solves (card 116). */
+  components?: ComponentsStore;
   /** Persist quick Defaults toggles (VTT / video / audio) immediately. */
   onPersistSettings?: (next: AppSettings) => void | Promise<void>;
   /** Kept equal to the log, for the copy button of the settings screen. */
@@ -198,6 +201,7 @@ export function QueuePanel({
   onOpenOutputSettings,
   onOpenEngineSettings,
   onOpenSetting,
+  components,
   onPersistSettings,
   blocker,
   onFix,
@@ -1727,6 +1731,7 @@ export function QueuePanel({
             settings={settings}
             onSwitchLocal={onOpenEngineSettings}
             onOpenSetting={onOpenSetting}
+            components={components}
             onStop={() => {
               queue.stopItem(selected.id);
               appendLog(t("msg.stop_requested"));

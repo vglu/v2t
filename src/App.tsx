@@ -664,6 +664,7 @@ export default function App() {
           onFix={fixLack}
           onOpenOutputSettings={() => focusSetting("outputDir")}
           onOpenSetting={focusSetting}
+          components={componentsStore}
           onOpenEngineSettings={() => openPreferences({ depth: "engine" })}
           onPersistSettings={(next) => {
             setPrefsDraft(withApiToken(next, settingsRef.current.apiServer.bearerToken));

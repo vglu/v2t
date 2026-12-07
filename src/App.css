@@ -2797,6 +2797,17 @@ button.feed-item:focus-visible {
   font-size: 13px;
 }
 
+/* A way to another screen, not an action on the failure (card 116). */
+.record-problem-action .record-problem-link {
+  min-height: 44px;
+  padding-inline: var(--space-1);
+  border-color: transparent;
+  background: none;
+  box-shadow: none;
+  color: inherit;
+  text-decoration: underline;
+}
+
 .record-problem details summary {
   min-height: 44px;
   align-content: center;

@@ -33,6 +33,7 @@ export function ErrorBlock({
   more,
   testId,
   values,
+  hint,
 }: {
   code: ErrorCode;
   kept: KeptFact;
@@ -45,6 +46,8 @@ export function ErrorBlock({
   testId: string;
   /** What the words of the code name: the service, the disk. */
   values?: Record<string, string>;
+  /** Words under the button that change as the way out goes on: they are read out. */
+  hint?: string;
 }) {
   const { t } = useTranslation("shell");
   const words = useErrorWords()(code, kept, values);
@@ -56,8 +59,12 @@ export function ErrorBlock({
       {/* A note about work that goes on has nothing to say about what is kept. */}
       {tone === "notice" ? null : <p>{words.kept}</p>}
       <div className="record-problem-action">{button(words.button, hintId)}</div>
-      <p className="record-problem-hint" id={hintId}>
-        {words.hint}
+      <p
+        className="record-problem-hint"
+        id={hintId}
+        {...(hint === undefined ? {} : { role: "status", "aria-live": "polite" as const })}
+      >
+        {hint ?? words.hint}
       </p>
       {more}
       {details ? (

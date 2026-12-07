@@ -43,6 +43,8 @@ export function useComponents(onChanged: () => void) {
   const [cancelFailed, setCancelFailed] = useState<Record<string, boolean>>({});
   /** The last download that ended well, to be announced. */
   const [done, setDone] = useState<string | null>(null);
+  /** When each key was last downloaded in this session, epoch ms (card 116). */
+  const [downloadedAt, setDownloadedAt] = useState<Record<string, number>>({});
   const [loaded, setLoaded] = useState(false);
   /** The code of the failed read of the lists. */
   const [loadFailed, setLoadFailed] = useState<string | null>(null);
@@ -111,7 +113,10 @@ export function useComponents(onChanged: () => void) {
       active.current.delete(key);
       setRunning((was) => without(was, key));
       setCancelFailed((was) => without(was, key));
-      if (ok && operation === "download") setDone(key);
+      if (ok && operation === "download") {
+        setDone(key);
+        setDownloadedAt((was) => ({ ...was, [key]: Date.now() }));
+      }
       if (operation !== "check") changed.current();
       return ok;
     },
@@ -121,11 +126,11 @@ export function useComponents(onChanged: () => void) {
   const worked = (name: string) => Boolean(now.current.find((c) => c.name === name)?.source);
 
   const update = useCallback(
-    (name: string, cancel?: Cancel) =>
+    (name: string, cancel?: Cancel, redownload = false) =>
       run(
         keyOf("component", name),
         "download",
-        () => invoke("components_update", { name }),
+        () => invoke("components_update", redownload ? { name, redownload } : { name }),
         worked(name),
         cancel,
       ),
@@ -229,6 +234,7 @@ export function useComponents(onChanged: () => void) {
     checked,
     cancelFailed,
     done,
+    downloadedAt,
     loaded,
     loadFailed,
     refresh,
