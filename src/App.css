@@ -4671,6 +4671,8 @@ button.settings-more {
 
 .setup-notice-step small {
   color: var(--muted);
+  /* The default of <small> goes under the smallest readable size. */
+  font-size: max(0.75rem, 12px);
 }
 
 @media (max-width: 759px) {

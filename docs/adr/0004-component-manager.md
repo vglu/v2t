@@ -92,9 +92,12 @@ Manual path from settings, always, if the file exists > the newer of (downloaded
 app; a tie goes to bundled) > an old file in `v2t/bin` (version unknown). Versions come from the
 manifest (the stored version folder, `bundled_version`), never from `--version`.
 
-Card 115 joined the pipeline to the store in one place: `deps::resolve_tool_path` takes the current
-downloaded version after the manual path and before the files next to the program, and yt-dlp is
-given the downloaded Deno when the setting names no runtime. Jobs do **not** hold `busy_guard` yet:
+Card 115 joined the pipeline to the store in one place: after the manual path,
+`deps::resolve_tool_path` asks `components::pipeline_tool`, which applies the same rule and the same
+hints (`hints_for`) as the screen. A file next to the program counts as bundled only when the
+manifest names its `bundled_version`; without it, it is an old file of unknown version, as are files
+in `<program>/bin` and `v2t/bin`. yt-dlp is given the Deno chosen the same way when the setting names
+no runtime. Jobs do **not** hold `busy_guard` yet:
 the window refuses an update or a roll back while its own queue works, and the version a job runs
 stays on disk as the previous one. A job started over REST is not seen by the window.
 
