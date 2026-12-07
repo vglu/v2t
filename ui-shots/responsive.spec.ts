@@ -88,7 +88,9 @@ const MAIN: Array<[RegExp, string[] | null]> = [
   [/^add-drag$/, null],
   [/^(proc-download|proc-parts|proc-playlist|error-gpu)$/, STOP],
   [/^(proc-batch|records|queue|sheet|feed-empty)$/, FEED],
-  [/^(settings-.*|signin-.*|send-consents)$/, SETTINGS],
+  // `components-*` is a section of the settings. Its own main action is checked below, where the
+  // person lands, not at the top of the page.
+  [/^(settings-.*|signin-.*|send-consents|components-.*)$/, SETTINGS],
   [/^help(-.*)?$/, HELP],
   [/^prefs(-.*)?$/, OLD],
   [/^wizard$/, WIZARD],
@@ -104,7 +106,7 @@ const SAID: Record<string, string> = {
 };
 
 /** Screens that are a place in a long page: the contact sheet leaves them where they were brought. */
-const PLACED = /^(settings-.*|signin-.*|send-consents|result-long-end|summary-place)$/;
+const PLACED = /^(settings-.*|signin-.*|send-consents|components-.*|result-long-end|summary-place)$/;
 
 const ADD = /^(home|first-run|setup|add-(?!drag).*)$/;
 
@@ -420,6 +422,16 @@ for (const language of PSEUDO ? [] : languages) {
     await at(page, "result-long", phone, language);
     const second = await box(page, ".result-actions button:nth-of-type(3)");
     expect(second.bottom).toBeLessThanOrEqual(phone.height);
+  });
+
+  test(`components-arrival--${language}: the download button is in sight where one lands`, async ({ browser, baseURL }) => {
+    for (const size of [phone, { width: 360, height: 560 }, { width: 800, height: 600 }, scaled]) {
+      const context = await browser.newContext({ viewport: size, baseURL });
+      const page = await context.newPage();
+      await openScreen(page, "components-arrival", language);
+      expect(await mainInSight(page, [".components-needed"]), `${size.width}x${size.height}`).toBeNull();
+      await context.close();
+    }
   });
 
   for (const name of ["proc-parts", "proc-refused"]) {

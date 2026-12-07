@@ -397,6 +397,15 @@ const lite = {
 const componentScreens: Record<string, Screen> = {
   "components-ready": componentsScreen(),
   "components-lite": componentsScreen(lite),
+  // Where the button beside the reason on the main screen lands.
+  "components-arrival": {
+    state: (s) => backend({ ...s, whisperModel: "large-v3-turbo" }, lite),
+    open: async (page) => {
+      await page.getByTestId("not-ready").first().locator("button").click();
+      await page.getByTestId("component-silero-vad").waitFor();
+      await page.locator(".components-needed").waitFor();
+    },
+  },
   "components-downloading": componentsScreen(
     { ...lite, models_statuses: models({ state: "partial", bytesOnDisk: 620 * MB }, {}) },
     { hangs: ["models_install"] },
