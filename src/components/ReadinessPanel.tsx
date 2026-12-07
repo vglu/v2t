@@ -1,4 +1,5 @@
 import { Trans, useTranslation } from "react-i18next";
+import type { ComponentsStore } from "../lib/useComponents";
 import type { PrefsTarget } from "../types/preferences";
 import type { AppSettings, DependencyReport } from "../types/settings";
 
@@ -15,6 +16,10 @@ type Props = {
   hideWhenReady?: boolean;
   /** Given on the settings screen: the button leads to the field itself. */
   onGoToField?: (key: "outputDir" | "apiKey") => void;
+  /** The section of components is open: a notice that only leads there says nothing. */
+  componentsShown?: boolean;
+  /** What the component manager is doing, for the steps that a download settles. */
+  downloads?: Pick<ComponentsStore, "running" | "problems">;
 };
 
 function StatusDot({ ok }: { ok: boolean }) {
@@ -37,6 +42,8 @@ export function ReadinessPanel({
   onOpenPreferences,
   hideWhenReady,
   onGoToField,
+  componentsShown,
+  downloads: manager,
 }: Props) {
   const { t } = useTranslation("readiness");
   const { t: tSettings } = useTranslation("settings");
@@ -209,15 +216,43 @@ export function ReadinessPanel({
               ? "apiKey"
               : null;
 
-  // Programs and models are downloaded in the old window, not typed into a field.
+  // Programs and models are downloaded in the section of components, not typed into a field.
+  const downloads = step === "ffmpeg" || step === "ytdlp" || step === "whisper";
   const field = step === "output" ? "outputDir" : step === "apiKey" ? "apiKey" : null;
   const action = !onGoToField
     ? { label: t("open_settings_btn"), run: () => onOpenPreferences(fixTarget()) }
     : field
       ? { label: tSettings("screen.go_to_field"), run: () => onGoToField(field) }
-      : { label: tSettings("screen.old_settings"), run: () => onOpenPreferences(fixTarget()) };
+      : {
+          label: tSettings(downloads ? "screen.go_to_components" : "screen.old_settings"),
+          run: () => onOpenPreferences(fixTarget()),
+        };
 
-  if (allOk && hideWhenReady) {
+  /** What the manager says about the step, in place of "get it". */
+  const going = Object.entries(manager?.running ?? {})
+    .filter(([, operation]) => operation === "download")
+    .map(([key]) => {
+      const [kind, id] = key.split(":");
+      return kind === "model"
+        ? tSettings("catalog.whisperModel.label")
+        : tSettings(`components.name.${id as "yt-dlp" | "deno" | "ffmpeg"}`);
+    });
+  const failed = Object.values(manager?.problems ?? {});
+  const state =
+    !downloads
+      ? null
+      : going.length > 0
+        ? t("simple.downloading", { names: going.join(", ") })
+        : failed.length > 0
+          ? t(
+              failed.every((p) => p.previousWorks)
+                ? "simple.download_failed_old"
+                : "simple.download_failed",
+            )
+          : null;
+  const technical = step === "ffmpeg" ? "ffmpeg" : step === "ytdlp" ? "yt-dlp" : null;
+
+  if ((allOk && hideWhenReady) || (downloads && componentsShown)) {
     return (
       <div className="sr-only" data-testid="readiness-panel">
         {statusSpans}
@@ -256,7 +291,17 @@ export function ReadinessPanel({
         <span className="setup-notice-mark" aria-hidden>!</span>
         <div>
           <h2>{t(localOnly ? "simple.local_only_title" : "simple.title")}</h2>
-          {step ? <p className="setup-notice-step">{t(`simple.step.${step}`)}</p> : null}
+          {step ? (
+            <p className="setup-notice-step">
+              {state ?? t(`simple.step.${step}`)}
+              {!state && technical && !t(`simple.step.${step}`).includes(technical) ? (
+                <>
+                  {" "}
+                  <small>{technical}</small>
+                </>
+              ) : null}
+            </p>
+          ) : null}
         </div>
         <button
           type="button"

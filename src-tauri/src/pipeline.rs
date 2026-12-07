@@ -58,11 +58,11 @@ pub fn is_http_url(s: &str) -> bool {
 
 /// Append `--js-runtimes …` when non-empty (YouTube EJS; see yt-dlp wiki).
 fn push_yt_dlp_js_runtimes(args: &mut Vec<String>, js_runtimes: Option<&str>) {
-    let Some(raw) = js_runtimes.map(str::trim).filter(|s| !s.is_empty()) else {
+    let Some(raw) = crate::components::js_runtimes_arg(js_runtimes) else {
         return;
     };
     args.push("--js-runtimes".into());
-    args.push(raw.to_string());
+    args.push(raw);
 }
 
 /// Append `--cookies-from-browser <browser>` when provided.

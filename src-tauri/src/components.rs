@@ -42,6 +42,28 @@ pub enum ComponentError {
     PointerCorrupt(String),
     /// A same-version folder was set aside and could not be put back; it stays at `kept_at`.
     RestoreFailed { version: String, kept_at: String },
+    /// Not enough room for the download and what it unpacks to (bytes, an estimate).
+    NoSpace { needed: u64, free: u64 },
+}
+
+impl ComponentError {
+    /// The stable name of the failure for the window (card 115): it never reads the English text.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Unknown(_) | Self::Manifest(_) => "unknown",
+            Self::Busy(_) => "busy",
+            Self::Cancelled => "cancelled",
+            Self::Checksum { .. } | Self::TooLarge => "checksum",
+            Self::Network(_) => "network",
+            Self::UnsafeArchive(_) | Self::MissingFile(_) => "checksum",
+            Self::ProbeFailed(_) => "probe_failed",
+            Self::NoPrevious => "no_previous",
+            Self::Incompatible { .. } => "incompatible",
+            Self::Io(_) => "disk",
+            Self::PointerCorrupt(_) | Self::RestoreFailed { .. } => "damaged",
+            Self::NoSpace { .. } => "no_space",
+        }
+    }
 }
 
 impl std::fmt::Display for ComponentError {
@@ -71,6 +93,9 @@ impl std::fmt::Display for ComponentError {
                 f,
                 "Version {version} could not be put back; its files are kept in {kept_at}"
             ),
+            Self::NoSpace { needed, free } => {
+                write!(f, "Not enough free space: {needed} bytes needed, {free} free")
+            }
         }
     }
 }
@@ -328,6 +353,204 @@ pub struct ComponentStatus {
     pub active_version: Option<String>,
     /// Set when the store of this component is damaged (for example an unreadable pointer).
     pub error: Option<String>,
+    /// Size of the download the manifest offers.
+    pub size_bytes: u64,
+    /// What the folder of this component takes on the disk (current and previous).
+    pub disk_bytes: u64,
+    /// The file `source` names; never for a manual path.
+    pub path: Option<String>,
+    /// The host the download comes from.
+    pub source_host: String,
+}
+
+/// Bytes of the regular files under `dir`; links are not followed.
+fn folder_bytes(dir: &Path) -> u64 {
+    let Ok(rd) = std::fs::read_dir(dir) else { return 0 };
+    rd.flatten()
+        .map(|item| match item.metadata() {
+            Ok(m) if m.is_dir() => folder_bytes(&item.path()),
+            Ok(m) if m.is_file() => m.len(),
+            _ => 0,
+        })
+        .sum()
+}
+
+// ---------- the file the pipeline runs (card 115) ----------
+
+static STORE: OnceLock<PathBuf> = OnceLock::new();
+
+/// Called once at app start with `<data folder>/components`.
+pub fn set_store(store: PathBuf) {
+    #[cfg(test)]
+    if test_env::take_store(&store) {
+        return;
+    }
+    let _ = STORE.set(store);
+}
+
+fn store_dir() -> Option<PathBuf> {
+    #[cfg(test)]
+    if let Some(env) = test_env::get() {
+        return env.store;
+    }
+    STORE.get().cloned()
+}
+
+/// The manifest the pipeline resolves by.
+fn manifest_in_use() -> Manifest {
+    #[cfg(test)]
+    if let Some(m) = test_env::get().and_then(|env| env.manifest) {
+        return m;
+    }
+    Manifest::embedded().clone()
+}
+
+/// The folder of the program: where bundled files lie.
+pub(crate) fn exe_dir() -> Option<PathBuf> {
+    #[cfg(test)]
+    if let Some(d) = test_env::get().and_then(|env| env.exe_dir) {
+        return Some(d);
+    }
+    std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf))
+}
+
+/// Tests only: another store, manifest and program folder for the thread of the test. Without it
+/// a test sees what the app sees.
+#[cfg(test)]
+pub(crate) mod test_env {
+    use super::Manifest;
+    use std::cell::RefCell;
+    use std::path::{Path, PathBuf};
+
+    #[derive(Clone, Default)]
+    pub struct Env {
+        pub store: Option<PathBuf>,
+        pub manifest: Option<Manifest>,
+        pub exe_dir: Option<PathBuf>,
+    }
+
+    thread_local!(static ENV: RefCell<Option<Env>> = const { RefCell::new(None) });
+
+    pub struct Guard;
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            ENV.with(|e| *e.borrow_mut() = None);
+        }
+    }
+
+    pub fn enter(env: Env) -> Guard {
+        ENV.with(|e| *e.borrow_mut() = Some(env));
+        Guard
+    }
+
+    pub fn get() -> Option<Env> {
+        ENV.with(|e| e.borrow().clone())
+    }
+
+    /// `set_store` inside a test goes here, not into the store of the process.
+    pub fn take_store(store: &Path) -> bool {
+        ENV.with(|e| match e.borrow_mut().as_mut() {
+            Some(env) => {
+                env.store = Some(store.to_path_buf());
+                true
+            }
+            None => false,
+        })
+    }
+}
+
+/// Where a component may lie outside the store. The screen and the pipeline both ask here: the
+/// file beside the program is `bundled` when the manifest names its version, else an old file of
+/// unknown version, like those in `bin` beside the program or in the data folder.
+pub(crate) fn hints_for(
+    e: &ComponentEntry,
+    manual: Option<PathBuf>,
+    exe_dir: Option<&Path>,
+    old_bin: Option<&Path>,
+) -> SourceHints {
+    let Some(file) = Path::new(&e.entry).file_name() else {
+        return SourceHints { manual, ..Default::default() };
+    };
+    let beside = exe_dir.map(|d| d.join(file));
+    let bundled = beside
+        .clone()
+        .zip(e.bundled_version.clone())
+        .map(|(path, version)| Bundled { version, path });
+    let legacy = [beside, exe_dir.map(|d| d.join("bin").join(file)), old_bin.map(|d| d.join(file))]
+        .into_iter()
+        .flatten()
+        .find(|p| p.is_file());
+    SourceHints { manual, bundled, legacy }
+}
+
+/// Manual path > the newer of downloaded and bundled (a tie goes to bundled) > an old file.
+fn choose(
+    store: Option<&Path>,
+    e: &ComponentEntry,
+    hints: SourceHints,
+    ptr: Option<Pointer>,
+) -> Option<Resolved> {
+    if let Some(path) = hints.manual.filter(|p| p.is_file()) {
+        return Some(Resolved { path, version: None, source: Source::Manual });
+    }
+    let downloaded = store.zip(ptr).and_then(|(store, p)| {
+        let path = store.join(&e.name).join(&p.current).join(safe_rel_path(&e.entry)?);
+        path.is_file().then_some(Resolved { path, version: Some(p.current), source: Source::Downloaded })
+    });
+    let bundled = hints.bundled.filter(|b| b.path.is_file()).map(|b| Resolved {
+        path: b.path,
+        version: Some(b.version),
+        source: Source::Bundled,
+    });
+    match (downloaded, bundled) {
+        (Some(d), Some(b)) => {
+            let newer = version_cmp(d.version.as_deref().unwrap_or(""), b.version.as_deref().unwrap_or(""));
+            Some(if newer == Ordering::Greater { d } else { b })
+        }
+        (Some(one), None) | (None, Some(one)) => Some(one),
+        (None, None) => hints.legacy.filter(|p| p.is_file()).map(|path| Resolved {
+            path,
+            version: None,
+            source: Source::Legacy,
+        }),
+    }
+}
+
+/// The file of `stem` (`yt-dlp`, `ffmpeg`, `ffprobe`, `deno`) when no manual path decides.
+pub(crate) fn tool_in(
+    store: Option<&Path>,
+    manifest: &Manifest,
+    stem: &str,
+    exe_dir: Option<&Path>,
+) -> Option<PathBuf> {
+    let e = manifest.get(if stem == "ffprobe" { "ffmpeg" } else { stem })?;
+    let ptr = store.and_then(|s| {
+        let text = std::fs::read_to_string(s.join(&e.name).join("pointer.json")).ok()?;
+        let p: Pointer = serde_json::from_str(&text).ok()?;
+        (p.version == POINTER_FORMAT && plain_token(&p.current)).then_some(p)
+    });
+    // The old loader of 2.x wrote beside the store, into `bin`.
+    let old_bin = store.and_then(Path::parent).map(|root| root.join("bin"));
+    let hints = hints_for(e, None, exe_dir, old_bin.as_deref());
+    let mut path = choose(store, e, hints, ptr)?.path;
+    if stem == "ffprobe" {
+        path.set_file_name(if cfg!(windows) { "ffprobe.exe" } else { "ffprobe" });
+    }
+    path.is_file().then_some(path)
+}
+
+pub fn pipeline_tool(stem: &str) -> Option<PathBuf> {
+    tool_in(store_dir().as_deref(), &manifest_in_use(), stem, exe_dir().as_deref())
+}
+
+/// What yt-dlp is told about JavaScript runtimes: the setting, or else the Deno the app has.
+pub fn js_runtimes_arg(setting: Option<&str>) -> Option<String> {
+    setting
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| pipeline_tool("deno").map(|p| format!("deno:{}", p.display())))
 }
 
 /// Points of `update` where a test may step in (a test-only seam, see `with_checkpoint`).
@@ -511,6 +734,11 @@ fn url_allowed(url: &reqwest::Url, allow_loopback_http: bool) -> bool {
         }
         _ => false,
     }
+}
+
+/// The host of a download address, for the window to name.
+pub(crate) fn url_host(url: &str) -> Option<String> {
+    reqwest::Url::parse(url).ok()?.host_str().map(str::to_string)
 }
 
 /// Hosts a model download may be redirected to: Hugging Face and its CDN (`us.aws.cdn.hf.co`).
@@ -952,40 +1180,17 @@ impl Core {
             compatible: self.compatible(e),
             busy: self.busy.is_busy(&e.name),
             source: if manual_set { Some(Source::Manual) } else { resolved.as_ref().map(|r| r.source) },
-            active_version: if manual_set { None } else { resolved.and_then(|r| r.version) },
+            active_version: if manual_set { None } else { resolved.as_ref().and_then(|r| r.version.clone()) },
             error,
+            size_bytes: e.size,
+            disk_bytes: folder_bytes(&self.store().join(&e.name)),
+            path: resolved.filter(|_| !manual_set).map(|r| r.path.display().to_string()),
+            source_host: url_host(&e.url).unwrap_or_default(),
         }
     }
 
     fn resolve_from(&self, e: &ComponentEntry, hints: SourceHints, ptr: Option<Pointer>) -> Option<Resolved> {
-        if let Some(path) = hints.manual.filter(|p| p.is_file()) {
-            return Some(Resolved { path, version: None, source: Source::Manual });
-        }
-        let downloaded = ptr.and_then(|p| {
-            let path = self.store().join(&e.name).join(&p.current).join(Self::entry_path(e));
-            path.is_file().then_some(Resolved {
-                path,
-                version: Some(p.current),
-                source: Source::Downloaded,
-            })
-        });
-        let bundled = hints.bundled.filter(|b| b.path.is_file()).map(|b| Resolved {
-            path: b.path,
-            version: Some(b.version),
-            source: Source::Bundled,
-        });
-        match (downloaded, bundled) {
-            (Some(d), Some(b)) => {
-                let newer = version_cmp(d.version.as_deref().unwrap_or(""), b.version.as_deref().unwrap_or(""));
-                Some(if newer == Ordering::Greater { d } else { b })
-            }
-            (Some(one), None) | (None, Some(one)) => Some(one),
-            (None, None) => hints.legacy.filter(|p| p.is_file()).map(|path| Resolved {
-                path,
-                version: None,
-                source: Source::Legacy,
-            }),
-        }
+        choose(Some(&self.store()), e, hints, ptr)
     }
 
     /// Sweep the temp folders of dead runs, then make a fresh one for this update. `None` when the
@@ -1088,6 +1293,7 @@ pub struct ComponentManager<F: Fetch, L: Launch> {
     fetch: F,
     launch: L,
     hook: Hook,
+    space: Box<dyn crate::model_store::FreeSpace>,
 }
 
 impl<F: Fetch, L: Launch + Clone + 'static> ComponentManager<F, L> {
@@ -1111,7 +1317,15 @@ impl<F: Fetch, L: Launch + Clone + 'static> ComponentManager<F, L> {
             fetch,
             launch,
             hook: None,
+            space: Box::new(crate::model_store::OsFreeSpace),
         }
+    }
+
+    /// Tests only: another answer about the free space.
+    #[cfg(test)]
+    pub fn with_free_space(mut self, space: Box<dyn crate::model_store::FreeSpace>) -> Self {
+        self.space = space;
+        self
     }
 
     pub fn with_hints(mut self, hints: Hints) -> Self {
@@ -1201,6 +1415,14 @@ impl<F: Fetch, L: Launch + Clone + 'static> ComponentManager<F, L> {
         let e2 = e.clone();
         let started = blocking(move || core.start_update(&e2)).await??;
         if let Some(tmp) = started {
+            // Refused before a byte is asked for. An archive needs room for itself and for what
+            // it unpacks to: three times its size is an estimate, not a measurement.
+            let times = if e.archive == ArchiveKind::Zip { 3 } else { 1 };
+            let needed = e.size.saturating_mul(times).saturating_add(crate::model_store::SPACE_MARGIN_BYTES);
+            if let Some(free) = self.space.free_bytes(&tmp).filter(|free| *free < needed) {
+                let _ = blocking(move || std::fs::remove_dir_all(tmp)).await;
+                return Err(ComponentError::NoSpace { needed, free });
+            }
             let result = self.run_update(&e, &tmp, cancel, &hold).await;
             // Removed on every exit; a run that dies before this leaves `dl-*` for the next sweep.
             let _ = blocking(move || std::fs::remove_dir_all(tmp)).await;
@@ -1415,3 +1637,7 @@ fn apply_modes(_: &Path, _: &ComponentEntry, _: &HashMap<PathBuf, Option<u32>>) 
 #[cfg(test)]
 #[path = "components_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "components_screen_tests.rs"]
+mod screen_tests;

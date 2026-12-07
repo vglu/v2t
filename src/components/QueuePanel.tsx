@@ -81,6 +81,10 @@ type Props = {
   blocker?: Blocker | null;
   /** Open the place where the named lack is fixed. */
   onFix?: (target: FixTarget) => void;
+  /** A new number asks for one "Get text" as soon as nothing is lacking (card 115). */
+  startRequest?: number;
+  /** Whether a record is being worked on: what it uses must not be replaced meanwhile. */
+  onBusyChange?: (busy: boolean) => void;
 };
 
 const MAX_LOG = 200;
@@ -198,6 +202,8 @@ export function QueuePanel({
   blocker,
   onFix,
   logLinesRef,
+  startRequest = 0,
+  onBusyChange,
 }: Props) {
   const { t } = useTranslation("queue");
   const { t: tShell } = useTranslation("shell");
@@ -1257,6 +1263,18 @@ export function QueuePanel({
   }
 
   const existing = items.filter((it) => existingIds.includes(it.id));
+
+  const working = queueRunning || busyItemIds.size > 0;
+  useEffect(() => onBusyChange?.(working), [working, onBusyChange]);
+
+  const startAsked = useRef(0);
+  useEffect(() => {
+    if (startRequest === startAsked.current || queueLoad.status !== "ready") return;
+    // Taken once: a request that cannot be met now never starts the queue later by itself.
+    startAsked.current = startRequest;
+    // Nothing to take, or something still missing: the person stays on the screen.
+    if (!notReady && !startDisabled) void getText();
+  });
 
   const choose = (id: string) => {
     setChoice(id);

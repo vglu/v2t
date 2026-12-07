@@ -81,37 +81,53 @@ pub fn file_matches_entry(path: &Path, entry: &WhisperModelCatalogEntry) -> Resu
     }
 }
 
-/// `file_matches_entry`, remembering a positive answer while the file keeps its size and
-/// modification time (a check of a large model takes seconds; the readiness check asks often).
-pub fn file_matches_entry_cached(path: &Path, entry: &WhisperModelCatalogEntry) -> bool {
-    use std::collections::HashMap;
-    use std::time::SystemTime;
+type Stamp = (u64, std::time::SystemTime);
+/// By file and expected sum: the size and time the answer was counted at, and the answer.
+type SumCache = std::collections::HashMap<(PathBuf, String), (Stamp, bool)>;
 
-    type Cache = HashMap<(PathBuf, String), (u64, SystemTime)>;
-    static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
-    let metadata = |path: &Path| {
-        let m = path.metadata().ok()?;
-        Some((m.len(), m.modified().ok()?))
-    };
+fn sum_cache() -> std::sync::MutexGuard<'static, SumCache> {
+    static CACHE: OnceLock<Mutex<SumCache>> = OnceLock::new();
+    CACHE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn stamp_of(path: &Path) -> Option<Stamp> {
+    let m = path.metadata().ok()?;
+    Some((m.len(), m.modified().ok()?))
+}
+
+fn cache_key(path: &Path, entry: &WhisperModelCatalogEntry) -> (PathBuf, String) {
     let expected = match entry.checksum() {
         Checksum::Sha256(h) | Checksum::Sha1(h) => h.to_string(),
     };
-    let before = metadata(path);
-    let key = (path.to_path_buf(), expected);
-    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    (path.to_path_buf(), expected)
+}
+
+/// The caller has just counted the sum of this file and it matched.
+pub(crate) fn remember_match(path: &Path, entry: &WhisperModelCatalogEntry) {
+    if let Some(stamp) = stamp_of(path) {
+        sum_cache().insert(cache_key(path, entry), (stamp, true));
+    }
+}
+
+/// `file_matches_entry`, remembering the answer while the file keeps its size and modification
+/// time (a check of a large model takes seconds; the screens ask often). A read that failed is
+/// not remembered.
+pub fn file_matches_entry_cached(path: &Path, entry: &WhisperModelCatalogEntry) -> bool {
+    let before = stamp_of(path);
+    let key = cache_key(path, entry);
     if let Some(stamp) = before {
-        if cache.lock().unwrap().get(&key) == Some(&stamp) {
-            return true;
+        if let Some((_, answer)) = sum_cache().get(&key).filter(|(s, _)| *s == stamp) {
+            return *answer;
         }
     }
-    let matches = file_matches_entry(path, entry).unwrap_or(false);
-    let after = metadata(path);
-    let mut cache = cache.lock().unwrap();
+    let counted = file_matches_entry(path, entry);
+    let after = stamp_of(path);
+    let mut cache = sum_cache();
     cache.remove(&key);
-    if matches && before.is_some() && before == after {
-        cache.insert(key, before.unwrap());
+    if let (Ok(answer), Some(stamp), true) = (&counted, before, before == after) {
+        cache.insert(key, (stamp, *answer));
     }
-    matches && before == after
+    counted.unwrap_or(false) && before == after
 }
 
 /// Called by the job and by the old command `download_whisper_model`. The download itself is

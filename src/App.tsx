@@ -8,7 +8,7 @@ import { QueuePanel } from "./components/QueuePanel";
 import { SettingsScreen, type SettingFocus } from "./components/shell/SettingsScreen";
 import type { Blocker, FixTarget } from "./lib/addInput";
 import { useFieldSaves, type SettingsChange } from "./lib/fieldSaves";
-import type { SettingKey } from "./lib/settingsFocus";
+import { useComponents } from "./lib/useComponents";
 import { ReadinessPanel } from "./components/ReadinessPanel";
 import { CookiesAutoNotice, SettingsLoadError, UnreadSecretsNotice } from "./components/SettingsNotices";
 import { SUPPORTED_LANGUAGES, type SupportedLanguage } from "./i18n";
@@ -76,6 +76,16 @@ const HEADER_LANG_OPTIONS: ReadonlyArray<{ value: UiLanguage; label: string }> =
   { value: "pl", label: "PL" },
   { value: "pt", label: "PT" },
 ];
+
+/** The first thing a run still lacks, or null. */
+function lackOf(deps: DependencyReport | null, settings: AppSettings): Blocker | null {
+  if (!deps) return "setup";
+  if (!deps.ffmpegFound) return "ffmpeg";
+  if (!settings.outputDir?.trim()) return "output";
+  if (settings.transcriptionMode === "httpApi") return settings.apiKey?.trim() ? null : "apiKey";
+  if (settings.transcriptionMode === "browserWhisper") return null;
+  return deps.whisperCliFound && deps.whisperModelReady ? null : "whisper";
+}
 
 export default function App() {
   const { t } = useTranslation("common");
@@ -228,7 +238,15 @@ export default function App() {
       whisperModelsDir: s.whisperModelsDir,
     });
     setDeps(r);
+    return r;
   }, []);
+
+  const componentsStore = useComponents(() => void refreshDeps(settingsRef.current));
+  /** The section of components is on the screen. */
+  const [componentsShown, setComponentsShown] = useState(false);
+  const [jobRunning, setJobRunning] = useState(false);
+  /** A number per "download and get the text": the queue starts once when it can. */
+  const [startRequest, setStartRequest] = useState(0);
 
   /** Read the stored settings. Resolves to false when they could not be read. */
   const hydrate = useCallback(async (): Promise<boolean> => {
@@ -321,45 +339,28 @@ export default function App() {
     });
   }, [runSettingsOperation, settingsHydrated]);
 
-  const readinessComplete = useMemo(() => {
-    if (!deps) return false;
-    const tools = deps.ffmpegFound;
-    const out = Boolean(settings.outputDir?.trim());
-    if (!tools || !out) return false;
-    if (settings.transcriptionMode === "httpApi") {
-      return Boolean(settings.apiKey?.trim());
-    }
-    if (settings.transcriptionMode === "browserWhisper") {
-      return true;
-    }
-    return deps.whisperCliFound && deps.whisperModelReady;
-  }, [deps, settings.outputDir, settings.apiKey, settings.transcriptionMode]);
+  const blocker = useMemo(
+    () => lackOf(deps, settings),
+    [deps, settings.outputDir, settings.apiKey, settings.transcriptionMode],
+  );
+  const readinessComplete = blocker === null;
 
-  /** The first thing `readinessComplete` lacks. */
-  const blocker: Blocker | null = readinessComplete
-    ? null
-    : !deps
-      ? "setup"
-      : !deps.ffmpegFound
-        ? "ffmpeg"
-        : !settings.outputDir?.trim()
-          ? "output"
-          : settings.transcriptionMode === "httpApi"
-            ? "apiKey"
-            : "whisper";
+  /** "Download and get the text": asked of a fresh report, and dropped when it cannot be met. */
+  async function getTextAfterDownload(): Promise<Blocker | null> {
+    const report = await refreshDeps(settingsRef.current);
+    const lack = lackOf(report, settingsRef.current);
+    if (lack) return lack;
+    setView("queue");
+    setStartRequest((n) => n + 1);
+    return null;
+  }
 
   function fixLack(target: FixTarget) {
     if (target === "output") return focusSetting("outputDir");
     if (target === "apiKey") return focusSetting("apiKey");
     if (target === "summary") return focusSetting("briefProvider");
-    // Components and models are still downloaded in the old window.
-    const places: Record<"ffmpeg" | "ytdlp" | "whisper" | "setup", PrefsTarget> = {
-      ffmpeg: { depth: "advanced", focus: "ffmpeg" },
-      ytdlp: { depth: "advanced", focus: "yt-dlp" },
-      whisper: { depth: "engine", focus: "whisper-model" },
-      setup: { depth: "essentials" },
-    };
-    openPreferences(places[target]);
+    if (target === "setup") return openPreferences({ depth: "essentials" });
+    focusSetting("components");
   }
 
   /** From a notice: the new screen where it has the field. */
@@ -367,6 +368,9 @@ export default function App() {
     if (!target) return openSettings();
     if (target.focus === "output-dir") return focusSetting("outputDir");
     if (target.focus === "api-credentials") return focusSetting("apiKey");
+    if (["ffmpeg", "yt-dlp", "whisper-model"].includes(target.focus ?? "")) {
+      return focusSetting("components");
+    }
     openPreferences(target);
   }
 
@@ -517,7 +521,7 @@ export default function App() {
   }
 
   /** Open the settings on one field: shown, highlighted and focused. */
-  function focusSetting(key: SettingKey) {
+  function focusSetting(key: SettingFocus["key"]) {
     openSettings();
     focusTurn.current += 1;
     setSettingFocus({ key, turn: focusTurn.current });
@@ -605,6 +609,8 @@ export default function App() {
         onOpenPreferences={openSettingsAt}
         onGoToField={view === "settings" ? focusSetting : undefined}
         hideWhenReady={view === "settings"}
+        componentsShown={view === "settings" && componentsShown}
+        downloads={componentsStore}
       />
 
       {toast ? (
@@ -637,6 +643,13 @@ export default function App() {
               onRegenerate: regenerateApiToken,
             }}
             logLines={() => logLinesRef.current}
+            components={{
+              store: componentsStore,
+              deps,
+              jobRunning,
+              onGetText: getTextAfterDownload,
+              onShown: setComponentsShown,
+            }}
           />
         ) : null}
         <QueuePanel
@@ -644,6 +657,8 @@ export default function App() {
           settings={settings}
           readinessComplete={readinessComplete}
           settingsReady={settingsHydrated}
+          startRequest={startRequest}
+          onBusyChange={setJobRunning}
           ytDlpAvailable={deps?.ytDlpFound ?? false}
           blocker={blocker}
           onFix={fixLack}

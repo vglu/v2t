@@ -22,11 +22,14 @@
     "details": "Details",
     "step": {
       "output": "Choose the results folder.",
-      "ffmpeg": "Install ffmpeg.",
-      "ytdlp": "Install yt-dlp.",
+      "ffmpeg": "A program for sound and video is needed.",
+      "ytdlp": "A program for downloading links is needed.",
       "whisper": "Set up recognition on this computer: the engine and a model.",
       "apiKey": "Enter the key of the online recognition service."
-    }
+    },
+    "downloading": "Downloading: {{names}}",
+    "download_failed": "The download did not work.",
+    "download_failed_old": "The download did not work; the previous version works."
   },
   "sub": {
     "all_ok": "All set — add files or URLs below and press Start queue.",

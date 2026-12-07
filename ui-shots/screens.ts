@@ -35,9 +35,73 @@ export function baseSettings(over: Partial<AppSettings> = {}): AppSettings {
   };
 }
 
+/** Made-up statuses of components and models (card 115). */
+const MB = 1024 * 1024;
+const component = (name: string, version: string, size: number, over: Record<string, unknown> = {}) => ({
+  name,
+  installed: version,
+  previous: null,
+  available: version,
+  updateAvailable: false,
+  compatible: true,
+  busy: false,
+  source: "downloaded",
+  activeVersion: version,
+  error: null,
+  sizeBytes: size * MB,
+  diskBytes: size * 2 * MB,
+  path: `C:\\Users\\demo\\AppData\\Roaming\\v2t\\components\\${name}\\${version}\\${name}.exe`,
+  sourceHost: "github.com",
+  ...over,
+});
+const absent = {
+  installed: null,
+  source: null,
+  activeVersion: null,
+  updateAvailable: true,
+  diskBytes: 0,
+  path: null,
+};
+const tools = (over: Record<string, unknown> = {}) => [
+  component("yt-dlp", "2026.12.06", 23, over),
+  component("deno", "2.9.8", 41, over),
+  component("ffmpeg", "n9.1-10", 171, over),
+];
+const model = (id: string, purpose: string, size: number, memory: number, over: Record<string, unknown> = {}) => ({
+  id,
+  fileName: `ggml-${id}.bin`,
+  state: "missing",
+  bytesOnDisk: 0,
+  sizeBytes: size * MB,
+  sizeMib: size,
+  minMemoryMb: memory,
+  purposeKey: `settings.models.purpose.${purpose}`,
+  downloadable: true,
+  isDefault: id === "large-v3-turbo",
+  legacy2x: false,
+  sourceHost: "huggingface.co",
+  ...over,
+});
+const installed = (size: number) => ({
+  state: "ready",
+  bytesOnDisk: size * MB,
+  path: "C:\\Users\\demo\\models\\ggml-model.bin",
+});
+const models = (turbo: Record<string, unknown> = installed(1550), vad: Record<string, unknown> = installed(1)) => [
+  model("large-v3-turbo", "fast_accurate", 1550, 2600, turbo),
+  model("large-v3-turbo-q8_0", "balanced_light", 834, 2200),
+  model("large-v3-turbo-q5_0", "saving", 548, 1500),
+  model("small", "light", 465, 1000),
+  model("silero-vad", "vad", 1, 100, vad),
+];
+
 function backend(settings: AppSettings, extra: MockState["replies"] = {}): MockState {
   return {
     replies: {
+      components_statuses: tools(),
+      models_statuses: models(),
+      models_language_hint:
+        settings.uiLanguage === "uk" ? "settings.models.warn.uk_set_language" : null,
       load_settings: settings,
       check_dependencies: readyDeps,
       default_documents_dir: "C:\\Users\\demo\\Documents",
@@ -308,6 +372,72 @@ const signIn = (
     await end.evaluate((el) => el.scrollIntoView({ block: "end" }));
   },
 });
+
+/** The section of components (card 115), brought to the top or to one of its rows. */
+const componentsScreen = (
+  replies: MockState["replies"] = {},
+  more: Partial<MockState> = {},
+  after?: (page: Page) => Promise<void>,
+): Screen => ({
+  // The model a new installation has.
+  state: (s) => ({ ...backend({ ...s, whisperModel: "large-v3-turbo" }, replies), ...more }),
+  open: async (page) => {
+    await openSettings(page);
+    await page.getByTestId("settings-advanced-toggle").click();
+    await page.getByTestId("component-silero-vad").waitFor();
+    await page.getByTestId("settings-components").evaluate((el) => el.scrollIntoView());
+    await after?.(page);
+  },
+});
+
+/** The first button of a row: its one way on. */
+const pressIn = (id: string) => async (page: Page) => {
+  const row = page.getByTestId(`component-${id}`);
+  await row.locator(".component-actions button").first().click();
+  await row.evaluate((el) => el.scrollIntoView({ block: "center" }));
+};
+
+const lite = {
+  check_dependencies: {
+    ...readyDeps,
+    ffmpegFound: false,
+    ytDlpFound: false,
+    whisperCliFound: false,
+    whisperModelReady: false,
+  },
+  components_statuses: tools(absent),
+  models_statuses: models({}, {}),
+};
+
+const componentScreens: Record<string, Screen> = {
+  "components-ready": componentsScreen(),
+  "components-lite": componentsScreen(lite),
+  // Where the button beside the reason on the main screen lands.
+  "components-arrival": {
+    state: (s) => backend({ ...s, whisperModel: "large-v3-turbo" }, lite),
+    open: async (page) => {
+      await page.getByTestId("not-ready").first().locator("button").click();
+      await page.getByTestId("component-silero-vad").waitFor();
+      await page.locator(".components-needed").waitFor();
+    },
+  },
+  "components-downloading": componentsScreen(
+    { ...lite, models_statuses: models({ state: "partial", bytesOnDisk: 620 * MB }, {}) },
+    { hangs: ["models_install"] },
+    pressIn("large-v3-turbo"),
+  ),
+  "components-update": componentsScreen({
+    components_statuses: tools({ updateAvailable: true, available: "2027.01.10", previous: "2026.10.01" }),
+  }),
+  "components-error": componentsScreen(
+    { components_statuses: tools({ updateAvailable: true, available: "2027.01.10" }) },
+    { failures: { components_update: { code: "no_space", message: "", neededMb: 540, freeMb: 12, place: "C:" } } },
+    pressIn("ffmpeg"),
+  ),
+  "components-models": componentsScreen({}, {}, async (page) => {
+    await page.getByTestId("component-large-v3-turbo").evaluate((el) => el.scrollIntoView({ block: "center" }));
+  }),
+};
 
 /** One made-up record, opened (card 97). */
 const only = (row: QueueItem, more: Partial<MockState> = {}, after?: Screen["open"]): Screen => ({
@@ -1003,6 +1133,7 @@ const rawScreens: Record<string, Screen> = {
     },
   },
   ...settingsScreens,
+  ...componentScreens,
   prefs: {
     state: (s) => backend(s),
     open: async (page) => {

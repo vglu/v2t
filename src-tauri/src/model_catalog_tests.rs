@@ -334,6 +334,36 @@ fn dir_files(dir: &Path) -> Vec<PathBuf> {
     std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).collect()
 }
 
+/// Card 115 (F1): the sum counted when a download ends is remembered, so a look at the statuses
+/// does not read 1.6 GB again. Here the bytes change behind an unchanged size and time: only a
+/// second reading of the file could notice.
+#[tokio::test]
+async fn the_sum_of_a_finished_download_is_not_counted_again() {
+    let data = payload();
+    let entry = entry_for(&data, "cached.bin");
+    let tmp = tempfile::tempdir().unwrap();
+    let s = store(tmp.path(), &FakeFetch::new(&data), u64::MAX);
+    s.install(entry, false, &CancellationToken::new()).await.unwrap();
+    let file = tmp.path().join("cached.bin");
+    let stamp = std::fs::metadata(&file).unwrap().modified().unwrap();
+    std::fs::write(&file, vec![0u8; data.len()]).unwrap();
+    std::fs::File::options().write(true).open(&file).unwrap().set_modified(stamp).unwrap();
+    assert_eq!(s.status_of(entry).await.state, ModelState::Ready);
+}
+
+#[tokio::test]
+async fn a_status_says_where_the_file_is_and_where_it_comes_from() {
+    let data = payload();
+    let entry = entry_for(&data, "where.bin");
+    let tmp = tempfile::tempdir().unwrap();
+    let s = store(tmp.path(), &FakeFetch::new(&data), u64::MAX);
+    let before = s.status_of(entry).await;
+    assert_eq!((before.path, before.source_host.as_deref()), (None, Some("example.invalid")));
+    s.install(entry, false, &CancellationToken::new()).await.unwrap();
+    let after = s.status_of(entry).await;
+    assert_eq!(after.path.as_deref(), tmp.path().join("where.bin").to_str());
+}
+
 #[tokio::test]
 async fn a_download_with_the_right_sum_is_kept() {
     let data = payload();

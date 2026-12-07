@@ -4507,6 +4507,180 @@ button.settings-more {
   content: "⚠ " / "";
 }
 
+/* ───────── components (card 115) ───────── */
+
+.components .hint {
+  margin-top: 0;
+}
+
+.components > button {
+  margin: 0 var(--space-2) var(--space-2) 0;
+}
+
+.component-group h4 {
+  margin: var(--space-4) 0 var(--space-1);
+  font: 700 14px/1.3 var(--ui);
+}
+
+.component-group ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.component-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3) 0;
+  border-top: 1px solid var(--line);
+}
+
+.component-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-3);
+}
+
+.component-name {
+  display: flex;
+  flex: 1 1 200px;
+  flex-direction: column;
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.component-name small {
+  display: block;
+  font-weight: 400;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.component-choice {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: var(--space-2);
+  cursor: pointer;
+}
+
+.component-choice > span {
+  min-width: 0;
+}
+
+.component-choice input {
+  flex: none;
+  margin-top: 3px;
+}
+
+/* Words, with a mark: the state is never told by colour alone. */
+.component-state {
+  padding: 1px var(--space-2);
+  border-radius: var(--r-s);
+  font-size: 12.5px;
+  color: var(--ink);
+  background: var(--warn-bg);
+}
+
+.component-state::before {
+  content: "! " / "";
+}
+
+.component-state--ok {
+  background: var(--ok-bg);
+}
+
+.component-state--ok::before {
+  content: "✓ " / "";
+}
+
+.component-state--running {
+  background: var(--tint);
+}
+
+.component-state--running::before {
+  content: "↓ " / "";
+}
+
+.component-facts,
+.component-note,
+.component-problem p {
+  margin: 0;
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.component-facts {
+  color: var(--muted);
+}
+
+.component-note--warn {
+  margin: var(--space-1) 0;
+  font-weight: 600;
+}
+
+.component-actions,
+.component-progress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.component-progress progress {
+  flex: 1 1 160px;
+  min-width: 0;
+  accent-color: var(--accent);
+}
+
+.component-problem {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  margin: var(--space-1) 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--warn);
+  border-radius: var(--r-s);
+  color: var(--ink);
+  background: var(--warn-bg);
+}
+
+/* Not held at the top: the rows are long and the held heading cut them in half (card 115). */
+.settings-group.components > h3 {
+  position: static;
+  scroll-margin-top: 110px;
+}
+
+.component-where p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.component-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-block: var(--space-1);
+}
+
+.setup-notice-step small {
+  color: var(--muted);
+  /* The default of <small> goes under the smallest readable size. */
+  font-size: max(0.75rem, 12px);
+}
+
+@media (max-width: 759px) {
+  .component-choice {
+    min-height: 44px;
+  }
+}
+
 /* A word longer than its button (a longer language, a narrow window) breaks inside the button
    rather than spilling out of it (card 108, pseudo-locale check). */
 button,
@@ -4514,4 +4688,12 @@ summary,
 [role="tab"] {
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+/* The rule above must not take back the 44px targets of a narrow window. */
+@media (max-width: 759px) {
+  button,
+  summary {
+    min-width: 44px;
+  }
 }
