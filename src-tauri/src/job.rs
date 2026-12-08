@@ -678,7 +678,7 @@ pub async fn run_acquire_stage(
     }
 
     let _ffmpeg_pb = deps::resolve_tool_path(ffmpeg_path_override.as_deref(), "ffmpeg")
-        .ok_or_else(|| "ffmpeg not found (settings or folder next to app)".to_string())?;
+        .ok_or_else(|| crate::component_fault::missing("ffmpeg", "ffmpeg not found (settings or folder next to app)"))?;
 
     let date = Utc::now().format("%Y-%m-%d").to_string();
 
@@ -1212,7 +1212,7 @@ pub async fn run_transcribe_stage(
     let out_dir = require_output_dir(&settings)?;
     let law = OutputLaw::for_app(&app).redoing(settings.redo_existing);
     let ffmpeg_pb = deps::resolve_tool_path(ffmpeg_path_override.as_deref(), "ffmpeg")
-        .ok_or_else(|| "ffmpeg not found (settings or folder next to app)".to_string())?;
+        .ok_or_else(|| crate::component_fault::missing("ffmpeg", "ffmpeg not found (settings or folder next to app)"))?;
 
     let work_dir = PathBuf::from(&artifact.work_dir);
     let lang = settings.language.as_deref();
@@ -1383,7 +1383,7 @@ pub async fn run_transcribe_stage(
                         let cli =
                             deps::resolve_whisper_cli_path(settings.whisper_cli_path.as_deref())
                                 .ok_or_else(|| {
-                                    "whisper-cli not found. Build whisper.cpp, set path in Settings, or place whisper-cli (or main) next to the app.".to_string()
+                                    crate::component_fault::missing("whisper-cli", "whisper-cli not found. Build whisper.cpp, set path in Settings, or place whisper-cli (or main) next to the app.")
                                 })?;
                         whisper_local::transcribe_wav_maybe_split_whisper(
                             wav_path,

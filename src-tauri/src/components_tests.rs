@@ -803,6 +803,30 @@ async fn reinstalling_the_current_version_keeps_the_previous() {
     assert!(e.version_dir("1.0.0").join("tool.exe").is_file(), "the previous version is not pruned");
 }
 
+/// Card 116: a program that is there but does not start is downloaded anew when asked to; a plain
+/// update of the same version downloads nothing.
+#[tokio::test]
+async fn redownload_replaces_a_damaged_file_of_the_current_version() {
+    let e = env();
+    e.install("1.0.0").await;
+    let exe = e.version_dir("1.0.0").join("tool.exe");
+    let good = std::fs::read(&exe).unwrap();
+    std::fs::write(&exe, b"damaged").unwrap();
+
+    e.install("1.0.0").await;
+    assert_eq!(std::fs::read(&exe).unwrap(), b"damaged");
+
+    let bytes = good_zip("1.0.0");
+    let base = serve(vec![("/t.zip", Route::Full(bytes.clone()))]).await;
+    let st = e
+        .manager(vec![entry("1.0.0", format!("{base}/t.zip"), &bytes)])
+        .redownload("tool", &CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(st.installed.as_deref(), Some("1.0.0"));
+    assert_eq!(std::fs::read(&exe).unwrap(), good);
+}
+
 /// F7: a damaged pointer is an error (not "nothing installed"), and nothing is pruned.
 #[tokio::test]
 async fn damaged_pointer_is_an_error_and_prunes_nothing() {

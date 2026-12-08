@@ -45,6 +45,13 @@ const FDD_SOFT_SNAP_SECS: f64 = 3.0;
 /// Minimum spacing between FDD screenshots.
 const FDD_MIN_GAP_SECS: f64 = 8.0;
 
+/// The ffmpeg that takes the screenshots.
+pub(crate) fn frames_ffmpeg(setting: Option<&str>) -> Result<PathBuf, String> {
+    deps::resolve_tool_path(setting, "ffmpeg").ok_or_else(|| {
+        crate::component_fault::missing("ffmpeg", "ffmpeg not found — cannot extract frames for Brief")
+    })
+}
+
 /// Run the full Brief pipeline for one job.
 ///
 /// Returns the path to the generated `.fdd.pdf` / `.brief.pdf` on success.
@@ -473,8 +480,7 @@ async fn run_on_input(
 
     // ── Frames: scene-change first; LLM only selects/captions ─────────────────
     let frames: Vec<BriefFrame> = if let Some(video) = video_path.filter(|p| p.is_file()) {
-        let ffmpeg_path = deps::resolve_tool_path(settings.ffmpeg_path.as_deref(), "ffmpeg")
-            .ok_or("ffmpeg not found — cannot extract frames for Brief")?;
+        let ffmpeg_path = frames_ffmpeg(settings.ffmpeg_path.as_deref())?;
 
         emit_brief_progress(
             sink, job_id, "brief-scenes",

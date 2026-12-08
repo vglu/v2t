@@ -225,6 +225,7 @@ function acquired(host: Host, run: Run, id: string, result: AcquireResult, silen
         ...it.acquire,
         status: stopped ? "cancelled" : "error",
         detail: stopped ? "Cancelled" : result.message,
+        failedAt: stopped ? undefined : Date.now(),
       },
     }));
     if (!stopped) {
@@ -377,6 +378,7 @@ function transcribed(
         status: cancelled ? "cancelled" : "error",
         attempts,
         detail: cancelled ? "Cancelled" : result.message,
+        failedAt: cancelled ? undefined : Date.now(),
       },
     };
     // The text may be written although the stage failed (Brief FailJob).

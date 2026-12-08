@@ -13,6 +13,8 @@ export type Operation = "download" | "rollback" | "check" | "remove";
 export const keyOf = (kind: "component" | "model", id: string) => `${kind}:${id}`;
 
 export type Problem = Failure & {
+  /** What was being done when it failed (card 116). */
+  operation: Operation;
   /** There was a working version before the failed step: it still works. */
   previousWorks: boolean;
   retry: () => void;
@@ -43,7 +45,11 @@ export function useComponents(onChanged: () => void) {
   const [cancelFailed, setCancelFailed] = useState<Record<string, boolean>>({});
   /** The last download that ended well, to be announced. */
   const [done, setDone] = useState<string | null>(null);
+  /** When each key was last downloaded in this session, epoch ms (card 116). */
+  const [downloadedAt, setDownloadedAt] = useState<Record<string, number>>({});
   const [loaded, setLoaded] = useState(false);
+  /** When the lists were last read, epoch ms. */
+  const [readAt, setReadAt] = useState<number | null>(null);
   /** The code of the failed read of the lists. */
   const [loadFailed, setLoadFailed] = useState<string | null>(null);
   const now = useRef(components);
@@ -64,6 +70,7 @@ export function useComponents(onChanged: () => void) {
       setComponents(c ?? []);
       setModels(m ?? []);
       setLoadFailed(null);
+      setReadAt(Date.now());
     } catch (e) {
       if (turn !== reading.current) return;
       setLoadFailed(failureOf(e).code);
@@ -101,6 +108,7 @@ export function useComponents(onChanged: () => void) {
             ...was,
             [key]: {
               ...failure,
+              operation,
               previousWorks,
               retry: () => void run(key, operation, step, previousWorks),
             },
@@ -111,7 +119,10 @@ export function useComponents(onChanged: () => void) {
       active.current.delete(key);
       setRunning((was) => without(was, key));
       setCancelFailed((was) => without(was, key));
-      if (ok && operation === "download") setDone(key);
+      if (ok && operation === "download") {
+        setDone(key);
+        setDownloadedAt((was) => ({ ...was, [key]: Date.now() }));
+      }
       if (operation !== "check") changed.current();
       return ok;
     },
@@ -121,11 +132,11 @@ export function useComponents(onChanged: () => void) {
   const worked = (name: string) => Boolean(now.current.find((c) => c.name === name)?.source);
 
   const update = useCallback(
-    (name: string, cancel?: Cancel) =>
+    (name: string, cancel?: Cancel, redownload = false) =>
       run(
         keyOf("component", name),
         "download",
-        () => invoke("components_update", { name }),
+        () => invoke("components_update", redownload ? { name, redownload } : { name }),
         worked(name),
         cancel,
       ),
@@ -229,7 +240,9 @@ export function useComponents(onChanged: () => void) {
     checked,
     cancelFailed,
     done,
+    downloadedAt,
     loaded,
+    readAt,
     loadFailed,
     refresh,
     update,

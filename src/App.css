@@ -2797,6 +2797,32 @@ button.feed-item:focus-visible {
   font-size: 13px;
 }
 
+/* Put right: only "Retry" is left (card 116). */
+.record-problem--done {
+  border-color: var(--ok);
+  background: var(--ok-bg);
+}
+
+.record-problem--done strong {
+  color: var(--ok);
+}
+
+/* Where a download comes from, on a line of its own. */
+.record-problem .record-problem-source {
+  font-size: 12px;
+}
+
+/* A way to another screen, not an action on the failure (card 116). */
+.record-problem-action .record-problem-link {
+  min-height: 44px;
+  padding-inline: var(--space-1);
+  border-color: transparent;
+  background: none;
+  box-shadow: none;
+  color: inherit;
+  text-decoration: underline;
+}
+
 .record-problem details summary {
   min-height: 44px;
   align-content: center;

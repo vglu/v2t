@@ -33,6 +33,7 @@ export const ERROR_CATALOG = {
   componentMissing: { action: "install" },
   componentBroken: { action: "install" },
   downloaderOutdated: { action: "settings" },
+  noJsRuntime: { action: "install" },
   gpuFallback: { action: "settings", tone: "notice" },
   linkUnavailable: { action: "openLink" },
   linkUnsupported: { action: "addAgain" },
@@ -41,6 +42,7 @@ export const ERROR_CATALOG = {
   ipBlocked: { action: "retry" },
   rateLimited: { action: "retry" },
   botCheck: { action: "retry" },
+  signInRequired: { action: "retry" },
   browserSignIn: { action: "settings" },
   noSpeech: {
     action: "anotherLanguage",
@@ -111,8 +113,10 @@ export const DOWNLOAD_KIND_CODE: Record<string, ErrorCode> = {
   unsupported: "linkUnsupported",
   unavailable: "linkUnavailable",
   extractorStale: "downloaderOutdated",
+  noJsRuntime: "noJsRuntime",
   cookieStore: "browserSignIn",
   botCheck: "botCheck",
+  signInRequired: "signInRequired",
   stalled: "siteDown",
   other: "unknown",
 } satisfies Record<DownloadFailureKind | "botCheck", ErrorCode>;
@@ -159,7 +163,34 @@ export const NOT_ERRORS: readonly string[] = [
 export const GPU_FALLBACK_MARK = "falling back to CPU";
 
 export type Component = "ffmpeg" | "ytdlp" | "whisper";
-export type Failure = { code: ErrorCode; part?: Component };
+/** A component of the manifest, or the one this build cannot download (whisper-cli). */
+export type ComponentName = "yt-dlp" | "deno" | "ffmpeg" | "whisper-cli";
+export type Failure = {
+  code: ErrorCode;
+  part?: Component;
+  /** Told by a code of the program, never guessed from its words (card 116). */
+  component?: ComponentName;
+  /** The copy that ran is one a download would not replace. */
+  origin?: "bundled" | "own";
+};
+
+/** `component_fault.rs` of Rust: the code stands at the end of the error. */
+const COMPONENT_CODE =
+  /\[(componentMissing|componentBroken|componentBundled|componentOwn):(yt-dlp|deno|ffmpeg|whisper-cli)\]\s*$/;
+const ORIGIN: Partial<Record<string, "bundled" | "own">> = {
+  componentBundled: "bundled",
+  componentOwn: "own",
+};
+const PART: Record<ComponentName, Component> = {
+  "yt-dlp": "ytdlp",
+  deno: "ytdlp",
+  ffmpeg: "ffmpeg",
+  "whisper-cli": "whisper",
+};
+const SOLVED_BY: Partial<Record<ErrorCode, ComponentName>> = {
+  downloaderOutdated: "yt-dlp",
+  noJsRuntime: "deno",
+};
 
 const MISSING_PART =
   /(ffmpeg|ffprobe|yt-dlp|deno|whisper-cli)( \([^)]*\))? not found|Failed to spawn [\w-]+:.*os error [23]\b|Missing whisper VAD|Speaker labels require model|not found inside/i;
@@ -214,9 +245,19 @@ export function classifyError({
   const refusal = /^([a-z]+(?:-[a-z0-9]+)+):/.exec(detail)?.[1];
   if (refusal && REFUSAL_CODE[refusal]) return { code: REFUSAL_CODE[refusal] };
 
+  const coded = COMPONENT_CODE.exec(detail);
+  if (coded) {
+    const component = coded[2] as ComponentName;
+    const origin = ORIGIN[coded[1]];
+    const code = origin ? "componentBroken" : (coded[1] as ErrorCode);
+    return { code, part: PART[component], component, ...(origin && { origin }) };
+  }
+
   const label = /yt-dlp failed \(exit -?\d+\) \[(\w+)\]/.exec(detail)?.[1];
   const told = DOWNLOAD_KIND_CODE[label ?? failureKind ?? "other"];
-  if (told && told !== "unknown") return { code: told };
+  if (told && told !== "unknown") {
+    return SOLVED_BY[told] ? { code: told, component: SOLVED_BY[told] } : { code: told };
+  }
 
   if (MISSING_PART.test(detail)) return { code: "componentMissing", part: componentOf(detail) };
   if (BROKEN_PART.test(detail)) return { code: "componentBroken", part: componentOf(detail) };

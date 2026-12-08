@@ -153,13 +153,19 @@ pub async fn components_update(
     busy: State<'_, BusyRegistry>,
     ops: State<'_, Operations>,
     name: String,
+    redownload: Option<bool>,
 ) -> Result<ComponentStatus, ComponentErrorView> {
     let m = manager(&app, busy.inner())?;
     let app_token = app.state::<CancellationToken>().inner().clone();
     // The token of this operation only; `components_cancel(name)` finds it by the name.
     let op = ops.begin(&app_token, &[name.as_str()])?;
     let root = data_root(&app)?;
-    m.update(&name, op.token()).await.map_err(|e| ComponentErrorView::from(e).at(&root))
+    let done = if redownload.unwrap_or(false) {
+        m.redownload(&name, op.token()).await
+    } else {
+        m.update(&name, op.token()).await
+    };
+    done.map_err(|e| ComponentErrorView::from(e).at(&root))
 }
 
 #[tauri::command]

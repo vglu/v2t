@@ -43,6 +43,9 @@ mod close_guard;
 // `resolve` and `busy_guard` are joined to the pipeline by cards 112/114/115.
 mod components;
 mod components_commands;
+mod component_fault;
+#[cfg(test)]
+mod component_fault_tests;
 pub mod deps;
 mod diarize;
 mod doc_extract;
@@ -863,11 +866,7 @@ async fn check_youtube_signin(
     youtube_signin::check_profile_is_listed(&s, youtube_signin::browser_data_dir)?;
     let yt_dlp = deps::resolve_tool_path(s.yt_dlp_path.as_deref(), "yt-dlp")
         .ok_or_else(|| "yt-dlp not found (needed for URLs)".to_string())?;
-    let args = youtube_signin::build_check_args(
-        s.cookies_arg().as_deref(),
-        s.yt_dlp_js_runtimes.as_deref(),
-        s.yt_dlp_config_files(),
-    );
+    let args = youtube_signin::check_args(&s);
     let cancel = app.state::<youtube_signin::RunningCheck>().start();
     youtube_signin::run_check(&yt_dlp, &args, youtube_signin::CHECK_TIMEOUT, &cancel).await
 }

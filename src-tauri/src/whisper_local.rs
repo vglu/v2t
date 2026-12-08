@@ -253,7 +253,7 @@ async fn run_whisper_cli_with_progress(
 
     let mut child = cmd
         .spawn()
-        .map_err(|e| format!("Failed to spawn whisper-cli: {e}"))?;
+        .map_err(|e| crate::component_fault::spawn_failed(cli, "Failed to spawn whisper-cli", &e))?;
     let pid = child.id();
 
     let stderr = child.stderr.take().ok_or("whisper-cli: no stderr pipe")?;

@@ -64,39 +64,58 @@ pub(crate) struct StreamingProcessTree {
     pid: u32,
 }
 
+/// Whose fault a tree that was not started is (card 116): the program's, or ours around it.
+#[derive(Debug)]
+pub(crate) enum SpawnError {
+    /// The program itself did not start.
+    Start(io::Error),
+    /// It could not be put under control (job object, resume, PID).
+    Contain(io::Error),
+}
+
 impl StreamingProcessTree {
     #[cfg(not(windows))]
-    pub(crate) fn spawn(cmd: &mut Command) -> io::Result<(Child, Self)> {
+    pub(crate) fn spawn(cmd: &mut Command) -> Result<(Child, Self), SpawnError> {
         #[cfg(unix)]
         configure_process_group(cmd);
-        let child = cmd.spawn()?;
-        let pid = spawned_pid(&child)?;
+        let child = cmd.spawn().map_err(SpawnError::Start)?;
+        let pid = spawned_pid(&child).map_err(SpawnError::Contain)?;
         Ok((child, Self { pid }))
     }
 
     #[cfg(windows)]
-    pub(crate) fn spawn(cmd: &mut Command) -> io::Result<(Child, Self)> {
+    pub(crate) fn spawn(cmd: &mut Command) -> Result<(Child, Self), SpawnError> {
+        Self::spawn_with(cmd, resume_suspended_process)
+    }
+
+    /// `resume` is the seam of the tests.
+    #[cfg(windows)]
+    pub(crate) fn spawn_with(
+        cmd: &mut Command,
+        resume: fn(u32) -> io::Result<()>,
+    ) -> Result<(Child, Self), SpawnError> {
         use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
         use windows_sys::Win32::System::JobObjects::{AssignProcessToJobObject, CreateJobObjectW};
         use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, CREATE_SUSPENDED};
 
         let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
         if job.is_null() {
-            return Err(io::Error::last_os_error());
+            return Err(SpawnError::Contain(io::Error::last_os_error()));
         }
         let job = unsafe { OwnedHandle::from_raw_handle(job) };
         // Assign before the first instruction so an early descendant cannot escape the job.
         let child = cmd
             .creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED)
             .kill_on_drop(true)
-            .spawn()?;
+            .spawn()
+            .map_err(SpawnError::Start)?;
         let process = child
             .raw_handle()
-            .ok_or_else(|| io::Error::other("Spawned process has no handle"))?;
+            .ok_or_else(|| SpawnError::Contain(io::Error::other("Spawned process has no handle")))?;
         if unsafe { AssignProcessToJobObject(job.as_raw_handle(), process) } == 0 {
-            return Err(io::Error::last_os_error());
+            return Err(SpawnError::Contain(io::Error::last_os_error()));
         }
-        resume_suspended_process(spawned_pid(&child)?)?;
+        spawned_pid(&child).and_then(resume).map_err(SpawnError::Contain)?;
         Ok((child, Self { job }))
     }
 

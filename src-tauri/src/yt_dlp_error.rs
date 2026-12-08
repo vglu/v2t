@@ -32,12 +32,16 @@ pub enum DownloadFailureKind {
     Unsupported,
     /// 404, private video, removed — permanently gone.
     Unavailable,
-    /// "Unable to extract universal data for rehydration" — yt-dlp is too old.
+    /// The site changed and yt-dlp can no longer read it: yt-dlp is too old.
     ExtractorStale,
+    /// YouTube needs a JavaScript runtime (Deno) and yt-dlp found none.
+    NoJsRuntime,
     /// Browser cookie DB locked or encrypted; handled separately by existing retry.
     CookieStore,
     /// YouTube asks to confirm that the client is not a bot.
     BotCheck,
+    /// The site gives this only to a person who is signed in (age, private, members).
+    SignInRequired,
     /// Heartbeat watchdog killed yt-dlp (no output for N seconds).
     Stalled,
     /// Any other non-zero exit code.
@@ -109,8 +113,17 @@ pub fn classify(stderr: &[u8]) -> DownloadFailureKind {
     if text.contains("sign in to confirm you") && text.contains("not a bot") {
         return DownloadFailureKind::BotCheck;
     }
-    if text.contains("http error 429") {
+    // Only what stopped the run counts below, not what yt-dlp warned about on the way.
+    let errors: String = text
+        .lines()
+        .filter(|line| line.trim_start().starts_with("error:"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    if text.contains("http error 429") || says_rate_limited(&errors) {
         return DownloadFailureKind::RateLimited;
+    }
+    if asks_to_sign_in(&errors) {
+        return DownloadFailureKind::SignInRequired;
     }
     if text.contains("http error 503")
         || text.contains("http error 502")
@@ -121,7 +134,13 @@ pub fn classify(stderr: &[u8]) -> DownloadFailureKind {
     if text.contains("http error 403") {
         return DownloadFailureKind::Forbidden;
     }
-    if text.contains("unable to extract universal data for rehydration") {
+    // yt-dlp warns about the runtime on every run without Deno.
+    let no_runtime = text.contains("no supported javascript runtime");
+    // Without a runtime the signature cannot be solved: a newer yt-dlp would not help.
+    if no_runtime && youtube_error(&text, &SIGNATURE_MARKS) {
+        return DownloadFailureKind::NoJsRuntime;
+    }
+    if text.contains("unable to extract universal data for rehydration") || youtube_changed(&text) {
         return DownloadFailureKind::ExtractorStale;
     }
     if text.contains("unsupported url") {
@@ -131,12 +150,70 @@ pub fn classify(stderr: &[u8]) -> DownloadFailureKind {
         || text.contains("video not available")
         || text.contains("this video is private")
         || text.contains("video is unavailable")
+        || errors.contains("video unavailable")
         || text.contains("this video has been removed")
     {
         return DownloadFailureKind::Unavailable;
     }
+    // Last: the warning is the reason only when no error line names another one.
+    if no_runtime && !says_offline(&errors) {
+        return DownloadFailureKind::NoJsRuntime;
+    }
 
     DownloadFailureKind::Other
+}
+
+const SIGNATURE_MARKS: [&str; 2] = ["signature extraction failed", "nsig extraction failed"];
+
+/// The site tells this client to slow down. Text in lower case, here and below; the sign-in check
+/// (`youtube_signin`) reads the same words.
+pub(crate) fn says_rate_limited(text: &str) -> bool {
+    text.contains("rate-limited")
+}
+
+pub(crate) fn asks_to_sign_in(text: &str) -> bool {
+    ["sign in to confirm your age", "login required", "registered users", "private video. sign in"]
+        .iter()
+        .any(|mark| text.contains(mark))
+}
+
+pub(crate) fn says_offline(text: &str) -> bool {
+    [
+        "getaddrinfo failed",
+        "name resolution",
+        "name or service not known",
+        "failed to resolve",
+        "network is unreachable",
+        "connection refused",
+        "timed out",
+    ]
+    .iter()
+    .any(|mark| text.contains(mark))
+}
+
+/// An error line of the reader of a YouTube video (not of a playlist page) with one of `marks`.
+fn youtube_error(lowercase_stderr: &str, marks: &[&str]) -> bool {
+    lowercase_stderr.lines().any(|line| {
+        let line = line.trim_start();
+        line.starts_with("error: [youtube")
+            && !line.starts_with("error: [youtube:tab]")
+            && marks.iter().any(|mark| line.contains(mark))
+    })
+}
+
+/// An error line of the YouTube reader saying it no longer understands the page.
+fn youtube_changed(lowercase_stderr: &str) -> bool {
+    if youtube_error(lowercase_stderr, &SIGNATURE_MARKS) {
+        return true;
+    }
+    // A consent or "unusual traffic" page has no player data either: that is not a stale reader.
+    let stub = ["consent.youtube.com", "consent page", "before you continue", "unusual traffic", "captcha"]
+        .iter()
+        .any(|mark| lowercase_stderr.contains(mark));
+    lowercase_stderr.lines().any(|line| {
+        let page_data = line.contains("initial player response") || line.contains("initial data");
+        !(stub && page_data) && youtube_error(line, &["unable to extract"])
+    })
 }
 
 /// Classify a Rust-level error string returned by the yt-dlp runner (not stderr).
@@ -167,6 +244,7 @@ impl DownloadFailureKind {
             self,
             DownloadFailureKind::IpBlocked
                 | DownloadFailureKind::BotCheck
+                | DownloadFailureKind::SignInRequired
                 | DownloadFailureKind::Unsupported
                 | DownloadFailureKind::Unavailable
         )
@@ -192,8 +270,10 @@ impl DownloadFailureKind {
             DownloadFailureKind::Unsupported => "unsupported",
             DownloadFailureKind::Unavailable => "unavailable",
             DownloadFailureKind::ExtractorStale => "extractorStale",
+            DownloadFailureKind::NoJsRuntime => "noJsRuntime",
             DownloadFailureKind::CookieStore => "cookieStore",
             DownloadFailureKind::BotCheck => "botCheck",
+            DownloadFailureKind::SignInRequired => "signInRequired",
             DownloadFailureKind::Stalled => "stalled",
             DownloadFailureKind::Other => "other",
         }
@@ -260,6 +340,86 @@ mod tests {
         );
         assert_eq!(kind, DownloadFailureKind::ExtractorStale);
         assert!(!kind.is_retryable());
+    }
+
+    #[test]
+    fn classify_a_changed_youtube_as_a_stale_extractor() {
+        for line in [
+            "ERROR: [youtube] x: Unable to extract initial player response",
+            "ERROR: [youtube] x: Signature extraction failed: some change",
+            "ERROR: [youtube] x: nsig extraction failed",
+        ] {
+            assert_eq!(classify(line.as_bytes()), DownloadFailureKind::ExtractorStale, "{line}");
+        }
+        // A warning that did not stop the download is not the reason of another failure.
+        assert_eq!(
+            classify(b"WARNING: [youtube] x: nsig extraction failed\nERROR: disk"),
+            DownloadFailureKind::Other
+        );
+    }
+
+    #[test]
+    fn classify_no_js_runtime() {
+        let warning = "WARNING: [youtube] No supported JavaScript runtime could be found.\n";
+        let kind = classify(format!("{warning}ERROR: Requested format is not available").as_bytes());
+        assert_eq!(kind, DownloadFailureKind::NoJsRuntime);
+        assert_eq!(kind.label(), "noJsRuntime");
+        assert!(!kind.is_retryable());
+        // The refusals of a site keep their own codes: no component would solve them.
+        for (line, expected) in [
+            ("ERROR: HTTP Error 429", DownloadFailureKind::RateLimited),
+            ("ERROR: Sign in to confirm you're not a bot", DownloadFailureKind::BotCheck),
+            ("ERROR: This video is private", DownloadFailureKind::Unavailable),
+        ] {
+            assert_eq!(classify(format!("{warning}{line}").as_bytes()), expected);
+        }
+    }
+
+    const NO_RUNTIME: &str = "WARNING: [youtube] No supported JavaScript runtime could be found.\n";
+
+    fn warned(line: &str) -> &'static str {
+        classify(format!("{NO_RUNTIME}{line}").as_bytes()).label()
+    }
+
+    /// yt-dlp prints the warning on every run without Deno: it must not hide the real refusal.
+    #[test]
+    fn a_refusal_beats_the_warning_about_the_runtime() {
+        for line in [
+            "ERROR: [youtube] x: Sign in to confirm your age",
+            "ERROR: [youtube] x: Private video. Sign in if you've been granted access to this video",
+            "ERROR: [Instagram] x: login required",
+            "ERROR: [youtube] x: This video is only available to registered users",
+        ] {
+            assert_eq!(warned(line), "signInRequired", "{line}");
+        }
+        assert_eq!(
+            warned("ERROR: [youtube] x: The current session has been rate-limited by YouTube"),
+            "rateLimited"
+        );
+        assert_eq!(warned("ERROR: [youtube] x: Video unavailable"), "unavailable");
+        assert_eq!(
+            warned("ERROR: Unable to download webpage: <urlopen error getaddrinfo failed>"),
+            "other"
+        );
+    }
+
+    /// The warning says yt-dlp found no runtime: without one the signature cannot be solved.
+    #[test]
+    fn a_signature_failure_without_a_runtime_asks_for_the_runtime() {
+        let line = "ERROR: [youtube] x: nsig extraction failed";
+        assert_eq!(warned(line), "noJsRuntime");
+        assert_eq!(classify(line.as_bytes()).label(), "extractorStale");
+    }
+
+    #[test]
+    fn a_playlist_page_or_a_consent_page_is_not_a_stale_downloader() {
+        for stderr in [
+            "ERROR: [youtube:tab] PL1: Unable to extract yt initial data",
+            "WARNING: [youtube] redirected to consent.youtube.com\nERROR: [youtube] x: Unable to extract initial player response",
+            "WARNING: [youtube] x: Our systems have detected unusual traffic\nERROR: [youtube] x: Unable to extract yt initial data",
+        ] {
+            assert_ne!(classify(stderr.as_bytes()).label(), "extractorStale", "{stderr}");
+        }
     }
 
     #[test]

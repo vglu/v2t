@@ -544,6 +544,44 @@ pub fn pipeline_tool(stem: &str) -> Option<PathBuf> {
     tool_in(store_dir().as_deref(), &manifest_in_use(), stem, exe_dir().as_deref())
 }
 
+/// The copy a job ran, seen from "would a download replace it?" (card 116).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum UsedCopy {
+    /// A download of the offered version takes its place.
+    Replaceable,
+    /// The file beside the program stays in use whatever is downloaded.
+    Bundled,
+    /// A path from the settings.
+    Own,
+}
+
+/// `program` is the file that was run for `component`. Without a store or an entry of the
+/// manifest there is nothing to tell apart.
+pub(crate) fn copy_of(component: &str, program: &Path) -> UsedCopy {
+    let (manifest, store) = (manifest_in_use(), store_dir());
+    let (Some(e), Some(store)) = (manifest.get(component), store) else {
+        return UsedCopy::Replaceable;
+    };
+    if program.starts_with(&store) {
+        return UsedCopy::Replaceable;
+    }
+    let exe_dir = exe_dir();
+    let stem = program.file_stem().and_then(|s| s.to_str()).unwrap_or(component);
+    let stem = if stem.eq_ignore_ascii_case("ffprobe") { "ffprobe" } else { component };
+    let beside_app = exe_dir.as_deref().is_some_and(|d| program.starts_with(d));
+    // What the app picks without a path from the settings.
+    if pipeline_tool(stem).as_deref() != Some(program) {
+        return if beside_app { UsedCopy::Bundled } else { UsedCopy::Own };
+    }
+    // A downloaded version wins over the bundled one only when it is newer, and over an old file
+    // of unknown version always.
+    let beside = exe_dir.as_deref().is_some_and(|d| program.parent() == Some(d));
+    match &e.bundled_version {
+        Some(v) if beside && version_cmp(&e.version, v) != Ordering::Greater => UsedCopy::Bundled,
+        _ => UsedCopy::Replaceable,
+    }
+}
+
 /// What yt-dlp is told about JavaScript runtimes: the setting, or else the Deno the app has.
 pub fn js_runtimes_arg(setting: Option<&str>) -> Option<String> {
     setting
@@ -1194,11 +1232,11 @@ impl Core {
     }
 
     /// Sweep the temp folders of dead runs, then make a fresh one for this update. `None` when the
-    /// version is already installed and intact.
-    fn start_update(&self, e: &ComponentEntry) -> Result<Option<PathBuf>, ComponentError> {
+    /// version is already installed and intact, unless `again` asks for it anew.
+    fn start_update(&self, e: &ComponentEntry, again: bool) -> Result<Option<PathBuf>, ComponentError> {
         static COUNTER: AtomicU64 = AtomicU64::new(0);
         sweep_orphans_in(&self.store());
-        if self.is_current(e) {
+        if !again && self.is_current(e) {
             return Ok(None);
         }
         let tmp_root = self.store().join(".tmp");
@@ -1400,6 +1438,25 @@ impl<F: Fetch, L: Launch + Clone + 'static> ComponentManager<F, L> {
         name: &str,
         cancel: &CancellationToken,
     ) -> Result<ComponentStatus, ComponentError> {
+        self.install(name, cancel, false).await
+    }
+
+    /// Like `update`, but the offered version is downloaded even when its file is there: it does
+    /// not start (card 116). The same checks and the same way back on a failure.
+    pub async fn redownload(
+        &self,
+        name: &str,
+        cancel: &CancellationToken,
+    ) -> Result<ComponentStatus, ComponentError> {
+        self.install(name, cancel, true).await
+    }
+
+    async fn install(
+        &self,
+        name: &str,
+        cancel: &CancellationToken,
+        again: bool,
+    ) -> Result<ComponentStatus, ComponentError> {
         let e = self.core.entry_of(name)?.clone();
         validate_entry(&e)?;
         if !self.core.compatible(&e) {
@@ -1413,7 +1470,7 @@ impl<F: Fetch, L: Launch + Clone + 'static> ComponentManager<F, L> {
 
         let core = self.core.clone();
         let e2 = e.clone();
-        let started = blocking(move || core.start_update(&e2)).await??;
+        let started = blocking(move || core.start_update(&e2, again)).await??;
         if let Some(tmp) = started {
             // Refused before a byte is asked for. An archive needs room for itself and for what
             // it unpacks to: three times its size is an estimate, not a measurement.
