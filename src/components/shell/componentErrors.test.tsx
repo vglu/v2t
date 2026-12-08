@@ -240,6 +240,9 @@ describe("each code has its own button", () => {
     expect(spoken()).toHaveTextContent("Press — we will download the new version.");
     expect(problem()).toHaveTextContent("from github.com; your recordings are not sent anywhere");
     expect(spoken()).not.toHaveTextContent(/Downloading|component|helper/i);
+    // Small, after the words about the press.
+    const from = within(problem()).getByText(/from github\.com/);
+    expect(spoken().compareDocumentPosition(from)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
   it("opens the settings of the programs", async () => {

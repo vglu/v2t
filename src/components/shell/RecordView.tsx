@@ -11,7 +11,7 @@ import {
 import { componentFix } from "../../lib/componentFix";
 import { isProbablyWindows } from "../../lib/platform";
 import type { ComponentsStore } from "../../lib/useComponents";
-import { ComponentFix, useFixWords } from "./ComponentFix";
+import { ComponentFix, FixSource, useFixWords } from "./ComponentFix";
 import { serviceLabel } from "../../lib/addInput";
 import { recordTitle } from "../../lib/queueLifecycle/queue";
 import { fieldForError, type SettingKey } from "../../lib/settingsFocus";
@@ -453,6 +453,7 @@ export function RecordView({
             title={fixSays?.title}
             done={fixSays?.done}
             state={fix?.way.kind}
+            more={fix ? <FixSource fix={fix.way} /> : undefined}
             button={(label, describedBy) =>
               fix ? (
                 <ComponentFix

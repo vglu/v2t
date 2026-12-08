@@ -2808,8 +2808,7 @@ button.feed-item:focus-visible {
 }
 
 /* Where a download comes from, on a line of its own. */
-.record-problem-action .record-problem-source {
-  flex-basis: 100%;
+.record-problem .record-problem-source {
   font-size: 12px;
 }
 

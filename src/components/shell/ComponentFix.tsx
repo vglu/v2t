@@ -198,9 +198,14 @@ export function ComponentFix({
           {note}
         </p>
       ) : null}
-      {fix.kind === "download" && fix.host ? (
-        <p className="record-problem-source">{t("fix.from", { host: fix.host })}</p>
-      ) : null}
     </>
   );
+}
+
+/** Under the words about the press: where the download comes from. */
+export function FixSource({ fix }: { fix: Fix }) {
+  const { t } = useTranslation("shell");
+  return fix.kind === "download" && fix.host ? (
+    <p className="record-problem-source">{t("fix.from", { host: fix.host })}</p>
+  ) : null;
 }
