@@ -312,6 +312,53 @@ mod tests {
         }
     }
 
+    const NO_RUNTIME: &str = "WARNING: [youtube] No supported JavaScript runtime could be found.\n";
+
+    fn warned(line: &str) -> &'static str {
+        classify(format!("{NO_RUNTIME}{line}").as_bytes()).label()
+    }
+
+    /// yt-dlp prints the warning on every run without Deno: it must not hide the real refusal.
+    #[test]
+    fn a_refusal_beats_the_warning_about_the_runtime() {
+        for line in [
+            "ERROR: [youtube] x: Sign in to confirm your age",
+            "ERROR: [youtube] x: Private video. Sign in if you've been granted access to this video",
+            "ERROR: [Instagram] x: login required",
+            "ERROR: [youtube] x: This video is only available to registered users",
+        ] {
+            assert_eq!(warned(line), "signInRequired", "{line}");
+        }
+        assert_eq!(
+            warned("ERROR: [youtube] x: The current session has been rate-limited by YouTube"),
+            "rateLimited"
+        );
+        assert_eq!(warned("ERROR: [youtube] x: Video unavailable"), "unavailable");
+        assert_eq!(
+            warned("ERROR: Unable to download webpage: <urlopen error getaddrinfo failed>"),
+            "other"
+        );
+    }
+
+    /// The warning says yt-dlp found no runtime: without one the signature cannot be solved.
+    #[test]
+    fn a_signature_failure_without_a_runtime_asks_for_the_runtime() {
+        let line = "ERROR: [youtube] x: nsig extraction failed";
+        assert_eq!(warned(line), "noJsRuntime");
+        assert_eq!(classify(line.as_bytes()).label(), "extractorStale");
+    }
+
+    #[test]
+    fn a_playlist_page_or_a_consent_page_is_not_a_stale_downloader() {
+        for stderr in [
+            "ERROR: [youtube:tab] PL1: Unable to extract yt initial data",
+            "WARNING: [youtube] redirected to consent.youtube.com\nERROR: [youtube] x: Unable to extract initial player response",
+            "WARNING: [youtube] x: Our systems have detected unusual traffic\nERROR: [youtube] x: Unable to extract yt initial data",
+        ] {
+            assert_ne!(classify(stderr.as_bytes()).label(), "extractorStale", "{stderr}");
+        }
+    }
+
     #[test]
     fn classify_stalled_via_runner_error() {
         let kind = classify_runner_error("yt-dlp stalled (no output for 120s) — network issue");
