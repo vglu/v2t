@@ -34,6 +34,9 @@ export function ErrorBlock({
   testId,
   values,
   hint,
+  title,
+  done,
+  state,
 }: {
   code: ErrorCode;
   kept: KeptFact;
@@ -48,14 +51,25 @@ export function ErrorBlock({
   values?: Record<string, string>;
   /** Words under the button that change as the way out goes on: they are read out. */
   hint?: string;
+  /** Said instead of the title of the code, where that is no longer true. */
+  title?: string;
+  /** What failed is put right: the block is calm. */
+  done?: boolean;
+  /** Where the way out stands, for the pictures of the screens to wait for. */
+  state?: string;
 }) {
   const { t } = useTranslation("shell");
   const words = useErrorWords()(code, kept, values);
   const tone = errorEntry(code).tone;
   const hintId = `error-hint-${testId}`;
+  const look = done ? "done" : tone ? "warn" : null;
   return (
-    <div className={tone ? "record-problem record-problem--warn" : "record-problem"} data-testid={testId}>
-      <strong>{words.what}</strong>
+    <div
+      className={look ? `record-problem record-problem--${look}` : "record-problem"}
+      data-testid={testId}
+      data-fix={state}
+    >
+      <strong>{title ?? words.what}</strong>
       {/* A note about work that goes on has nothing to say about what is kept. */}
       {tone === "notice" ? null : <p>{words.kept}</p>}
       <div className="record-problem-action">{button(words.button, hintId)}</div>

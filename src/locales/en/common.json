@@ -113,6 +113,10 @@
         "what": "YouTube wants proof that you are not a robot.",
         "todo": "Sign in to YouTube in Firefox with a separate account, close Firefox and try again."
       },
+      "signInRequired": {
+        "what": "YouTube gives this video only to people who are signed in.",
+        "todo": "Sign in to YouTube in Firefox, close Firefox and try again."
+      },
       "notSignedIn": {
         "what": "The YouTube sign-in in this browser is missing or out of date.",
         "todo": "Open the browser, sign in to YouTube again, close it and check."

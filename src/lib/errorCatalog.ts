@@ -42,6 +42,7 @@ export const ERROR_CATALOG = {
   ipBlocked: { action: "retry" },
   rateLimited: { action: "retry" },
   botCheck: { action: "retry" },
+  signInRequired: { action: "retry" },
   browserSignIn: { action: "settings" },
   noSpeech: {
     action: "anotherLanguage",
@@ -115,6 +116,7 @@ export const DOWNLOAD_KIND_CODE: Record<string, ErrorCode> = {
   noJsRuntime: "noJsRuntime",
   cookieStore: "browserSignIn",
   botCheck: "botCheck",
+  signInRequired: "signInRequired",
   stalled: "siteDown",
   other: "unknown",
 } satisfies Record<DownloadFailureKind | "botCheck", ErrorCode>;
@@ -168,10 +170,17 @@ export type Failure = {
   part?: Component;
   /** Told by a code of the program, never guessed from its words (card 116). */
   component?: ComponentName;
+  /** The copy that ran is one a download would not replace. */
+  origin?: "bundled" | "own";
 };
 
-/** `component_fault.rs` of Rust. */
-const COMPONENT_CODE = /\[(componentMissing|componentBroken):(yt-dlp|deno|ffmpeg|whisper-cli)\]/;
+/** `component_fault.rs` of Rust: the code stands at the end of the error. */
+const COMPONENT_CODE =
+  /\[(componentMissing|componentBroken|componentBundled|componentOwn):(yt-dlp|deno|ffmpeg|whisper-cli)\]\s*$/;
+const ORIGIN: Partial<Record<string, "bundled" | "own">> = {
+  componentBundled: "bundled",
+  componentOwn: "own",
+};
 const PART: Record<ComponentName, Component> = {
   "yt-dlp": "ytdlp",
   deno: "ytdlp",
@@ -239,7 +248,9 @@ export function classifyError({
   const coded = COMPONENT_CODE.exec(detail);
   if (coded) {
     const component = coded[2] as ComponentName;
-    return { code: coded[1] as ErrorCode, part: PART[component], component };
+    const origin = ORIGIN[coded[1]];
+    const code = origin ? "componentBroken" : (coded[1] as ErrorCode);
+    return { code, part: PART[component], component, ...(origin && { origin }) };
   }
 
   const label = /yt-dlp failed \(exit -?\d+\) \[(\w+)\]/.exec(detail)?.[1];

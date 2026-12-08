@@ -99,7 +99,7 @@
     "kept": {
       "text": "The text already saved stays on disk.",
       "work": "What is already processed is kept.",
-      "link": "The link stays in the list; nothing was saved yet.",
+      "link": "Nothing is lost: the link stays in the list.",
       "file": "Your file is untouched; nothing was saved yet."
     },
     "button": {
@@ -180,6 +180,10 @@
       "what": "The site wants to see you are a person.",
       "hint": "Sign in to the site in the settings, then try once more."
     },
+    "signInRequired": {
+      "what": "The site gives this only to people who are signed in.",
+      "hint": "Sign in to the site in the settings, then try once more."
+    },
     "browserSignIn": {
       "what": "The sign-in could not be taken from your browser.",
       "hint": "Choose Firefox or turn the sign-in off in the settings, then press “Retry” under “More”."
@@ -242,40 +246,71 @@
   },
   "fix": {
     "button": {
-      "update_youtube": "Update the YouTube helper",
-      "update_links": "Update the link downloader",
-      "update": "Update the component",
-      "install": "Install the missing component",
+      "update": {
+        "yt-dlp": "Update link downloading",
+        "deno": "Update the YouTube helper",
+        "ffmpeg": "Update the program: sound and video",
+        "whisper-cli": "Update the program: speech recognition"
+      },
+      "install": "Install the program: {{name}}",
       "redownload": "Download again",
       "again": "Try the download once more",
       "cancel": "Cancel",
+      "check": "Check again",
+      "add_file": "Add a file",
       "own_path": "Set your own path",
       "change_path": "Change the path",
-      "open": "Open Components"
+      "open": "Open program settings"
+    },
+    "program": {
+      "yt-dlp": "link downloading",
+      "deno": "YouTube helper",
+      "ffmpeg": "sound and video",
+      "whisper-cli": "speech recognition"
     },
     "hint": {
-      "update": "A newer version will be downloaded. Then press “Retry”: the record does not start by itself.",
-      "install": "What is missing will be downloaded. Then press “Retry”: the record does not start by itself.",
-      "redownload": "A fresh copy will be downloaded. Then press “Retry”: the record does not start by itself."
+      "update": "Press — we will download the new version. Then press “Retry”: the record does not start by itself.",
+      "install": "Press — we will download what is missing. Then press “Retry”: the record does not start by itself.",
+      "redownload": "Press — we will download a fresh copy. Then press “Retry”: the record does not start by itself.",
+      "reinstall": "The YouTube helper is installed but does not start. Press — we will install it again. Then press “Retry”."
     },
-    "running": "Downloading…",
+    "from": "Downloaded from {{host}}; your recordings are not sent anywhere.",
+    "running": "Downloading… “Retry” will work after the download.",
+    "cancel_failed": "Could not cancel. Wait until it ends.",
     "fixed": "Done. Press “Retry”: the record does not start by itself.",
     "present": "Everything needed is in place. Press “Retry”.",
+    "done_title": {
+      "yt-dlp": "Link downloading is updated — press “Retry”",
+      "deno": "The YouTube helper is installed — press “Retry”",
+      "ffmpeg": "The program for sound and video is installed — press “Retry”",
+      "whisper-cli": "Speech recognition is installed — press “Retry”"
+    },
+    "present_title": "Everything is in place — press “Retry”",
+    "broken_runtime_title": "The YouTube helper does not start.",
     "loading": "Checking what is installed…",
     "busy": "It is busy now. Wait until the work ends.",
-    "none": "There is no newer update yet. Wait or set your own path.",
-    "none_no_path": "There is no newer update yet. Wait.",
-    "needsApp": "This needs a newer version of the program.",
+    "none": "There is no newer version yet (checked: {{time}}, you have {{version}}). New versions come with updates of the app.",
+    "none_no_version": "There is no newer version yet (checked: {{time}}). New versions come with updates of the app.",
+    "none_file": "You can download the video as a file and add it here.",
+    "needsApp": "This needs a newer version of the app.",
     "unavailable": "This build cannot download it. Set your own copy.",
-    "own": "Your program at {{path}} is used — we do not change it. Update it yourself or change the path.",
+    "bundled": "The program that lies next to the app is used. A download would not replace it: update it yourself.",
+    "own": "You set your own program: {{path}}. We do not change it. Update it yourself from its website or press “Change the path”.",
+    "own_unnamed": "You set your own program. We do not change it. Update it yourself from its website or press “Change the path”.",
     "own_gone": "There is no program at your path {{path}} — we do not change it. Correct the path.",
-    "own_runtime": "Your own setting of the YouTube helper is used ({{path}}) — we do not change it.",
+    "own_runtime": "You set your own setting of the YouTube helper ({{path}}). We do not change it. Update that program yourself.",
     "task_running": "Another record is being worked on. You can download when it ends.",
+    "other_runs": "This program is being checked or changed in the program settings. You can download after that.",
     "failed": {
-      "network": "The download failed: no connection.",
+      "network": "The download failed: no connection. Check the internet and try again.",
+      "network_update": "The download failed: no connection. There is no newer update yet — try later.",
       "no_space": "Not enough space on the disk: {{needed}} MB needed, {{free}} MB free.",
       "checksum": "The downloaded file did not pass the check and was deleted.",
       "probe_failed": "The new version did not start on this computer.",
+      "busy": "The program is busy now. Wait until the work ends and try again.",
+      "incompatible": "This download needs a newer version of the app.",
+      "disk": "Could not write the file. Check the disk and the access to it, then try again.",
+      "damaged": "The records of this program are damaged. Open the program settings and download it again.",
       "other": "The download failed."
     }
   },

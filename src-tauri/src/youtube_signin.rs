@@ -259,23 +259,11 @@ pub fn classify_signin(success: bool, stderr: &[u8]) -> SignInResult {
         DownloadFailureKind::RateLimited => return SignInResult::RateLimited,
         _ => {}
     }
-    if has("rate-limited") {
+    if yt_dlp_error::says_rate_limited(&text) {
         SignInResult::RateLimited
-    } else if has("sign in to confirm your age") || has("login required") || has("registered users")
-    {
+    } else if yt_dlp_error::asks_to_sign_in(&text) {
         SignInResult::NotSignedIn
-    } else if [
-        "getaddrinfo failed",
-        "name resolution",
-        "name or service not known",
-        "failed to resolve",
-        "network is unreachable",
-        "connection refused",
-        "timed out",
-    ]
-    .into_iter()
-    .any(has)
-    {
+    } else if yt_dlp_error::says_offline(&text) {
         SignInResult::Offline
     } else if [
         "unable to extract",
@@ -313,6 +301,15 @@ pub(crate) fn build_check_args(
             .map(String::from),
     );
     YtDlpArgs::for_source(args, config_files, CHECK_URL)
+}
+
+/// The check as a download would run it: the same sign-in and the same JavaScript runtime.
+pub(crate) fn check_args(settings: &crate::settings::AppSettings) -> YtDlpArgs {
+    build_check_args(
+        settings.cookies_arg().as_deref(),
+        crate::components::js_runtimes_arg(settings.yt_dlp_js_runtimes.as_deref()).as_deref(),
+        settings.yt_dlp_config_files(),
+    )
 }
 
 /// Only the reason leaves this function: the output of yt-dlp may name paths.

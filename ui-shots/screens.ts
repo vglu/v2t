@@ -844,8 +844,7 @@ function fix(
   const row = link({ acquire: { status: "error", attempts: 1, detail } });
   const base = only(row, {}, async (page) => {
     // The words under the buttons are final only once the statuses are read.
-    await page.locator(".record-problem-link").waitFor();
-    await page.waitForTimeout(200);
+    await page.locator('.record-problem[data-fix]:not([data-fix="loading"])').waitFor();
     await after?.(page);
   });
   return {

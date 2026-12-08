@@ -35,7 +35,7 @@ const CODES = [
 ] as const;
 /** The codes of the backend, and `failed` for a check that did not run. */
 type ResultCode = (typeof CODES)[number] | "failed";
-export type TroubleReason = "rateLimited" | "botCheck";
+export type TroubleReason = "rateLimited" | "botCheck" | "signInRequired";
 
 type Discovery = { found: boolean; profiles: { id: string; name: string }[] };
 type Looked = { browser: string } & ({ data: Discovery } | { error: string });
@@ -55,7 +55,7 @@ function Details({ text }: { text?: string }) {
 }
 
 /** What happened and what to do about it. */
-function Outcome({ code, todo = true }: { code: ResultCode; todo?: boolean }) {
+function Outcome({ code, todo = true }: { code: ResultCode | TroubleReason; todo?: boolean }) {
   const { t } = useTranslation("common");
   return (
     <>

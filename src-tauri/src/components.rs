@@ -544,6 +544,44 @@ pub fn pipeline_tool(stem: &str) -> Option<PathBuf> {
     tool_in(store_dir().as_deref(), &manifest_in_use(), stem, exe_dir().as_deref())
 }
 
+/// The copy a job ran, seen from "would a download replace it?" (card 116).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum UsedCopy {
+    /// A download of the offered version takes its place.
+    Replaceable,
+    /// The file beside the program stays in use whatever is downloaded.
+    Bundled,
+    /// A path from the settings.
+    Own,
+}
+
+/// `program` is the file that was run for `component`. Without a store or an entry of the
+/// manifest there is nothing to tell apart.
+pub(crate) fn copy_of(component: &str, program: &Path) -> UsedCopy {
+    let (manifest, store) = (manifest_in_use(), store_dir());
+    let (Some(e), Some(store)) = (manifest.get(component), store) else {
+        return UsedCopy::Replaceable;
+    };
+    if program.starts_with(&store) {
+        return UsedCopy::Replaceable;
+    }
+    let exe_dir = exe_dir();
+    let stem = program.file_stem().and_then(|s| s.to_str()).unwrap_or(component);
+    let stem = if stem.eq_ignore_ascii_case("ffprobe") { "ffprobe" } else { component };
+    let beside_app = exe_dir.as_deref().is_some_and(|d| program.starts_with(d));
+    // What the app picks without a path from the settings.
+    if pipeline_tool(stem).as_deref() != Some(program) {
+        return if beside_app { UsedCopy::Bundled } else { UsedCopy::Own };
+    }
+    // A downloaded version wins over the bundled one only when it is newer, and over an old file
+    // of unknown version always.
+    let beside = exe_dir.as_deref().is_some_and(|d| program.parent() == Some(d));
+    match &e.bundled_version {
+        Some(v) if beside && version_cmp(&e.version, v) != Ordering::Greater => UsedCopy::Bundled,
+        _ => UsedCopy::Replaceable,
+    }
+}
+
 /// What yt-dlp is told about JavaScript runtimes: the setting, or else the Deno the app has.
 pub fn js_runtimes_arg(setting: Option<&str>) -> Option<String> {
     setting

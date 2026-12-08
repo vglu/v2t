@@ -781,7 +781,7 @@ pub(crate) async fn run_yt_dlp_streaming(
     });
 
     let (mut child, tree) = process_kill::StreamingProcessTree::spawn(&mut cmd)
-        .map_err(|e| crate::component_fault::spawn_failed(program, "Failed to spawn process", &e))?;
+        .map_err(|e| crate::component_fault::tree_failed(program, "Failed to spawn process", &e))?;
 
     let stderr = child.stderr.take().ok_or("yt-dlp: no stderr pipe")?;
     let stdout = child.stdout.take().ok_or("yt-dlp: no stdout pipe")?;

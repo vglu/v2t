@@ -30,6 +30,7 @@ export type DownloadFailureKind =
   | "extractorStale"
   | "noJsRuntime"
   | "cookieStore"
+  | "signInRequired"
   | "stalled"
   | "other";
 

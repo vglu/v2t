@@ -13,6 +13,8 @@ export type Operation = "download" | "rollback" | "check" | "remove";
 export const keyOf = (kind: "component" | "model", id: string) => `${kind}:${id}`;
 
 export type Problem = Failure & {
+  /** What was being done when it failed (card 116). */
+  operation: Operation;
   /** There was a working version before the failed step: it still works. */
   previousWorks: boolean;
   retry: () => void;
@@ -46,6 +48,8 @@ export function useComponents(onChanged: () => void) {
   /** When each key was last downloaded in this session, epoch ms (card 116). */
   const [downloadedAt, setDownloadedAt] = useState<Record<string, number>>({});
   const [loaded, setLoaded] = useState(false);
+  /** When the lists were last read, epoch ms. */
+  const [readAt, setReadAt] = useState<number | null>(null);
   /** The code of the failed read of the lists. */
   const [loadFailed, setLoadFailed] = useState<string | null>(null);
   const now = useRef(components);
@@ -66,6 +70,7 @@ export function useComponents(onChanged: () => void) {
       setComponents(c ?? []);
       setModels(m ?? []);
       setLoadFailed(null);
+      setReadAt(Date.now());
     } catch (e) {
       if (turn !== reading.current) return;
       setLoadFailed(failureOf(e).code);
@@ -103,6 +108,7 @@ export function useComponents(onChanged: () => void) {
             ...was,
             [key]: {
               ...failure,
+              operation,
               previousWorks,
               retry: () => void run(key, operation, step, previousWorks),
             },
@@ -236,6 +242,7 @@ export function useComponents(onChanged: () => void) {
     done,
     downloadedAt,
     loaded,
+    readAt,
     loadFailed,
     refresh,
     update,
