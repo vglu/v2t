@@ -26,6 +26,7 @@ Portable desktop app (**Tauri 2**) that turns **video / audio / links** into tex
 | Images / documents via **Gemini Vision** | ✅ opt-in |
 | Local **REST API** (`127.0.0.1`) for another app on this machine | ✅ opt-in, [docs/API.md](docs/API.md) |
 | yt-dlp cookie DB failure → **auto-retry without cookies** | ✅ |
+| Interface languages: en, ru, uk, de, es, fr, pl, pt | ✅ de/es/fr/pl/pt are machine-translated and **not yet checked by native speakers** |
 | In-app WASM **large-v3** | ❌ Not supported in webview — use **On this computer** |
 | Dependabot auto-PRs | ❌ Disabled (manual updates only) |
 
