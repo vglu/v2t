@@ -11,8 +11,6 @@ import i18n from "../i18n";
 import en from "../locales/en/common.json";
 import ru from "../locales/ru/common.json";
 import uk from "../locales/uk/common.json";
-import { defaultAppSettings, type AppSettings } from "../types/settings";
-import { SettingsPanel } from "./SettingsPanel";
 import { SignInTrouble, YouTubeSignIn, type SignInFields } from "./YouTubeSignIn";
 
 type Call = { cmd: string; args: Record<string, unknown> };
@@ -336,41 +334,3 @@ describe("'Use Firefox'", () => {
   });
 });
 
-describe("in the settings of today", () => {
-  const settings: AppSettings = {
-    ...defaultAppSettings,
-    outputDir: "C:\\Out",
-    cookiesFromBrowser: "chrome",
-  };
-
-  it("saves nothing but the cookie fields for 'Use Firefox'", async () => {
-    check = () => "rateLimited";
-    const onChange = vi.fn();
-    const onPersistChange = vi.fn().mockResolvedValue(undefined);
-    render(
-      <SettingsPanel
-        settings={settings}
-        onChange={onChange}
-        onSave={() => {}}
-        apiInfo={null}
-        onApplyApiSettings={vi.fn()}
-        onRegenerateApiToken={vi.fn()}
-        onPersistChange={onPersistChange}
-        onChangeAfterWait={() => {}}
-        onLanguageChange={() => {}}
-        saving={false}
-      />,
-    );
-    await settle();
-    fireEvent.click(checkButton());
-    await settle();
-    fireEvent.click(useFirefoxButton()!);
-    await settle();
-
-    expect(onChange).not.toHaveBeenCalled();
-    expect(onPersistChange).toHaveBeenCalledTimes(1);
-    const fresh: AppSettings = { ...settings, outputDir: "D:\\Later", cookiesProfile: "old" };
-    const change = onPersistChange.mock.calls[0][0] as (s: AppSettings) => AppSettings;
-    expect(change(fresh)).toEqual({ ...fresh, ...FIREFOX });
-  });
-});

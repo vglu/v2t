@@ -9,7 +9,7 @@
   },
   "empty_hint": {
     "ready_when_you_are": "Gotowy kiedy chcesz. Przeciągnij pliki lub foldery tutaj, wklej linki do filmów lub użyj przycisków poniżej — a następnie naciśnij <strong>Start kolejki</strong>.",
-    "finish_setup_first": "Najpierw zakończ ustawienia. Postępuj zgodnie z listą zadań powyżej (zielone kropki). Otwórz <strong>Ustawienia</strong>, jeśli czegoś brakuje, lub użyj <strong>Przewodnika przez ustawienia</strong> do krótkiej wizualnej porady."
+    "finish_setup_first": "Najpierw zakończ ustawienia. Postępuj zgodnie z listą zadań powyżej (zielone kropki). Otwórz <strong>Ustawienia</strong>, jeśli czegoś brakuje."
   },
   "drop_zone": "Upuść pliki lub foldery tutaj (nativa drop używa ścieżek systemowych).",
   "btn": {
@@ -37,7 +37,6 @@
   "log": {
     "show": "Pokaż dziennik ▾",
     "hide": "Ukryj dziennik ▴",
-    "show_percents": "Pokaż procent pobrania %",
     "open_file": "Otwórz plik dziennika",
     "copy": "Kopiuj",
     "empty": "Nie ma żadnych zadań w kolejce."

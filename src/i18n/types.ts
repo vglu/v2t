@@ -12,7 +12,6 @@
 import "i18next";
 
 import type commonEn from "../locales/en/common.json";
-import type onboardingEn from "../locales/en/onboarding.json";
 import type settingsEn from "../locales/en/settings.json";
 import type queueEn from "../locales/en/queue.json";
 import type readinessEn from "../locales/en/readiness.json";
@@ -24,7 +23,6 @@ declare module "i18next" {
     defaultNS: "common";
     resources: {
       common: typeof commonEn;
-      onboarding: typeof onboardingEn;
       settings: typeof settingsEn;
       queue: typeof queueEn;
       readiness: typeof readinessEn;

@@ -9,7 +9,7 @@
   },
   "empty_hint": {
     "ready_when_you_are": "<strong>Pronto quando você estiver.</strong> Arraste arquivos ou pastas aqui, cole links de vídeo ou use os botões abaixo — em seguida, clique em <strong>Iniciar fila</strong>.",
-    "finish_setup_first": "<strong>Conclua a configuração primeiro.</strong> Siga a lista de verificação acima (pontos verdes). Abra <strong>Configurações</strong> se algo estiver faltando, ou use o <strong>Guia de Configuração</strong> para uma breve orientação."
+    "finish_setup_first": "<strong>Conclua a configuração primeiro.</strong> Siga a lista de verificação acima (pontos verdes). Abra <strong>Configurações</strong> se algo estiver faltando."
   },
   "drop_zone": "Arraste arquivos ou pastas aqui (o arrastar nativo usa caminhos do sistema).",
   "btn": {
@@ -37,7 +37,6 @@
   "log": {
     "show": "Mostrar registo ▾",
     "hide": "Ocultar log ▴",
-    "show_percents": "Mostrar porcentagem de download",
     "open_file": "Abrir arquivo de log",
     "copy": "Copiar",
     "empty": "A fila de tarefas está vazia."

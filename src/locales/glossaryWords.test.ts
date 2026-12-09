@@ -25,15 +25,8 @@ const glossary = Object.values(
 )[0];
 const files = import.meta.glob<Tree>("./{ru,uk}/*.json", { eager: true, import: "default" });
 
-/** The old windows: still full of the old words, removed by card 110. */
-export const OLD_WINDOWS = [
-  "components/SettingsPanel.tsx",
-  "components/OnboardingWizard.tsx",
-  "components/PreferencesSheet.tsx",
-  "components/DependencyBar.tsx",
-  "components/BriefServiceFields.tsx",
-  "components/SettingsNotices.tsx",
-];
+/** What is left of the old windows (card 110 removed the windows themselves): a notice with old words. */
+export const OLD_WINDOWS = ["components/SettingsNotices.tsx"];
 
 /** All of Help is on the new screens; HelpSheet builds its keys from the id of a section, so they are not found as strings. */
 const ALWAYS_SHOWN = /^help\./;

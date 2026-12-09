@@ -9,7 +9,7 @@
   },
   "empty_hint": {
     "ready_when_you_are": "Prêt quand vous le souhaitez. Déposez des fichiers ou des dossiers ici, collez des liens vidéo ou utilisez les boutons ci-dessous — puis appuyez sur <strong>Démarrer la file</strong>.",
-    "finish_setup_first": "<strong>Terminez d'abord la configuration.</strong> Suivez la liste de contrôle ci-dessus (points verts). Ouvrez les <strong>Paramètres</strong> si quelque chose est manquant, ou utilisez le <strong>Guide de mise en place</strong> pour une courte visite guidée."
+    "finish_setup_first": "<strong>Terminez d'abord la configuration.</strong> Suivez la liste de contrôle ci-dessus (points verts). Ouvrez les <strong>Paramètres</strong> si quelque chose est manquant."
   },
   "drop_zone": "Déposez des fichiers ou des dossiers ici (le dépôt natif utilise les chemins système).",
   "btn": {
@@ -37,7 +37,6 @@
   "log": {
     "show": "Afficher le journal ▾",
     "hide": "Masquer le journal ▴",
-    "show_percents": "Afficher le pourcentage de téléchargement %",
     "open_file": "Ouvrir le fichier de journal",
     "copy": "Copier",
     "empty": "…"

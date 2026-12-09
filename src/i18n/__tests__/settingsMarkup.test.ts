@@ -1,6 +1,6 @@
 // Card 71: a settings text with markup printed through plain `t()` shows raw tags.
 import { describe, expect, it } from "vitest";
-import panel from "../../components/SettingsPanel.tsx?raw";
+import panel from "../../components/shell/SettingsScreen.tsx?raw";
 
 const locales = import.meta.glob<Record<string, unknown>>(
   "../../locales/*/settings.json",

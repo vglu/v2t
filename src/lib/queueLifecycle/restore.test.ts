@@ -50,6 +50,18 @@ describe("restore", () => {
     expect(h.item("a")).toEqual({ ...item, scenario: "text" });
   });
 
+  // The ground for a later scenario ("a meeting as it happens"): a queue file
+  // written by a newer build must load, and its rows must not be touched.
+  it.each(["pending", "error", "done"] as const)("keeps a scenario this build does not know (transcribe %s)", async (status) => {
+    const h = await restartWithoutFiles(
+      row("a", "pending", status, { scenario: "meeting" as never }),
+      row("b", "pending", "pending", { scenario: "text" }),
+    );
+    expect(h.item("a").scenario).toBe("meeting");
+    expect(h.item("a").transcribe.status).toBe(status);
+    expect(h.item("b").scenario).toBe("text");
+  });
+
   it.each([
     ["pending", "pending"],
     ["waiting", "pending"],

@@ -80,6 +80,9 @@
     "empty": "Nothing yet. Your records and finished texts appear here.",
     "empty_next": "To start, paste a link on the screen or choose a file.",
     "choose_file": "Choose a file",
+    "kind_url": "Link",
+    "kind_file": "File",
+    "kind_folder": "Folder",
     "hint": "Drop files and folders anywhere in the window."
   },
   "status": {

@@ -32,7 +32,7 @@
     },
     "output": {
       "label": "Pasta de saída",
-      "hint_missing": "Escolha uma pasta no guia de configuração ou nas Configurações.",
+      "hint_missing": "Escolha uma pasta nas Configurações.",
       "hint_documents": "Configurar — usando Documentos (padrão). Transcrições salvas aqui.",
       "hint_custom": "Configurar — transcrições serão salvas aqui."
     },
@@ -55,7 +55,7 @@
     "api_key": {
       "label": "Chave de API da nuvem",
       "hint_ok": "Salvo em armazenamento seguro do sistema operacional — transcrição na nuvem pronta.",
-      "hint_missing": "Falta — adicione sua chave na guia de configuração ou Configurações (não usado para o Whisper Local)."
+      "hint_missing": "Falta — adicione sua chave nas Configurações (não usado para o Whisper Local)."
     }
   },
   "deps_bar": {

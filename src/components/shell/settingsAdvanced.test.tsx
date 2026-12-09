@@ -16,7 +16,7 @@ let file: AppSettings;
 let saved: AppSettings[] = [];
 
 type Words = Record<string, string>;
-const words = en.screen as unknown as { reason: Words; paid: Words; old_settings: string };
+const words = en.screen as unknown as { reason: Words; paid: Words };
 const catalog = en.catalog as unknown as Record<string, { label: string; hint: string }>;
 
 const GROUPS: SettingsGroup[] = ["recognition", "result", "download", "speakers", "summary"];

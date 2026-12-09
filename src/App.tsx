@@ -1,9 +1,7 @@
 import i18next from "i18next";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { OnboardingWizard } from "./components/OnboardingWizard";
 import { HelpSheet } from "./components/HelpSheet";
-import { PreferencesSheet } from "./components/PreferencesSheet";
 import { QueuePanel } from "./components/QueuePanel";
 import { SettingsScreen, type SettingFocus } from "./components/shell/SettingsScreen";
 import type { Blocker, FixTarget } from "./lib/addInput";
@@ -25,7 +23,7 @@ import {
   type ApiServerInfo,
 } from "./lib/invokeSafe";
 import { applyAppearance } from "./lib/appearance";
-import type { PrefsDepth, PrefsFocus, PrefsTarget } from "./types/preferences";
+import type { PrefsTarget } from "./types/preferences";
 import {
   defaultAppSettings,
   type AppSettings,
@@ -90,15 +88,9 @@ function lackOf(deps: DependencyReport | null, settings: AppSettings): Blocker |
 export default function App() {
   const { t } = useTranslation("common");
   const [settings, setSettings] = useState<AppSettings>(defaultAppSettings);
-  const [prefsDraft, setPrefsDraft] = useState<AppSettings>(defaultAppSettings);
   const [deps, setDeps] = useState<DependencyReport | null>(null);
   const [settingsHydrated, setSettingsHydrated] = useState(false);
-  const [prefsOpen, setPrefsOpen] = useState(false);
-  const [prefsDepth, setPrefsDepth] = useState<PrefsDepth>("essentials");
-  const [prefsFocus, setPrefsFocus] = useState<PrefsFocus>(null);
-  const [wizardOpen, setWizardOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
-  const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [documentsPath, setDocumentsPath] = useState<string | null>(null);
   const [appVersion, setAppVersion] = useState<string | null>(null);
@@ -140,7 +132,6 @@ export default function App() {
     function syncApiInfo(info: ApiServerInfo) {
       if (info.bearerToken) {
         applySettings(settingsRef.current, info.bearerToken);
-        setPrefsDraft((draft) => withApiToken(draft, info.bearerToken));
       }
       setApiInfo(info);
     }
@@ -173,9 +164,6 @@ export default function App() {
         const snapshot = withApiToken(next, settingsRef.current.apiServer.bearerToken);
         if (!(await saveSettings(snapshot))) return false;
         applySettings(forgetUnreadMarks(settingsRef.current, snapshot));
-        setPrefsDraft((draft) =>
-          forgetUnreadMarks(withApiToken(draft, snapshot.apiServer.bearerToken), snapshot),
-        );
         return true;
       });
     },
@@ -203,13 +191,6 @@ export default function App() {
         const current = settingsRef.current;
         const shown = forgetUnreadMarks({ ...current, ...patch }, next);
         applySettings(shown, next.apiServer.bearerToken);
-        // Unsaved edits of the old window stay; the changed fields follow.
-        setPrefsDraft((draft) =>
-          forgetUnreadMarks(
-            withApiToken({ ...draft, ...patch }, next.apiServer.bearerToken),
-            next,
-          ),
-        );
         return { shown, patch };
       });
       void refreshDeps(written.shown);
@@ -220,13 +201,6 @@ export default function App() {
     [applySettings, runSettingsOperation],
   );
   const fieldSaves = useFieldSaves(saveChange);
-
-  /** A Preferences Save is being written; the draft is not confirmed yet. */
-  const [savingDraft, setSavingDraft] = useState(false);
-  const prefsDirty = useMemo(
-    () => savingDraft || JSON.stringify(prefsDraft) !== JSON.stringify(settings),
-    [savingDraft, prefsDraft, settings],
-  );
 
   const refreshDeps = useCallback(async (s: AppSettings) => {
     const r = await checkDependencies({
@@ -282,7 +256,6 @@ export default function App() {
     canSaveRef.current = true;
     setLoadError(null);
     applySettings(next, next.apiServer.bearerToken);
-    setPrefsDraft(next);
     await refreshDeps(next);
     setSettingsHydrated(true);
     return true;
@@ -314,10 +287,7 @@ export default function App() {
         if (!result.isValid && result.suggestedReplacement) {
           const oldModel = settings.geminiModel;
           const newModel = result.suggestedReplacement;
-          const change = (fresh: AppSettings) => ({ ...fresh, geminiModel: newModel });
-          // Preferences may have been opened while the check ran.
-          setPrefsDraft(change);
-          const updated = change(settingsRef.current);
+          const updated = { ...settingsRef.current, geminiModel: newModel };
           applySettings(updated);
           void writeSettings(updated);
           setToast(
@@ -359,7 +329,7 @@ export default function App() {
     if (target === "output") return focusSetting("outputDir");
     if (target === "apiKey") return focusSetting("apiKey");
     if (target === "summary") return focusSetting("briefProvider");
-    if (target === "setup") return openPreferences({ depth: "essentials" });
+    if (target === "setup") return openSettings();
     focusSetting("components");
   }
 
@@ -371,7 +341,7 @@ export default function App() {
     if (["ffmpeg", "yt-dlp", "whisper-model"].includes(target.focus ?? "")) {
       return focusSetting("components");
     }
-    openPreferences(target);
+    openSettings();
   }
 
   // Bridge `settings.uiLanguage` → i18next. Runs after settings hydrate
@@ -409,37 +379,10 @@ export default function App() {
     return canSaveRef.current ? t("toast.save_failed") : t("settings_load.save_blocked");
   }
 
-  async function handleSave(): Promise<boolean> {
-    const previous = settingsRef.current;
-    setSaving(true);
-    setSavingDraft(true);
-    setToast(null);
-    // Commit before the write: whatever changes settings while it runs must
-    // build on what is being saved, or it would overwrite it.
-    const draft = applySettings(prefsDraft);
-    const revision = settingsRevision.current;
-    const ok = await writeSettings(draft);
-    // Roll back unless something newer was built on the draft meanwhile.
-    if (!ok && settingsRevision.current === revision) applySettings(previous);
-    setSaving(false);
-    setSavingDraft(false);
-    setToast(saveToast(ok));
-    if (ok) {
-      await refreshDeps(settingsRef.current);
-      // Preferences Save must also start/stop the REST server — otherwise
-      // enabling the checkbox and pressing Save leaves the API off until
-      // the separate "Apply / restart server" button is used.
-      await reconcileApiServer();
-    }
-    return ok;
-  }
-
   async function saveAndRefresh(next: AppSettings) {
     const updated = applySettings(next);
-    setSaving(true);
     setToast(null);
     const ok = await writeSettings(updated);
-    setSaving(false);
     setToast(saveToast(ok));
     if (ok) await refreshDeps(updated);
     return ok;
@@ -451,54 +394,13 @@ export default function App() {
 
   /** The notice about browser cookies is saved as read, so it does not return. */
   async function acknowledgeCookiesNotice() {
-    const read = (fresh: AppSettings) => ({ ...fresh, cookiesAutoNotice: false });
-    setPrefsDraft(read);
-    await saveAndRefresh(read(settingsRef.current));
-  }
-
-  /** Saves the server settings only; other edits stay in the draft. */
-  async function applyApiSettings(draft: AppSettings) {
-    const token = settingsRef.current.apiServer.bearerToken;
-    setPrefsDraft((current) => withApiToken(current, token));
-    const own = withApiToken({ ...settingsRef.current, apiServer: draft.apiServer }, token);
-    if (!(await saveAndRefresh(own))) throw new Error(saveToast(false));
-    return runApiOperation(apiServerApply);
+    await saveAndRefresh({ ...settingsRef.current, cookiesAutoNotice: false });
   }
 
   async function regenerateApiToken() {
     if (!canSaveRef.current) throw new Error(saveToast(false));
     await runApiOperation(apiServerRegenerateToken);
   }
-
-  /** Operations that wait (downloads, system calls) say what they change instead
-   * of handing over a snapshot: they end long after the render that started them.
-   * The change also goes into the Preferences draft, keeping the user's unsaved
-   * edits there. */
-  async function persistChange(change: (fresh: AppSettings) => AppSettings) {
-    setPrefsDraft(change);
-    await persistSettings(change(settingsRef.current));
-  }
-
-  async function finishOnboarding() {
-    const next = { ...settingsRef.current, onboardingCompleted: true };
-    applySettings(next);
-    setSaving(true);
-    setToast(null);
-    const ok = await writeSettings(next);
-    setSaving(false);
-    setToast(saveToast(ok));
-    if (ok) await refreshDeps(next);
-    setWizardOpen(false);
-  }
-
-  const openPreferences = useCallback((target?: PrefsTarget) => {
-    setPrefsDraft(settingsRef.current);
-    setPrefsDepth(target?.depth ?? "essentials");
-    setPrefsFocus(target?.focus ?? null);
-    setPrefsOpen(true);
-    setWizardOpen(false);
-    setHelpOpen(false);
-  }, []);
 
   const [view, setView] = useState<"queue" | "settings">("queue");
   // The screen goes away with the focus on it: give the focus back to the button that opened it.
@@ -515,8 +417,6 @@ export default function App() {
   function openSettings() {
     setView("settings");
     setSettingFocus(null);
-    setPrefsOpen(false);
-    setWizardOpen(false);
     setHelpOpen(false);
   }
 
@@ -529,13 +429,6 @@ export default function App() {
 
   const openHelp = useCallback(() => {
     setHelpOpen(true);
-    setPrefsOpen(false);
-    setWizardOpen(false);
-  }, []);
-
-  const closePreferences = useCallback(() => {
-    setPrefsOpen(false);
-    setPrefsFocus(null);
   }, []);
 
   return (
@@ -619,11 +512,10 @@ export default function App() {
         </div>
       ) : null}
 
-      {/* QueuePanel stays mounted under the Preferences sheet so jobs, log,
-          and Tauri listeners survive opening Preferences. */}
+      {/* QueuePanel stays mounted under the settings screen so jobs, log,
+          and Tauri listeners survive opening it. */}
       <main className="main-workspace" data-view={view}>
-        {/* Not under the old window: two sets of the same fields would be one too many. */}
-        {view === "settings" && !prefsOpen ? (
+        {view === "settings" ? (
           <SettingsScreen
             settings={settings}
             saves={fieldSaves}
@@ -633,7 +525,6 @@ export default function App() {
               backFromSettings.current = true;
               setView("queue");
             }}
-            onOpenOld={() => openPreferences()}
             onGo={focusSetting}
             rest={{
               info: apiInfo,
@@ -665,60 +556,16 @@ export default function App() {
           onOpenOutputSettings={() => focusSetting("outputDir")}
           onOpenSetting={focusSetting}
           components={componentsStore}
-          onOpenEngineSettings={() => openPreferences({ depth: "engine" })}
-          onPersistSettings={(next) => {
-            setPrefsDraft(withApiToken(next, settingsRef.current.apiServer.bearerToken));
-            return persistSettings(next);
-          }}
+          onOpenEngineSettings={() => focusSetting("transcriptionMode")}
+          onPersistSettings={persistSettings}
         />
       </main>
-
-      <PreferencesSheet
-        open={prefsOpen}
-        depth={prefsDepth}
-        focus={prefsFocus}
-        onDepthChange={(d) => {
-          setPrefsDepth(d);
-          setPrefsFocus(null);
-        }}
-        onClose={closePreferences}
-        onDiscard={() => setPrefsDraft(settings)}
-        dirty={prefsDirty}
-        settings={prefsDraft}
-        onChange={setPrefsDraft}
-        onSave={handleSave}
-        apiInfo={apiInfo}
-        onApplyApiSettings={applyApiSettings}
-        onRegenerateApiToken={regenerateApiToken}
-        onPersistChange={persistChange}
-        onRefreshReadiness={() => void refreshDeps(prefsDraft)}
-        onLanguageChange={(lang) =>
-          setPrefsDraft((current) => ({ ...current, uiLanguage: lang }))
-        }
-        saving={saving}
-      />
 
       <HelpSheet
         open={helpOpen}
         onClose={() => setHelpOpen(false)}
         onOpenPreferences={openSettings}
         onOpenSetting={focusSetting}
-        onOpenSetup={() => {
-          setHelpOpen(false);
-          setWizardOpen(true);
-        }}
-      />
-
-      <OnboardingWizard
-        open={wizardOpen}
-        settings={settings}
-        documentsPath={documentsPath}
-        patchSettings={(partial) => applySettings({ ...settingsRef.current, ...partial })}
-        persistSettings={persistChange}
-        refreshReadiness={() => void refreshDeps(settingsRef.current)}
-        onOpenSettings={() => openPreferences()}
-        onFinish={() => void finishOnboarding()}
-        onClose={() => setWizardOpen(false)}
       />
     </div>
   );

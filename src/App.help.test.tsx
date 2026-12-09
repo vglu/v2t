@@ -36,14 +36,15 @@ afterEach(async () => {
 });
 
 describe("help in the app", () => {
-  it("has one button of help in the header; the guide is inside", async () => {
+  it("has one button of help in the header; the guide is gone", async () => {
     render(<App />);
     await settle();
 
     const header = within(document.querySelector<HTMLElement>(".app-header")!);
     expect(header.getAllByRole("button", { name: /help|guide/i })).toHaveLength(1);
     await click(screen.getByTestId("open-help"));
-    expect(screen.getByTestId("help-open-setup")).toBeVisible();
+    expect(screen.getByTestId("help-open-preferences")).toBeVisible();
+    expect(screen.queryByTestId("help-open-setup")).toBeNull();
   });
 
   it.each([...new Set(HELP_LINKS)])("opens the settings on the field %s", async (key) => {

@@ -7,14 +7,9 @@ import type {
 import { StageError } from "../types/job";
 import type {
   AppSettings,
-  CostEstimate,
   DependencyReport,
-  DownloadedMediaTools,
-  DownloadedWhisperCli,
   GpuInfo,
-  InstalledDeno,
   ModelValidationResult,
-  WhisperAcceleration,
   WhisperModelMeta,
 } from "../types/settings";
 import type { ArtifactRef, QueueItem as PersistedQueueItem } from "../types/queue";
@@ -182,11 +177,6 @@ export async function defaultDocumentsDir(): Promise<string | null> {
   }
 }
 
-export async function downloadMediaTools(): Promise<DownloadedMediaTools> {
-  const { invoke } = await import("@tauri-apps/api/core");
-  return await invoke<DownloadedMediaTools>("download_media_tools");
-}
-
 export async function ytDlpVersion(
   ytDlpPathOverride?: string | null,
 ): Promise<string | null> {
@@ -200,15 +190,6 @@ export async function ytDlpVersion(
   }
 }
 
-export async function downloadWhisperCli(
-  acceleration?: WhisperAcceleration,
-): Promise<DownloadedWhisperCli> {
-  const { invoke } = await import("@tauri-apps/api/core");
-  return await invoke<DownloadedWhisperCli>("download_whisper_cli", {
-    acceleration: acceleration ?? null,
-  });
-}
-
 export async function detectGpu(): Promise<GpuInfo | null> {
   try {
     const { invoke } = await import("@tauri-apps/api/core");
@@ -216,11 +197,6 @@ export async function detectGpu(): Promise<GpuInfo | null> {
   } catch {
     return null;
   }
-}
-
-export async function installDeno(): Promise<InstalledDeno> {
-  const { invoke } = await import("@tauri-apps/api/core");
-  return await invoke<InstalledDeno>("install_deno");
 }
 
 export async function defaultWhisperModelsDir(): Promise<string | null> {
@@ -435,17 +411,6 @@ export async function validateGeminiModel(
   try {
     const { invoke } = await import("@tauri-apps/api/core");
     return await invoke<ModelValidationResult>("validate_gemini_model", { apiKey, model });
-  } catch {
-    return null;
-  }
-}
-
-export async function estimateOcrBatch(
-  sources: string[],
-): Promise<CostEstimate | null> {
-  try {
-    const { invoke } = await import("@tauri-apps/api/core");
-    return await invoke<CostEstimate>("estimate_ocr_batch", { sources });
   } catch {
     return null;
   }

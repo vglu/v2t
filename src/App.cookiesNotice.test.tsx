@@ -4,10 +4,8 @@
  */
 import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import App from "./App";
-import { SettingsPanel } from "./components/SettingsPanel";
-import { applyPreset, reconcileProfileId } from "./lib/profiles";
 import { defaultAppSettings, type AppSettings } from "./types/settings";
 import en from "./locales/en/common.json";
 import ru from "./locales/ru/common.json";
@@ -93,29 +91,14 @@ describe("browser cookies are the user's own choice", () => {
     expect(defaultAppSettings.cookiesFromBrowser).toBe("none");
   });
 
-  it("are not offered as Auto", () => {
-    render(
-      <SettingsPanel
-        settings={defaultAppSettings}
-        onChange={() => {}}
-        onSave={() => {}}
-        apiInfo={null}
-        onApplyApiSettings={vi.fn()}
-        onRegenerateApiToken={vi.fn()}
-        onPersistChange={vi.fn().mockResolvedValue(undefined)}
-        onChangeAfterWait={() => {}}
-        onLanguageChange={() => {}}
-        saving={false}
-      />,
-    );
+  it("are not offered as Auto", async () => {
+    mockBackend(stored({}));
+    render(<App />);
+    await settle();
+    fireEvent.click(screen.getByTestId("open-preferences-header"));
+    await settle();
     // Card 81: a switch, off, instead of a list with "none"; no list until it is on.
     expect(screen.getByRole("checkbox", { name: en.youtube_signin.toggle })).not.toBeChecked();
-    expect(screen.queryByLabelText(en.youtube_signin.browser)).not.toBeInTheDocument();  });
-
-  it.each(["simple", "quality", "power"] as const)("are kept by the %s preset", (id) => {
-    const mine = stored({ cookiesFromBrowser: "firefox", profileId: "custom" });
-    const next = applyPreset(mine, id);
-    expect(next.cookiesFromBrowser).toBe("firefox");
-    expect(reconcileProfileId(next).profileId).toBe(id);
+    expect(screen.queryByLabelText(en.youtube_signin.browser)).not.toBeInTheDocument();
   });
 });

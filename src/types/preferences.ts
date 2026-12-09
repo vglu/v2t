@@ -1,7 +1,4 @@
-/** Preference sheet depth (IA: Essentials / Engine / Advanced). */
-export type PrefsDepth = "essentials" | "engine" | "advanced";
-
-/** Optional scroll/highlight target inside the open depth. */
+/** Optional field the settings screen is asked to show. */
 export type PrefsFocus =
   | "output-dir"
   | "whisper-model"
@@ -12,6 +9,5 @@ export type PrefsFocus =
   | null;
 
 export type PrefsTarget = {
-  depth: PrefsDepth;
   focus?: PrefsFocus;
 };

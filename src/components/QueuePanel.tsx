@@ -13,7 +13,6 @@ import {
 import { GPU_FALLBACK_MARK, redactSecrets } from "../lib/errorCatalog";
 import {
   briefFromTranscript,
-  estimateOcrBatch,
   openSessionLog,
   resolveCastboxChannel,
   saveFailedLinks,
@@ -33,14 +32,13 @@ import {
   quickToggleBrief,
   quickToggleWebVtt,
 } from "../lib/effectiveSettings";
-import { reconcileProfileId } from "../lib/profiles";
 import { briefServiceReady, isLocalAddress } from "../lib/briefService";
 import { createQueue, recordTitle } from "../lib/queueLifecycle/queue";
 import { tauriStages, tauriStore } from "../lib/queueLifecycle/tauriAdapter";
 import type { NewSource, Outcome, QueueLogEntry } from "../lib/queueLifecycle/types";
 import type { JobProgressSnapshot, QueueItem, Scenario, SubtaskStatus } from "../types/queue";
 import { itemStatus } from "../types/queue";
-import type { AppSettings, CostEstimate } from "../types/settings";
+import type { AppSettings } from "../types/settings";
 import { Modal } from "./Modal";
 import { QueueLoadError } from "./QueueLoadError";
 import { useSendConsent } from "./SendConsent";
@@ -231,8 +229,6 @@ export function QueuePanel({
   /** The row whose Retry could not delete its old files. */
   const [retryError, setRetryError] = useState<QueueItem | null>(null);
   const [logVisible, setLogVisible] = useState(false);
-  const [showDownloadPercents, setShowDownloadPercents] = useState(false);
-  const [ocrEstimate, setOcrEstimate] = useState<CostEstimate | null>(null);
   useEffect(() => {
     if (logLinesRef) logLinesRef.current = logLines;
   }, [logLines, logLinesRef]);
@@ -290,24 +286,6 @@ export function QueuePanel({
     briefItemIds: briefRetries,
     runItemIds,
   } = useSyncExternalStore(queue.subscribe, queue.getSnapshot);
-
-  useEffect(() => {
-    const IMAGE_DOC_EXTS = new Set([
-      "jpg", "jpeg", "png", "gif", "webp", "bmp", "tiff", "tif", "pdf", "docx",
-    ]);
-    function isVisionSource(src: string) {
-      const ext = src.split(".").pop()?.toLowerCase() ?? "";
-      return IMAGE_DOC_EXTS.has(ext);
-    }
-    const ocrSources = items
-      .filter((j) => j.acquire.status === "pending" && isVisionSource(j.source))
-      .map((j) => j.source);
-    if (ocrSources.length === 0 || settings.visionMode !== "gemini") {
-      setOcrEstimate(null);
-      return;
-    }
-    estimateOcrBatch(ocrSources).then((est) => setOcrEstimate(est ?? null));
-  }, [items, settings.visionMode]);
 
   const appendLog = useCallback((words: string) => {
     // The log is a detail too: keys and tokens stay out of it and of its file.
@@ -1037,10 +1015,11 @@ export function QueuePanel({
     setChoice(itemId);
   }
 
-  const visibleLogLines = useMemo(() => {
-    if (showDownloadPercents) return logLines;
-    return logLines.filter((l) => !YT_DLP_PERCENT_LINE_RE.test(l));
-  }, [logLines, showDownloadPercents]);
+  // Progress in percent is on the record itself (decision 58): the log has no such lines.
+  const visibleLogLines = useMemo(
+    () => logLines.filter((l) => !YT_DLP_PERCENT_LINE_RE.test(l)),
+    [logLines],
+  );
 
   const draft = useMemo(() => readLinks(urlDraft), [urlDraft]);
   const pendingUrlCount = draft.links.length;
@@ -1098,15 +1077,8 @@ export function QueuePanel({
     unsupportedUrlItems,
   ]);
 
+  // No TXT plaque (owner decision № 26): the text is always saved; Settings says so.
   const outputFormatChips = [
-    {
-      id: "txt",
-      label: t("format.txt"),
-      kind: "txt" as const,
-      pressed: true,
-      disabled: true,
-      title: t("profile.chip_txt_always"),
-    },
     {
       id: "vtt",
       label: t("format.vtt"),
@@ -1179,7 +1151,7 @@ export function QueuePanel({
       } else {
         next.keepMediaInfo = !settings.keepMediaInfo;
       }
-      void onPersistSettings(reconcileProfileId(next));
+      void onPersistSettings(next);
     },
     [onPersistSettings, queue, settings],
   );
@@ -1188,7 +1160,7 @@ export function QueuePanel({
     if (!onPersistSettings) return;
     setBriefPrivacyPending(false);
     queue.setScenarioForPending("summary");
-    void onPersistSettings(reconcileProfileId(confirmBriefPrivacy(settings)));
+    void onPersistSettings(confirmBriefPrivacy(settings));
   }, [onPersistSettings, queue, settings]);
 
   const handleBriefPrivacyCancel = useCallback(() => {
@@ -1652,10 +1624,9 @@ export function QueuePanel({
                       disabled={chip.disabled}
                       title={chip.title}
                       data-testid={`output-chip-${chip.id}`}
-                      onClick={() => {
-                        if (chip.id === "txt") return;
-                        toggleOutputChip(chip.id as "vtt" | "video" | "audio" | "info" | "brief");
-                      }}
+                      onClick={() =>
+                        toggleOutputChip(chip.id as "vtt" | "video" | "audio" | "info" | "brief")
+                      }
                     >
                       {chip.label}
                     </button>
@@ -1693,21 +1664,6 @@ export function QueuePanel({
               </button>
             ) : null}
           </div>
-
-          {ocrEstimate !== null && ocrEstimate.imageCount > 0 && (
-            <div className="ocr-cost-badge">
-              🖼{" "}
-              {t("ocr_cost.images", { count: ocrEstimate.imageCount })}
-              {` — ${t("ocr_cost.estimate", {
-                cost: (settings.geminiModel === "gemini-2.5-flash-lite"
-                  ? ocrEstimate.flashLiteCostUsd
-                  : ocrEstimate.flashCostUsd
-                ).toFixed(4),
-              })}`}
-              {settings.geminiFreeTier &&
-                ` | ${t("ocr_cost.free_tier", { minutes: Math.ceil(ocrEstimate.freeTierSeconds / 60) })}`}
-            </div>
-          )}
 
           {/* The pinned row is the end of the screen, so it stands in one place
               whether the screen is empty or filled. */}
@@ -1841,14 +1797,6 @@ export function QueuePanel({
             </button>
             {logVisible ? (
               <div className="log-header-actions">
-                <label className="log-filter">
-                  <input
-                    type="checkbox"
-                    checked={showDownloadPercents}
-                    onChange={(e) => setShowDownloadPercents(e.target.checked)}
-                  />
-                  <span>{t("log.show_percents")}</span>
-                </label>
                 <button type="button" onClick={() => void openLogFile()}>
                   {t("log.open_file")}
                 </button>
@@ -1875,18 +1823,4 @@ export function QueuePanel({
       </div>
     </section>
   );
-}
-
-/** Strip `list=` from a YouTube watch URL so retry enqueues a single video,
- * not the whole playlist again. */
-export function stripPlaylistParams(url: string): string {
-  try {
-    const u = new URL(url);
-    u.searchParams.delete("list");
-    u.searchParams.delete("index");
-    u.searchParams.delete("start_radio");
-    return u.toString();
-  } catch {
-    return url;
-  }
 }

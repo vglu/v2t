@@ -27,7 +27,6 @@ export const SUPPORTED_LANGUAGES = ["en", "uk", "ru", "de", "es", "fr", "pl", "p
 export type SupportedLanguage = (typeof SUPPORTED_LANGUAGES)[number];
 export const I18N_NAMESPACES = [
   "common",
-  "onboarding",
   "settings",
   "queue",
   "readiness",

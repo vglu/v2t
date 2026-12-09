@@ -9,7 +9,7 @@
   },
   "empty_hint": {
     "ready_when_you_are": "<strong>Listo cuando lo estés.</strong> Suelta archivos o carpetas aquí, pega enlaces de videos o usa los botones a continuación — luego presiona <strong>Iniciar la cola</strong>.",
-    "finish_setup_first": "<strong>Finalice la configuración primero.</strong> Siga la lista de verificación (puntos verdes). Abra <strong>Ajustes</strong> si falta algo, o use el <strong>Guía de configuración</strong> para un corto recorrido."
+    "finish_setup_first": "<strong>Finalice la configuración primero.</strong> Siga la lista de verificación (puntos verdes). Abra <strong>Ajustes</strong> si falta algo."
   },
   "drop_zone": "Arrastra archivos o carpetas aquí (el arrastre nativo usa rutas del sistema).",
   "btn": {
@@ -37,7 +37,6 @@
   "log": {
     "show": "Mostrar registro ▾",
     "hide": "Ocultar registro ▴",
-    "show_percents": "Mostrar porcentaje de descarga %",
     "open_file": "Abrir archivo de registro",
     "copy": "Copiar",
     "empty": "Cola vacía"

@@ -58,6 +58,21 @@ async function open() {
   await settle();
 }
 
+describe("the feed: link or file (owner decision № 43)", () => {
+  it("marks each row as a link or a file, with a name a screen reader can say", async () => {
+    stored = [
+      record("web", "done", "done"),
+      { ...record("disk", "done", "done"), kind: "file", source: "C:\\Videos\\disk.mp4" },
+    ];
+    await open();
+    const rows = within(feed()).getAllByTestId("queue-row");
+    expect(within(rows[0]).getByTestId("feed-kind")).toHaveTextContent("Link");
+    expect(within(rows[1]).getByTestId("feed-kind")).toHaveTextContent("File");
+    // The glyph itself is decoration; the name comes from the text.
+    expect(within(rows[0]).getByTestId("feed-kind").querySelector("[aria-hidden=true]")).not.toBeNull();
+  });
+});
+
 describe("the feed", () => {
   it("lists every stored record with its state and opens the chosen one", async () => {
     await open();

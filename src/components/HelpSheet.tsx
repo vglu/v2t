@@ -8,7 +8,6 @@ type Props = {
   open: boolean;
   onClose: () => void;
   onOpenPreferences?: () => void;
-  onOpenSetup?: () => void;
   /** Shows one field of the settings screen. */
   onOpenSetting?: (key: SettingKey) => void;
 };
@@ -22,7 +21,6 @@ export function HelpSheet({
   open,
   onClose,
   onOpenPreferences,
-  onOpenSetup,
   onOpenSetting,
 }: Props) {
   const { t: help } = useTranslation("help");
@@ -175,16 +173,6 @@ export function HelpSheet({
                 onClick={leave(onOpenPreferences)}
               >
                 {t("open_preferences")}
-              </button>
-            ) : null}
-            {onOpenSetup ? (
-              <button
-                type="button"
-                className="ghost"
-                data-testid="help-open-setup"
-                onClick={leave(onOpenSetup)}
-              >
-                {t("open_setup")}
               </button>
             ) : null}
           </div>

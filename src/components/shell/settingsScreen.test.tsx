@@ -128,11 +128,11 @@ describe("the settings screen", () => {
     expect(shownIn("settings-advanced").filter((k) => k !== "whisperAcceleration")).toEqual(expected);
   });
 
-  it("keeps the old window reachable for what the screen cannot do yet", async () => {
+  it("has no way into an old window: everything it did is on this screen", async () => {
     await openSettings();
     await click(advancedButton());
-    await click(screen.getByRole("button", { name: words.old_settings }));
-    expect(screen.getByTestId("preferences-sheet")).toBeInTheDocument();
+    expect(screen.queryByTestId("settings-open-old")).toBeNull();
+    expect(screen.queryByTestId("preferences-sheet")).toBeNull();
   });
 });
 

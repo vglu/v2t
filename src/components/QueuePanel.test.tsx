@@ -36,7 +36,6 @@ vi.mock("../lib/invokeSafe", async () => ({
     const { status, items } = await loadUiQueue();
     return { status, ...storedState<{ id: string }>(items) };
   }),
-  estimateOcrBatch: vi.fn().mockResolvedValue(null),
   scanMediaFolder: vi.fn().mockResolvedValue(null),
   expandMediaPaths: vi.fn().mockResolvedValue(null),
   cancelQueueJob: vi.fn().mockResolvedValue(undefined),
@@ -429,8 +428,8 @@ describe("QueuePanel", () => {
       />,
     );
 
-    expect(screen.getByTestId("output-chip-txt")).toBeDisabled();
-    expect(screen.getByTestId("output-chip-txt")).toHaveAttribute("aria-pressed", "true");
+    // Owner decision № 26: the TXT plaque is gone (the text is always saved; Settings says so).
+    expect(screen.queryByTestId("output-chip-txt")).toBeNull();
     expect(screen.getByTestId("output-chip-vtt")).toHaveAttribute("aria-pressed", "false");
 
     await user.click(screen.getByTestId("output-chip-vtt"));

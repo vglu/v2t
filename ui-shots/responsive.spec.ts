@@ -72,10 +72,6 @@ type Case = {
   /** What has just been said and must not lie under a pinned row: in sight as the screen opens. */
   said?: string;
 };
-/** The old window: its bar of saving. The wizard: its row of steps. */
-const OLD = [".preferences-savebar button", ".preferences-close"];
-const WIZARD = [".onboarding-actions button", ...PRIMARY];
-
 /**
  * Every screen of `screens.ts` is checked, a new one too. A screen that cannot be
  * checked at all is named here with the reason.
@@ -92,8 +88,6 @@ const MAIN: Array<[RegExp, string[] | null]> = [
   // person lands, not at the top of the page.
   [/^(settings-.*|signin-.*|send-consents|components-.*)$/, SETTINGS],
   [/^help(-.*)?$/, HELP],
-  [/^prefs(-.*)?$/, OLD],
-  [/^wizard$/, WIZARD],
   [/^(record-error|error-.*)$/, RETRY],
 ];
 
