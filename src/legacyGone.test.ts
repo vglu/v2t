@@ -9,6 +9,7 @@ import help from "./components/HelpSheet.tsx?raw";
 import queue from "./components/QueuePanel.tsx?raw";
 import settingsScreen from "./components/shell/SettingsScreen.tsx?raw";
 import app from "./App.tsx?raw";
+import { REMOVED_KEYS } from "./locales/removedKeys";
 
 const modules = Object.keys({
   ...import.meta.glob("./components/*.tsx"),
@@ -89,6 +90,22 @@ describe("the keys, styles and wrappers of the removed windows are gone", () => 
     expect(types).not.toMatch(/CostEstimate|DownloadedMediaTools|DownloadedWhisperCli|InstalledDeno/);
     const prefs = (await import("./types/preferences.ts?raw")).default;
     expect(prefs).not.toContain("PrefsDepth");
+  });
+});
+
+describe("card 109: dead texts are gone from every language", () => {
+  it("lists a few hundred keys, so the check below is not empty", () => {
+    expect(REMOVED_KEYS.length).toBeGreaterThan(150);
+  });
+
+  it.each(LANGS)("%s: holds none of the keys no screen reads", (lang) => {
+    const held = new Set<string>();
+    for (const [file, tree] of Object.entries(everyLocale)) {
+      const match = file.match(/^\.\/locales\/(\w+)\/(\w+)\.json$/);
+      if (!match || match[1] !== lang) continue;
+      for (const key of flat(tree)) held.add(`${match[2]}.${key}`);
+    }
+    expect(REMOVED_KEYS.filter((key) => held.has(key))).toEqual([]);
   });
 });
 
