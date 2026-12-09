@@ -34,6 +34,8 @@ const en = locale("en");
 const SAME_AS_EN_ALLOWED: string[] = [
   // Names, formats and units that every language writes alike (the size of the model files).
   "settings.local_whisper.model_option",
+  // Only the names of three graphics standards and the makers of video cards.
+  "settings.local_whisper.accel.vulkan",
 ];
 
 /** Words of each language that the glossary keeps out (the equivalents of «распознавание», «транскрипция», «приложение», «облако»). */
@@ -52,9 +54,13 @@ const words = (value: string) => value.split(/\s+/).filter((w) => /\p{L}/u.test(
 const placeholders = (value: string) =>
   [...value.matchAll(/\{\{\s*([^}]*?)\s*\}\}/g)].map((m) => m[1]).sort().join();
 const tags = (value: string) => [...value.matchAll(/<\/?[a-z0-9]+>/gi)].map((m) => m[0]).sort().join();
-/** Text a person reads: no {{variables}}, tags, or addresses. */
+/** Text a person reads: no {{variables}}, <code>commands</code>, tags, or addresses. */
 const prose = (value: string) =>
-  value.replace(/\{\{[^}]*\}\}/g, " ").replace(/<\/?[a-z0-9]+>/gi, " ").replace(/https?:\/\/\S+/g, " ").replace(/`[^`]*`/g, " ");
+  value
+    .replace(/<code>.*?<\/code>/g, " ")
+    .replace(/\{\{[^}]*\}\}/g, " ")
+    .replace(/<\/?[a-z0-9]+>/gi, " ")
+    .replace(/https?:\/\/\S+/g, " ");
 
 describe("card 109: the English catalog is the source", () => {
   it("is whole", () => {
