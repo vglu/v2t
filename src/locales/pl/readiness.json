@@ -1,52 +1,78 @@
 {
-  "title": "Przed rozpoczęciem",
-  "panel_aria": "Lista wymagań do ustawienia",
-  "simple": {
-    "local_only_title": "Pliki lokalne są gotowe",
-    "local_only_body": "Zainstaluj yt-dlp, aby przetwarzać linki. Pliki lokalne można uruchomić teraz."
+  "title": "Zanim zaczniesz",
+  "panel_aria": "Lista kontrolna konfiguracji",
+  "ready": {
+    "detail": "Zamiana na tekst: {{mode}}",
+    "mode": {
+      "local": "na tym komputerze",
+      "app": "w programie",
+      "online": "usługa online"
+    },
+    "tool_state": {
+      "ok": "ok",
+      "missing": "brak",
+      "unknown": "nieznane"
+    }
   },
-  "tools_unknown": "Narzędzia: nieznane (uruchom w aplikacji do wykrycia ffmpeg / yt-dlp)",
-  "tool_hint": "Wskazówka: w <strong>Ustawieniach</strong> — na Windows lub macOS użyj <strong>Pobierz ffmpeg i yt-dlp dla mnie</strong>, lub zainstaluj ręcznie.",
-  "open_settings_btn": "Otwórz Ustawienia",
+  "simple": {
+    "title": "Jeden krok konfiguracji wymaga uwagi",
+    "body": "Popraw go raz, a potem wróć i weź swój tekst.",
+    "local_only_title": "Pliki lokalne są gotowe",
+    "local_only_body": "Zainstaluj yt-dlp, aby obsługiwać linki. Pliki lokalne mogą ruszyć od razu.",
+    "details": "Szczegóły",
+    "step": {
+      "output": "Wybierz folder wyników.",
+      "ffmpeg": "Potrzebny jest program do dźwięku i obrazu.",
+      "ytdlp": "Potrzebny jest program do pobierania linków.",
+      "whisper": "Skonfiguruj zamianę na tekst na tym komputerze: program i model.",
+      "apiKey": "Wpisz klucz usługi online do zamiany na tekst."
+    },
+    "downloading": "Pobieranie: {{names}}",
+    "download_failed": "Pobieranie się nie udało.",
+    "download_failed_old": "Pobieranie się nie udało; poprzednia wersja działa."
+  },
+  "tools_unknown": "Narzędzia: nieznane (uruchom program na komputerze, aby wykryć ffmpeg / yt-dlp)",
+  "tool_hint": "Wskazówka: w <strong>Ustawienia → Zaawansowane</strong> w Windows lub macOS użyj <strong>Pobierz dla mnie ffmpeg i yt-dlp</strong> albo zainstaluj ręcznie.",
+  "open_settings_btn": "Napraw w ustawieniach",
   "row": {
     "ffmpeg": {
       "label": "ffmpeg",
-      "hint_checking": "Sprawdzanie… (uruchamiane w aplikacji desktopowej)",
-      "hint_ok": "Znaleziono — dźwięk można normalizować.",
-      "hint_missing": "Brak — zainstaluj w Ustawieniach lub umieść obok aplikacji."
+      "hint_checking": "Sprawdzam… (uruchom program na komputerze)",
+      "hint_ok": "Znaleziono — dźwięk można dopasować.",
+      "hint_missing": "Brak — zainstaluj w ustawieniach lub połóż obok programu."
     },
     "ytdlp": {
       "label": "yt-dlp",
-      "hint_checking": "Sprawdzanie…",
-      "hint_ok": "Znaleziono — adresy URL mogą być pobierane.",
-      "hint_missing": "Brak — zainstaluj w Ustawieniach lub umieść obok aplikacji."
+      "hint_checking": "Sprawdzam…",
+      "hint_ok": "Znaleziono — linki można pobierać.",
+      "hint_missing": "Brak — zainstaluj w ustawieniach lub połóż obok programu."
     },
     "output": {
-      "label": "Folder wyjściowy",
-      "hint_missing": "Nie ustawiono — wybierz folder w Ustawieniach.",
-      "hint_documents": "Ustawienia — używaj dokumentów (domyślnie). Transkrypcje zapisywane tutaj.",
-      "hint_custom": "Ustawienia — transkrypcje zostaną zapisane tutaj."
+      "label": "Folder wyników",
+      "hint_missing": "Nie ustawiono — wybierz folder w ustawieniach.",
+      "hint_documents": "Ustawiono — używane są Dokumenty (domyślnie). Teksty zapisują się tutaj.",
+      "hint_custom": "Ustawiono — teksty będą zapisywane tutaj."
     },
     "whisper_cli": {
       "label": "whisper-cli (plik wykonywalny)",
-      "hint_checking": "Sprawdzanie…",
-      "hint_ok": "Znaleziono — lokalny silnik gotowy.",
-      "hint_missing": "Brak — wybierz whisper-cli w Ustawieniach (lub umieść whisper-cli / main obok aplikacji)."
+      "hint_checking": "Sprawdzam…",
+      "hint_ok": "Znaleziono — program lokalny gotowy.",
+      "hint_missing": "Brak — wskaż whisper-cli w ustawieniach (albo połóż whisper-cli / main obok programu)."
     },
     "ggml": {
       "label": "Model Whisper (.bin)",
-      "hint_checking": "Sprawdzanie…",
-      "hint_ok": "Zweryfikowane na dysku (SHA-1) — gotowe do transkrypcji offline.",
-      "hint_missing": "Brak lub niezgodność sumy kontrolnej — użyj Pobierz / zweryfikuj model w Ustawieniach lub konfiguracji."
+      "hint_checking": "Sprawdzam…",
+      "hint_ok": "Sprawdzono na dysku (SHA-1) — gotowy do zamiany na tekst bez internetu.",
+      "hint_missing": "Brak lub suma kontrolna się nie zgadza — użyj w ustawieniach „Pobierz / sprawdź model”."
     },
     "wasm_whisper": {
-      "label": "Wbudowany Whisper (WASM)",
-      "hint": "Uruchamia się w aplikacji (Transformers.js). Pierwsza praca może pobrać model; nie wymaga klucza API ani whisper-cli."
+      "label": "Whisper w programie (WASM)",
+      "hint": "Działa w programie (Transformers.js). Pierwsze zadanie może pobrać model; nie jest potrzebny klucz ani whisper-cli."
     },
     "api_key": {
-      "label": "Klucz API w chmurze",
-      "hint_ok": "Zapisane w bezpiecznym magazynie systemu operacyjnego — gotowe do transkrypcji w chmurze.",
-      "hint_missing": "Brak — dodaj swój klucz w Ustawieniach (nie używany dla lokalnego Whisper)."
+      "label": "Klucz usługi online",
+      "hint_ok": "Zapisano w bezpiecznym magazynie systemu — usługa online gotowa.",
+      "hint_missing": "Brak — dodaj swój klucz w ustawieniach (nie jest używany z lokalnym Whisper)."
     }
   }
 }
