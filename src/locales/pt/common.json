@@ -1,26 +1,105 @@
 {
+  "preferences": {
+    "open": "Configurações"
+  },
   "header": {
-    "lang_aria": "Idioma da interface",
+    "lang_aria": "Idioma",
     "help_label": "Ajuda",
     "help_title": "Como usar o Video to Text",
-    "help_aria": "Abrir ajuda"
+    "help_aria": "Abrir a ajuda"
   },
   "toast": {
     "saved": "Configurações salvas.",
     "save_failed": "Não foi possível salvar as configurações."
   },
+  "youtube_signin": {
+    "title": "Login no YouTube",
+    "intro": "O YouTube muitas vezes se recusa a entregar vídeos a um programa de download que não está conectado. O v2t pode usar o login que o seu navegador já tem.",
+    "toggle": "Usar o login do meu navegador",
+    "reads": "Só os dados de login do navegador (cookies) são lidos, não as senhas. O v2t não os guarda; enquanto isto estiver desligado, nada é lido.",
+    "more": "Mais",
+    "separate_account": "É melhor uma conta separada: o site pode limitar uma conta que baixa muito. Não use a conta do seu blog.",
+    "browser": "Navegador",
+    "profile": "Perfil do navegador",
+    "profile_default": "O que o navegador abre por padrão",
+    "looking": "Procurando {{browser}}…",
+    "found": "{{browser}} foi encontrado neste computador.",
+    "not_found": "{{browser}} não foi encontrado neste computador. Instale-o e entre no YouTube nele, ou escolha outro navegador.",
+    "look_failed": "Não foi possível ver se {{browser}} está aqui. Feche-o e abra estas configurações de novo.",
+    "close_firefox": "É melhor fechar o Firefox antes de verificar e baixar.",
+    "prefer_firefox": "No Windows, Chrome, Edge e Brave muitas vezes não deixam usar o login deles. O Firefox é mais confiável.",
+    "check": "Verificar",
+    "checking": "Verificando, leva até um minuto…",
+    "cancel": "Cancelar a verificação",
+    "details": "Detalhes técnicos",
+    "use_firefox": "Usar o Firefox",
+    "why_firefox": "Assim o YouTube tem menos chance de achar que você é um robô.",
+    "firefox_chosen": "O Firefox foi escolhido. Nada se repete sozinho: verifique ou inicie o download de novo quando estiver pronto.",
+    "result": {
+      "ok": {
+        "what": "O YouTube respondeu à verificação.",
+        "todo": "Se você mudou a escolha, salve as configurações e depois baixe. A verificação abre um vídeo público, então não prova que você está conectado."
+      },
+      "browserNotFound": {
+        "what": "O navegador ou o perfil dele não foi encontrado.",
+        "todo": "Instale o navegador, abra-o uma vez e entre no YouTube, ou escolha outro navegador ou perfil."
+      },
+      "cookieStoreLocked": {
+        "what": "O navegador não deixou ler os seus cookies.",
+        "todo": "Feche o navegador por completo e verifique de novo. Se for Chrome, Edge ou Brave, use o Firefox."
+      },
+      "rateLimited": {
+        "what": "O YouTube pede que você espere (não é culpa sua).",
+        "todo": "Espere cerca de uma hora antes de tentar de novo. Entrar com uma conta separada no Firefox pode ajudar."
+      },
+      "botCheck": {
+        "what": "O YouTube quer uma prova de que você não é um robô.",
+        "todo": "Entre no YouTube no Firefox com uma conta separada, feche o Firefox e tente de novo."
+      },
+      "signInRequired": {
+        "what": "O YouTube só entrega este vídeo a quem está conectado.",
+        "todo": "Entre no YouTube no Firefox, feche o Firefox e tente de novo."
+      },
+      "notSignedIn": {
+        "what": "O login do YouTube neste navegador está ausente ou vencido.",
+        "todo": "Abra o navegador, entre no YouTube de novo, feche-o e verifique."
+      },
+      "ytdlpOutdated": {
+        "what": "O programa de download é velho demais para o YouTube de hoje.",
+        "todo": "Atualize o programa de download na seção de ferramentas de mídia das configurações e verifique de novo."
+      },
+      "offline": {
+        "what": "O YouTube não respondeu.",
+        "todo": "Verifique a conexão com a internet, a VPN ou o proxy e tente de novo."
+      },
+      "unknown": {
+        "what": "A verificação falhou por um motivo que o v2t não reconhece.",
+        "todo": "Tente mais tarde. Se acontecer de novo, atualize o programa de download."
+      },
+      "failed": {
+        "what": "Não foi possível executar a verificação.",
+        "todo": "Abra os detalhes técnicos. Em geral falta o programa de download ou o perfil escolhido não existe mais."
+      }
+    }
+  },
+  "cookies_notice": {
+    "text": "O v2t não lê mais os cookies do navegador, a menos que você escolha o navegador. Se um link precisar do seu login, escolha o navegador nas configurações.",
+    "dismiss": "Entendi"
+  },
   "settings_load": {
-    "error_title": "Não foi possível ler suas configurações",
-    "error_body": "Enquanto não forem lidas, nada será salvo: o arquivo de configurações e as chaves ficam como estão. O arquivo de configurações e a cópia da versão anterior são indicados abaixo. Corrija ou restaure o arquivo e clique em “Tentar novamente”. A nova tentativa descarta as alterações feitas nesse intervalo.",
+    "error_title": "Não foi possível ler as suas configurações",
+    "error_body": "Nada será salvo até que sejam lidas, então o seu arquivo de configurações e as suas chaves ficam como estão. O arquivo de configurações e a cópia da versão anterior estão indicados abaixo. Conserte ou restaure o arquivo e clique em “Tentar novamente”. Tentar novamente descarta as mudanças feitas nesse meio-tempo.",
     "retry": "Tentar novamente",
     "retrying": "Lendo…",
-    "save_blocked": "Não salvo: suas configurações ainda não foram lidas.",
-    "unread_title": "Não foi possível ler algumas chaves do cofre de credenciais do sistema",
-    "unread_body": "{{keys}}. Deixar o campo vazio não altera nem exclui a chave salva. A chave que você digitar é salva normalmente. Reinicie o aplicativo para tentar lê-las novamente.",
+    "save_blocked": "Não salvo: as suas configurações ainda não foram lidas.",
+    "unread_title": "Algumas chaves não puderam ser lidas do cofre de credenciais do sistema",
+    "unread_body": "{{keys}}. Deixar um campo assim vazio não altera nem apaga a chave guardada. Uma chave digitada é salva como de costume. Reinicie o programa para tentar lê-las de novo.",
     "secret": {
       "apiKey": "Chave de API",
       "geminiApiKey": "Chave de API do Gemini",
-      "hfToken": "Token do Hugging Face"
+      "hfToken": "Token do Hugging Face",
+      "apiBearerToken": "Token da API REST",
+      "briefApiKey": "Chave do serviço de resumos"
     }
   }
 }
