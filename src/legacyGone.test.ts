@@ -42,6 +42,55 @@ describe("the texts no longer send a person to the removed wizard", () => {
   });
 });
 
+const everyLocale = import.meta.glob<Tree>("./locales/*/*.json", { eager: true, import: "default" });
+function flat(tree: Tree, prefix = "", out: string[] = []): string[] {
+  for (const [key, value] of Object.entries(tree)) {
+    const path = prefix ? `${prefix}.${key}` : key;
+    if (typeof value === "string") out.push(path);
+    else flat(value, path, out);
+  }
+  return out;
+}
+/** Keys of the removed windows: no language keeps them (card 110, round 2). */
+const GONE_KEYS: Array<[namespace: string, key: RegExp]> = [
+  ["settings", /^screen\.old_settings/],
+  ["settings", /^rest\.(old_|msg_)/],
+  ["help", /^open_setup$/],
+  ["help", /profiles_(title|note)$/],
+  ["queue", /^log\.show_percents$/],
+  ["queue", /^ocr_cost\./],
+  ["common", /^header\.setup_guide_/],
+  ["common", /^preferences\.(?!open$)/],
+];
+
+describe("the keys, styles and wrappers of the removed windows are gone", () => {
+  it.each(LANGS)("%s: no key of the old settings window, wizard, profiles, price estimate", (lang) => {
+    const left = Object.entries(everyLocale).flatMap(([file, tree]) => {
+      const match = file.match(/^\.\/locales\/(\w+)\/(\w+)\.json$/);
+      if (!match || match[1] !== lang) return [];
+      return flat(tree)
+        .filter((key) => GONE_KEYS.some(([ns, re]) => ns === match[2] && re.test(key)))
+        .map((key) => `${match[2]}.${key}`);
+    });
+    expect(left).toEqual([]);
+  });
+
+  it("has no style of the wizard, the profile bar, the save bar of the old window", async () => {
+    const css = (await import("./App.css?raw")).default;
+    expect(css).not.toMatch(/\.onboarding-/);
+    expect(css).not.toMatch(/\.preferences-(profile|depth-tab|savebar|save-|close-confirm)/);
+  });
+
+  it("has no wrapper for a command only the old window called, and no unused type", async () => {
+    const invoke = (await import("./lib/invokeSafe.ts?raw")).default;
+    expect(invoke).not.toMatch(/installDeno|downloadMediaTools|downloadWhisperCli/);
+    const types = (await import("./types/settings.ts?raw")).default;
+    expect(types).not.toMatch(/CostEstimate|DownloadedMediaTools|DownloadedWhisperCli|InstalledDeno/);
+    const prefs = (await import("./types/preferences.ts?raw")).default;
+    expect(prefs).not.toContain("PrefsDepth");
+  });
+});
+
 describe("the old interface is gone", () => {
   it.each([
     "SettingsPanel",

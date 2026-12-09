@@ -145,10 +145,7 @@ describe("ReadinessPanel", () => {
     expect(screen.getByTestId("readiness-open-settings")).toHaveClass("link-button");
     await user.click(screen.getByTestId("readiness-open-settings"));
     expect(fn).toHaveBeenCalledOnce();
-    expect(fn).toHaveBeenCalledWith({
-      depth: "essentials",
-      focus: "output-dir",
-    });
+    expect(fn).toHaveBeenCalledWith({ focus: "output-dir" });
   });
 
   it("Fix targets Advanced ffmpeg when output is set but ffmpeg missing", async () => {
@@ -176,6 +173,6 @@ describe("ReadinessPanel", () => {
       />,
     );
     await user.click(screen.getByTestId("readiness-open-settings"));
-    expect(fn).toHaveBeenCalledWith({ depth: "advanced", focus: "ffmpeg" });
+    expect(fn).toHaveBeenCalledWith({ focus: "ffmpeg" });
   });
 });
