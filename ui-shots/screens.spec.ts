@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 import { mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { checkFocus, checkLayout } from "./checks";
-import { matrix, skipped } from "./matrix";
+import { matrix, otherLanguages, otherScreens, skipped } from "./matrix";
 import { baseSettings, screens } from "./screens";
 import { installTauriMock } from "./tauriMock";
 
@@ -19,10 +19,21 @@ for (const line of skipped) {
   test.skip(`matrix: ${line}`, () => {});
 }
 
+type Language = (typeof matrix.languages)[number] | (typeof otherLanguages)[number];
+/** Every language over the whole matrix, and the other five in their narrow group. */
+const combos: Array<{ name: string; language: Language; theme: "light" | "dark"; skin: "paper" | "studio" }> = [];
 for (const name of names) {
-  for (const language of matrix.languages) {
-    for (const theme of matrix.themes) {
-      for (const skin of screens[name].skins ?? matrix.skins) {
+  for (const skin of screens[name].skins ?? matrix.skins) {
+    for (const language of matrix.languages) {
+      for (const theme of matrix.themes) combos.push({ name, language, theme, skin });
+    }
+  }
+  if (otherScreens.includes(name) && (screens[name].skins ?? matrix.skins).includes("paper")) {
+    for (const language of otherLanguages) combos.push({ name, language, theme: "light", skin: "paper" });
+  }
+}
+
+for (const { name, language, theme, skin } of combos) {
         for (const size of matrix.sizes) {
           const shot = `${name}--${language}--${theme}-${skin}--${size.width}x${size.height}`;
           test(shot, async ({ page }) => {
@@ -57,7 +68,4 @@ for (const name of names) {
             expect(problems, problems.join("\n")).toEqual([]);
           });
         }
-      }
-    }
-  }
 }

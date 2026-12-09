@@ -11,6 +11,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { otherLanguages, otherScreens } from "./matrix";
 import { baseSettings, screens } from "./screens";
 import { installTauriMock } from "./tauriMock";
 
@@ -53,6 +54,10 @@ const sizes = [...widths.flatMap((width) => heights.map((height) => ({ width, he
 /** The work area of a 1280×720 screen at 150%: the taskbar takes the rest of 480. */
 const scaled = { width: 853, height: 440 };
 const languages = ["en", "ru", "uk"] as const;
+/** Card 109: de, es, fr, pl, pt are checked on the main screens only, not on all of them. */
+const everyLanguage = [...languages, ...otherLanguages] as const;
+type Language = (typeof everyLanguage)[number];
+const languagesOf = (name: string): readonly Language[] => (otherScreens.includes(name) ? everyLanguage : languages);
 const LOW = 660;
 const out = path.join(".scratch", "screens", "responsive");
 
@@ -283,7 +288,7 @@ const settle = (page: Page) =>
     () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(null)))),
   );
 
-async function openScreen(page: Page, name: string, language: (typeof languages)[number]) {
+async function openScreen(page: Page, name: string, language: Language) {
   const screen = screens[name];
   const settings = baseSettings({ uiLanguage: language, uiTheme: "light", uiSkin: "paper" });
   await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "light" });
@@ -322,7 +327,7 @@ async function checkSizes(page: Page, item: Case, list: Array<{ width: number; h
 }
 
 /** The window is of this size when the thing is said: where it lands is what the person sees. */
-async function saidInSight(page: Page, name: string, selector: string, language: (typeof languages)[number]) {
+async function saidInSight(page: Page, name: string, selector: string, language: Language) {
   await page.setViewportSize({ width: 800, height: 600 });
   await openScreen(page, name, language);
   const hidden = await page.locator(selector).evaluate((el) => {
@@ -344,7 +349,7 @@ async function at(
   page: Page,
   name: string,
   size: { width: number; height: number },
-  language: (typeof languages)[number] = "ru",
+  language: Language = "ru",
 ) {
   await page.setViewportSize(size);
   await openScreen(page, name, language);
@@ -456,7 +461,7 @@ for (const language of PSEUDO ? [] : languages) {
 }
 
 for (const item of PSEUDO ? [] : cases) {
-  for (const language of languages) {
+  for (const language of languagesOf(item.name)) {
     test(`${item.name}--${language}`, async ({ page }) => {
       test.setTimeout(120_000);
       await page.setViewportSize({ width: 375, height: 800 });
