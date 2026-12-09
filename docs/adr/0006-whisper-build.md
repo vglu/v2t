@@ -74,8 +74,30 @@ without an answer (then no card is known).
   **Proposed to the owner:** artifact attestation; it needs `id-token: write` and
   `attestations: write`, so it is an owner/CI decision (cards 118, 123).
 - The macOS binaries are not signed or notarized (card 124).
-- The Vulkan SDK parts are downloaded and built by `humbletim/setup-vulkan-sdk` during the run;
-  no checksum of what it downloads is checked. The action is pinned, its downloads are not. The
-  SDK cache is off.
+- The Vulkan SDK installer is downloaded from LunarG during the run and compared with the sum
+  LunarG publishes (`VULKAN_SDK_SHA256`, taken on 2026-12-10 from the same host, so it proves the
+  file was not damaged, not who made it). No third-party action, no cache.
 - Any failure of a CUDA or Vulkan run costs one repeat on the processor, also a failure that has
   nothing to do with the video card (a broken input file, a wrong model).
+
+## First run (2026-12-10, whisper.cpp v1.9.6)
+
+Run 48420250885 on a temporary branch (a workflow file must be on `main` to be started by hand, so a
+copy with a push trigger on one branch was used; the branch was deleted afterwards). All four
+builds passed after three fixes found by the first runs: `unzip` missing on the runner (the action
+is gone now), the `macos-14` label (now `macos-15`, also arm64), and the Vulkan SDK source.
+
+| Artifact | SHA-256 of the zip | Zip size |
+|---|---|---|
+| whisper-cli-v1.9.6-windows-x64-cpu.zip | 3e3a3b8fc28f41bc7e7f4d4b1244709dd16ef1329f85e352c0a4a33a6639addc | 1121350 |
+| whisper-cli-v1.9.6-windows-x64-vulkan.zip | 45637b3399fb41a7b2fe1e31fbebf4165ffde788e865ca5d14a0d869aad5ab21 | 13587348 |
+| whisper-cli-v1.9.6-macos-arm64.zip | d1d1c21cc50a55e544775ea70dc940f10a91fc54d784bdfa0c98a1504f80c8ef | 2133499 |
+| whisper-cli-v1.9.6-macos-x64.zip | ecd4167ed61ef516374590b2e9b2992fdaf85b107a8d9a86ed5c115851c73f92 | 2320145 |
+
+Windows zips hold `whisper-cli.exe` and `LICENSES.txt`; the Vulkan exe imports only
+`vulkan-1.dll` (comes with the video driver), `KERNEL32.dll` and `ADVAPI32.dll`. The macOS zips
+hold `whisper-cli` and `LICENSES.txt`. Not yet run on a real computer or with a video card.
+
+**Not in the manifest yet.** A workflow artifact needs a GitHub login to download, so the app
+cannot fetch it. The files must be published at a public address first (for example as assets of a
+release of this repository): an owner decision, because a release is public and permanent.
