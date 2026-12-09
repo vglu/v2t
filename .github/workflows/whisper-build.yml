@@ -39,38 +39,26 @@ jobs:
         shell: bash
         run: test "$(git -C whisper.cpp rev-parse HEAD)" = "$WHISPER_COMMIT"
 
-      # The Vulkan SDK action calls `unzip`, which the windows-2022 image no longer has.
-      # This stand-in uses PowerShell, which is always there; it only handles `unzip -d DIR FILE`.
-      - name: Provide unzip
-        if: matrix.variant == 'vulkan'
-        shell: bash
-        run: |
-          shim="$RUNNER_TEMP/shim"
-          mkdir -p "$shim"
-          cat > "$shim/unzip" <<'EOF'
-          #!/usr/bin/env bash
-          dest=""; file=""
-          while [ $# -gt 0 ]; do
-            case "$1" in
-              -d) dest="$2"; shift 2 ;;
-              -q|-o|-qq) shift ;;
-              *) file="$1"; shift ;;
-            esac
-          done
-          mkdir -p "$dest"
-          powershell -NoProfile -Command "Expand-Archive -Force -LiteralPath '$(cygpath -w "$file")' -DestinationPath '$(cygpath -w "$dest")'"
-          EOF
-          chmod +x "$shim/unzip"
-          echo "$shim" >> "$GITHUB_PATH"
-
+      # The Vulkan SDK comes straight from LunarG (the publisher of the SDK). The installer is
+      # compared with the sum LunarG published for it; a different file stops the build.
+      # No cache and no third-party action: these files go into a release.
       - name: Vulkan SDK
         if: matrix.variant == 'vulkan'
-        uses: humbletim/setup-vulkan-sdk@c25f41106918cde0bf347e6f201277392b3a9e9d # v1.2.1
-        with:
-          vulkan-query-version: 1.4.313.0
-          vulkan-components: Vulkan-Headers, Vulkan-Loader, SPIRV-Headers, SPIRV-Tools, Glslang, Shaderc
-          # No cache: these files go into a release, and a cache can be filled by an earlier run.
-          vulkan-use-cache: false
+        shell: pwsh
+        env:
+          VULKAN_SDK_VERSION: 1.4.313.0
+          VULKAN_SDK_SHA256: b643ca8ab4aea5c47b9c4e021a0b33b3a13871bf1d8131e162a9e48c257c4694
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = "$env:RUNNER_TEMPulkansdk.exe"
+          Invoke-WebRequest -Uri "https://sdk.lunarg.com/sdk/download/$env:VULKAN_SDK_VERSION/windows/vulkansdk-windows-X64-$env:VULKAN_SDK_VERSION.exe" -OutFile $exe
+          $got = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          if ($got -ne $env:VULKAN_SDK_SHA256) { throw "Vulkan SDK installer sum differs: $got" }
+          Start-Process -FilePath $exe -ArgumentList '--accept-licenses','--default-answer','--confirm-command','install' -Wait
+          $root = "C:\VulkanSDK\$env:VULKAN_SDK_VERSION"
+          if (-not (Test-Path "$root\Bin\glslc.exe")) { throw 'glslc not found after the install' }
+          "VULKAN_SDK=$root" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          "$root\Bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
 
       - name: Check the shader compiler
         if: matrix.variant == 'vulkan'

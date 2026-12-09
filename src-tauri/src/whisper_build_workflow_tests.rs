@@ -6,7 +6,6 @@ const WHISPER_COMMIT: &str = "96ec4d9823e9d0211944172da35f9f29134af990";
 const ACTIONS: &[&str] = &[
     "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
     "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
-    "humbletim/setup-vulkan-sdk@c25f41106918cde0bf347e6f201277392b3a9e9d",
 ];
 
 /// The workflow without comment lines.
@@ -72,13 +71,16 @@ fn card114_workflow_builds_the_pinned_whisper_commit() {
     assert_eq!(text.matches("rev-parse HEAD").count(), checkouts);
 }
 
-/// What goes into a release is not built from a cache an earlier run could have filled.
+/// What goes into a release is not built from a cache an earlier run could have filled, nor with a
+/// third-party action: the Vulkan SDK installer comes from LunarG and is checked against its sum.
 #[test]
-fn card114_workflow_does_not_cache_the_vulkan_sdk() {
+fn card114_workflow_checks_the_vulkan_sdk_installer_against_its_sum() {
     let text = workflow();
-    let setups = text.matches("uses: humbletim/setup-vulkan-sdk@").count();
-    assert_eq!(text.matches("vulkan-use-cache: false").count(), setups);
-    assert!(!text.contains("vulkan-use-cache: true"));
+    assert!(!text.contains("setup-vulkan-sdk"));
+    assert!(!text.contains("actions/cache"));
+    assert!(text.contains("VULKAN_SDK_SHA256: b643ca8ab4aea5c47b9c4e021a0b33b3a13871bf1d8131e162a9e48c257c4694"));
+    assert!(text.contains("https://sdk.lunarg.com/sdk/download/$env:VULKAN_SDK_VERSION/windows/"));
+    assert!(text.contains("throw \"Vulkan SDK installer sum differs"));
 }
 
 #[test]
