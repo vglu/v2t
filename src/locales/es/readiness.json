@@ -1,52 +1,78 @@
 {
-  "title": "Antes de comenzar",
-  "panel_aria": "Lista de verificación de configuración",
-  "simple": {
-    "local_only_title": "Los archivos locales están listos",
-    "local_only_body": "Instala yt-dlp para procesar enlaces. Los archivos locales pueden iniciarse ahora."
+  "title": "Antes de empezar",
+  "panel_aria": "Lista de comprobación de la configuración",
+  "ready": {
+    "detail": "Conversión a texto: {{mode}}",
+    "mode": {
+      "local": "en este ordenador",
+      "app": "dentro del programa",
+      "online": "servicio en línea"
+    },
+    "tool_state": {
+      "ok": "ok",
+      "missing": "falta",
+      "unknown": "desconocido"
+    }
   },
-  "tools_unknown": "Herramientas: desconocidas (ejecuta dentro de la aplicación para detectar ffmpeg / yt-dlp)",
-  "tool_hint": "Consejo: en <strong>Ajustes</strong> — en Windows o macOS usa <strong>Descargar ffmpeg y yt-dlp para mí</strong>, o instala manualmente.",
-  "open_settings_btn": "Abrir Configuraciones",
+  "simple": {
+    "title": "Un paso de la configuración necesita atención",
+    "body": "Arréglalo una vez y vuelve a por tu texto.",
+    "local_only_title": "Los archivos locales están listos",
+    "local_only_body": "Instala yt-dlp para procesar enlaces. Los archivos locales pueden empezar ya.",
+    "details": "Detalles",
+    "step": {
+      "output": "Elige la carpeta de resultados.",
+      "ffmpeg": "Hace falta un programa para sonido y vídeo.",
+      "ytdlp": "Hace falta un programa para descargar enlaces.",
+      "whisper": "Configura la conversión a texto en este ordenador: el programa y un modelo.",
+      "apiKey": "Introduce la clave del servicio en línea de conversión a texto."
+    },
+    "downloading": "Descargando: {{names}}",
+    "download_failed": "La descarga no funcionó.",
+    "download_failed_old": "La descarga no funcionó; la versión anterior funciona."
+  },
+  "tools_unknown": "Herramientas: desconocido (ejecuta el programa de escritorio para detectar ffmpeg / yt-dlp)",
+  "tool_hint": "Consejo: en <strong>Ajustes → Avanzado</strong>, en Windows o macOS usa <strong>Descargar ffmpeg y yt-dlp por mí</strong>, o instálalos a mano.",
+  "open_settings_btn": "Arreglar en Ajustes",
   "row": {
     "ffmpeg": {
       "label": "ffmpeg",
-      "hint_checking": "Verificando... (ejecutar dentro de la aplicación de escritorio)",
-      "hint_ok": "Encontrado — el audio puede ser normalizado.",
-      "hint_missing": "Falta — instala desde Ajustes o coloca al lado del aplicativo."
+      "hint_checking": "Comprobando… (ejecuta el programa de escritorio)",
+      "hint_ok": "Encontrado — el audio se puede normalizar.",
+      "hint_missing": "Falta — instálalo desde Ajustes o ponlo junto al programa."
     },
     "ytdlp": {
       "label": "yt-dlp",
-      "hint_checking": "Verificando…",
-      "hint_ok": "Encontrado — Las URL pueden ser descargadas.",
-      "hint_missing": "Falta — instala desde Ajustes o coloca al lado del aplicativo."
+      "hint_checking": "Comprobando…",
+      "hint_ok": "Encontrado — se pueden descargar enlaces.",
+      "hint_missing": "Falta — instálalo desde Ajustes o ponlo junto al programa."
     },
     "output": {
-      "label": "Carpeta de salida",
-      "hint_missing": "No establecido — elija una carpeta en Ajustes.",
-      "hint_documents": "Configurar — usando Documentos (predeterminado). Los transcripciones se guardan aquí.",
-      "hint_custom": "Configurar — las transcripciones se guardarán aquí."
+      "label": "Carpeta de resultados",
+      "hint_missing": "Sin definir — elige una carpeta en Ajustes.",
+      "hint_documents": "Definida — se usa Documentos (por defecto). Los textos se guardan aquí.",
+      "hint_custom": "Definida — los textos se guardarán aquí."
     },
     "whisper_cli": {
       "label": "whisper-cli (ejecutable)",
-      "hint_checking": "Verificando…",
-      "hint_ok": "Encontrado — motor local listo.",
-      "hint_missing": "Falta — elige whisper-cli en Configuración (o coloca whisper-cli / main junto a la aplicación)."
+      "hint_checking": "Comprobando…",
+      "hint_ok": "Encontrado — programa local listo.",
+      "hint_missing": "Falta — elige whisper-cli en Ajustes (o pon whisper-cli / main junto al programa)."
     },
     "ggml": {
       "label": "Modelo Whisper (.bin)",
-      "hint_checking": "Verificando…",
-      "hint_ok": "Verificado en disco (SHA-1) — listo para la transcripción offline.",
-      "hint_missing": "Falta o desacuerdo de la suma verificada — descarga/verifica el modelo en Configuración o configura."
+      "hint_checking": "Comprobando…",
+      "hint_ok": "Verificado en el disco (SHA-1) — listo para convertir a texto sin internet.",
+      "hint_missing": "Falta o la suma de control no coincide — usa «Descargar / verificar modelo» en Ajustes."
     },
     "wasm_whisper": {
-      "label": "In-app Whisper (WASM)",
-      "hint": "Ejecuta en la aplicación (Transformers.js). La primera tarea puede descargar el modelo; no requiere clave de API ni whisper-cli."
+      "label": "Whisper dentro del programa (WASM)",
+      "hint": "Se ejecuta dentro del programa (Transformers.js). El primer trabajo puede descargar el modelo; no hace falta clave ni whisper-cli."
     },
     "api_key": {
-      "label": "Clave de API en la nube",
-      "hint_ok": "Guardado en almacenamiento seguro del sistema operativo — transcripción en la nube lista.",
-      "hint_missing": "Falta — añade tu clave en Ajustes (no se usa para Whisper local)."
+      "label": "Clave del servicio en línea",
+      "hint_ok": "Guardada en el almacén seguro del sistema — servicio en línea listo.",
+      "hint_missing": "Falta — añade tu clave en Ajustes (no se usa con Whisper local)."
     }
   }
 }

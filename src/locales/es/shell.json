@@ -1,76 +1,588 @@
 {
   "consent": {
-    "title": "Before anything is sent",
-    "purpose": "For",
-    "to": "To",
-    "what": "What goes",
+    "title": "Antes de enviar nada",
+    "purpose": "Para qué",
+    "to": "A quién",
+    "what": "Qué se envía",
     "kind": {
-      "recognition": "speech recognition",
-      "images": "reading text from images",
-      "summary": "the summary"
+      "recognition": "conversión de la voz a texto",
+      "images": "lectura de texto de imágenes",
+      "summary": "el resumen"
     },
     "part": {
-      "text": "the transcript text",
-      "frames": "frames from the video",
-      "audio": "the sound of the recording",
-      "images": "the images and scanned pages",
-      "title": "the file name, as the title of the document"
+      "text": "el texto de la grabación",
+      "frames": "fotogramas del vídeo",
+      "audio": "el sonido de la grabación",
+      "images": "las imágenes y las páginas escaneadas",
+      "title": "el nombre del archivo estará en el título del resumen"
     },
-    "recording_stays": "The recording itself stays on this computer.",
-    "once": "You are asked once, until the service changes.",
-    "send": "Allow and continue",
-    "cancel": "Cancel"
+    "recording_stays": "La grabación en sí no se envía: la voz se convierte en texto aquí.",
+    "once": "Preguntaré una vez, hasta que cambies el servicio.",
+    "paid": "El servicio puede ser de pago; mira las condiciones en su web.",
+    "their_terms": "Lo que el servicio hace con lo enviado lo fijan sus condiciones; el programa no lo controla.",
+    "revoke_where": "Puedes retirarlo en Ajustes → Adónde va tu texto.",
+    "recognition_why": "Elegiste convertir la voz a texto por internet (en los ajustes).",
+    "summary_why": "Un resumen es un relato breve con decisiones y tareas; lo escribe una red neuronal a partir del texto.",
+    "allow": "Permitir",
+    "refuse": "No enviar",
+    "refuse_local": "No enviar, convertir aquí",
+    "refuse_text": "No enviar: quedarse solo con el texto",
+    "refuse_images": "No enviar: no se leen las imágenes",
+    "then": {
+      "start": "No empezará nada: ni conversión ni resumen.",
+      "images": "No empezará nada.",
+      "local": "Abre los ajustes de la conversión; ahora no empieza nada.",
+      "text": "No se hará ningún resumen; el texto que tienes se queda.",
+      "later": "El servicio sigue elegido; se te preguntará de nuevo antes de enviar nada."
+    },
+    "close": "Cerrar"
+  },
+  "service": {
+    "title": "Quién escribe los resúmenes",
+    "intro": "Elige un servicio. No se elige nada por ti. Tu texto no se envía hasta que lo permitas. «Comprobar» envía solo la clave y una petición de prueba corta.",
+    "local": "En este ordenador",
+    "local_hint": "Necesitas un programa que se ejecute en tu ordenador (por ejemplo Ollama, que ejecuta allí una red neuronal). Si no tienes ninguno, elige Gemini o crea solo el texto. El texto se queda aquí.",
+    "gemini": "Gemini",
+    "gemini_hint": "Un servicio de Google. Necesita tu clave.",
+    "own": "Mi propia dirección",
+    "own_hint": "Otro servicio que entiende las mismas peticiones que OpenAI (si sabes qué es eso).",
+    "plain_http": "La dirección empieza por http://: la clave y el texto irán sin cifrar.",
+    "key_get": "Obtener una clave en Google AI Studio",
+    "key_own": "La clave la da el servicio cuya dirección escribiste.",
+    "check_first": "Pulsa «Comprobar»: podrás continuar cuando pase.",
+    "address": "Dirección",
+    "not_local": "Esta dirección no está en este ordenador. Elige «Mi propia dirección» para ella.",
+    "name": "Nombre del programa de lenguaje, tal como lo lista el servicio",
+    "key": "Clave",
+    "key_saved": "Hay una clave guardada; déjalo vacío para conservarla",
+    "check": "Comprobar",
+    "checking": "Comprobando…",
+    "check_ok": "El servicio responde.",
+    "check_key": "El servicio no aceptó la clave. Comprueba que está copiada entera.",
+    "check_failed": "La comprobación no pasó. Revisa los campos de arriba e inténtalo de nuevo.",
+    "fill": "Rellena los campos de arriba para continuar.",
+    "again": "Con otro servicio se te preguntará de nuevo.",
+    "cancel": "Cancelar",
+    "continue": "Continuar"
+  },
+  "consents": {
+    "title": "Adónde va tu texto",
+    "hint": "Lo que permitiste enviar. Con otro servicio se te preguntará de nuevo.",
+    "none": "Todavía no se permite nada.",
+    "revoke": "Retirar",
+    "revoke_named": "Retirar: {{what}}, {{to}}",
+    "failed": "No se pudo retirar. Inténtalo de nuevo."
   },
   "feed": {
-    "label": "Records",
-    "close": "Close",
-    "new": "New record",
-    "empty": "Nothing yet. Your records and finished texts appear here.",
-    "hint": "Drop files and folders anywhere in the window."
+    "label": "Grabaciones",
+    "close": "Cerrar",
+    "new": "Nueva grabación",
+    "empty": "Todavía nada. Tus grabaciones y textos terminados aparecen aquí.",
+    "empty_next": "Para empezar, pega un enlace en la pantalla o elige un archivo.",
+    "choose_file": "Elegir un archivo",
+    "kind_url": "Enlace",
+    "kind_file": "Archivo",
+    "kind_folder": "Carpeta",
+    "hint": "Suelta archivos y carpetas en cualquier parte de la ventana."
   },
   "status": {
-    "pending": "pending",
-    "waiting": "waiting",
-    "running": "running",
-    "done": "done",
+    "pending": "pendiente",
+    "waiting": "en espera",
+    "running": "en curso",
+    "done": "hecho",
     "error": "error",
-    "unsupported": "unsupported",
-    "cancelled": "stopped"
+    "unsupported": "no admitido",
+    "cancelled": "detenido",
+    "text_only": "texto listo, sin resumen",
+    "waits_consent": "texto listo, el resumen espera permiso",
+    "incomplete": "resumen incompleto",
+    "no_speech": "no se encontró voz"
+  },
+  "errors": {
+    "kept": {
+      "text": "El texto ya guardado se queda en el disco.",
+      "work": "Lo ya procesado se conserva.",
+      "link": "No se pierde nada: el enlace queda en la lista.",
+      "file": "Tu archivo está intacto; todavía no se guardó nada."
+    },
+    "button": {
+      "retry": "Reintentar",
+      "settings": "Abrir ajustes",
+      "install": "Instalar",
+      "chooseFolder": "Elegir la carpeta",
+      "addAgain": "Añadir el archivo de nuevo",
+      "openLink": "Abrir el enlace",
+      "anotherLanguage": "Probar otro idioma",
+      "reload": "Reintentar"
+    },
+    "network": {
+      "what": "Sin conexión: internet o el sitio no respondió.",
+      "hint": "Comprueba internet e inténtalo otra vez."
+    },
+    "diskFull": {
+      "what": "No queda espacio libre en el disco.",
+      "hint": "Libera espacio en {{place}} y pulsa «Reintentar»: el trabajo empieza desde el principio.",
+      "hint_keeps": "Libera espacio en {{place}} y pulsa «Reintentar»: el trabajo sigue desde lo guardado, no desde el principio.",
+      "drive": "la unidad {{letter}}",
+      "folder": "el disco con la carpeta de resultados {{path}}"
+    },
+    "noWriteAccess": {
+      "what": "El programa no tiene permiso para escribir en esta carpeta.",
+      "hint": "Elige una carpeta tuya, por ejemplo en Documentos, y pulsa «Reintentar» en «Más»."
+    },
+    "noOutputFolder": {
+      "what": "No hay carpeta elegida para los resultados.",
+      "hint": "Elige la carpeta y pulsa «Reintentar» en «Más»."
+    },
+    "componentMissing": {
+      "what": "Una parte del programa necesaria para esto no está instalada.",
+      "hint": "Abre el lugar donde se instala. Luego pulsa «Reintentar» en «Más»."
+    },
+    "componentBroken": {
+      "what": "Una parte del programa está dañada y no arranca.",
+      "hint": "Abre el lugar donde se vuelve a instalar. Luego pulsa «Reintentar» en «Más»."
+    },
+    "noJsRuntime": {
+      "what": "Falta el ayudante de YouTube, y sin él YouTube no entrega el vídeo.",
+      "hint": "Instálalo en «Componentes» y pulsa «Reintentar» en «Más»."
+    },
+    "downloaderOutdated": {
+      "what": "La parte que descarga de sitios está desfasada para este.",
+      "what_youtube": "YouTube cambió y la descarga por enlace está desfasada.",
+      "hint": "Se actualiza en los ajustes. Luego pulsa «Reintentar» en «Más»."
+    },
+    "gpuFallback": {
+      "what": "No se pudo usar la tarjeta de vídeo; el procesador de este ordenador hace el trabajo.",
+      "hint": "No hay nada que hacer: solo tarda más. Los ajustes permiten cambiarlo."
+    },
+    "linkUnavailable": {
+      "what": "El vídeo es privado o fue eliminado.",
+      "hint": "Mira en tu navegador si todavía se abre."
+    },
+    "linkUnsupported": {
+      "what": "No se puede descargar nada de este enlace.",
+      "hint": "Guarda la grabación tú mismo y añádela como archivo."
+    },
+    "siteRefused": {
+      "what": "El sitio se negó a entregar el archivo.",
+      "hint": "Espera unos minutos y vuelve a intentarlo."
+    },
+    "siteDown": {
+      "what": "El sitio no responde ahora.",
+      "hint": "Inténtalo más tarde."
+    },
+    "ipBlocked": {
+      "what": "El sitio cerró este vídeo para tu dirección de internet.",
+      "hint": "Prueba más tarde o desde otra red."
+    },
+    "rateLimited": {
+      "what": "El sitio pide ir más despacio.",
+      "hint": "Espera aproximadamente una hora y vuelve a intentarlo."
+    },
+    "botCheck": {
+      "what": "El sitio quiere ver que eres una persona.",
+      "hint": "Inicia sesión en el sitio en los ajustes y vuelve a intentarlo."
+    },
+    "signInRequired": {
+      "what": "El sitio da esto solo a quienes han iniciado sesión.",
+      "hint": "Inicia sesión en el sitio en los ajustes y vuelve a intentarlo."
+    },
+    "browserSignIn": {
+      "what": "No se pudo tomar la sesión de tu navegador.",
+      "hint": "Elige Firefox o desactiva el inicio de sesión en los ajustes y pulsa «Reintentar» en «Más»."
+    },
+    "noSpeech": {
+      "what": "No se encontró voz en esta grabación.",
+      "kept": "La grabación puede tener solo música o silencio, o el idioma elegido no es el correcto.",
+      "hint": "La grabación vuelve al principio: elige el idioma y pulsa «Obtener texto»."
+    },
+    "noAudio": {
+      "what": "Esta grabación no tiene sonido.",
+      "hint": "Añade una grabación que tenga sonido."
+    },
+    "badKey": {
+      "what": "El servicio {{service}} no aceptó la clave.",
+      "hint": "Comprueba la clave en Ajustes y pulsa «Reintentar»."
+    },
+    "serviceNotSetUp": {
+      "what": "El servicio de conversión a texto no está configurado.",
+      "hint": "Comprueba la clave en Ajustes y pulsa «Reintentar»."
+    },
+    "summaryNotSetUp": {
+      "what": "El servicio de resúmenes no está configurado.",
+      "hint": "Elige el servicio en Ajustes y pulsa «Reintentar»."
+    },
+    "serviceQuota": {
+      "what": "El servicio en línea pide esperar, o se agotó su límite.",
+      "hint": "Inténtalo más tarde o revisa tu cuenta en el servicio."
+    },
+    "serviceDown": {
+      "what": "El servicio en línea no funciona ahora mismo.",
+      "hint": "Inténtalo de nuevo más tarde."
+    },
+    "fileMissing": {
+      "what": "El archivo se movió, se renombró o se borró.",
+      "hint": "Elígelo de nuevo donde está ahora."
+    },
+    "fileGone": {
+      "hint": "La grabación se procesa otra vez y se escribe un archivo nuevo."
+    },
+    "resultUnreadable": {
+      "hint": "Inténtalo otra vez o abre el archivo en sí."
+    },
+    "workFilesGone": {
+      "what": "Los archivos temporales de esta grabación ya no están.",
+      "hint": "El trabajo empieza desde el principio."
+    },
+    "releaseFailed": {
+      "hint": "Cierra lo que retiene los archivos e inténtalo otra vez."
+    },
+    "settingsUnread": {
+      "hint": "Vuelve a leer el archivo de ajustes."
+    },
+    "queueUnread": {
+      "hint": "Vuelve a leer la lista guardada."
+    },
+    "unknown": {
+      "hint": "Inténtalo otra vez. El texto de «Detalles» ayuda al pedir ayuda."
+    }
+  },
+  "fix": {
+    "button": {
+      "update": {
+        "yt-dlp": "Actualizar la descarga por enlace",
+        "deno": "Actualizar el ayudante de YouTube",
+        "ffmpeg": "Actualizar el programa: sonido y vídeo",
+        "whisper-cli": "Actualizar el programa: voz a texto"
+      },
+      "install": "Instalar el programa: {{name}}",
+      "redownload": "Descargar de nuevo",
+      "again": "Intentar la descarga otra vez",
+      "cancel": "Cancelar",
+      "check": "Comprobar de nuevo",
+      "add_file": "Añadir un archivo",
+      "own_path": "Indicar tu propia ruta",
+      "change_path": "Cambiar la ruta",
+      "open": "Abrir los ajustes del programa"
+    },
+    "program": {
+      "yt-dlp": "descarga por enlace",
+      "deno": "ayudante de YouTube",
+      "ffmpeg": "sonido y vídeo",
+      "whisper-cli": "voz a texto"
+    },
+    "hint": {
+      "update": "Pulsa y descargaremos la versión nueva. Luego pulsa «Reintentar»: la grabación no empieza sola.",
+      "install": "Pulsa y descargaremos lo que falta. Luego pulsa «Reintentar»: la grabación no empieza sola.",
+      "redownload": "Pulsa y descargaremos una copia nueva. Luego pulsa «Reintentar»: la grabación no empieza sola.",
+      "reinstall": "El ayudante de YouTube está instalado pero no arranca. Pulsa y lo instalaremos de nuevo. Luego pulsa «Reintentar»."
+    },
+    "from": "Descargado de {{host}}; tus grabaciones no se envían a ninguna parte.",
+    "running": "Descargando… «Reintentar» funcionará después de la descarga.",
+    "cancel_failed": "No se pudo cancelar. Espera a que termine.",
+    "fixed": "Hecho. Pulsa «Reintentar»: la grabación no empieza sola.",
+    "present": "Todo lo necesario está en su sitio. Pulsa «Reintentar».",
+    "done_title": {
+      "yt-dlp": "La descarga por enlace está actualizada — pulsa «Reintentar»",
+      "deno": "El ayudante de YouTube está instalado — pulsa «Reintentar»",
+      "ffmpeg": "El programa de sonido y vídeo está instalado — pulsa «Reintentar»",
+      "whisper-cli": "El programa de voz a texto está instalado — pulsa «Reintentar»"
+    },
+    "present_title": "Todo está en su sitio — pulsa «Reintentar»",
+    "broken_runtime_title": "El ayudante de YouTube no arranca.",
+    "loading": "Comprobando lo que está instalado…",
+    "busy": "Ahora está ocupado. Espera a que termine el trabajo.",
+    "none": "Todavía no hay una versión más nueva (comprobado: {{time}}, tienes la {{version}}). Las versiones nuevas llegan con las actualizaciones del programa.",
+    "none_no_version": "Todavía no hay una versión más nueva (comprobado: {{time}}). Las versiones nuevas llegan con las actualizaciones del programa.",
+    "none_file": "Puedes descargar el vídeo como archivo y añadirlo aquí.",
+    "needsApp": "Esto necesita una versión más nueva del programa.",
+    "unavailable": "Esta versión no puede descargarlo. Indica tu propia copia.",
+    "bundled": "Se usa el programa que está junto al programa. Una descarga no lo reemplazaría: actualízalo tú.",
+    "own": "Indicaste tu propio programa: {{path}}. No lo cambiamos. Actualízalo tú desde su web o pulsa «Cambiar la ruta».",
+    "own_unnamed": "Indicaste tu propio programa. No lo cambiamos. Actualízalo tú desde su web o pulsa «Cambiar la ruta».",
+    "own_gone": "No hay ningún programa en tu ruta {{path}}; no lo cambiamos. Corrige la ruta.",
+    "own_runtime": "Indicaste tu propio ajuste del ayudante de YouTube ({{path}}). No lo cambiamos. Actualiza ese programa tú.",
+    "task_running": "Se está trabajando en otra grabación. Podrás descargar cuando termine.",
+    "other_runs": "Este programa se está comprobando o cambiando en los ajustes del programa. Podrás descargar después.",
+    "failed": {
+      "network": "La descarga falló: sin conexión. Comprueba internet e inténtalo de nuevo.",
+      "network_update": "La descarga falló: sin conexión. Todavía no hay una actualización más nueva; inténtalo más tarde.",
+      "no_space": "No hay espacio suficiente en el disco: hacen falta {{needed}} MB, hay {{free}} MB libres.",
+      "checksum": "El archivo descargado no pasó la comprobación y se borró.",
+      "probe_failed": "La versión nueva no arrancó en este ordenador.",
+      "busy": "El programa está ocupado ahora. Espera a que termine el trabajo e inténtalo de nuevo.",
+      "incompatible": "Esta descarga necesita una versión más nueva del programa.",
+      "disk": "No se pudo escribir el archivo. Revisa el disco y el acceso a él e inténtalo de nuevo.",
+      "damaged": "Los registros de este programa están dañados. Abre los ajustes del programa y descárgalo de nuevo.",
+      "other": "La descarga falló."
+    }
+  },
+  "examples": {
+    "title": "Esto es lo que obtienes",
+    "note": "Un ejemplo, no tus datos.",
+    "text_title": "Texto de un vídeo",
+    "text_sample": "¡Hola a todos! Hoy os enseño cómo grabo una semana de reels en una tarde. Primero escribo una lista de temas: siete líneas, una al día…",
+    "summary_title": "Resumen de una llamada",
+    "summary_sample": "El equipo acordó publicar el viernes.",
+    "tasks_title": "Tareas",
+    "task_one": "Anna: revisar el instalador, para el jueves",
+    "task_two": "Andrii: escribir las notas de la versión"
   },
   "kind": {
-    "url": "link",
-    "file": "file",
-    "folder": "folder"
+    "url": "enlace",
+    "file": "archivo de origen",
+    "folder": "carpeta de origen"
   },
   "record": {
-    "added": "added {{date}}",
-    "remove": "Remove from list",
-    "remove_hint": "Saved files stay on disk.",
-    "continue": "Continue",
-    "more": "More",
-    "stopped_hint": "Stopped. What is already done is kept, and Continue goes on from there.",
-    "error_title": "This did not work",
-    "reused": "This result was already on disk, so nothing new was written.",
-    "redo": "Make it again",
-    "redo_hint": "A new file is written; the earlier one stays.",
-    "saved_as": "Saved as",
-    "language": "Speech language"
+    "added": "añadido el {{date}}",
+    "remove": "Quitar de la lista",
+    "remove_hint": "Los archivos guardados se quedan en el disco.",
+    "continue": "Continuar",
+    "more": "Más",
+    "stopped_hint": "Detenido. Lo ya hecho se conserva, y «Continuar» sigue desde ahí.",
+    "error_title": "Esto no funcionó",
+    "reused": "Este resultado ya estaba en el disco, así que no se escribió nada nuevo.",
+    "redo": "Hacerlo de nuevo",
+    "redo_hint": "Se escribe un archivo nuevo; el anterior se queda.",
+    "saved_as": "Guardado como",
+    "language": "Idioma del vídeo",
+    "details": "Detalles",
+    "reason": {
+      "forbidden": "El sitio se negó a entregar el archivo. Espera unos minutos y vuelve a intentarlo, o inicia sesión en el sitio en Ajustes.",
+      "rateLimited": "El sitio pide ir más despacio. Espera una hora y vuelve a intentarlo.",
+      "serviceUnavailable": "El sitio no responde ahora. Inténtalo más tarde.",
+      "unavailable": "El vídeo es privado o fue eliminado. Comprueba el enlace en un navegador.",
+      "unsupported": "No se puede descargar nada de este enlace. Guarda el archivo tú mismo y añádelo.",
+      "botCheck": "El sitio quiere ver que eres una persona. Inicia sesión en el sitio en Ajustes y vuelve a intentarlo."
+    }
+  },
+  "result": {
+    "label": "Texto",
+    "loading": "Abriendo el texto…",
+    "copy": "Copiar texto",
+    "copied": "Copiado",
+    "copy_failed": "No se pudo copiar. Selecciona el texto y cópialo a mano.",
+    "summary": "Crear un resumen",
+    "check_again": "Comprobar de nuevo",
+    "summary_note": "Un resumen breve, aparte: el texto no cambia.",
+    "summary_sends": "Esto envía el texto a {{to}}.",
+    "summary_sends_frames": "Esto envía el texto y imágenes del vídeo a {{to}}.",
+    "switch_local": "Cambiar a este ordenador",
+    "file": "Archivo: {{name}}",
+    "redo_note": "«Hacerlo de nuevo» convierte la grabación a texto otra vez; eso lleva tiempo.",
+    "redo_note_cloud": "«Hacerlo de nuevo» convierte la grabación a texto otra vez; eso lleva tiempo y puede costar dinero.",
+    "more": "Mostrar más",
+    "whole": "Se muestra todo el texto",
+    "place_not_found": "No se encontró este lugar en el texto.",
+    "language_hint": "El texto no parece estar en el idioma elegido para esta grabación ({{language}}). Compruébalo: es solo una pista.",
+    "one_of_many": "Este es solo el texto del último vídeo. Los demás están en la carpeta.",
+    "origin": {
+      "local": "La voz se convirtió en texto en este ordenador: el sonido no se envió a ninguna parte.",
+      "cloud": "La voz la convirtió en texto un servicio en línea elegido en los ajustes: el sonido se envió por internet.",
+      "cloud_named": "La voz la convirtió en texto el servicio en línea {{service}}, como se eligió en los ajustes: el sonido se envió por internet.",
+      "subtitles": "Este es el texto propio del vídeo: puede tener errores y no tener puntuación. Viene de sus subtítulos; la voz no se convirtió."
+    },
+    "problem": {
+      "missing": "Falta el archivo con este texto: se borró o se movió.",
+      "too_large": "El archivo es demasiado grande para mostrarlo aquí. Ábrelo en su lugar.",
+      "not_text": "El archivo no es texto legible. Ábrelo para comprobarlo.",
+      "outside": "El archivo está fuera de la carpeta de resultados, así que no se muestra aquí. Ábrelo en su lugar.",
+      "path_too_long": "La ruta de este archivo es demasiado larga para el sistema. Mueve el archivo o acorta los nombres de las carpetas.",
+      "failed": "El trabajo está hecho, pero el texto no se pudo mostrar aquí. Abre el archivo de texto."
+    }
+  },
+  "summary": {
+    "copy": "Copiar el resumen",
+    "short": "En breve",
+    "decisions": "Decisiones",
+    "tasks": "Tareas",
+    "questions": "Preguntas abiertas",
+    "none": "Ninguna mencionada.",
+    "who": "Quién: {{who}}",
+    "due": "Para: {{due}}",
+    "not_stated": "no indicado",
+    "show_at": "Mostrar en el texto: {{time}}",
+    "open_pdf": "Abrir el PDF",
+    "open_markdown": "Abrir como texto (Markdown)",
+    "saved": "Guardado: {{files}}. Carpeta:",
+    "made_by": "Escrito por: {{who}}",
+    "sent": "El texto se envió a {{to}} por internet.",
+    "sent_frames": "El texto y las imágenes del vídeo se enviaron a {{to}} por internet.",
+    "copy_tasks": "Copiar las tareas",
+    "copy_hint": "Copia el resumen, las decisiones, las tareas y las preguntas.",
+    "held_summary": "En el portapapeles: el resumen, las decisiones, las tareas y las preguntas.",
+    "held_tasks": "En el portapapeles: las tareas, una por línea.",
+    "again": "Crear el resumen otra vez",
+    "again_note": "El sonido no se procesa de nuevo.",
+    "again_sends": "El texto va otra vez a {{to}}; el servicio puede ser de pago.",
+    "again_sends_frames": "El texto y las imágenes del vídeo van otra vez a {{to}}; el servicio puede ser de pago.",
+    "incomplete": "El resumen está incompleto: {{what}}.",
+    "lacks": {
+      "frames": "sin imágenes del vídeo, se hizo solo con el texto",
+      "gaps": "el texto puede tener huecos, compáralo con la grabación",
+      "markdown": "el archivo Markdown no se guardó"
+    },
+    "stop": "Detener el resumen",
+    "text_ready": "El texto está listo abajo.",
+    "show_transcript": "Mostrar el texto",
+    "hide_transcript": "Ocultar el texto",
+    "reason": {
+      "consent": "No se envió nada: permite el envío para crearlo.",
+      "transcript": "No se pudo leer el archivo de texto.",
+      "key": "El servicio no aceptó la clave. Compruébala en Ajustes.",
+      "limit": "El servicio pide esperar, o se agotó su límite. Inténtalo más tarde.",
+      "network": "Sin conexión con el servicio. Comprueba internet e inténtalo de nuevo.",
+      "other": "El servicio no pudo hacerlo. Inténtalo de nuevo; los detalles están en el registro."
+    }
+  },
+  "processing": {
+    "stage": {
+      "downloading": "Descargando",
+      "preparing": "Preparando el audio",
+      "transcribing": "Convirtiendo a texto",
+      "summarising": "Escribiendo el resumen",
+      "waitingTurn": "Esperando su turno para convertirse a texto"
+    },
+    "part": "parte {{n}} de {{total}}",
+    "part_of_recording": "parte {{n}} de {{total}} de la grabación",
+    "working": "Trabajo en curso",
+    "stop": "Detener",
+    "stop_keeps": "Puedes continuar en cualquier momento: lo ya procesado se conserva.",
+    "stop_restarts": "Si detienes ahora, la descarga empezará desde el principio.",
+    "stop_restarts_file": "Si detienes ahora, esta grabación empezará desde el principio.",
+    "stopped_keeps": "Detenido. Puedes continuar en cualquier momento: lo ya procesado se conserva.",
+    "stopped_restarts": "Detenido. «Continuar» empezará la descarga desde el principio.",
+    "stopped_restarts_file": "Detenido. «Continuar» empezará esta grabación desde el principio.",
+    "saved_stay": "Los textos ya guardados se quedan.",
+    "more": "Más",
+    "details_show": "Detalles ▾",
+    "details_hide": "Ocultar detalles ▴",
+    "summary_failed": "El texto está listo, pero el resumen no funcionó. Puedes pedirlo otra vez.",
+    "summary_waits": "El texto está listo. El resumen espera tu permiso para enviar.",
+    "refused_next": {
+      "waitOrFirefox": "Espera aproximadamente una hora o pulsa «Usar Firefox» y luego «Reintentar».",
+      "firefox": "Pulsa «Usar Firefox» y luego «Reintentar».",
+      "wait": "Espera aproximadamente una hora y luego pulsa «Reintentar».",
+      "signInFirefox": "Inicia sesión en YouTube en Firefox y luego pulsa «Reintentar»."
+    },
+    "video": {
+      "pending": "en espera",
+      "running": "en curso",
+      "done": "hecho",
+      "skipped": "omitido",
+      "error": "error",
+      "stopped": "detenido"
+    },
+    "video_reason": {
+      "earlier": "hecho antes",
+      "subtitles": "tomado de los subtítulos"
+    },
+    "acceleration_failed": "No se pudo usar la tarjeta de vídeo. La conversión a texto sigue en el procesador y será más lenta.",
+    "not_applied": {
+      "line": "No se hará: {{what}}. Motivo: {{why}}.",
+      "field": {
+        "generateBrief": "el resumen",
+        "keepMediaInfo": "el archivo con datos del vídeo",
+        "exportWebVtt": "subtítulos",
+        "other": "uno de los extras elegidos"
+      },
+      "why": {
+        "browserWhisper": "la conversión dentro del programa solo escribe el texto",
+        "visionInput": "de imágenes y documentos solo se toma el texto",
+        "other": "esta forma de trabajar no puede hacerlo"
+      }
+    }
+  },
+  "close": {
+    "title": "El trabajo sigue en marcha. ¿Cerrar?",
+    "body": "Lo ya procesado se puede continuar más tarde; una descarga sin terminar empieza desde el principio.",
+    "confirm": "Detener y cerrar",
+    "cancel": "Quedarse",
+    "failed": "No se pudo cerrar la ventana. El trabajo está detenido; pulsa otra vez el botón de cerrar de la ventana."
   },
   "exists": {
-    "body": "“{{title}}” is already done.",
-    "open": "Open",
-    "redo": "Make it again"
+    "body": "«{{title}}» ya está hecho.",
+    "open": "Abrir",
+    "redo": "Hacerlo de nuevo"
   },
   "clear": {
-    "title": "Clear all records?",
-    "body": "The list and the temporary files of unfinished records are removed. Saved texts stay on disk.",
-    "confirm": "Clear all",
-    "cancel": "Cancel"
+    "title": "¿Quitar todas las grabaciones?",
+    "body": "Se quitan la lista y los archivos temporales de las grabaciones sin terminar. Los textos guardados se quedan en el disco.",
+    "confirm": "Quitar todo",
+    "cancel": "Cancelar"
   },
   "add": {
-    "tagline": "Put a recording here and the voice lands on the page.",
-    "link": "Link to a video or recording",
-    "drop_title": "Drop files or a folder here",
-    "drop_hint": "Anywhere in the window works."
+    "tagline": "Pon aquí una grabación y la voz acaba en la página.",
+    "link": "Enlace de un vídeo o una grabación",
+    "drop_title": "Suelta aquí archivos o una carpeta",
+    "drop_hint": "Vale en cualquier parte de la ventana.",
+    "scenario": {
+      "label": "Qué necesitas",
+      "text": "Obtener texto",
+      "summary": "Resumen",
+      "text_note": "Solo el texto de la grabación",
+      "summary_note": "Texto más un resumen breve, decisiones y tareas; el texto se envía al servicio que elegiste",
+      "summary_note_local": "Texto más un resumen breve, decisiones y tareas; todo en este ordenador",
+      "summary_short": "con un resumen breve"
+    },
+    "title_first": "Pega un enlace o suelta un archivo",
+    "title_empty": "Todavía nada aquí. Añade tu primera grabación",
+    "choose": "Elegir archivos o una carpeta",
+    "choose_part_files": "Archivos…",
+    "choose_part_folder": "Carpeta…",
+    "added": "Añadido",
+    "remove": "Quitar",
+    "remove_named": "Quitar {{name}}",
+    "skipped_folder": "De una carpeta solo se toman vídeo y audio. Omitidos (ni vídeo ni sonido): {{count}}.",
+    "skipped_which": "¿Qué archivos se omitieron?",
+    "skipped_more": "y {{count}} más",
+    "skipped_links": "Los enlaces a carpetas no se abren: {{count}}.",
+    "skipped_deep": "Carpetas demasiado anidadas: {{count}}.",
+    "too_many": "Demasiados archivos: solo se tomó una parte. Elige carpetas más pequeñas.",
+    "skipped_files": "Ni vídeo ni audio, omitidos: {{names}}.",
+    "not_links": "No es un enlace: {{names}}",
+    "unsupported": "No se puede descargar nada de: {{names}}",
+    "playlist": {
+      "one": "Este enlace es de una lista de reproducción. Solo se toma este vídeo.",
+      "whole": "Tomar toda la lista",
+      "list": "Es una lista de reproducción: se toman todos sus vídeos."
+    },
+    "send": {
+      "audioStays": "La voz se convierte en texto en este ordenador: la grabación no se envía a ninguna parte.",
+      "audioStaysShort": "Convertido aquí: la grabación no se envía.",
+      "audioGoes": "El sonido de la grabación va a {{to}}.",
+      "staysTextGoes": "La voz se convierte en texto aquí y, para el resumen, el texto y las imágenes del vídeo van a {{to}}.",
+      "imagesGo": "Las imágenes y las páginas van a {{to}}.",
+      "summaryStays": "El resumen se escribe en este ordenador.",
+      "summaryGoes": "Para el resumen, el texto y las imágenes del vídeo van a {{to}}."
+    },
+    "from_transcript": "Desde texto o subtítulos ya hechos…",
+    "make_summary": "Crear resumen",
+    "summary_running": "Escribiendo el resumen…",
+    "summary_saved": "Resumen guardado como",
+    "nothing_yet": "Primero pega un enlace o elige un archivo.",
+    "advanced": "Más: enlaces que fallaron",
+    "dropped": "Añadido a la lista: {{count}}.",
+    "show_dropped": "Mostrar lo añadido",
+    "overlay_title": "Suéltalo aquí",
+    "overlay_hint": "Archivos y carpetas. Lo que está abierto se queda.",
+    "not_ready": {
+      "ffmpeg": "Una parte para vídeo y audio no está instalada.",
+      "ytdlp": "Una parte para descargar enlaces no está instalada. Los archivos de este ordenador funcionan.",
+      "output": "No hay carpeta elegida para los resultados.",
+      "apiKey": "El servicio en línea de conversión a texto no tiene clave.",
+      "whisper": "La conversión a texto en este ordenador todavía no está instalada.",
+      "setup": "La configuración no está terminada.",
+      "summary": "Elige un servicio para los resúmenes. Sin él solo se creará el texto."
+    },
+    "fix": {
+      "ffmpeg": "Instalar",
+      "ytdlp": "Instalar",
+      "output": "Elegir la carpeta",
+      "apiKey": "Introducir la clave",
+      "whisper": "Instalar la conversión a texto",
+      "setup": "Abrir ajustes",
+      "summary": "Elegir un servicio"
+    }
   }
 }

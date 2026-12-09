@@ -3,73 +3,169 @@
   "panel_aria": "Cola",
   "load_error": {
     "title": "No se pudo leer la cola guardada",
-    "body": "La cola no se está guardando, así que la guardada se queda como está. Puede seguir añadiendo y procesando elementos, pero no se conservarán al cerrar la aplicación a menos que «Reintentar» funcione. Entonces los elementos guardados aparecen junto con los actuales. «Reintentar» no está disponible mientras la cola está en marcha.",
+    "body": "La cola no se está guardando, así que la guardada queda como está. Aún puedes añadir y procesar grabaciones, pero no se conservarán al cerrar el programa a menos que «Reintentar» funcione. Entonces las guardadas aparecen junto con las actuales. «Reintentar» no está disponible mientras la cola está en marcha.",
     "retry": "Reintentar",
     "retrying": "Leyendo…"
   },
+  "workspace": {
+    "title": "Obtén el texto de un vídeo o un audio"
+  },
+  "steps": {
+    "result": {
+      "not_set": "Elige una carpeta"
+    }
+  },
+  "profile": {
+    "title": "Valores por defecto",
+    "save_to": "Guardar en",
+    "output": "Salida",
+    "change": "Cambiar…",
+    "chip_vtt": "Guardar también el texto con tiempos (WebVTT, .vtt)",
+    "chip_video": "Guardar también el vídeo descargado (.mp4)",
+    "chip_audio": "Guardar también el audio extraído",
+    "chip_info": "Guardar también los datos de la grabación (.info.json): título, dirección, fechas, canal…",
+    "chip_brief": "Tras convertir a texto, crear un resumen en PDF (decisiones, tareas, capturas). Necesita un archivo VTT y un servicio de resúmenes. Cambia el tipo a FDD en Ajustes.",
+    "chip_fdd": "Tras convertir a texto, crear un documento de diseño funcional (FDD) en PDF (reglas de negocio, glosario, fórmulas, capturas). Necesita un archivo VTT y un servicio de resúmenes.",
+    "chip_brief_needs_service": "El documento necesita un servicio: elígelo y rellénalo en Ajustes → Resumen / FDD",
+    "brief_privacy_local": "El documento lo escribe un servicio de este ordenador: el texto y las capturas no salen de él.",
+    "brief_privacy_service": "El documento enviará tu texto y tus capturas a {{address}}. Actívalo solo si eso es aceptable para tu contenido.",
+    "chip_brief_needs_key": "El documento necesita una clave de API de Gemini: añádela en Ajustes",
+    "brief_privacy_title": "Aviso de privacidad",
+    "brief_privacy_warning": "El documento enviará tu texto y tus capturas a Google Gemini (un servicio en línea). Actívalo solo si eso es aceptable para tu contenido.",
+    "brief_privacy_confirm": "Entendido, activar",
+    "brief_privacy_cancel": "Cancelar"
+  },
+  "language": {
+    "label": "Idioma del vídeo",
+    "applies_to_batch": "Se aplica a lo que se añade ahora",
+    "item_aria": "Idioma del vídeo para {{title}}",
+    "options": {
+      "auto": "Detectar automáticamente",
+      "en": "Inglés",
+      "ru": "Ruso",
+      "uk": "Ucraniano",
+      "de": "Alemán",
+      "es": "Español",
+      "fr": "Francés",
+      "pt": "Portugués",
+      "pl": "Polaco",
+      "it": "Italiano",
+      "nl": "Neerlandés",
+      "tr": "Turco",
+      "ar": "Árabe",
+      "zh": "Chino",
+      "ja": "Japonés",
+      "ko": "Coreano",
+      "hi": "Hindi"
+    }
+  },
   "btn": {
-    "stop_brief": "Detener Brief",
-    "add_files": "Añadir archivos…",
-    "add_folder": "Añadir carpeta…",
-    "add_urls": "Añadir URLs",
-    "start": "Iniciar la cola",
-    "clear_done": "Limpiar hechos",
-    "clear_all": "Borrar todo"
+    "stop_brief": "Detener el resumen",
+    "add_files": "Elegir archivos…",
+    "add_folder": "Elegir carpeta…",
+    "add_urls": "Solo añadir",
+    "start": "Obtener texto",
+    "stop_all": "Detener todo",
+    "stop_downloads": "Detener descargas",
+    "stop_transcription": "Detener la conversión",
+    "clear_done": "Quitar los terminados",
+    "clear_all": "Quitar todo",
+    "save_broken_links": "Guardar enlaces rotos"
   },
   "url_field": {
-    "placeholder": "URL de entrada"
+    "placeholder": "YouTube, TikTok, Instagram, pódcasts… un enlace por línea"
+  },
+  "format": {
+    "vtt": "Subtítulos",
+    "video": "Vídeo",
+    "audio": "Audio",
+    "info": "Datos",
+    "brief": "Resumen"
   },
   "table": {
-    "playlist_header": "{{title}} ({{count}} vídeos)"
+    "playlist_header_one": "{{title}} ({{count}} vídeo)",
+    "playlist_header_few": "{{title}} ({{count}} vídeos)",
+    "playlist_header_many": "{{title}} ({{count}} vídeos)",
+    "playlist_header_other": "{{title}} ({{count}} vídeos)"
   },
   "log": {
-    "open_file": "Abrir archivo de registro",
-    "copy": "Copiar",
-    "empty": "Cola vacía"
+    "open_file": "Abrir el archivo de registro",
+    "copy": "Copiar el registro",
+    "region": "Registro",
+    "empty": "…"
   },
   "msg": {
-    "added_paths_drop": "Se han añadido {{count}} ruta(s) desde el arrastrar y soltar.",
-    "added_urls": "Se han añadido {{count}} URL(s)",
-    "added_files_picker": "Se han añadido {{count}} archivo(s) desde el selector",
-    "queue_already_running": "La cola ya está en ejecución",
-    "nothing_to_run": "Nada por ejecutar (ningún trabajo pendiente)",
+    "added_paths_drop": "Se añadieron {{count}} archivo(s) multimedia al soltarlos",
+    "expanding_drop": "Abriendo {{count}} ruta(s) soltada(s)…",
+    "drop_empty_folder": "No hay medios en la carpeta: {{path}}",
+    "drop_skipped_non_media": "Omitido (no es un medio): {{path}}",
+    "drop_expand_error": "Error al abrir lo soltado: {{detail}}",
+    "added_urls": "Se añadieron {{count}} enlace(s)",
+    "expanding_castbox": "Abriendo el canal de Castbox: {{url}}",
+    "expanded_castbox": "«{{title}}» abierto → {{count}} episodio(s)",
+    "expand_castbox_failed": "No se pudo abrir el canal de Castbox: {{error}}",
+    "added_files_picker": "Se añadieron {{count}} archivo(s) elegidos",
+    "queue_already_running": "La cola ya está en marcha",
+    "nothing_to_run": "Nada que hacer (no hay trabajos pendientes)",
     "starting_queue": "Iniciando la cola ({{count}} trabajo(s))",
-    "queue_idle": "Cola inactiva",
+    "queue_idle": "La cola está vacía",
     "start_refused": "La cola no se inició: {{reason}}",
     "clear_all_refused": "La cola no se vació: {{reason}}",
-    "stop_requested": "Petición de detención — terminando el paso actual si es posible; los trabajos restantes serán cancelados.",
-    "scanning_folder": "Escaneando carpeta: {{path}}",
-    "no_media_found": "No se encontraron archivos de medios (o la escaneo falló)",
-    "enqueued_folder": "Coloqué {{count}} archivo(s) desde la carpeta",
-    "log_copied": "Log copiado al portapapeles",
-    "cleared_done": "Borró trabajos terminados",
-    "cleared_all": "Borró la cola",
+    "stop_requested": "Detención solicitada: se cortará el paso actual si es posible; los trabajos restantes se cancelarán",
+    "scanning_folder": "Examinando la carpeta: {{path}}",
+    "no_media_found": "No se encontraron archivos multimedia (o la búsqueda falló)",
+    "enqueued_folder": "Se pusieron en cola {{count}} archivo(s) de la carpeta",
+    "log_copied": "Registro copiado al portapapeles",
+    "cleared_done": "Trabajos terminados quitados",
+    "cleared_all": "Cola vaciada",
+    "queue_restored": "Se restauraron {{count}} grabación(es) de la última sesión",
     "queue_load_failed": "No se pudo leer la cola guardada: {{error}}",
-    "queue_unread_rows": "No se pudieron leer {{count}} fila(s) de la cola guardada. No se muestran y se conservan sin cambios en la base de datos de la cola.",
-    "retry_enqueued": "Reintentar encolar: {{title}}",
-    "session_log_unavailable": "No se pudo abrir el archivo de registro de sesión (ejecute dentro de la aplicación o el registro no está disponible)"
+    "summary_not_configured": "Elige un servicio para los resúmenes: aún no hay resumen para {{label}}. El texto está listo.",
+    "missing_ytDlpMissing": "{{label}}: no se encuentra yt-dlp, así que el enlace no se descarga. Instálalo en Ajustes.",
+    "missing_summaryNotConfigured": "{{label}}: no hay un servicio de resúmenes configurado, así que solo se creará el texto.",
+    "brief_not_utf8": "Sin resumen para {{label}}: el archivo de texto no está guardado como UTF-8. Guárdalo como UTF-8 e inténtalo de nuevo.",
+    "brief_too_large": "Sin resumen para {{label}}: el archivo de texto pesa más de 5 MB. Divídelo en archivos más pequeños.",
+    "queue_unread_rows": "No se pudieron leer {{count}} fila(s) guardadas de la cola. No se muestran y quedan sin cambios en la base de datos de la cola.",
+    "retry_enqueued": "Reintento puesto en cola: {{title}}",
+    "broken_links_saving": "Guardando los enlaces rotos → {{file}}",
+    "broken_links_saved": "Enlaces rotos guardados: {{count}} entradas en el archivo → {{file}}",
+    "session_log_unavailable": "No se pudo abrir el archivo de registro de la sesión (ejecuta el programa o el registro no está disponible)",
+    "setting_not_applied": "No se creará: {{what}} — {{why}}",
+    "acceleration_failed": "No se pudo usar la tarjeta de vídeo. La conversión a texto sigue en el procesador y será más lenta."
+  },
+  "not_applied": {
+    "generateBrief": "Resumen",
+    "keepMediaInfo": ".info.json",
+    "browserWhisper": "la conversión dentro del programa solo escribe el texto",
+    "visionInput": "la lectura de texto de imágenes y documentos solo escribe el texto"
+  },
+  "broken_links": {
+    "where": "El archivo broken_links.txt va a la carpeta de resultados.",
+    "saved": "Guardado: {{file}}",
+    "failed": "No se pudo guardar: {{file}}",
+    "show_in_folder": "Mostrar en la carpeta"
   },
   "error": {
     "open_folder": "No se pudo abrir la carpeta: {{message}}",
     "open_file": "No se pudo abrir el archivo: {{message}}",
     "open_link": "No se pudo abrir el enlace: {{message}}",
     "stopped_by_user": "Detenido por el usuario",
-    "process_failed": "el_proceso_de_elemento_en_cola_falló",
-    "output_dir_required": "Elija la carpeta de salida en Configuración",
-    "release_failed": "{{title}}: no se pudieron eliminar los archivos antiguos (puede que estén abiertos en otro programa). Ciérrelos y vuelva a intentarlo."
+    "process_failed": "Falló el procesamiento de la grabación",
+    "output_dir_required": "Elige la carpeta de resultados en Ajustes",
+    "release_failed": "{{title}}: no se pudieron borrar los archivos antiguos (quizá estén abiertos en otro programa). Ciérralos e inténtalo de nuevo."
   },
   "refusal": {
-    "busy": "Un elemento de la cola sigue ocupado. Espere a que termine y vuelva a intentarlo.",
-    "not_loaded": "La cola guardada todavía se está leyendo. Vuelva a intentarlo en un momento."
+    "busy": "Una grabación sigue ocupada. Espera a que termine e inténtalo de nuevo.",
+    "not_loaded": "La cola guardada todavía se está leyendo. Inténtalo de nuevo en un momento."
   },
   "subtask": {
     "retry_label": "↻ reintentar",
-    "retry_aria": "Reintentar este video",
-    "retry_title": "Reintentar este video"
+    "retry_aria": "Reintentar este vídeo",
+    "retry_title": "Reintentar este vídeo"
   },
   "actions": {
-    "show_in_folder": "Mostrar en carpeta",
-    "open_file": "Abrir archivo"
+    "show_in_folder": "Mostrar en la carpeta",
+    "open_file": "Abrir el archivo de texto"
   },
-  "progress_aria": "{{phase}} progreso"
+  "progress_aria": "Progreso: {{phase}}"
 }
