@@ -518,6 +518,12 @@
     "old_settings_hint": "The setup as it was before. Downloads are in the Components section.",
     "go_to_components": "Open components",
     "model_in_components": "The same choice is in “Components”, with sizes and downloads.",
+    "gpu": {
+      "nvidia": "Video card found: {{name}}. “Auto” will use it, so the text comes faster.",
+      "other": "Video card found: {{name}}. “Auto” stays on the processor; if you want the card, choose it here.",
+      "none": "No separate video card found. The text will be made on the processor.",
+      "unknown": "unknown video card"
+    },
     "group": {
       "result": "Results",
       "recognition": "Speech recognition",

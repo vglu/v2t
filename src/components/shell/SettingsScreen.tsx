@@ -11,7 +11,7 @@ import { serviceLabel } from "../../lib/addInput";
 import { briefServiceReady, isLocalAddress } from "../../lib/briefService";
 import type { FieldSaves, SettingsChange } from "../../lib/fieldSaves";
 import { clampBrowserWhisperModel, isBrowserWhisperModelSafe } from "../../lib/browserWhisper";
-import { listWhisperModels } from "../../lib/invokeSafe";
+import { detectGpu, listWhisperModels } from "../../lib/invokeSafe";
 import { isProbablyWindows } from "../../lib/platform";
 import {
   SETTINGS_CATALOG,
@@ -21,7 +21,7 @@ import {
 } from "../../lib/settingsCatalog";
 import type { SettingKey } from "../../lib/settingsFocus";
 import { SPEECH_LANGUAGE_OPTIONS } from "../../lib/speechLanguages";
-import type { AppSettings, WhisperModelMeta } from "../../types/settings";
+import type { AppSettings, GpuInfo, WhisperModelMeta } from "../../types/settings";
 import { ComponentsSection, type ComponentsProps } from "./ComponentsSection";
 import { LogSettings } from "./LogSettings";
 import { RestSettings, type RestServer } from "./RestSettings";
@@ -288,6 +288,24 @@ export function SettingsScreen({
     void listWhisperModels().then((list) => setModels(list ?? []));
   }, [advanced]);
 
+  // The video card the app found, said beside "Acceleration" (function 99).
+  const [gpu, setGpu] = useState<GpuInfo | null>(null);
+  useEffect(() => {
+    if (!advanced || !isProbablyWindows()) return;
+    let alive = true;
+    void detectGpu().then((found) => alive && setGpu(found));
+    return () => {
+      alive = false;
+    };
+  }, [advanced]);
+
+  const gpuNote = (): string | null => {
+    if (!gpu) return null;
+    if (gpu.kind === "none") return t("screen.gpu.none");
+    const name = gpu.names.join(", ") || t("screen.gpu.unknown");
+    return t(gpu.kind === "nvidia" ? "screen.gpu.nvidia" : "screen.gpu.other", { name });
+  };
+
   const options = (key: SettingKey): Option[] | undefined => {
     const of = (pairs: Array<[string, string]>) => pairs.map(([value, label]) => ({ value, label }));
     switch (key) {
@@ -440,6 +458,9 @@ export function SettingsScreen({
         // One choice in two places: this list points at the other (card 115).
         ...(key === "whisperModel" && settings.transcriptionMode === "localWhisper"
           ? [{ text: t("screen.model_in_components"), warn: false, go: () => onGo("components") }]
+          : []),
+        ...(key === "whisperAcceleration" && gpuNote()
+          ? [{ text: gpuNote() as string, warn: false, go: undefined }]
           : []),
       ],
       change,
