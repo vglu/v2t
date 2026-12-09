@@ -4474,11 +4474,12 @@ button.settings-more {
   scroll-margin-top: 54px;
 }
 
-.settings-group summary {
+/* Only the heading of the block itself: a "More" fold inside a field is not one. */
+.settings-group > details > summary {
   cursor: pointer;
 }
 
-.settings-group summary h3 {
+.settings-group > details > summary h3 {
   display: inline;
 }
 
@@ -4487,12 +4488,24 @@ button.settings-more {
 }
 
 @media (min-width: 760px) {
-  .settings-group summary {
+  .settings-group > details > summary {
     position: sticky;
     top: 46px;
     z-index: 1;
     background: var(--panel);
     padding-block: var(--space-1);
+  }
+
+  /* A pinned heading cannot leave its block: when the block ends it is pushed up and lies over
+   * the last field. A free strip of its own height at the end keeps that field clear. */
+  .settings-group:has(> details[open]) {
+    padding-bottom: 0;
+  }
+
+  .settings-group > details[open]::after {
+    content: "";
+    display: block;
+    height: 34px;
   }
 }
 
