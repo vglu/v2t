@@ -39,6 +39,30 @@ jobs:
         shell: bash
         run: test "$(git -C whisper.cpp rev-parse HEAD)" = "$WHISPER_COMMIT"
 
+      # The Vulkan SDK action calls `unzip`, which the windows-2022 image no longer has.
+      # This stand-in uses PowerShell, which is always there; it only handles `unzip -d DIR FILE`.
+      - name: Provide unzip
+        if: matrix.variant == 'vulkan'
+        shell: bash
+        run: |
+          shim="$RUNNER_TEMP/shim"
+          mkdir -p "$shim"
+          cat > "$shim/unzip" <<'EOF'
+          #!/usr/bin/env bash
+          dest=""; file=""
+          while [ $# -gt 0 ]; do
+            case "$1" in
+              -d) dest="$2"; shift 2 ;;
+              -q|-o|-qq) shift ;;
+              *) file="$1"; shift ;;
+            esac
+          done
+          mkdir -p "$dest"
+          powershell -NoProfile -Command "Expand-Archive -Force -LiteralPath '$(cygpath -w "$file")' -DestinationPath '$(cygpath -w "$dest")'"
+          EOF
+          chmod +x "$shim/unzip"
+          echo "$shim" >> "$GITHUB_PATH"
+
       - name: Vulkan SDK
         if: matrix.variant == 'vulkan'
         uses: humbletim/setup-vulkan-sdk@c25f41106918cde0bf347e6f201277392b3a9e9d # v1.2.1
@@ -128,7 +152,7 @@ jobs:
       matrix:
         include:
           - arch: arm64
-            runner: macos-14
+            runner: macos-15
           - arch: x64
             runner: macos-15-intel
     steps:
