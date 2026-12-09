@@ -31,15 +31,6 @@
     "download_failed": "Не получилось скачать.",
     "download_failed_old": "Не получилось скачать, прежняя версия работает."
   },
-  "sub": {
-    "all_ok": "Все готово — добавьте файлы или URL ниже и нажмите «Запустить очередь».",
-    "needs_work": "Завершите список проверок (мы автоматически обнаруживаем инструменты и файлы)."
-  },
-  "mode_hint": {
-    "local": "Режим: <strong>Локальный Whisper</strong> — ключ к облаку не требуется.",
-    "browser": "Режим: <strong>Whisper в программе</strong> — WASM на уровне пользовательского интерфейса; без API ключа или whisper-cli (ffmpeg / yt-dlp все еще требуются для URL).",
-    "cloud": "Режим: <strong>Облачный API</strong> — whisper-cli и модель ggml не требуются."
-  },
   "tools_unknown": "Инструменты: неизвестны (запустите настольную программу для обнаружения ffmpeg / yt-dlp)",
   "tool_hint": "Совет: в <strong>Настройках</strong> — на Windows или macOS скачайте <strong>ffmpeg и yt-dlp для меня</strong>, или установите вручную.",
   "open_settings_btn": "Исправить в настройках",
@@ -83,15 +74,5 @@
       "hint_ok": "Сохранено в защищенном хранилище операционной системы — готово к расшифровке онлайн-сервисом.",
       "hint_missing": "Отсутствует — добавьте ключ в Настройках (не используется для локального Whisper)."
     }
-  },
-  "deps_bar": {
-    "tools_unknown": "Инструменты: неизвестны (запустите внутри Tauri для обнаружения ffmpeg / yt-dlp)",
-    "status_ok": "OK",
-    "status_missing": "Отсутствует",
-    "status_no": "Не доступно",
-    "ffmpeg_label": "ffmpeg:",
-    "ytdlp_label": "yt-dlp:",
-    "whisper_label": "whisper-cli:",
-    "ggml_label": "GGML:"
   }
 }

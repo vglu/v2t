@@ -3,92 +3,169 @@
   "panel_aria": "Warteschlange",
   "load_error": {
     "title": "Die gespeicherte Warteschlange konnte nicht gelesen werden",
-    "body": "Die Warteschlange wird nicht gespeichert, die gespeicherte bleibt also unverändert. Sie können weiterhin Elemente hinzufügen und verarbeiten, aber sie bleiben nach dem Schließen der App nur erhalten, wenn „Erneut versuchen“ gelingt. Dann erscheinen die gespeicherten Elemente zusammen mit den aktuellen. Während die Warteschlange läuft, ist „Erneut versuchen“ nicht verfügbar.",
+    "body": "Die Warteschlange wird nicht gespeichert, die gespeicherte bleibt also unverändert. Sie können weiterhin Aufnahmen hinzufügen und verarbeiten, aber sie bleiben nach dem Schließen des Programms nur erhalten, wenn „Erneut versuchen“ gelingt. Dann erscheinen die gespeicherten zusammen mit den aktuellen. Während die Warteschlange läuft, ist „Erneut versuchen“ nicht verfügbar.",
     "retry": "Erneut versuchen",
-    "retrying": "Wird gelesen…"
+    "retrying": "Wird gelesen …"
   },
-  "empty_hint": {
-    "ready_when_you_are": "<strong>Bereit, wenn Sie es sind.</strong> Dateien oder Ordner hier ablegen, Video-Links einfügen oder die Schaltflächen unten verwenden – dann drücken Sie <strong>Anfrage starten</strong>.",
-    "finish_setup_first": "<strong>Zuerst die Einrichtung abschließen.</strong> Folgen Sie der Checklist (grüne Punkte). Öffnen Sie <strong>Einstellungen</strong>, wenn etwas fehlt."
+  "workspace": {
+    "title": "Text aus Video und Audio holen"
   },
-  "drop_zone": "Ziehen Sie Dateien oder Ordner hierher (natürliche Ziehung verwendet Systempfade).",
+  "steps": {
+    "result": {
+      "not_set": "Ordner wählen"
+    }
+  },
+  "profile": {
+    "title": "Voreinstellungen",
+    "save_to": "Speichern in",
+    "output": "Ausgabe",
+    "change": "Ändern …",
+    "chip_vtt": "Auch Text mit Zeitangaben speichern (WebVTT, .vtt)",
+    "chip_video": "Auch das heruntergeladene Video speichern (.mp4)",
+    "chip_audio": "Auch den herausgelösten Ton speichern",
+    "chip_info": "Auch Angaben zur Aufnahme speichern (.info.json): Titel, Adresse, Datum, Kanal …",
+    "chip_brief": "Nach der Umwandlung in Text eine Zusammenfassung als PDF erstellen (Beschlüsse, Aufgaben, Bildschirmfotos). Braucht eine VTT-Datei und einen Zusammenfassungsdienst. Den Typ ändern Sie in den Einstellungen auf FDD.",
+    "chip_fdd": "Nach der Umwandlung in Text ein funktionales Designdokument (FDD) als PDF erstellen (Geschäftsregeln, Glossar, Formeln, Bildschirmfotos). Braucht eine VTT-Datei und einen Zusammenfassungsdienst.",
+    "chip_brief_needs_service": "Das Dokument braucht einen Dienst — wählen und tragen Sie ihn unter Einstellungen → Zusammenfassung / FDD ein",
+    "brief_privacy_local": "Das Dokument schreibt ein Dienst auf diesem Computer: Text und Bildschirmfotos verlassen ihn nicht.",
+    "brief_privacy_service": "Das Dokument sendet Ihren Text und Ihre Bildschirmfotos an {{address}}. Schalten Sie das nur ein, wenn das für Ihre Inhalte in Ordnung ist.",
+    "chip_brief_needs_key": "Das Dokument braucht einen Gemini-API-Schlüssel — tragen Sie ihn in den Einstellungen ein",
+    "brief_privacy_title": "Hinweis zum Datenschutz",
+    "brief_privacy_warning": "Das Dokument sendet Ihren Text und Ihre Bildschirmfotos an Google Gemini (einen Online-Dienst). Schalten Sie das nur ein, wenn das für Ihre Inhalte in Ordnung ist.",
+    "brief_privacy_confirm": "Verstanden — einschalten",
+    "brief_privacy_cancel": "Abbrechen"
+  },
+  "language": {
+    "label": "Sprache im Video",
+    "applies_to_batch": "Gilt für das, was jetzt hinzugefügt wird",
+    "item_aria": "Videosprache für {{title}}",
+    "options": {
+      "auto": "Automatisch erkennen",
+      "en": "Englisch",
+      "ru": "Russisch",
+      "uk": "Ukrainisch",
+      "de": "Deutsch",
+      "es": "Spanisch",
+      "fr": "Französisch",
+      "pt": "Portugiesisch",
+      "pl": "Polnisch",
+      "it": "Italienisch",
+      "nl": "Niederländisch",
+      "tr": "Türkisch",
+      "ar": "Arabisch",
+      "zh": "Chinesisch",
+      "ja": "Japanisch",
+      "ko": "Koreanisch",
+      "hi": "Hindi"
+    }
+  },
   "btn": {
-    "stop_brief": "Brief stoppen",
-    "add_files": "Dateien hinzufügen…",
-    "add_folder": "Ordner hinzufügen…",
-    "add_urls": "Fügen Sie URLs hinzu",
-    "start": "Starte Warteschlange",
-    "stop": "Stopp die Warteschlange",
-    "clear_done": "Abgeschlossene löschen",
-    "clear_all": "Alle löschen"
+    "stop_brief": "Zusammenfassung stoppen",
+    "add_files": "Dateien wählen …",
+    "add_folder": "Ordner wählen …",
+    "add_urls": "Nur hinzufügen",
+    "start": "Text holen",
+    "stop_all": "Alles stoppen",
+    "stop_downloads": "Downloads stoppen",
+    "stop_transcription": "Umwandlung stoppen",
+    "clear_done": "Fertige entfernen",
+    "clear_all": "Alle entfernen",
+    "save_broken_links": "Defekte Links speichern"
   },
   "url_field": {
-    "label": "URLs (eine pro Zeile)",
-    "placeholder": "https://www.youtube.com/watch?v=…"
+    "placeholder": "YouTube, TikTok, Instagram, Podcasts … ein Link pro Zeile"
+  },
+  "format": {
+    "vtt": "Untertitel",
+    "video": "Video",
+    "audio": "Ton",
+    "info": "Angaben",
+    "brief": "Zusammenfassung"
   },
   "table": {
-    "label_header": "Überschrift",
-    "kind_header": "Art",
-    "status_header": "Status",
-    "actions_header": "Aktionen",
-    "no_jobs": "Keine Aufgaben noch.",
-    "playlist_header": "{{title}} ({{count}} Videos)"
+    "playlist_header_one": "{{title}} ({{count}} Video)",
+    "playlist_header_few": "{{title}} ({{count}} Videos)",
+    "playlist_header_many": "{{title}} ({{count}} Videos)",
+    "playlist_header_other": "{{title}} ({{count}} Videos)"
   },
   "log": {
-    "show": "Zeige Protokoll ▾",
-    "hide": "Versteck Protokoll ▴",
-    "open_file": "Öffne Protokolldatei",
-    "copy": "Kopieren",
-    "empty": "Keine Einträge im Queue"
+    "open_file": "Protokolldatei öffnen",
+    "copy": "Protokoll kopieren",
+    "region": "Protokoll",
+    "empty": "…"
   },
   "msg": {
-    "added_paths_drop": "{{count}} Pfade wurden von der Abgabe hinzugefügt",
-    "added_urls": "{{count}} URL(s) hinzugefügt",
-    "added_files_picker": "{{count}} Datei(en) aus dem Picker hinzugefügt",
-    "queue_already_running": "Die Warteschlange läuft bereits.",
-    "nothing_to_run": "Keine Aufgaben zum Ausführen (keine anstehenden Jobs)",
-    "starting_queue": "Starten Sie die Warteschlange ({{count}} Aufgabe(n))",
-    "queue_stopped": "Warteschlange gestoppt (verbleibende Aufgaben abgebrochen)",
-    "queue_idle": "Warteschlange leert sich",
+    "added_paths_drop": "{{count}} Mediendatei(en) per Ziehen hinzugefügt",
+    "expanding_drop": "{{count}} gezogene(r) Pfad(e) werden geöffnet …",
+    "drop_empty_folder": "Keine Medien im Ordner: {{path}}",
+    "drop_skipped_non_media": "Übersprungen (kein Medium): {{path}}",
+    "drop_expand_error": "Fehler beim Öffnen des gezogenen Elements: {{detail}}",
+    "added_urls": "{{count}} Link(s) hinzugefügt",
+    "expanding_castbox": "Castbox-Kanal wird geöffnet: {{url}}",
+    "expanded_castbox": "„{{title}}“ geöffnet → {{count}} Folge(n)",
+    "expand_castbox_failed": "Der Castbox-Kanal konnte nicht geöffnet werden: {{error}}",
+    "added_files_picker": "{{count}} Datei(en) per Auswahl hinzugefügt",
+    "queue_already_running": "Die Warteschlange läuft bereits",
+    "nothing_to_run": "Nichts zu tun (keine wartenden Aufgaben)",
+    "starting_queue": "Warteschlange startet ({{count}} Aufgabe(n))",
+    "queue_idle": "Warteschlange ist leer",
     "start_refused": "Warteschlange nicht gestartet: {{reason}}",
     "clear_all_refused": "Warteschlange nicht geleert: {{reason}}",
-    "stop_requested": "Anfrage gestoppt — aktuelle Schritt wird sofern möglich beendet; verbleibende Aufgaben werden abgebrochen.",
+    "stop_requested": "Stopp angefordert — der aktuelle Schritt wird nach Möglichkeit beendet; die übrigen Aufgaben werden abgebrochen",
     "scanning_folder": "Ordner wird durchsucht: {{path}}",
-    "no_media_found": "Keine Mediendateien gefunden (oder Scan fehlgeschlagen)",
-    "enqueued_folder": "In der Warteschlange sind {{count}} Datei(en) aus dem Ordner.",
-    "log_copied": "Log in die Zwischenablage kopiert",
-    "cleared_done": "Abgeschlossene Aufgaben geleert",
-    "cleared_all": "Queue geleert",
-    "queue_load_failed": "Gespeicherte Warteschlange konnte nicht gelesen werden: {{error}}",
+    "no_media_found": "Keine Mediendateien gefunden (oder die Suche ist fehlgeschlagen)",
+    "enqueued_folder": "{{count}} Datei(en) aus dem Ordner eingereiht",
+    "log_copied": "Protokoll in die Zwischenablage kopiert",
+    "cleared_done": "Fertige Aufgaben entfernt",
+    "cleared_all": "Warteschlange geleert",
+    "queue_restored": "{{count}} Aufnahme(n) aus der letzten Sitzung wiederhergestellt",
+    "queue_load_failed": "Die gespeicherte Warteschlange konnte nicht gelesen werden: {{error}}",
+    "summary_not_configured": "Wählen Sie einen Dienst für Zusammenfassungen: für {{label}} gibt es noch keine. Der Text ist fertig.",
+    "missing_ytDlpMissing": "{{label}}: yt-dlp wurde nicht gefunden, der Link wird deshalb nicht heruntergeladen. Installieren Sie es in den Einstellungen.",
+    "missing_summaryNotConfigured": "{{label}}: Es ist kein Zusammenfassungsdienst eingerichtet, daher wird nur der Text erstellt.",
+    "brief_not_utf8": "Keine Zusammenfassung für {{label}}: Die Textdatei ist nicht als UTF-8 gespeichert. Speichern Sie sie als UTF-8 und versuchen Sie es erneut.",
+    "brief_too_large": "Keine Zusammenfassung für {{label}}: Die Textdatei ist größer als 5 MB. Teilen Sie sie in kleinere Dateien.",
     "queue_unread_rows": "{{count}} gespeicherte Zeile(n) der Warteschlange konnten nicht gelesen werden. Sie werden nicht angezeigt und bleiben unverändert in der Datenbank der Warteschlange.",
-    "running": "Starten: {{label}}",
-    "stopped_label": "Gestoppt: {{label}}",
-    "error_label": "Fehler: {{detail}} — {{label}}",
-    "error_no_label": "Fehler: {{detail}}",
-    "retry_enqueued": "Wiederholen in der Warteschlange: {{title}}",
-    "session_log_unavailable": "Konnte die Sitzungsprotokolldatei nicht öffnen (Führen Sie den Vorgang innerhalb der App durch oder das Protokoll ist nicht verfügbar)"
+    "retry_enqueued": "Erneuter Versuch eingereiht: {{title}}",
+    "broken_links_saving": "Defekte Links werden gespeichert → {{file}}",
+    "broken_links_saved": "Defekte Links gespeichert: {{count}} Einträge in der Datei → {{file}}",
+    "session_log_unavailable": "Die Sitzungsprotokolldatei konnte nicht geöffnet werden (im Programm ausführen, oder das Protokoll ist nicht verfügbar)",
+    "setting_not_applied": "Wird nicht erstellt: {{what}} — {{why}}",
+    "acceleration_failed": "Die Grafikkarte konnte nicht genutzt werden. Die Umwandlung in Text läuft auf dem Prozessor weiter und ist langsamer."
+  },
+  "not_applied": {
+    "generateBrief": "Zusammenfassung",
+    "keepMediaInfo": ".info.json",
+    "browserWhisper": "die Umwandlung im Programm schreibt nur den Text",
+    "visionInput": "das Auslesen von Text aus Bildern und Dokumenten schreibt nur den Text"
+  },
+  "broken_links": {
+    "where": "Die Datei broken_links.txt kommt in den Ergebnisordner.",
+    "saved": "Gespeichert: {{file}}",
+    "failed": "Konnte nicht gespeichert werden: {{file}}",
+    "show_in_folder": "Im Ordner anzeigen"
   },
   "error": {
-    "open_folder": "Konnte den Ordner nicht öffnen: {{message}}",
-    "open_file": "Konnte die Datei nicht öffnen: {{message}}",
-    "open_link": "Konnte Link nicht öffnen: {{message}}",
-    "stopped_by_user": "Abgebrochen durch den Benutzer",
-    "process_failed": "Verarbeiten der Queue-Elemente fehlgeschlagen",
-    "output_dir_required": "Wählen Sie das Ausgabeordner im Einstellungen",
+    "open_folder": "Der Ordner konnte nicht geöffnet werden: {{message}}",
+    "open_file": "Die Datei konnte nicht geöffnet werden: {{message}}",
+    "open_link": "Der Link konnte nicht geöffnet werden: {{message}}",
+    "stopped_by_user": "Vom Benutzer gestoppt",
+    "process_failed": "Verarbeitung des Eintrags fehlgeschlagen",
+    "output_dir_required": "Wählen Sie in den Einstellungen den Ergebnisordner",
     "release_failed": "{{title}}: Die alten Dateien konnten nicht gelöscht werden (vielleicht sind sie in einem anderen Programm geöffnet). Schließen Sie sie und versuchen Sie es erneut."
   },
   "refusal": {
-    "busy": "Ein Element der Warteschlange ist noch beschäftigt. Warten Sie, bis es fertig ist, und versuchen Sie es erneut.",
+    "busy": "Eine Aufnahme ist noch beschäftigt. Warten Sie, bis sie fertig ist, und versuchen Sie es erneut.",
     "not_loaded": "Die gespeicherte Warteschlange wird noch gelesen. Versuchen Sie es gleich noch einmal."
   },
   "subtask": {
-    "retry_label": "↻ Wiederholen",
-    "retry_aria": "Wiederholen Sie dieses Video",
-    "retry_title": "Wiederholen Sie dieses Video"
+    "retry_label": "↻ erneut",
+    "retry_aria": "Dieses Video erneut versuchen",
+    "retry_title": "Dieses Video erneut versuchen"
   },
   "actions": {
-    "show_in_folder": "Zeige im Ordner",
-    "open_file": "Öffne Datei"
+    "show_in_folder": "Im Ordner anzeigen",
+    "open_file": "Textdatei öffnen"
   },
-  "progress_aria": "{{phase}} Fortschritt"
+  "progress_aria": "Fortschritt: {{phase}}"
 }

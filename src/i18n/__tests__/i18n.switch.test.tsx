@@ -43,9 +43,9 @@ describe("i18next runtime", () => {
     // After M3c+M3d, every locale has 344 keys. Pick a key with a
     // distinctive UA wording so we know the catalog actually loaded
     // (and isn't masked by an EN fallback).
-    const enValue = i18next.getFixedT("en", "common")("tab.queue");
-    const ukValue = i18next.getFixedT("uk", "common")("tab.queue");
-    expect(enValue).toBe("Queue");
+    const enValue = i18next.getFixedT("en", "common")("header.help_label");
+    const ukValue = i18next.getFixedT("uk", "common")("header.help_label");
+    expect(enValue).toBe("Help");
     expect(typeof ukValue).toBe("string");
     expect(ukValue.length).toBeGreaterThan(0);
     expect(ukValue).not.toBe(enValue);

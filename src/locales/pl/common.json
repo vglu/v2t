@@ -1,11 +1,9 @@
 {
-  "tagline": "v2t — przenośne wideo / dźwięk → tekst",
-  "tab": {
-    "queue": "Kolejka",
-    "settings": "Ustawienia"
+  "preferences": {
+    "open": "Ustawienia"
   },
   "header": {
-    "lang_aria": "Język aplikacji",
+    "lang_aria": "Język",
     "help_label": "Pomoc",
     "help_title": "Jak korzystać z Video to Text",
     "help_aria": "Otwórz pomoc"
@@ -14,18 +12,94 @@
     "saved": "Ustawienia zapisane.",
     "save_failed": "Nie udało się zapisać ustawień."
   },
+  "youtube_signin": {
+    "title": "Logowanie do YouTube",
+    "intro": "YouTube często odmawia wydania filmów programowi do pobierania, który nie jest zalogowany. v2t może użyć logowania, które ma już Twoja przeglądarka.",
+    "toggle": "Użyj logowania z mojej przeglądarki",
+    "reads": "Odczytywane są tylko dane logowania przeglądarki (cookies), nie hasła. v2t ich nie zapisuje; gdy ta opcja jest wyłączona, nic nie jest odczytywane.",
+    "more": "Więcej",
+    "separate_account": "Lepsze jest osobne konto: serwis może ograniczyć konto, które dużo pobiera. Nie używaj konta swojego bloga.",
+    "browser": "Przeglądarka",
+    "profile": "Profil przeglądarki",
+    "profile_default": "Ten, który przeglądarka otwiera domyślnie",
+    "looking": "Szukam: {{browser}}…",
+    "found": "{{browser}} jest na tym komputerze.",
+    "not_found": "Nie ma {{browser}} na tym komputerze. Zainstaluj go i zaloguj się tam do YouTube albo wybierz inną przeglądarkę.",
+    "look_failed": "Nie udało się sprawdzić, czy {{browser}} jest tutaj. Zamknij go i otwórz te ustawienia ponownie.",
+    "close_firefox": "Przed sprawdzeniem i pobieraniem lepiej zamknąć Firefoksa.",
+    "prefer_firefox": "W Windows Chrome, Edge i Brave często nie pozwalają użyć swojego logowania. Firefox jest pewniejszy.",
+    "check": "Sprawdź",
+    "checking": "Sprawdzam, to potrwa do minuty…",
+    "cancel": "Anuluj sprawdzanie",
+    "details": "Szczegóły techniczne",
+    "use_firefox": "Użyj Firefoksa",
+    "why_firefox": "Dzięki temu YouTube rzadziej weźmie Cię za robota.",
+    "firefox_chosen": "Wybrano Firefoksa. Nic nie powtarza się samo: sprawdź lub zacznij pobieranie ponownie, gdy będziesz gotowy.",
+    "result": {
+      "ok": {
+        "what": "YouTube odpowiedział na sprawdzenie.",
+        "todo": "Jeśli zmieniono wybór, zapisz ustawienia, a potem pobieraj. Sprawdzenie otwiera publiczny film, więc nie dowodzi, że jesteś zalogowany."
+      },
+      "browserNotFound": {
+        "what": "Nie znaleziono przeglądarki lub jej profilu.",
+        "todo": "Zainstaluj przeglądarkę, otwórz ją raz i zaloguj się do YouTube albo wybierz inną przeglądarkę lub inny profil."
+      },
+      "cookieStoreLocked": {
+        "what": "Przeglądarka nie pozwoliła odczytać swoich cookies.",
+        "todo": "Zamknij przeglądarkę całkowicie i sprawdź ponownie. Jeśli to Chrome, Edge lub Brave, użyj Firefoksa."
+      },
+      "rateLimited": {
+        "what": "YouTube prosi o poczekanie (to nie Twoja wina).",
+        "todo": "Poczekaj około godziny przed ponowną próbą. Pomóc może logowanie osobnym kontem w Firefoksie."
+      },
+      "botCheck": {
+        "what": "YouTube chce dowodu, że nie jesteś robotem.",
+        "todo": "Zaloguj się do YouTube w Firefoksie osobnym kontem, zamknij Firefoksa i spróbuj ponownie."
+      },
+      "signInRequired": {
+        "what": "YouTube daje ten film tylko zalogowanym osobom.",
+        "todo": "Zaloguj się do YouTube w Firefoksie, zamknij Firefoksa i spróbuj ponownie."
+      },
+      "notSignedIn": {
+        "what": "Logowania do YouTube w tej przeglądarce brakuje lub jest nieaktualne.",
+        "todo": "Otwórz przeglądarkę, zaloguj się do YouTube jeszcze raz, zamknij ją i sprawdź."
+      },
+      "ytdlpOutdated": {
+        "what": "Program do pobierania jest za stary dla dzisiejszego YouTube.",
+        "todo": "Zaktualizuj program do pobierania w ustawieniach, w sekcji narzędzi multimedialnych, i sprawdź ponownie."
+      },
+      "offline": {
+        "what": "YouTube nie odpowiedział.",
+        "todo": "Sprawdź połączenie z internetem, VPN lub proxy i spróbuj ponownie."
+      },
+      "unknown": {
+        "what": "Sprawdzenie nie powiodło się z powodu, którego v2t nie rozpoznaje.",
+        "todo": "Spróbuj później. Jeśli to się powtórzy, zaktualizuj program do pobierania."
+      },
+      "failed": {
+        "what": "Nie udało się wykonać sprawdzenia.",
+        "todo": "Otwórz szczegóły techniczne. Zwykle brakuje programu do pobierania albo wybrany profil już nie istnieje."
+      }
+    }
+  },
+  "cookies_notice": {
+    "text": "v2t nie odczytuje już cookies przeglądarki, dopóki nie wybierzesz przeglądarki. Jeśli link wymaga Twojego logowania, wybierz przeglądarkę w ustawieniach.",
+    "dismiss": "Rozumiem"
+  },
   "settings_load": {
-    "error_title": "Nie udało się odczytać ustawień",
-    "error_body": "Dopóki nie zostaną odczytane, nic nie zostanie zapisane: plik ustawień i klucze pozostaną bez zmian. Plik ustawień i kopia poprzedniej wersji są wskazane poniżej. Napraw lub przywróć plik i naciśnij „Spróbuj ponownie”. Ponowna próba odrzuca zmiany wprowadzone w międzyczasie.",
+    "error_title": "Nie udało się odczytać Twoich ustawień",
+    "error_body": "Dopóki nie zostaną odczytane, nic się nie zapisze, więc plik ustawień i klucze zostają bez zmian. Plik ustawień i kopia jego poprzedniej wersji są wymienione poniżej. Napraw lub przywróć plik i naciśnij „Spróbuj ponownie”. Ponowna próba odrzuca zmiany wprowadzone w międzyczasie.",
     "retry": "Spróbuj ponownie",
-    "retrying": "Odczytywanie…",
-    "save_blocked": "Nie zapisano: ustawienia nie zostały jeszcze odczytane.",
-    "unread_title": "Nie udało się odczytać niektórych kluczy z systemowego magazynu poświadczeń",
-    "unread_body": "{{keys}}. Puste pole nie zmieni ani nie usunie zapisanego klucza. Wpisany klucz zostanie zapisany jak zwykle. Uruchom aplikację ponownie, aby spróbować je odczytać.",
+    "retrying": "Odczytuję…",
+    "save_blocked": "Nie zapisano: Twoje ustawienia nie zostały jeszcze odczytane.",
+    "unread_title": "Nie udało się odczytać niektórych kluczy z magazynu poświadczeń systemu",
+    "unread_body": "{{keys}}. Pozostawienie takiego pola pustego nie zmieni ani nie usunie zapisanego klucza. Wpisany klucz zapisuje się jak zwykle. Uruchom program ponownie, aby spróbować odczytać je jeszcze raz.",
     "secret": {
       "apiKey": "Klucz API",
       "geminiApiKey": "Klucz API Gemini",
-      "hfToken": "Token Hugging Face"
+      "hfToken": "Token Hugging Face",
+      "apiBearerToken": "Token REST API",
+      "briefApiKey": "Klucz usługi podsumowań"
     }
   }
 }

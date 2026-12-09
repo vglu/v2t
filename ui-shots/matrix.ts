@@ -9,4 +9,18 @@ export const matrix = {
   ],
 };
 
+/**
+ * Card 109: the other five languages are photographed in a narrow group, not over the whole matrix:
+ * one theme (light, paper), the two sizes, and only the main screens.
+ */
+export const otherLanguages = ["de", "es", "fr", "pl", "pt"] as const;
+export const otherScreens = [
+  "first-run",
+  "queue",
+  "proc-download",
+  "settings-simple",
+  "components-ready",
+  "components-error",
+];
+
 export const skipped: string[] = [];

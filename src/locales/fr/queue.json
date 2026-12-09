@@ -1,94 +1,171 @@
 {
-  "title": "File d'attente",
-  "panel_aria": "File d'attente",
+  "title": "File d’attente",
+  "panel_aria": "File d’attente",
   "load_error": {
-    "title": "Impossible de lire la file d’attente enregistrée",
-    "body": "La file d’attente n’est pas enregistrée : celle qui est stockée reste telle quelle. Vous pouvez toujours ajouter et traiter des éléments, mais ils ne seront pas conservés après la fermeture de l’application, sauf si « Réessayer » réussit. Les éléments enregistrés apparaissent alors avec les éléments actuels. « Réessayer » n’est pas disponible pendant que la file s’exécute.",
+    "title": "La file d’attente enregistrée n’a pas pu être lue",
+    "body": "La file d’attente n’est pas enregistrée : celle qui est stockée reste donc telle quelle. Vous pouvez toujours ajouter et traiter des enregistrements, mais ils ne seront pas conservés à la fermeture du programme, sauf si « Réessayer » réussit. Les enregistrements stockés apparaissent alors avec les actuels. « Réessayer » est indisponible pendant que la file tourne.",
     "retry": "Réessayer",
     "retrying": "Lecture…"
   },
-  "empty_hint": {
-    "ready_when_you_are": "Prêt quand vous le souhaitez. Déposez des fichiers ou des dossiers ici, collez des liens vidéo ou utilisez les boutons ci-dessous — puis appuyez sur <strong>Démarrer la file</strong>.",
-    "finish_setup_first": "<strong>Terminez d'abord la configuration.</strong> Suivez la liste de contrôle ci-dessus (points verts). Ouvrez les <strong>Paramètres</strong> si quelque chose est manquant."
+  "workspace": {
+    "title": "Obtenir le texte d’une vidéo ou d’un audio"
   },
-  "drop_zone": "Déposez des fichiers ou des dossiers ici (le dépôt natif utilise les chemins système).",
+  "steps": {
+    "result": {
+      "not_set": "Choisir un dossier"
+    }
+  },
+  "profile": {
+    "title": "Valeurs par défaut",
+    "save_to": "Enregistrer dans",
+    "output": "Sortie",
+    "change": "Changer…",
+    "chip_vtt": "Enregistrer aussi le texte horodaté (WebVTT, .vtt)",
+    "chip_video": "Enregistrer aussi la vidéo téléchargée (.mp4)",
+    "chip_audio": "Enregistrer aussi le son extrait",
+    "chip_info": "Enregistrer aussi les infos de l’enregistrement (.info.json) : titre, adresse, dates, chaîne…",
+    "chip_brief": "Après la conversion en texte, créer un résumé en PDF (décisions, tâches, captures d’écran). Demande un fichier VTT et un service de résumés. Passez le type à FDD dans les réglages.",
+    "chip_fdd": "Après la conversion en texte, créer un document de conception fonctionnelle (FDD) en PDF (règles métier, glossaire, formules, captures d’écran). Demande un fichier VTT et un service de résumés.",
+    "chip_brief_needs_service": "Le document demande un service : choisissez-le et remplissez-le dans Réglages → Résumé / FDD",
+    "brief_privacy_local": "Le document est écrit par un service de cet ordinateur : le texte et les captures n’en sortent pas.",
+    "brief_privacy_service": "Le document enverra votre texte et vos captures d’écran à {{address}}. N’activez cela que si c’est acceptable pour votre contenu.",
+    "chip_brief_needs_key": "Le document demande une clé d’API Gemini : ajoutez-la dans les réglages",
+    "brief_privacy_title": "Avis de confidentialité",
+    "brief_privacy_warning": "Le document enverra votre texte et vos captures d’écran à Google Gemini (un service en ligne). N’activez cela que si c’est acceptable pour votre contenu.",
+    "brief_privacy_confirm": "Compris, activer",
+    "brief_privacy_cancel": "Annuler"
+  },
+  "language": {
+    "label": "Langue de la vidéo",
+    "applies_to_batch": "S’applique à ce qui est ajouté maintenant",
+    "item_aria": "Langue de la vidéo pour {{title}}",
+    "options": {
+      "auto": "Détecter automatiquement",
+      "en": "Anglais",
+      "ru": "Russe",
+      "uk": "Ukrainien",
+      "de": "Allemand",
+      "es": "Espagnol",
+      "fr": "Français",
+      "pt": "Portugais",
+      "pl": "Polonais",
+      "it": "Italien",
+      "nl": "Néerlandais",
+      "tr": "Turc",
+      "ar": "Arabe",
+      "zh": "Chinois",
+      "ja": "Japonais",
+      "ko": "Coréen",
+      "hi": "Hindi"
+    }
+  },
   "btn": {
-    "stop_brief": "Arrêter Brief",
-    "add_files": "Ajouter des fichiers…",
-    "add_folder": "Ajouter un dossier…",
-    "add_urls": "Ajouter des URL",
-    "start": "Démarrer la file d'attente",
-    "stop": "Arrêter la file d'attente",
-    "clear_done": "Effacer les terminés",
-    "clear_all": "Effacer tout"
+    "stop_brief": "Arrêter le résumé",
+    "add_files": "Choisir des fichiers…",
+    "add_folder": "Choisir un dossier…",
+    "add_urls": "Ajouter seulement",
+    "start": "Obtenir le texte",
+    "stop_all": "Tout arrêter",
+    "stop_downloads": "Arrêter les téléchargements",
+    "stop_transcription": "Arrêter la conversion",
+    "clear_done": "Retirer les terminés",
+    "clear_all": "Tout retirer",
+    "save_broken_links": "Enregistrer les liens cassés"
   },
   "url_field": {
-    "label": "URLs (une par ligne)",
-    "placeholder": "URL de la vidéo ou de l'audio à convertir"
+    "placeholder": "YouTube, TikTok, Instagram, podcasts… un lien par ligne"
+  },
+  "format": {
+    "vtt": "Sous-titres",
+    "video": "Vidéo",
+    "audio": "Son",
+    "info": "Infos",
+    "brief": "Résumé"
   },
   "table": {
-    "label_header": "Étiquette",
-    "kind_header": "Type",
-    "status_header": "État",
-    "actions_header": "Actions",
-    "no_jobs": "Aucun travail en cours",
-    "playlist_header": "{{title}} ({{count}} vidéos)"
+    "playlist_header_one": "{{title}} ({{count}} vidéo)",
+    "playlist_header_few": "{{title}} ({{count}} vidéos)",
+    "playlist_header_many": "{{title}} ({{count}} vidéos)",
+    "playlist_header_other": "{{title}} ({{count}} vidéos)"
   },
   "log": {
-    "show": "Afficher le journal ▾",
-    "hide": "Masquer le journal ▴",
-    "open_file": "Ouvrir le fichier de journal",
-    "copy": "Copier",
+    "open_file": "Ouvrir le fichier journal",
+    "copy": "Copier le journal",
+    "region": "Journal",
     "empty": "…"
   },
   "msg": {
-    "added_paths_drop": "Ajouté{{count}}chemin(s) depuis le glisser-déposer",
-    "added_urls": "Ajouté{{count}}URL(s)",
-    "added_files_picker": "Ajouté{{count}}fichier(s) depuis le sélecteur",
-    "queue_already_running": "La file d'attente est déjà en cours",
-    "nothing_to_run": "Aucune tâche en cours d'exécution",
-    "starting_queue": "Début de la file d'attente ({{count}} tâche(s))",
-    "queue_stopped": "La file d'attente a été arrêtée (les tâches restantes ont été annulées)",
-    "queue_idle": "Queue inactif",
-    "start_refused": "File d'attente non démarrée : {{reason}}",
-    "clear_all_refused": "File d'attente non vidée : {{reason}}",
-    "stop_requested": "Arrêt demandé — tuer le pas en cours si possible ; les tâches restantes seront annulées",
-    "scanning_folder": "Scanning folder: {{path}}",
-    "no_media_found": "Aucun fichier multimédia trouvé (ou le scan a échoué)",
-    "enqueued_folder": "Enqueued {{count}} fichier(s) du dossier",
-    "log_copied": "Log copié dans le presse-papiers",
-    "cleared_done": "Tâches terminées nettoyées",
-    "cleared_all": "Queue vidée",
-    "queue_load_failed": "Impossible de lire la file d’attente enregistrée : {{error}}",
-    "queue_unread_rows": "{{count}} ligne(s) de la file enregistrée n’ont pas pu être lues. Elles ne sont pas affichées et restent inchangées dans la base de données de la file.",
-    "running": "Exécuter : {{label}}",
-    "stopped_label": "Arrêté : {{label}}",
-    "error_label": "Erreur : {{detail}} — {{label}}",
-    "error_no_label": "Erreur : {{detail}}",
-    "retry_enqueued": "Réessayer en file d'attente : {{title}}",
-    "session_log_unavailable": "Impossible d'ouvrir le fichier de journal de session (exécutez à l'intérieur de l'application ou le journal n'est pas disponible)"
+    "added_paths_drop": "{{count}} fichier(s) multimédia ajouté(s) par glisser-déposer",
+    "expanding_drop": "Ouverture de {{count}} chemin(s) déposé(s)…",
+    "drop_empty_folder": "Aucun média dans le dossier : {{path}}",
+    "drop_skipped_non_media": "Ignoré (pas un média) : {{path}}",
+    "drop_expand_error": "Erreur à l’ouverture de ce qui a été déposé : {{detail}}",
+    "added_urls": "{{count}} lien(s) ajouté(s)",
+    "expanding_castbox": "Ouverture de la chaîne Castbox : {{url}}",
+    "expanded_castbox": "« {{title}} » ouverte → {{count}} épisode(s)",
+    "expand_castbox_failed": "Impossible d’ouvrir la chaîne Castbox : {{error}}",
+    "added_files_picker": "{{count}} fichier(s) choisi(s) ajouté(s)",
+    "queue_already_running": "La file d’attente tourne déjà",
+    "nothing_to_run": "Rien à faire (aucune tâche en attente)",
+    "starting_queue": "Démarrage de la file ({{count}} tâche(s))",
+    "queue_idle": "La file d’attente est vide",
+    "start_refused": "File non démarrée : {{reason}}",
+    "clear_all_refused": "File non vidée : {{reason}}",
+    "stop_requested": "Arrêt demandé — l’étape en cours sera coupée si possible ; les tâches restantes seront annulées",
+    "scanning_folder": "Analyse du dossier : {{path}}",
+    "no_media_found": "Aucun fichier multimédia trouvé (ou l’analyse a échoué)",
+    "enqueued_folder": "{{count}} fichier(s) du dossier mis en file",
+    "log_copied": "Journal copié dans le presse-papiers",
+    "cleared_done": "Tâches terminées retirées",
+    "cleared_all": "File d’attente vidée",
+    "queue_restored": "{{count}} enregistrement(s) de la dernière session restauré(s)",
+    "queue_load_failed": "La file d’attente enregistrée n’a pas pu être lue : {{error}}",
+    "summary_not_configured": "Choisissez un service pour les résumés : pas encore de résumé pour {{label}}. Le texte est prêt.",
+    "missing_ytDlpMissing": "{{label}} : yt-dlp est introuvable, le lien n’est donc pas téléchargé. Installez-le dans les réglages.",
+    "missing_summaryNotConfigured": "{{label}} : aucun service de résumés n’est configuré, seul le texte sera créé.",
+    "brief_not_utf8": "Pas de résumé pour {{label}} : le fichier de texte n’est pas enregistré en UTF-8. Enregistrez-le en UTF-8 et réessayez.",
+    "brief_too_large": "Pas de résumé pour {{label}} : le fichier de texte dépasse 5 Mo. Découpez-le en fichiers plus petits.",
+    "queue_unread_rows": "{{count}} ligne(s) enregistrée(s) de la file n’ont pas pu être lues. Elles ne sont pas affichées et restent inchangées dans la base de la file.",
+    "retry_enqueued": "Nouvel essai mis en file : {{title}}",
+    "broken_links_saving": "Enregistrement des liens cassés → {{file}}",
+    "broken_links_saved": "Liens cassés enregistrés : {{count}} entrées dans le fichier → {{file}}",
+    "session_log_unavailable": "Impossible d’ouvrir le fichier journal de la session (lancez le programme, ou le journal est indisponible)",
+    "setting_not_applied": "Ne sera pas créé : {{what}} — {{why}}",
+    "acceleration_failed": "La carte graphique n’a pas pu être utilisée. La conversion en texte continue sur le processeur et sera plus lente."
+  },
+  "not_applied": {
+    "generateBrief": "Résumé",
+    "keepMediaInfo": ".info.json",
+    "browserWhisper": "la conversion dans le programme n’écrit que le texte",
+    "visionInput": "la lecture du texte des images et documents n’écrit que le texte"
+  },
+  "broken_links": {
+    "where": "Le fichier broken_links.txt va dans le dossier des résultats.",
+    "saved": "Enregistré : {{file}}",
+    "failed": "Impossible d’enregistrer : {{file}}",
+    "show_in_folder": "Afficher dans le dossier"
   },
   "error": {
-    "open_folder": "Impossible d'ouvrir le dossier : {{message}}",
-    "open_file": "Impossible d'ouvrir le fichier : {{message}}",
-    "open_link": "Impossible d'ouvrir le lien : {{message}}",
-    "stopped_by_user": "Arrêté par l'utilisateur",
-    "process_failed": "Échec du traitement de l'élément de la file d'attente",
-    "output_dir_required": "Choisissez le dossier de sortie dans les paramètres",
-    "release_failed": "{{title}} : impossible de supprimer les anciens fichiers (ils sont peut-être ouverts dans un autre programme). Fermez-les puis réessayez."
+    "open_folder": "Impossible d’ouvrir le dossier : {{message}}",
+    "open_file": "Impossible d’ouvrir le fichier : {{message}}",
+    "open_link": "Impossible d’ouvrir le lien : {{message}}",
+    "stopped_by_user": "Arrêté par l’utilisateur",
+    "process_failed": "Le traitement de l’enregistrement a échoué",
+    "output_dir_required": "Choisissez le dossier des résultats dans les réglages",
+    "release_failed": "{{title}} : impossible de supprimer les anciens fichiers (ils sont peut-être ouverts dans un autre programme). Fermez-les et réessayez."
   },
   "refusal": {
-    "busy": "Un élément de la file est encore occupé. Attendez qu’il termine puis réessayez.",
-    "not_loaded": "La file enregistrée est encore en cours de lecture. Réessayez dans un instant."
+    "busy": "Un enregistrement est encore occupé. Attendez qu’il finisse et réessayez.",
+    "not_loaded": "La file d’attente enregistrée est encore en lecture. Réessayez dans un instant."
   },
   "subtask": {
-    "retry_label": "↩️ réessayer",
+    "retry_label": "↻ réessayer",
     "retry_aria": "Réessayer cette vidéo",
-    "retry_title": "Reessayer cette vidéo"
+    "retry_title": "Réessayer cette vidéo"
   },
   "actions": {
-    "show_in_folder": "Montrer dans le dossier",
-    "open_file": "Ouvrir un fichier"
+    "show_in_folder": "Afficher dans le dossier",
+    "open_file": "Ouvrir le fichier de texte"
   },
-  "progress_aria": "{{phase}} progrès"
+  "progress_aria": "Progression : {{phase}}"
 }

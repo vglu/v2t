@@ -3,92 +3,169 @@
   "panel_aria": "Fila",
   "load_error": {
     "title": "Não foi possível ler a fila salva",
-    "body": "A fila não está sendo salva, portanto a que está armazenada permanece como está. Você ainda pode adicionar e processar itens, mas eles não serão mantidos depois de fechar o aplicativo, a menos que “Tentar novamente” funcione. Então os itens salvos aparecem junto com os atuais. “Tentar novamente” fica indisponível enquanto a fila está em execução.",
+    "body": "A fila não está sendo salva, então a guardada fica como está. Você ainda pode adicionar e processar gravações, mas elas não serão mantidas ao fechar o programa, a menos que “Tentar novamente” funcione. Então as guardadas aparecem junto com as atuais. “Tentar novamente” fica indisponível enquanto a fila roda.",
     "retry": "Tentar novamente",
     "retrying": "Lendo…"
   },
-  "empty_hint": {
-    "ready_when_you_are": "<strong>Pronto quando você estiver.</strong> Arraste arquivos ou pastas aqui, cole links de vídeo ou use os botões abaixo — em seguida, clique em <strong>Iniciar fila</strong>.",
-    "finish_setup_first": "<strong>Conclua a configuração primeiro.</strong> Siga a lista de verificação acima (pontos verdes). Abra <strong>Configurações</strong> se algo estiver faltando."
+  "workspace": {
+    "title": "Pegue o texto de um vídeo ou áudio"
   },
-  "drop_zone": "Arraste arquivos ou pastas aqui (o arrastar nativo usa caminhos do sistema).",
+  "steps": {
+    "result": {
+      "not_set": "Escolha uma pasta"
+    }
+  },
+  "profile": {
+    "title": "Padrões",
+    "save_to": "Salvar em",
+    "output": "Saída",
+    "change": "Alterar…",
+    "chip_vtt": "Salvar também o texto com marcação de tempo (WebVTT, .vtt)",
+    "chip_video": "Salvar também o vídeo baixado (.mp4)",
+    "chip_audio": "Salvar também o áudio extraído",
+    "chip_info": "Salvar também os dados da gravação (.info.json): título, endereço, datas, canal…",
+    "chip_brief": "Depois de converter em texto, criar um resumo em PDF (decisões, tarefas, capturas de tela). Precisa de um arquivo VTT e de um serviço de resumos. Mude o tipo para FDD nas Configurações.",
+    "chip_fdd": "Depois de converter em texto, criar um documento de design funcional (FDD) em PDF (regras de negócio, glossário, fórmulas, capturas de tela). Precisa de um arquivo VTT e de um serviço de resumos.",
+    "chip_brief_needs_service": "O documento precisa de um serviço: escolha e preencha em Configurações → Resumo / FDD",
+    "brief_privacy_local": "O documento é escrito por um serviço deste computador: o texto e as capturas não saem dele.",
+    "brief_privacy_service": "O documento enviará o seu texto e as suas capturas de tela para {{address}}. Ative apenas se isso for aceitável para o seu conteúdo.",
+    "chip_brief_needs_key": "O documento precisa de uma chave de API do Gemini: adicione-a nas Configurações",
+    "brief_privacy_title": "Aviso de privacidade",
+    "brief_privacy_warning": "O documento enviará o seu texto e as suas capturas de tela para o Google Gemini (um serviço online). Ative apenas se isso for aceitável para o seu conteúdo.",
+    "brief_privacy_confirm": "Entendi, ativar",
+    "brief_privacy_cancel": "Cancelar"
+  },
+  "language": {
+    "label": "Idioma do vídeo",
+    "applies_to_batch": "Vale para o que é adicionado agora",
+    "item_aria": "Idioma do vídeo para {{title}}",
+    "options": {
+      "auto": "Detectar automaticamente",
+      "en": "Inglês",
+      "ru": "Russo",
+      "uk": "Ucraniano",
+      "de": "Alemão",
+      "es": "Espanhol",
+      "fr": "Francês",
+      "pt": "Português",
+      "pl": "Polonês",
+      "it": "Italiano",
+      "nl": "Holandês",
+      "tr": "Turco",
+      "ar": "Árabe",
+      "zh": "Chinês",
+      "ja": "Japonês",
+      "ko": "Coreano",
+      "hi": "Hindi"
+    }
+  },
   "btn": {
-    "stop_brief": "Parar Brief",
-    "add_files": "Adicionar arquivos…",
-    "add_folder": "Adicionar pasta…",
-    "add_urls": "Adicionar URLs",
-    "start": "Iniciar fila",
-    "stop": "Interromper fila",
-    "clear_done": "Limpar concluídos",
-    "clear_all": "Limpar tudo"
+    "stop_brief": "Parar o resumo",
+    "add_files": "Escolher arquivos…",
+    "add_folder": "Escolher pasta…",
+    "add_urls": "Só adicionar",
+    "start": "Obter texto",
+    "stop_all": "Parar tudo",
+    "stop_downloads": "Parar downloads",
+    "stop_transcription": "Parar a conversão",
+    "clear_done": "Remover os concluídos",
+    "clear_all": "Remover tudo",
+    "save_broken_links": "Salvar links quebrados"
   },
   "url_field": {
-    "label": "URLs (uma por linha)",
-    "placeholder": "URL do vídeo / áudio"
+    "placeholder": "YouTube, TikTok, Instagram, podcasts… um link por linha"
+  },
+  "format": {
+    "vtt": "Legendas",
+    "video": "Vídeo",
+    "audio": "Áudio",
+    "info": "Dados",
+    "brief": "Resumo"
   },
   "table": {
-    "label_header": "Etiqueta",
-    "kind_header": "Tipo",
-    "status_header": "Estado",
-    "actions_header": "Ações",
-    "no_jobs": "Nenhuma tarefa ainda",
-    "playlist_header": "{{title}} ({{count}} vídeos)"
+    "playlist_header_one": "{{title}} ({{count}} vídeo)",
+    "playlist_header_few": "{{title}} ({{count}} vídeos)",
+    "playlist_header_many": "{{title}} ({{count}} vídeos)",
+    "playlist_header_other": "{{title}} ({{count}} vídeos)"
   },
   "log": {
-    "show": "Mostrar registo ▾",
-    "hide": "Ocultar log ▴",
-    "open_file": "Abrir arquivo de log",
-    "copy": "Copiar",
-    "empty": "A fila de tarefas está vazia."
+    "open_file": "Abrir o arquivo de registro",
+    "copy": "Copiar o registro",
+    "region": "Registro",
+    "empty": "…"
   },
   "msg": {
-    "added_paths_drop": "Adicionado {{count}} caminho(s) do arrastar e soltar",
-    "added_urls": "Adicionou {{count}} URL(s)",
-    "added_files_picker": "Adicionado {{count}} arquivo(s) do seletor",
-    "queue_already_running": "A fila já está em execução",
-    "nothing_to_run": "Nada para executar (nenhum trabalho em espera)",
-    "starting_queue": "Iniciando fila ({{count}} trabalho(s))",
-    "queue_stopped": "Fila parada (tarefas restantes canceladas)",
-    "queue_idle": "Fila ociosa",
-    "start_refused": "A fila não foi iniciada: {{reason}}",
-    "clear_all_refused": "A fila não foi limpa: {{reason}}",
-    "stop_requested": "Solicitação de parada recebida — encerrando o passo atual se possível; os trabalhos restantes serão cancelados.",
-    "scanning_folder": "Scanning folder: {{caminho}}",
-    "no_media_found": "Nenhum arquivo de mídia encontrado (ou escaneamento falhou)",
-    "enqueued_folder": "Enfileirou {{count}} arquivo(s) da pasta",
-    "log_copied": "Log copiado para a área de transferência",
-    "cleared_done": "Limpar tarefas concluídas",
-    "cleared_all": "Limpar fila",
+    "added_paths_drop": "{{count}} arquivo(s) de mídia adicionado(s) ao soltar",
+    "expanding_drop": "Abrindo {{count}} caminho(s) solto(s)…",
+    "drop_empty_folder": "Nenhuma mídia na pasta: {{path}}",
+    "drop_skipped_non_media": "Ignorado (não é mídia): {{path}}",
+    "drop_expand_error": "Erro ao abrir o que foi solto: {{detail}}",
+    "added_urls": "{{count}} link(s) adicionado(s)",
+    "expanding_castbox": "Abrindo o canal do Castbox: {{url}}",
+    "expanded_castbox": "“{{title}}” aberto → {{count}} episódio(s)",
+    "expand_castbox_failed": "Não foi possível abrir o canal do Castbox: {{error}}",
+    "added_files_picker": "{{count}} arquivo(s) escolhido(s) adicionado(s)",
+    "queue_already_running": "A fila já está rodando",
+    "nothing_to_run": "Nada a fazer (nenhuma tarefa pendente)",
+    "starting_queue": "Iniciando a fila ({{count}} tarefa(s))",
+    "queue_idle": "A fila está vazia",
+    "start_refused": "Fila não iniciada: {{reason}}",
+    "clear_all_refused": "Fila não esvaziada: {{reason}}",
+    "stop_requested": "Parada solicitada — a etapa atual será interrompida, se possível; as tarefas restantes serão canceladas",
+    "scanning_folder": "Examinando a pasta: {{path}}",
+    "no_media_found": "Nenhum arquivo de mídia encontrado (ou o exame falhou)",
+    "enqueued_folder": "{{count}} arquivo(s) da pasta colocado(s) na fila",
+    "log_copied": "Registro copiado para a área de transferência",
+    "cleared_done": "Tarefas concluídas removidas",
+    "cleared_all": "Fila esvaziada",
+    "queue_restored": "{{count}} gravação(ões) da última sessão restaurada(s)",
     "queue_load_failed": "Não foi possível ler a fila salva: {{error}}",
-    "queue_unread_rows": "Não foi possível ler {{count}} linha(s) da fila salva. Elas não são exibidas e permanecem inalteradas no banco de dados da fila.",
-    "running": "Executar: {{label}}",
-    "stopped_label": "Interrompido: {{label}}",
-    "error_label": "Erro: {{detail}} — {{label}}",
-    "error_no_label": "Erro: {{detail}}",
-    "retry_enqueued": "Reprocessar em fila: {{title}}",
-    "session_log_unavailable": "Não foi possível abrir o arquivo de registro da sessão (execute dentro do aplicativo ou registro indisponível)"
+    "summary_not_configured": "Escolha um serviço para os resumos: ainda não há resumo para {{label}}. O texto está pronto.",
+    "missing_ytDlpMissing": "{{label}}: o yt-dlp não foi encontrado, então o link não é baixado. Instale-o nas Configurações.",
+    "missing_summaryNotConfigured": "{{label}}: nenhum serviço de resumos está configurado, então só o texto será criado.",
+    "brief_not_utf8": "Sem resumo para {{label}}: o arquivo de texto não está salvo em UTF-8. Salve-o em UTF-8 e tente de novo.",
+    "brief_too_large": "Sem resumo para {{label}}: o arquivo de texto é maior que 5 MB. Divida-o em arquivos menores.",
+    "queue_unread_rows": "Não foi possível ler {{count}} linha(s) salva(s) da fila. Elas não são mostradas e ficam sem alteração no banco de dados da fila.",
+    "retry_enqueued": "Nova tentativa colocada na fila: {{title}}",
+    "broken_links_saving": "Salvando os links quebrados → {{file}}",
+    "broken_links_saved": "Links quebrados salvos: {{count}} entradas no arquivo → {{file}}",
+    "session_log_unavailable": "Não foi possível abrir o arquivo de registro da sessão (execute o programa ou o registro está indisponível)",
+    "setting_not_applied": "Não será criado: {{what}} — {{why}}",
+    "acceleration_failed": "Não foi possível usar a placa de vídeo. A conversão em texto continua no processador e será mais lenta."
+  },
+  "not_applied": {
+    "generateBrief": "Resumo",
+    "keepMediaInfo": ".info.json",
+    "browserWhisper": "a conversão dentro do programa grava só o texto",
+    "visionInput": "a leitura de texto de imagens e documentos grava só o texto"
+  },
+  "broken_links": {
+    "where": "O arquivo broken_links.txt vai para a pasta de resultados.",
+    "saved": "Salvo: {{file}}",
+    "failed": "Não foi possível salvar: {{file}}",
+    "show_in_folder": "Mostrar na pasta"
   },
   "error": {
     "open_folder": "Não foi possível abrir a pasta: {{message}}",
     "open_file": "Não foi possível abrir o arquivo: {{message}}",
     "open_link": "Não foi possível abrir o link: {{message}}",
     "stopped_by_user": "Interrompido pelo usuário",
-    "process_failed": "Falha ao processar item da fila",
-    "output_dir_required": "Escolha a pasta de saída nas Configurações",
-    "release_failed": "{{title}}: não foi possível excluir os arquivos antigos (talvez estejam abertos em outro programa). Feche-os e tente novamente."
+    "process_failed": "O processamento da gravação falhou",
+    "output_dir_required": "Escolha a pasta de resultados nas Configurações",
+    "release_failed": "{{title}}: não foi possível apagar os arquivos antigos (talvez estejam abertos em outro programa). Feche-os e tente de novo."
   },
   "refusal": {
-    "busy": "Um item da fila ainda está ocupado. Aguarde terminar e tente novamente.",
-    "not_loaded": "A fila salva ainda está sendo lida. Tente novamente em instantes."
+    "busy": "Uma gravação ainda está ocupada. Espere terminar e tente de novo.",
+    "not_loaded": "A fila salva ainda está sendo lida. Tente de novo em instantes."
   },
   "subtask": {
-    "retry_label": "↻ tentar novamente",
-    "retry_aria": "Repetir este vídeo",
-    "retry_title": "Tente novamente este vídeo"
+    "retry_label": "↻ tentar de novo",
+    "retry_aria": "Tentar este vídeo de novo",
+    "retry_title": "Tentar este vídeo de novo"
   },
   "actions": {
     "show_in_folder": "Mostrar na pasta",
-    "open_file": "Abrir arquivo"
+    "open_file": "Abrir o arquivo de texto"
   },
-  "progress_aria": "{{phase}} progress"
+  "progress_aria": "Progresso: {{phase}}"
 }

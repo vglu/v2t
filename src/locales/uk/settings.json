@@ -13,19 +13,6 @@
     "skin_studio": "Студія",
     "hint": "«Авто»: у світлій темі — «Папір», у темній — «Студія»."
   },
-  "section": {
-    "language": "Мова",
-    "output": "Результати",
-    "output_pack": "Також зберегти…",
-    "transcription": "Режим транскрипції",
-    "engine": "Налаштування рушія",
-    "speakers": "Мітки мовців",
-    "diarize": "Мовці (pyannote)",
-    "media_tools": "Медіаінструменти (ffmpeg, yt-dlp)",
-    "subtitles_fast_path": "Швидкий шлях через субтитри",
-    "brief": "Підсумки / FDD (проєктний документ)",
-    "other": "Інше"
-  },
   "brief": {
     "intro": "Після транскрипції створити проєктний документ у PDF з тексту та знімків екрана.",
     "provider_label": "Сервіс, який пише документ",
@@ -62,9 +49,6 @@
     "fail_job": "Вважати завдання невдалим",
     "cost_hint": "Орієнтовна вартість: близько $0,07 за годину зустрічі за тарифом Gemini Flash. Є безкоштовний тариф.",
     "privacy_note": "Транскрипти та знімки екрана надсилаються в Google Gemini. Використовуйте лише для матеріалів, якими можна ділитися."
-  },
-  "output_pack": {
-    "intro": "Звичайний .txt пишеться завжди. За бажанням поруч можна зберегти файли з таймкодами або медіафайли."
   },
   "language": {
     "field_label": "Мова інтерфейсу",
@@ -126,57 +110,15 @@
     "engine_depth_hint": "Подробиці налаштування — у розділі «Транскрипція». Технічні шляхи до файлів приховані, доки не знадобляться для усунення несправностей."
   },
   "local_whisper": {
-    "friendly_setup_title": "Налаштувати приватне розшифрування",
-    "friendly_setup_hint": "Застосунок може завантажити все потрібне. Зазвичай обирати файли програм чи теки не треба.",
-    "custom_location_summary": "Усунення несправностей або власне встановлення",
-    "custom_location_hint": "Використовуйте, лише якщо ви самі встановили рушій розшифровки або автоматичне налаштування не спрацювало.",
-    "step1_title": "1 · whisper-cli (рушій)",
-    "step1_hint": "<strong>Windows:</strong> офіційний <code>whisper-bin-x64.zip</code> з <a>ggml-org/whisper.cpp</a> (MIT) — кнопка нижче завантажує його в дані застосунку (разом із DLL). <strong>macOS:</strong> у цих релізах немає ZIP з CLI; кнопка виконує <code>which whisper-cli</code> / <code>whisper</code> / <code>main</code> і перевіряє шляхи Homebrew, або скористайтеся <strong>Вибрати файл…</strong> після <code>brew install whisper-cpp</code>.",
-    "linux_intro": "<strong>Linux:</strong> застосунок тут не завантажує whisper-cli. Встановіть пакет або зберіть із вихідного коду, потім задайте шлях нижче чи скористайтеся <strong>Вибрати файл…</strong>.",
-    "linux_li_ubuntu": "<strong>Ubuntu / Debian:</strong> <code>sudo apt install whisper-cpp</code> (якщо є у вашому релізі) або зберіть із <a>ggml-org/whisper.cpp</a>",
-    "linux_li_fedora": "<strong>Fedora:</strong> <code>sudo dnf install whisper-cpp</code> (назва пакета може відрізнятися)",
-    "linux_li_arch": "<strong>Arch:</strong> з AUR, напр. <code>yay -S whisper-cpp</code>",
-    "btn_download_win": "Завантажити whisper-cli за мене (Windows)",
-    "btn_find_mac": "Знайти whisper-cli (macOS)",
-    "btn_pick_file": "Вибрати файл…",
-    "btn_working": "Працюю…",
-    "path_field_label": "Шлях до виконуваного файлу (необов’язково, якщо він поруч із застосунком)",
-    "path_placeholder": "whisper-cli.exe / whisper-cli — або «Вибрати файл…»",
-    "install_success": "<strong>Шлях до whisper-cli збережено.</strong> Список перевірки оновиться після перечитування.",
-    "step15_title": "1.5 · Прискорення Whisper (Windows)",
-    "step15_hint": "Виберіть збірку whisper.cpp для завантаження: <strong>CUDA</strong> потребує відеокарти NVIDIA; <strong>CPU</strong> — безпечний базовий варіант. Офіційної збірки <strong>Vulkan</strong> для Windows для завантаження немає; вище можна вказати шлях до власної. Зміна не запускає завантаження сама; для CPU або CUDA натисніть нижче <strong>Завантажити whisper-cli знову</strong>.",
-    "gpu_detected_prefix": "Виявлено: ",
-    "gpu_none": "окрему відеокарту не розпізнано",
-    "gpu_unknown_adapter": "невідомий адаптер",
-    "gpu_auto_nvidia": " — «Авто» вибере CUDA.",
-    "gpu_auto_none": " — «Авто» залишиться на CPU.",
-    "gpu_auto_other": " — «Авто» залишиться на CPU.",
-    "accel_aria": "Прискорення Whisper",
     "accel": {
       "auto": "Авто (рекомендовано)",
       "cuda": "CUDA — лише NVIDIA",
       "vulkan": "Vulkan — відеокарти NVIDIA / AMD / Intel",
       "cpu": "CPU — безпечний базовий варіант"
-    },
-    "btn_redownload": "Завантажити whisper-cli знову для вибраного прискорення",
-    "step2_title": "2 · Модель GGML (.bin)",
-    "step2_hint": "Виберіть розмір моделі й завантажте. Пункт списку стає зеленим, коли файл існує і SHA-1 збігається з каталогом (та сама перевірка, що й після завантаження).",
-    "models_dir_label": "Тека для файлів .bin",
-    "models_dir_placeholder_default": "За замовчуванням: дані застосунку / models",
-    "model_label": "Модель",
-    "model_aria": "Модель Whisper GGML",
-    "model_option": "{{id}} — ~{{sizeMib}} МБ ({{fileName}})",
-    "btn_download_model": "Завантажити / перевірити модель",
-    "btn_downloading": "Завантаження…",
-    "model_dl_msg_done": "Модель готова (SHA-1 перевірено)."
+    }
   },
   "browser_whisper": {
-    "model_size_title": "Розмір моделі (у застосунку)",
-    "model_size_hint": "Ті самі назви, що й у локальному каталозі; застосунок зіставляє їх із моделями Transformers.js. Файли ggml <code>.bin</code> тут не завантажуються — ваги підвантажуються під час першої транскрипції (мережа потрібна один раз на модель). <strong>large-v3</strong> доступна лише для локального whisper-cli, у застосунку найбільша — medium.",
-    "large_model_clamped": "large-v3 / turbo заважкі для WASM у програмі. Тут використовується medium; для якості large-v3 перейдіть на «На цьому комп’ютері».",
-    "model_label": "Модель",
-    "model_aria": "Розмір моделі Whisper у застосунку",
-    "model_option": "{{id}} — ~{{sizeMib}} МБ (у застосунку, приблизно)"
+    "large_model_clamped": "large-v3 / turbo заважкі для WASM у програмі. Тут використовується medium; для якості large-v3 перейдіть на «На цьому комп’ютері»."
   },
   "cloud": {
     "provider_details_summary": "Інший постачальник або модель",
@@ -189,65 +131,12 @@
     "where_key_warning": "Ставтеся до ключа як до пароля: не передавайте його і не вставляйте в публічні чати чи git.",
     "credential_store_hint": "Ключ API зберігається в системному сховищі облікових даних (Windows Credential Manager, macOS Keychain, Secret Service у Linux). У файлі налаштувань лежать лише інші параметри (ключа відкритим текстом там немає)."
   },
-  "media_tools": {
-    "win_hint": "<strong>Завантажити за мене (Windows):</strong> бере <code>yt-dlp.exe</code> з релізів GitHub і <strong>GPL</strong>-архів FFmpeg від <a>BtbN/FFmpeg-Builds</a>, розпаковує <code>ffmpeg.exe</code> в теку даних застосунку і зберігає шляхи в налаштуваннях.",
-    "mac_hint": "<strong>Завантажити за мене (macOS):</strong> бере <code>yt-dlp_macos</code> з релізів GitHub і статичний <code>ffmpeg</code> для вашого процесора (<a>ffmpeg-static</a>), зберігає обидва в даних застосунку та оновлює шляхи. Якщо macOS їх блокує, дозвольте в <strong>Приватність і безпека</strong> або зніміть карантин (<code>xattr -dr com.apple.quarantine …</code>).",
-    "btn_download": "Завантажити ffmpeg і yt-dlp за мене",
-    "btn_downloading": "Завантаження…",
-    "linux_hint": "Завантаження в один клік є лише на <strong>Windows</strong> та <strong>macOS</strong>. У Linux встановіть <code>ffmpeg</code> та <code>yt-dlp</code> (наприклад, менеджером пакетів) і вставте повні шляхи нижче.",
-    "self_install_summary": "Я встановлю ffmpeg / yt-dlp самостійно",
-    "self_install_intro": "Покладіть <strong>ffmpeg</strong> і <strong>yt-dlp</strong> поруч із <code>v2t.exe</code> (або в підтеку <code>bin</code>) чи вкажіть тут повні шляхи.",
-    "ffmpeg_path_label": "Шлях до ffmpeg (необов’язково)",
-    "ytdlp_path_label": "Шлях до yt-dlp (необов’язково)",
-    "ytdlp_ignore_config_label": "Не використовувати файли налаштувань yt-dlp (рекомендовано)",
-    "ytdlp_ignore_config_hint": "yt-dlp може брати додаткові вказівки зі своїх файлів налаштувань на цьому комп’ютері, і такий файл здатен навіть запускати інші програми. Поки позначку встановлено, ці файли не використовуються. Знімайте її, лише якщо ви самі створили такий файл і хочете, щоб він працював.",
-    "auto_detect_placeholder": "Знайдеться автоматично, якщо лежить поруч із застосунком",
-    "js_runtimes_label": "Середовища JavaScript для yt-dlp (необов’язково)",
-    "js_runtimes_aria": "Середовища JavaScript yt-dlp для EJS",
-    "js_runtimes_placeholder": "напр. deno — див. вікі yt-dlp (EJS)",
-    "common_label": "Часто використовують:",
-    "js_runtimes_hint": "Якщо YouTube не працює з повідомленням «no supported JavaScript runtime», встановіть Deno або Node і вкажіть тут назву середовища, яку очікує yt-dlp (зазвичай <code>deno</code>).",
-    "btn_install_deno": "Завантажити та встановити Deno за мене",
-    "btn_install_deno_busy": "Встановлення…",
-    "deno_success": "<strong>Готово.</strong> Deno встановлено; середовище JavaScript задано як <code>deno</code>.",
-    "cookies_label": "Джерело cookies для yt-dlp (вікові обмеження YouTube / TikTok)",
-    "cookies_aria": "Браузер, з якого читати cookies",
-    "cookies_options": {
-      "auto": "Авто (Firefox у Windows/Linux, Chrome у macOS)",
-      "chrome": "Chrome",
-      "brave": "Brave",
-      "edge": "Edge",
-      "firefox": "Firefox",
-      "none": "Вимкнено — не використовувати cookies браузера"
-    },
-    "cookies_hint": "Передає <code>--cookies-from-browser</code> до yt-dlp. Браузер має бути встановлений, і в ньому треба увійти в YouTube / TikTok. <strong>У Chrome, Brave та Edge на Windows дві відомі проблеми:</strong> (1) поки браузер працює, його база cookies заблокована — спочатку закрийте його; (2) починаючи з Chrome 127+ cookies зашифровані з прив’язкою до застосунку (DPAPI), і yt-dlp не може їх розшифрувати навіть при закритому браузері (<a>обговорення #10927</a>). <strong>Найнадійніший варіант — Firefox</strong>: увійдіть там і виберіть Firefox.",
-    "download_interval_label": "Мін. інтервал завантаження (секунди)",
-    "download_interval_aria": "Мінімум секунд між запусками yt-dlp для одного хоста",
-    "download_interval_hint": "Пауза між стартами yt-dlp на один хост (наприклад tiktok.com). Для масових черг TikTok рекомендуємо <strong>15–30 с</strong> — при 1–2 с часто блокують IP.",
-    "download_jitter_label": "Джитер завантаження (секунди)",
-    "download_jitter_aria": "Випадкові додаткові секунди до інтервалу завантаження",
-    "download_jitter_hint": "Випадкова добавка (0…N с) до мін. інтервалу, щоб запити виглядали менш роботоподібними.",
-    "ytdlp_version_line": "Версія yt-dlp: {{version}}",
-    "ytdlp_outdated_hint": "Ваш yt-dlp старший за 60 днів. Оновіть його через <a>Завантажити інструменти</a>.",
-    "tools_msg_done": "ffmpeg і yt-dlp збережено в даних застосунку, шляхи оновлено."
-  },
-  "filename_template_label": "Шаблон імені файлу",
-  "filename_template_placeholder": "{title}_{date}_{index}_t{track}.txt",
-  "delete_audio_after": "Видаляти тимчасові файли після успіху (щоб зберегти медіа, увімкніть збереження завантаженого аудіо чи відео)",
-  "keep_video": "Зберегти завантажене відео в теку результатів (для посилань — другий прохід yt-dlp, mp4 ≤720p; плейлисти → підтека на плейлист, кожне відео)",
-  "keep_audio": "Зберегти завантажене аудіо в теку результатів (посилання та локальні відео — видобувається через ffmpeg)",
-  "keep_media_info": "Зберігати відомості про медіа поруч із транскриптом (.info.json)",
-  "keep_media_info_hint": "Записує назву, адресу або шлях джерела, час транскрипції та, коли можливо, канал, дату публікації, тривалість і перегляди (через yt-dlp).",
   "audio_format": {
-    "label": "Формат аудіо",
     "original": "Оригінальний (bestaudio / копія потоку, без перекодування)",
     "m4a": "m4a (AAC)",
     "mp3": "mp3"
   },
-  "recursive_scan": "Рекурсивне сканування тек (разом із підтеками)",
   "language_iso": {
-    "label": "Мова відео за замовчуванням",
-    "default_hint": "Використовується для нових пакетів. Її можна одразу змінити під час додавання медіа або окремо для елемента черги.",
     "options": {
       "auto": "Визначати автоматично",
       "en": "Англійська",
@@ -266,16 +155,7 @@
       "ja": "Японська",
       "ko": "Корейська",
       "hi": "Гінді"
-    },
-    "placeholder": "auto",
-    "examples_label": "Приклади:",
-    "ru_chip": "ru",
-    "ru_desc": "(російська)",
-    "uk_chip": "uk",
-    "uk_desc": "(українська)",
-    "en_chip": "en",
-    "en_desc": "(англійська)",
-    "hint": "Або будь-який інший код ISO 639-1 (напр. <code>de</code>, <code>fr</code>, <code>pl</code>)."
+    }
   },
   "subtitles": {
     "intro": "Для відео YouTube з <strong>ручними</strong> субтитрами пріоритетною мовою застосунок бере SRT напряму через yt-dlp і пропускає завантаження та Whisper. <strong>Автоматично створені</strong> субтитри навмисно ігноруються (для неанглійських мов їхня якість нижча, ніж у Whisper-medium). Лише посилання на одне відео — посилання на плейлист, як і раніше, завантажуються й транскрибуються звичайним чином.",
@@ -302,12 +182,6 @@
     "disabled_hint": "Поки вимкнено, зображення та документи, додані в чергу, повертатимуть помилку. Увімкніть Gemini Vision, щоб їх обробляти.",
     "cost_per_image_flash": "~$0,001 за зображення",
     "cost_per_image_lite": "~$0,0003 за зображення"
-  },
-  "rest": {
-    "webhook_hosts_label": "Дозволені хости для webhook",
-    "webhook_hosts_hint": "По одному хосту в рядку, без http:// і порту. Порожній список: webhook надсилається лише на цей комп’ютер (localhost, 127.0.0.1, ::1). Зміна діє після збереження або застосування.",
-    "allowed_folders_label": "Дозволені теки",
-    "allowed_folders_hint": "По одному повному шляху теки в рядку. Запити REST можуть читати файли та зберігати результати лише в цих теках та їхніх підтеках. Тека результатів із налаштувань дозволена завжди; за порожнього списку — лише вона. Зміна діє після збереження."
   },
   "catalog": {
     "outputDir": { "label": "Тека результатів", "hint": "Куди зберігаються готові тексти." },
@@ -662,7 +536,5 @@
       "use_recommended": "Взяти рекомендовану",
       "set_language": "Задати мову відео"
     }
-  },
-  "btn_save": "Зберегти налаштування",
-  "btn_saving": "Збереження…"
+  }
 }

@@ -31,15 +31,6 @@
     "download_failed": "The download did not work.",
     "download_failed_old": "The download did not work; the previous version works."
   },
-  "sub": {
-    "all_ok": "All set — add files or URLs below and press Start queue.",
-    "needs_work": "Complete the checklist (we detect tools and files automatically)."
-  },
-  "mode_hint": {
-    "local": "Mode: <strong>Local Whisper</strong> — cloud API key is not required.",
-    "browser": "Mode: <strong>In-app Whisper</strong> — WASM in the UI layer; no API key or whisper-cli (ffmpeg / yt-dlp still required for URLs).",
-    "cloud": "Mode: <strong>Cloud API</strong> — whisper-cli and ggml model are not required."
-  },
   "tools_unknown": "Tools: unknown (run inside the desktop app to detect ffmpeg / yt-dlp)",
   "tool_hint": "Tip: in <strong>Settings → Advanced</strong> — on Windows or macOS use <strong>Download ffmpeg & yt-dlp for me</strong>, or install manually.",
   "open_settings_btn": "Fix in Settings",
@@ -83,15 +74,5 @@
       "hint_ok": "Saved in OS secure storage — cloud transcription ready.",
       "hint_missing": "Missing — add your key in Settings (not used for Local Whisper)."
     }
-  },
-  "deps_bar": {
-    "tools_unknown": "Tools: unknown (run inside Tauri to detect ffmpeg / yt-dlp)",
-    "status_ok": "ok",
-    "status_missing": "missing",
-    "status_no": "no",
-    "ffmpeg_label": "ffmpeg:",
-    "ytdlp_label": "yt-dlp:",
-    "whisper_label": "whisper-cli:",
-    "ggml_label": "ggml:"
   }
 }

@@ -1,34 +1,105 @@
 {
-  "tagline": "v2t — portierbares Video/Audio → Text",
-  "tab": {
-    "queue": "Warteschlange",
-    "settings": "Einstellungen"
-  },
   "preferences": {
     "open": "Einstellungen"
   },
   "header": {
-    "lang_aria": "Sprach des Benutzens",
+    "lang_aria": "Sprache",
     "help_label": "Hilfe",
-    "help_title": "Video to Text verwenden",
+    "help_title": "So nutzen Sie Video to Text",
     "help_aria": "Hilfe öffnen"
   },
   "toast": {
     "saved": "Einstellungen gespeichert.",
-    "save_failed": "Konnte Einstellungen nicht speichern."
+    "save_failed": "Die Einstellungen konnten nicht gespeichert werden."
+  },
+  "youtube_signin": {
+    "title": "YouTube-Anmeldung",
+    "intro": "YouTube gibt Videos oft nicht an ein Download-Programm heraus, das nicht angemeldet ist. v2t kann die Anmeldung nutzen, die Ihr Browser schon hat.",
+    "toggle": "Anmeldung aus meinem Browser verwenden",
+    "reads": "Gelesen werden nur die Anmeldedaten des Browsers (Cookies), keine Passwörter. v2t speichert sie nicht; solange dies aus ist, wird nichts gelesen.",
+    "more": "Mehr",
+    "separate_account": "Ein separates Konto ist besser: Die Website kann ein Konto sperren, das viel herunterlädt. Nehmen Sie nicht das Konto Ihres Blogs.",
+    "browser": "Browser",
+    "profile": "Browserprofil",
+    "profile_default": "Das Profil, das der Browser standardmäßig öffnet",
+    "looking": "{{browser}} wird gesucht …",
+    "found": "{{browser}} wurde auf diesem Computer gefunden.",
+    "not_found": "{{browser}} wurde auf diesem Computer nicht gefunden. Installieren Sie ihn und melden Sie sich dort bei YouTube an, oder wählen Sie einen anderen Browser.",
+    "look_failed": "Es ließ sich nicht prüfen, ob {{browser}} vorhanden ist. Schließen Sie ihn und öffnen Sie diese Einstellungen erneut.",
+    "close_firefox": "Schließen Sie Firefox besser vor dem Prüfen und Herunterladen.",
+    "prefer_firefox": "Unter Windows lassen Chrome, Edge und Brave die Nutzung ihrer Anmeldung oft nicht zu. Firefox ist zuverlässiger.",
+    "check": "Prüfen",
+    "checking": "Wird geprüft, das dauert bis zu einer Minute …",
+    "cancel": "Prüfung abbrechen",
+    "details": "Technische Details",
+    "use_firefox": "Firefox verwenden",
+    "why_firefox": "So hält YouTube Sie seltener für einen Roboter.",
+    "firefox_chosen": "Firefox ist gewählt. Nichts wird von selbst wiederholt: Prüfen Sie oder starten Sie den Download erneut, wenn Sie bereit sind.",
+    "result": {
+      "ok": {
+        "what": "YouTube hat auf die Prüfung geantwortet.",
+        "todo": "Wenn Sie die Auswahl geändert haben, speichern Sie die Einstellungen und laden Sie dann herunter. Die Prüfung öffnet ein öffentliches Video, beweist also nicht, dass Sie angemeldet sind."
+      },
+      "browserNotFound": {
+        "what": "Der Browser oder sein Profil wurde nicht gefunden.",
+        "todo": "Installieren Sie den Browser, öffnen Sie ihn einmal und melden Sie sich bei YouTube an, oder wählen Sie einen anderen Browser oder ein anderes Profil."
+      },
+      "cookieStoreLocked": {
+        "what": "Der Browser hat nicht erlaubt, seine Cookies zu lesen.",
+        "todo": "Schließen Sie den Browser vollständig und prüfen Sie erneut. Bei Chrome, Edge oder Brave nehmen Sie Firefox."
+      },
+      "rateLimited": {
+        "what": "YouTube bittet Sie zu warten (das liegt nicht an Ihnen).",
+        "todo": "Warten Sie etwa eine Stunde, bevor Sie es erneut versuchen. Eine Anmeldung mit einem separaten Konto in Firefox kann helfen."
+      },
+      "botCheck": {
+        "what": "YouTube möchte den Nachweis, dass Sie kein Roboter sind.",
+        "todo": "Melden Sie sich in Firefox mit einem separaten Konto bei YouTube an, schließen Sie Firefox und versuchen Sie es erneut."
+      },
+      "signInRequired": {
+        "what": "YouTube gibt dieses Video nur angemeldeten Personen.",
+        "todo": "Melden Sie sich in Firefox bei YouTube an, schließen Sie Firefox und versuchen Sie es erneut."
+      },
+      "notSignedIn": {
+        "what": "Die YouTube-Anmeldung in diesem Browser fehlt oder ist veraltet.",
+        "todo": "Öffnen Sie den Browser, melden Sie sich erneut bei YouTube an, schließen Sie ihn und prüfen Sie."
+      },
+      "ytdlpOutdated": {
+        "what": "Das Download-Programm ist zu alt für YouTube in seiner heutigen Form.",
+        "todo": "Aktualisieren Sie das Download-Programm in den Einstellungen im Bereich Medien-Werkzeuge und prüfen Sie dann erneut."
+      },
+      "offline": {
+        "what": "YouTube hat nicht geantwortet.",
+        "todo": "Prüfen Sie die Internetverbindung, VPN oder Proxy und versuchen Sie es erneut."
+      },
+      "unknown": {
+        "what": "Die Prüfung ist aus einem Grund fehlgeschlagen, den v2t nicht kennt.",
+        "todo": "Versuchen Sie es später erneut. Wenn es wieder passiert, aktualisieren Sie das Download-Programm."
+      },
+      "failed": {
+        "what": "Die Prüfung konnte nicht ausgeführt werden.",
+        "todo": "Öffnen Sie die technischen Details. Meist fehlt das Download-Programm oder das gewählte Profil gibt es nicht mehr."
+      }
+    }
+  },
+  "cookies_notice": {
+    "text": "v2t liest keine Browser-Cookies mehr, solange Sie keinen Browser wählen. Wenn ein Link Ihre Anmeldung braucht, wählen Sie den Browser in den Einstellungen.",
+    "dismiss": "Verstanden"
   },
   "settings_load": {
     "error_title": "Ihre Einstellungen konnten nicht gelesen werden",
-    "error_body": "Solange sie nicht gelesen sind, wird nichts gespeichert: Einstellungsdatei und Schlüssel bleiben unverändert. Die Einstellungsdatei und die Kopie der vorherigen Version sind unten genannt. Reparieren oder stellen Sie die Datei wieder her und klicken Sie auf „Erneut versuchen“. Dabei werden zwischenzeitliche Änderungen verworfen.",
+    "error_body": "Solange sie nicht gelesen sind, wird nichts gespeichert; Ihre Einstellungsdatei und Ihre Schlüssel bleiben unverändert. Die Einstellungsdatei und die Kopie ihrer vorherigen Version sind unten genannt. Reparieren oder ersetzen Sie die Datei und drücken Sie dann „Erneut versuchen“. Dabei gehen zwischenzeitliche Änderungen verloren.",
     "retry": "Erneut versuchen",
-    "retrying": "Wird gelesen…",
+    "retrying": "Wird gelesen …",
     "save_blocked": "Nicht gespeichert: Ihre Einstellungen wurden noch nicht gelesen.",
-    "unread_title": "Einige Schlüssel konnten nicht aus dem Anmeldeinformationsspeicher des Systems gelesen werden",
-    "unread_body": "{{keys}}. Ein leer gelassenes Feld ändert oder löscht den gespeicherten Schlüssel nicht. Ein eingegebener Schlüssel wird wie gewohnt gespeichert. Starten Sie die App neu, um das Lesen erneut zu versuchen.",
+    "unread_title": "Einige Schlüssel konnten nicht aus dem Anmeldespeicher des Systems gelesen werden",
+    "unread_body": "{{keys}}. Wenn Sie ein solches Feld leer lassen, wird der gespeicherte Schlüssel weder geändert noch gelöscht. Ein eingetippter Schlüssel wird wie gewohnt gespeichert. Starten Sie das Programm neu, um es erneut zu versuchen.",
     "secret": {
       "apiKey": "API-Schlüssel",
       "geminiApiKey": "Gemini-API-Schlüssel",
-      "hfToken": "Hugging-Face-Token"
+      "hfToken": "Hugging-Face-Token",
+      "apiBearerToken": "REST-API-Token",
+      "briefApiKey": "Schlüssel des Zusammenfassungsdienstes"
     }
   }
 }

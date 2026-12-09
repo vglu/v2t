@@ -11,7 +11,7 @@
     "tauri": "tauri",
     "test": "vitest",
     "test:run": "vitest run",
-    "check:i18n": "node scripts/check-i18n-keys.mjs",
+    "check:i18n": "node scripts/check-i18n-keys.mjs --strict",
     "check:i18n:core": "node scripts/check-i18n-keys.mjs --strict --langs=uk,ru",
     "e2e": "playwright test",
     "e2e:ui": "playwright test --ui",

@@ -3,92 +3,169 @@
   "panel_aria": "Kolejka",
   "load_error": {
     "title": "Nie udało się odczytać zapisanej kolejki",
-    "body": "Kolejka nie jest teraz zapisywana, więc zapisana pozostaje bez zmian. Nadal można dodawać i przetwarzać elementy, ale po zamknięciu aplikacji nie zostaną zachowane, dopóki „Ponów” się nie powiedzie. Wtedy zapisane elementy pojawią się razem z bieżącymi. „Ponów” jest niedostępne, gdy kolejka działa.",
-    "retry": "Ponów",
-    "retrying": "Odczytywanie…"
+    "body": "Kolejka nie jest zapisywana, więc zapisana zostaje bez zmian. Nadal możesz dodawać i przetwarzać nagrania, ale po zamknięciu programu nie zostaną zachowane, chyba że „Spróbuj ponownie” się powiedzie. Wtedy zapisane pojawią się razem z bieżącymi. „Spróbuj ponownie” jest niedostępne, gdy kolejka działa.",
+    "retry": "Spróbuj ponownie",
+    "retrying": "Odczytuję…"
   },
-  "empty_hint": {
-    "ready_when_you_are": "Gotowy kiedy chcesz. Przeciągnij pliki lub foldery tutaj, wklej linki do filmów lub użyj przycisków poniżej — a następnie naciśnij <strong>Start kolejki</strong>.",
-    "finish_setup_first": "Najpierw zakończ ustawienia. Postępuj zgodnie z listą zadań powyżej (zielone kropki). Otwórz <strong>Ustawienia</strong>, jeśli czegoś brakuje."
+  "workspace": {
+    "title": "Weź tekst z filmu lub nagrania dźwiękowego"
   },
-  "drop_zone": "Upuść pliki lub foldery tutaj (nativa drop używa ścieżek systemowych).",
+  "steps": {
+    "result": {
+      "not_set": "Wybierz folder"
+    }
+  },
+  "profile": {
+    "title": "Ustawienia domyślne",
+    "save_to": "Zapisz w",
+    "output": "Wynik",
+    "change": "Zmień…",
+    "chip_vtt": "Zapisz też tekst z czasem (WebVTT, .vtt)",
+    "chip_video": "Zapisz też pobrany film (.mp4)",
+    "chip_audio": "Zapisz też wydobyty dźwięk",
+    "chip_info": "Zapisz też dane nagrania (.info.json): tytuł, adres, daty, kanał…",
+    "chip_brief": "Po zamianie na tekst utwórz podsumowanie w PDF (decyzje, zadania, zrzuty ekranu). Wymaga pliku VTT i usługi podsumowań. Typ zmienisz na FDD w ustawieniach.",
+    "chip_fdd": "Po zamianie na tekst utwórz funkcjonalny dokument projektowy (FDD) w PDF (reguły biznesowe, słownik, wzory, zrzuty ekranu). Wymaga pliku VTT i usługi podsumowań.",
+    "chip_brief_needs_service": "Dokument wymaga usługi — wybierz ją i uzupełnij w Ustawienia → Podsumowanie / FDD",
+    "brief_privacy_local": "Dokument pisze usługa na tym komputerze: tekst i zrzuty ekranu go nie opuszczają.",
+    "brief_privacy_service": "Dokument wyśle Twój tekst i zrzuty ekranu na adres {{address}}. Włącz to tylko, jeśli jest to dopuszczalne dla Twoich treści.",
+    "chip_brief_needs_key": "Dokument wymaga klucza API Gemini — dodaj go w ustawieniach",
+    "brief_privacy_title": "Informacja o prywatności",
+    "brief_privacy_warning": "Dokument wyśle Twój tekst i zrzuty ekranu do Google Gemini (usługi online). Włącz to tylko, jeśli jest to dopuszczalne dla Twoich treści.",
+    "brief_privacy_confirm": "Rozumiem — włącz",
+    "brief_privacy_cancel": "Anuluj"
+  },
+  "language": {
+    "label": "Język filmu",
+    "applies_to_batch": "Dotyczy tego, co dodajesz teraz",
+    "item_aria": "Język filmu dla: {{title}}",
+    "options": {
+      "auto": "Wykryj automatycznie",
+      "en": "Angielski",
+      "ru": "Rosyjski",
+      "uk": "Ukraiński",
+      "de": "Niemiecki",
+      "es": "Hiszpański",
+      "fr": "Francuski",
+      "pt": "Portugalski",
+      "pl": "Polski",
+      "it": "Włoski",
+      "nl": "Niderlandzki",
+      "tr": "Turecki",
+      "ar": "Arabski",
+      "zh": "Chiński",
+      "ja": "Japoński",
+      "ko": "Koreański",
+      "hi": "Hindi"
+    }
+  },
   "btn": {
-    "stop_brief": "Zatrzymaj Brief",
-    "add_files": "Dodaj pliki…",
-    "add_folder": "Dodaj folder…",
-    "add_urls": "Dodaj URL'y",
-    "start": "Rozpocznij kolejkę",
-    "stop": "Zatrzymaj kolejkę",
-    "clear_done": "Wyczyść wykonane",
-    "clear_all": "Wyczyść wszystko"
+    "stop_brief": "Zatrzymaj podsumowanie",
+    "add_files": "Wybierz pliki…",
+    "add_folder": "Wybierz folder…",
+    "add_urls": "Tylko dodaj",
+    "start": "Uzyskaj tekst",
+    "stop_all": "Zatrzymaj wszystko",
+    "stop_downloads": "Zatrzymaj pobieranie",
+    "stop_transcription": "Zatrzymaj zamianę na tekst",
+    "clear_done": "Usuń gotowe",
+    "clear_all": "Usuń wszystko",
+    "save_broken_links": "Zapisz uszkodzone linki"
   },
   "url_field": {
-    "label": "URLs (jeden na linię)",
-    "placeholder": "Wprowadź URL filmu lub nagrania do konwersji na tekst"
+    "placeholder": "YouTube, TikTok, Instagram, podcasty… jeden link w wierszu"
+  },
+  "format": {
+    "vtt": "Napisy",
+    "video": "Film",
+    "audio": "Dźwięk",
+    "info": "Dane",
+    "brief": "Podsumowanie"
   },
   "table": {
-    "label_header": "Etyka",
-    "kind_header": "Rodzaj",
-    "status_header": "Status",
-    "actions_header": "Działania",
-    "no_jobs": "Nie ma jeszcze żadnych zadań.",
-    "playlist_header": "{{title}} ({{count}} wideo)"
+    "playlist_header_one": "{{title}} ({{count}} film)",
+    "playlist_header_few": "{{title}} ({{count}} filmy)",
+    "playlist_header_many": "{{title}} ({{count}} filmów)",
+    "playlist_header_other": "{{title}} ({{count}} filmu)"
   },
   "log": {
-    "show": "Pokaż dziennik ▾",
-    "hide": "Ukryj dziennik ▴",
     "open_file": "Otwórz plik dziennika",
-    "copy": "Kopiuj",
-    "empty": "Nie ma żadnych zadań w kolejce."
+    "copy": "Kopiuj dziennik",
+    "region": "Dziennik",
+    "empty": "…"
   },
   "msg": {
-    "added_paths_drop": "Dodano {{count}} ścieżkę/ścieżek z upułnienia",
-    "added_urls": "Dodano {{count}} adres(y) URL",
-    "added_files_picker": "Dodano {{count}} plików z wyboru",
-    "queue_already_running": "Kolejka już działa.",
-    "nothing_to_run": "Nic do uruchomienia (brak oczekujących zadań)",
-    "starting_queue": "Rozpoczęcie kolejki ({{count}} zadanie|zadania|zadań)",
-    "queue_stopped": "Kolejka zatrzymana (zostały anulowane pozostałe zadania)",
-    "queue_idle": "Kolejka pusta",
-    "start_refused": "Nie uruchomiono kolejki: {{reason}}",
-    "clear_all_refused": "Nie wyczyszczono kolejki: {{reason}}",
-    "stop_requested": "Zaproszenie do zatrzymania — jeśli to możliwe, zabij aktualny krok; pozostałe zadania zostaną anulowane.",
-    "scanning_folder": "Przeszukiwanie folderu: {{path}}",
-    "no_media_found": "Nie znaleziono plików multimedialnych (lub skanowanie nie powiodło się)",
-    "enqueued_folder": "Dodano {{count}} plików z folderu",
-    "log_copied": "Log skopiowany do schowka",
-    "cleared_done": "Wyczyszczono zakończone zadania",
-    "cleared_all": "Czyści kolejność",
+    "added_paths_drop": "Dodano {{count}} plik(ów) multimedialnych przez upuszczenie",
+    "expanding_drop": "Otwieram {{count}} upuszczonych ścieżek…",
+    "drop_empty_folder": "Brak multimediów w folderze: {{path}}",
+    "drop_skipped_non_media": "Pominięto (to nie multimedia): {{path}}",
+    "drop_expand_error": "Błąd otwierania upuszczonych elementów: {{detail}}",
+    "added_urls": "Dodano {{count}} link(ów)",
+    "expanding_castbox": "Otwieram kanał Castbox: {{url}}",
+    "expanded_castbox": "Otwarto „{{title}}” → odcinków: {{count}}",
+    "expand_castbox_failed": "Nie udało się otworzyć kanału Castbox: {{error}}",
+    "added_files_picker": "Dodano {{count}} wybranych plik(ów)",
+    "queue_already_running": "Kolejka już działa",
+    "nothing_to_run": "Nie ma nic do zrobienia (brak oczekujących zadań)",
+    "starting_queue": "Uruchamiam kolejkę (zadań: {{count}})",
+    "queue_idle": "Kolejka jest pusta",
+    "start_refused": "Kolejka nie ruszyła: {{reason}}",
+    "clear_all_refused": "Kolejka nie została opróżniona: {{reason}}",
+    "stop_requested": "Poproszono o zatrzymanie — bieżący krok zostanie przerwany, jeśli się da; pozostałe zadania zostaną anulowane",
+    "scanning_folder": "Przeglądam folder: {{path}}",
+    "no_media_found": "Nie znaleziono plików multimedialnych (albo przeglądanie się nie udało)",
+    "enqueued_folder": "Dodano do kolejki {{count}} plik(ów) z folderu",
+    "log_copied": "Dziennik skopiowano do schowka",
+    "cleared_done": "Usunięto gotowe zadania",
+    "cleared_all": "Kolejka opróżniona",
+    "queue_restored": "Przywrócono nagrań z ostatniej sesji: {{count}}",
     "queue_load_failed": "Nie udało się odczytać zapisanej kolejki: {{error}}",
-    "queue_unread_rows": "Nie odczytano wierszy zapisanej kolejki: {{count}}. Nie są wyświetlane i pozostają bez zmian w bazie kolejki.",
-    "running": "Uruchom: {{label}}",
-    "stopped_label": "Zatrzymano: {{label}}",
-    "error_label": "Błąd: {{detail}} — {{label}}",
-    "error_no_label": "Błąd: {{detail}}",
-    "retry_enqueued": "Ponów próbę: {{title}}",
-    "session_log_unavailable": "Nie udało się otworzyć pliku dziennika sesji (uruchom w aplikacji lub dziennik niedostępny)"
+    "summary_not_configured": "Wybierz usługę podsumowań: dla {{label}} nie ma jeszcze podsumowania. Tekst jest gotowy.",
+    "missing_ytDlpMissing": "{{label}}: nie znaleziono yt-dlp, więc link nie jest pobierany. Zainstaluj go w ustawieniach.",
+    "missing_summaryNotConfigured": "{{label}}: nie skonfigurowano usługi podsumowań, więc powstanie tylko tekst.",
+    "brief_not_utf8": "Brak podsumowania dla {{label}}: plik tekstowy nie jest zapisany jako UTF-8. Zapisz go jako UTF-8 i spróbuj ponownie.",
+    "brief_too_large": "Brak podsumowania dla {{label}}: plik tekstowy jest większy niż 5 MB. Podziel go na mniejsze pliki.",
+    "queue_unread_rows": "Nie udało się odczytać zapisanych wierszy kolejki: {{count}}. Nie są wyświetlane i pozostają bez zmian w bazie kolejki.",
+    "retry_enqueued": "Ponowna próba dodana do kolejki: {{title}}",
+    "broken_links_saving": "Zapisuję uszkodzone linki → {{file}}",
+    "broken_links_saved": "Zapisano uszkodzone linki: {{count}} wpisów w pliku → {{file}}",
+    "session_log_unavailable": "Nie udało się otworzyć pliku dziennika sesji (uruchom program albo dziennik jest niedostępny)",
+    "setting_not_applied": "Nie zostanie utworzone: {{what}} — {{why}}",
+    "acceleration_failed": "Nie udało się użyć karty graficznej. Zamiana na tekst trwa dalej na procesorze i będzie wolniejsza."
+  },
+  "not_applied": {
+    "generateBrief": "Podsumowanie",
+    "keepMediaInfo": ".info.json",
+    "browserWhisper": "zamiana na tekst w programie zapisuje tylko tekst",
+    "visionInput": "odczyt tekstu z obrazów i dokumentów zapisuje tylko tekst"
+  },
+  "broken_links": {
+    "where": "Plik broken_links.txt trafia do folderu wyników.",
+    "saved": "Zapisano: {{file}}",
+    "failed": "Nie udało się zapisać: {{file}}",
+    "show_in_folder": "Pokaż w folderze"
   },
   "error": {
     "open_folder": "Nie udało się otworzyć folderu: {{message}}",
     "open_file": "Nie udało się otworzyć pliku: {{message}}",
-    "open_link": "Nie można otworzyć linku: {{message}}",
-    "stopped_by_user": "Zatrzymano przez użytkownika",
-    "process_failed": "Przetłumaczenie do języka polskiego:\n\nNie udało się przetłumaczyć elementu w kolejce",
-    "output_dir_required": "Wybierz folder wyjściowy w Ustawieniach",
+    "open_link": "Nie udało się otworzyć linku: {{message}}",
+    "stopped_by_user": "Zatrzymane przez użytkownika",
+    "process_failed": "Przetwarzanie nagrania nie powiodło się",
+    "output_dir_required": "Wybierz folder wyników w ustawieniach",
     "release_failed": "{{title}}: nie udało się usunąć starych plików (mogą być otwarte w innym programie). Zamknij je i spróbuj ponownie."
   },
   "refusal": {
-    "busy": "Element kolejki jest jeszcze zajęty. Poczekaj, aż skończy, i spróbuj ponownie.",
+    "busy": "Nagranie jest jeszcze zajęte. Poczekaj, aż skończy, i spróbuj ponownie.",
     "not_loaded": "Zapisana kolejka jest jeszcze odczytywana. Spróbuj za chwilę."
   },
   "subtask": {
-    "retry_label": "restart",
-    "retry_aria": "Sprobuj ponownie ten film",
-    "retry_title": "Przepróbuj ten film"
+    "retry_label": "↻ ponów",
+    "retry_aria": "Ponów ten film",
+    "retry_title": "Ponów ten film"
   },
   "actions": {
     "show_in_folder": "Pokaż w folderze",
-    "open_file": "Otwórz plik"
+    "open_file": "Otwórz plik tekstowy"
   },
-  "progress_aria": "{{faza}} postęp"
+  "progress_aria": "Postęp: {{phase}}"
 }

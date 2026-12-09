@@ -1,31 +1,105 @@
 {
-  "tagline": "v2t — vidéo / audio mobile → texte",
-  "tab": {
-    "queue": "File d'attente",
-    "settings": "Paramètres"
+  "preferences": {
+    "open": "Réglages"
   },
   "header": {
-    "lang_aria": "Langue de l'interface utilisateur",
+    "lang_aria": "Langue",
     "help_label": "Aide",
     "help_title": "Comment utiliser Video to Text",
-    "help_aria": "Ouvrir l'aide"
+    "help_aria": "Ouvrir l’aide"
   },
   "toast": {
-    "saved": "Paramètres enregistrés.",
-    "save_failed": "Impossible de sauvegarder les paramètres."
+    "saved": "Réglages enregistrés.",
+    "save_failed": "Impossible d’enregistrer les réglages."
+  },
+  "youtube_signin": {
+    "title": "Connexion à YouTube",
+    "intro": "YouTube refuse souvent de donner des vidéos à un programme de téléchargement qui n’est pas connecté. v2t peut utiliser la connexion que votre navigateur a déjà.",
+    "toggle": "Utiliser la connexion de mon navigateur",
+    "reads": "Seules les données de connexion du navigateur (cookies) sont lues, pas les mots de passe. v2t ne les enregistre pas ; tant que ceci est désactivé, rien n’est lu.",
+    "more": "Plus",
+    "separate_account": "Un compte séparé vaut mieux : le site peut limiter un compte qui télécharge beaucoup. N’utilisez pas le compte de votre blog.",
+    "browser": "Navigateur",
+    "profile": "Profil du navigateur",
+    "profile_default": "Celui que le navigateur ouvre par défaut",
+    "looking": "Recherche de {{browser}}…",
+    "found": "{{browser}} est présent sur cet ordinateur.",
+    "not_found": "{{browser}} est introuvable sur cet ordinateur. Installez-le et connectez-vous à YouTube dedans, ou choisissez un autre navigateur.",
+    "look_failed": "Impossible de voir si {{browser}} est présent. Fermez-le et rouvrez ces réglages.",
+    "close_firefox": "Il vaut mieux fermer Firefox avant de vérifier et de télécharger.",
+    "prefer_firefox": "Sous Windows, Chrome, Edge et Brave ne laissent souvent pas utiliser leur connexion. Firefox est plus fiable.",
+    "check": "Vérifier",
+    "checking": "Vérification en cours, cela prend jusqu’à une minute…",
+    "cancel": "Annuler la vérification",
+    "details": "Détails techniques",
+    "use_firefox": "Utiliser Firefox",
+    "why_firefox": "Ainsi, YouTube risque moins de vous prendre pour un robot.",
+    "firefox_chosen": "Firefox est choisi. Rien ne se répète tout seul : vérifiez ou relancez le téléchargement quand vous êtes prêt.",
+    "result": {
+      "ok": {
+        "what": "YouTube a répondu à la vérification.",
+        "todo": "Si vous avez changé le choix, enregistrez les réglages puis téléchargez. La vérification ouvre une vidéo publique : elle ne prouve donc pas que vous êtes connecté."
+      },
+      "browserNotFound": {
+        "what": "Le navigateur ou son profil est introuvable.",
+        "todo": "Installez le navigateur, ouvrez-le une fois et connectez-vous à YouTube, ou choisissez un autre navigateur ou profil."
+      },
+      "cookieStoreLocked": {
+        "what": "Le navigateur n’a pas laissé lire ses cookies.",
+        "todo": "Fermez complètement le navigateur et vérifiez de nouveau. Si c’est Chrome, Edge ou Brave, utilisez Firefox."
+      },
+      "rateLimited": {
+        "what": "YouTube vous demande d’attendre (ce n’est pas de votre faute).",
+        "todo": "Attendez environ une heure avant de réessayer. Se connecter avec un compte séparé dans Firefox peut aider."
+      },
+      "botCheck": {
+        "what": "YouTube veut une preuve que vous n’êtes pas un robot.",
+        "todo": "Connectez-vous à YouTube dans Firefox avec un compte séparé, fermez Firefox et réessayez."
+      },
+      "signInRequired": {
+        "what": "YouTube ne donne cette vidéo qu’aux personnes connectées.",
+        "todo": "Connectez-vous à YouTube dans Firefox, fermez Firefox et réessayez."
+      },
+      "notSignedIn": {
+        "what": "La connexion à YouTube dans ce navigateur est absente ou périmée.",
+        "todo": "Ouvrez le navigateur, reconnectez-vous à YouTube, fermez-le et vérifiez."
+      },
+      "ytdlpOutdated": {
+        "what": "Le programme de téléchargement est trop ancien pour YouTube tel qu’il est aujourd’hui.",
+        "todo": "Mettez à jour le programme de téléchargement dans la section des outils multimédias des réglages, puis vérifiez de nouveau."
+      },
+      "offline": {
+        "what": "YouTube n’a pas répondu.",
+        "todo": "Vérifiez la connexion internet, le VPN ou le proxy, puis réessayez."
+      },
+      "unknown": {
+        "what": "La vérification a échoué pour une raison que v2t ne reconnaît pas.",
+        "todo": "Réessayez plus tard. Si cela se reproduit, mettez à jour le programme de téléchargement."
+      },
+      "failed": {
+        "what": "La vérification n’a pas pu s’exécuter.",
+        "todo": "Ouvrez les détails techniques. En général, le programme de téléchargement manque ou le profil choisi n’existe plus."
+      }
+    }
+  },
+  "cookies_notice": {
+    "text": "v2t ne lit plus les cookies du navigateur tant que vous ne choisissez pas le navigateur. Si un lien demande votre connexion, choisissez le navigateur dans les réglages.",
+    "dismiss": "Compris"
   },
   "settings_load": {
-    "error_title": "Impossible de lire vos paramètres",
-    "error_body": "Tant qu'ils ne sont pas lus, rien ne sera enregistré : le fichier de paramètres et les clés restent tels quels. Le fichier de paramètres et la copie de la version précédente sont indiqués ci-dessous. Réparez ou restaurez le fichier, puis cliquez sur « Réessayer ». Un nouvel essai annule les modifications faites entre-temps.",
+    "error_title": "Vos réglages n’ont pas pu être lus",
+    "error_body": "Rien ne sera enregistré tant qu’ils ne sont pas lus : votre fichier de réglages et vos clés restent tels quels. Le fichier de réglages et la copie de sa version précédente sont indiqués ci-dessous. Réparez ou restaurez le fichier, puis appuyez sur « Réessayer ». Réessayer annule les changements faits entre-temps.",
     "retry": "Réessayer",
     "retrying": "Lecture…",
-    "save_blocked": "Non enregistré : vos paramètres n'ont pas encore été lus.",
-    "unread_title": "Certaines clés n'ont pas pu être lues dans le coffre d'identifiants du système",
-    "unread_body": "{{keys}}. Un champ laissé vide ne modifie ni ne supprime la clé enregistrée. Une clé saisie est enregistrée comme d'habitude. Redémarrez l'application pour réessayer de les lire.",
+    "save_blocked": "Non enregistré : vos réglages n’ont pas encore été lus.",
+    "unread_title": "Certaines clés n’ont pas pu être lues dans le coffre d’identifiants du système",
+    "unread_body": "{{keys}}. Laisser un tel champ vide ne change ni ne supprime la clé enregistrée. Une clé que vous saisissez est enregistrée comme d’habitude. Redémarrez le programme pour réessayer de les lire.",
     "secret": {
-      "apiKey": "Clé d'API",
-      "geminiApiKey": "Clé d'API Gemini",
-      "hfToken": "Jeton Hugging Face"
+      "apiKey": "Clé d’API",
+      "geminiApiKey": "Clé d’API Gemini",
+      "hfToken": "Jeton Hugging Face",
+      "apiBearerToken": "Jeton de l’API REST",
+      "briefApiKey": "Clé du service de résumés"
     }
   }
 }

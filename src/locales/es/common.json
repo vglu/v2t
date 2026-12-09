@@ -1,31 +1,105 @@
 {
-  "tagline": "v2t — video / audio portátiles a texto",
-  "tab": {
-    "queue": "Cola",
-    "settings": "Configuración"
+  "preferences": {
+    "open": "Ajustes"
   },
   "header": {
-    "lang_aria": "Idioma de la interfaz",
+    "lang_aria": "Idioma",
     "help_label": "Ayuda",
     "help_title": "Cómo usar Video to Text",
-    "help_aria": "Abrir ayuda"
+    "help_aria": "Abrir la ayuda"
   },
   "toast": {
-    "saved": "Configuraciones guardadas.",
-    "save_failed": "No se pudo guardar la configuración."
+    "saved": "Ajustes guardados.",
+    "save_failed": "No se pudieron guardar los ajustes."
+  },
+  "youtube_signin": {
+    "title": "Inicio de sesión en YouTube",
+    "intro": "YouTube suele negarse a entregar vídeos a un programa de descarga que no ha iniciado sesión. v2t puede usar la sesión que ya tiene tu navegador.",
+    "toggle": "Usar la sesión de mi navegador",
+    "reads": "Solo se leen los datos de sesión del navegador (cookies), no las contraseñas. v2t no los guarda; mientras esto esté desactivado, no se lee nada.",
+    "more": "Más",
+    "separate_account": "Es mejor una cuenta aparte: el sitio puede limitar una cuenta que descarga mucho. No uses la cuenta de tu blog.",
+    "browser": "Navegador",
+    "profile": "Perfil del navegador",
+    "profile_default": "El que el navegador abre por defecto",
+    "looking": "Buscando {{browser}}…",
+    "found": "{{browser}} está en este ordenador.",
+    "not_found": "{{browser}} no está en este ordenador. Instálalo e inicia sesión en YouTube allí, o elige otro navegador.",
+    "look_failed": "No se pudo ver si {{browser}} está aquí. Ciérralo y abre estos ajustes de nuevo.",
+    "close_firefox": "Es mejor cerrar Firefox antes de comprobar y descargar.",
+    "prefer_firefox": "En Windows, Chrome, Edge y Brave a menudo no permiten usar su sesión. Firefox es más fiable.",
+    "check": "Comprobar",
+    "checking": "Comprobando, tarda hasta un minuto…",
+    "cancel": "Cancelar la comprobación",
+    "details": "Detalles técnicos",
+    "use_firefox": "Usar Firefox",
+    "why_firefox": "Así YouTube tiene menos probabilidad de tomarte por un robot.",
+    "firefox_chosen": "Se eligió Firefox. Nada se repite solo: comprueba o inicia la descarga de nuevo cuando estés listo.",
+    "result": {
+      "ok": {
+        "what": "YouTube respondió a la comprobación.",
+        "todo": "Si cambiaste la elección, guarda los ajustes y luego descarga. La comprobación abre un vídeo público, así que no demuestra que hayas iniciado sesión."
+      },
+      "browserNotFound": {
+        "what": "No se encontró el navegador o su perfil.",
+        "todo": "Instala el navegador, ábrelo una vez e inicia sesión en YouTube, o elige otro navegador u otro perfil."
+      },
+      "cookieStoreLocked": {
+        "what": "El navegador no permitió leer sus cookies.",
+        "todo": "Cierra el navegador por completo y comprueba de nuevo. Si es Chrome, Edge o Brave, usa Firefox."
+      },
+      "rateLimited": {
+        "what": "YouTube te pide que esperes (no es culpa tuya).",
+        "todo": "Espera una hora aproximadamente antes de intentarlo de nuevo. Iniciar sesión con una cuenta aparte en Firefox puede ayudar."
+      },
+      "botCheck": {
+        "what": "YouTube quiere una prueba de que no eres un robot.",
+        "todo": "Inicia sesión en YouTube en Firefox con una cuenta aparte, cierra Firefox e inténtalo de nuevo."
+      },
+      "signInRequired": {
+        "what": "YouTube da este vídeo solo a quienes han iniciado sesión.",
+        "todo": "Inicia sesión en YouTube en Firefox, cierra Firefox e inténtalo de nuevo."
+      },
+      "notSignedIn": {
+        "what": "Falta la sesión de YouTube en este navegador o está caducada.",
+        "todo": "Abre el navegador, vuelve a iniciar sesión en YouTube, ciérralo y comprueba."
+      },
+      "ytdlpOutdated": {
+        "what": "El programa de descarga es demasiado antiguo para YouTube tal como es hoy.",
+        "todo": "Actualiza el programa de descarga en la sección de herramientas multimedia de los ajustes y vuelve a comprobar."
+      },
+      "offline": {
+        "what": "YouTube no respondió.",
+        "todo": "Revisa la conexión a internet, la VPN o el proxy e inténtalo de nuevo."
+      },
+      "unknown": {
+        "what": "La comprobación falló por un motivo que v2t no reconoce.",
+        "todo": "Inténtalo más tarde. Si vuelve a ocurrir, actualiza el programa de descarga."
+      },
+      "failed": {
+        "what": "No se pudo ejecutar la comprobación.",
+        "todo": "Abre los detalles técnicos. Normalmente falta el programa de descarga o el perfil elegido ya no existe."
+      }
+    }
+  },
+  "cookies_notice": {
+    "text": "v2t ya no lee las cookies del navegador a menos que elijas el navegador. Si un enlace necesita tu sesión, elige el navegador en los ajustes.",
+    "dismiss": "Entendido"
   },
   "settings_load": {
-    "error_title": "No se pudo leer su configuración",
-    "error_body": "Hasta que se lea no se guardará nada: el archivo de configuración y las claves quedan como están. Abajo se indican el archivo de configuración y la copia de la versión anterior. Repare o restaure el archivo y pulse «Reintentar». Al reintentar se descartan los cambios hechos mientras tanto.",
+    "error_title": "No se pudieron leer tus ajustes",
+    "error_body": "No se guardará nada hasta que se lean, así que tu archivo de ajustes y tus claves quedan como están. Abajo se indican el archivo de ajustes y la copia de su versión anterior. Repara o restaura el archivo y pulsa «Reintentar». Reintentar descarta los cambios hechos mientras tanto.",
     "retry": "Reintentar",
     "retrying": "Leyendo…",
-    "save_blocked": "No se ha guardado: su configuración aún no se ha leído.",
+    "save_blocked": "No guardado: tus ajustes aún no se han leído.",
     "unread_title": "No se pudieron leer algunas claves del almacén de credenciales del sistema",
-    "unread_body": "{{keys}}. Si deja el campo vacío, la clave guardada no se cambiará ni se eliminará. La clave que escriba se guarda como siempre. Reinicie la aplicación para intentar leerlas de nuevo.",
+    "unread_body": "{{keys}}. Dejar un campo así vacío no cambiará ni borrará la clave guardada. Una clave que escribas se guarda como siempre. Reinicia el programa para intentar leerlas de nuevo.",
     "secret": {
       "apiKey": "Clave de API",
       "geminiApiKey": "Clave de API de Gemini",
-      "hfToken": "Token de Hugging Face"
+      "hfToken": "Token de Hugging Face",
+      "apiBearerToken": "Token de la API REST",
+      "briefApiKey": "Clave del servicio de resúmenes"
     }
   }
 }
