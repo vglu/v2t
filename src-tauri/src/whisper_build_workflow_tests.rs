@@ -97,3 +97,13 @@ fn card114_workflow_publishes_sums_and_licenses_for_both_systems() {
     // A build tied to the processor of the runner would crash on other computers.
     assert_eq!(text.matches("-DGGML_NATIVE=OFF").count(), uploads);
 }
+
+/// GitHub refuses a workflow file that holds a control character (a path like C: written
+/// through an escape once turned into a tab and the first run failed at once).
+#[test]
+fn card114_workflow_holds_no_control_characters() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.github/workflows/whisper-build.yml");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let bad: Vec<_> = text.chars().filter(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t')).collect();
+    assert!(bad.is_empty(), "control characters: {bad:?}");
+}

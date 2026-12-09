@@ -50,7 +50,7 @@ jobs:
           VULKAN_SDK_SHA256: b643ca8ab4aea5c47b9c4e021a0b33b3a13871bf1d8131e162a9e48c257c4694
         run: |
           $ErrorActionPreference = 'Stop'
-          $exe = "$env:RUNNER_TEMPulkansdk.exe"
+          $exe = "$env:RUNNER_TEMP\vulkansdk.exe"
           Invoke-WebRequest -Uri "https://sdk.lunarg.com/sdk/download/$env:VULKAN_SDK_VERSION/windows/vulkansdk-windows-X64-$env:VULKAN_SDK_VERSION.exe" -OutFile $exe
           $got = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
           if ($got -ne $env:VULKAN_SDK_SHA256) { throw "Vulkan SDK installer sum differs: $got" }
