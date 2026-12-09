@@ -1077,15 +1077,8 @@ export function QueuePanel({
     unsupportedUrlItems,
   ]);
 
+  // No TXT plaque (owner decision № 26): the text is always saved; Settings says so.
   const outputFormatChips = [
-    {
-      id: "txt",
-      label: t("format.txt"),
-      kind: "txt" as const,
-      pressed: true,
-      disabled: true,
-      title: t("profile.chip_txt_always"),
-    },
     {
       id: "vtt",
       label: t("format.vtt"),
@@ -1631,10 +1624,9 @@ export function QueuePanel({
                       disabled={chip.disabled}
                       title={chip.title}
                       data-testid={`output-chip-${chip.id}`}
-                      onClick={() => {
-                        if (chip.id === "txt") return;
-                        toggleOutputChip(chip.id as "vtt" | "video" | "audio" | "info" | "brief");
-                      }}
+                      onClick={() =>
+                        toggleOutputChip(chip.id as "vtt" | "video" | "audio" | "info" | "brief")
+                      }
                     >
                       {chip.label}
                     </button>

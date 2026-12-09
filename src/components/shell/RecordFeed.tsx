@@ -52,6 +52,10 @@ const FeedItem = memo(function FeedItem({ item, current, percent, onSelect }: It
             {t(`status.${status}`)}
           </span>
           {percent !== undefined ? <span>{percent}%</span> : null}
+          <span className="feed-kind" data-testid="feed-kind" title={t(`feed.kind_${item.kind}`)}>
+            <span aria-hidden="true">{item.kind === "url" ? "↗" : "▭"}</span>
+            <span className="sr-only">{t(`feed.kind_${item.kind}`)}</span>
+          </span>
           {item.createdAt ? (
             <span>{new Date(item.createdAt).toLocaleDateString(i18n.language)}</span>
           ) : null}
