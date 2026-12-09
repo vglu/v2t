@@ -224,7 +224,7 @@ export function ReadinessPanel({
     : field
       ? { label: tSettings("screen.go_to_field"), run: () => onGoToField(field) }
       : {
-          label: tSettings(downloads ? "screen.go_to_components" : "screen.old_settings"),
+          label: downloads ? tSettings("screen.go_to_components") : t("open_settings_btn"),
           run: () => onOpenPreferences(fixTarget()),
         };
 

@@ -32,7 +32,7 @@ const SPREAD = [
   "home", "add-files", "add-skipped", "add-summary", "records", "sheet", "record-error", "result-short",
   "result-copied", "summary-ready", "summary-incomplete", "consent", "service-failed", "setup",
   "settings-simple", "settings-advanced", "settings-save-failed", "settings-found", "settings-rest-port-taken",
-  "help", "wizard", "prefs", "error-details", "proc-download", "proc-partial", "first-run",
+  "help", "error-details", "proc-download", "proc-partial", "first-run",
   "error-fix-youtube", "error-fix-no-update",
 ];
 
@@ -223,7 +223,7 @@ for (const look of looks) {
 test("reduced motion: no transform animation, no transition longer than 0.01 s", async ({ page }) => {
   test.setTimeout(240_000);
   const bad = new Set<string>();
-  for (const name of ["home", "add-files", "records", "sheet", "record-done", "proc-download", "result-copied", "consent", "settings-simple", "help", "wizard", "summary-ready"]) {
+  for (const name of ["home", "add-files", "records", "sheet", "record-done", "proc-download", "result-copied", "consent", "settings-simple", "help", "summary-ready"]) {
     await open(page, name, looks[0], sizes[1]);
     const found = await page.evaluate(() => {
       const out: string[] = [];

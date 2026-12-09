@@ -7,7 +7,6 @@ import type {
 import { StageError } from "../types/job";
 import type {
   AppSettings,
-  CostEstimate,
   DependencyReport,
   DownloadedMediaTools,
   DownloadedWhisperCli,
@@ -435,17 +434,6 @@ export async function validateGeminiModel(
   try {
     const { invoke } = await import("@tauri-apps/api/core");
     return await invoke<ModelValidationResult>("validate_gemini_model", { apiKey, model });
-  } catch {
-    return null;
-  }
-}
-
-export async function estimateOcrBatch(
-  sources: string[],
-): Promise<CostEstimate | null> {
-  try {
-    const { invoke } = await import("@tauri-apps/api/core");
-    return await invoke<CostEstimate>("estimate_ocr_batch", { sources });
   } catch {
     return null;
   }

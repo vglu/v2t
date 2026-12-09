@@ -1,13 +1,11 @@
 /** Card 94: theme and skin come from the settings, "auto" and "system" follow the OS. */
 import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import App from "../App";
-import en from "../locales/en/settings.json";
 import indexHtml from "../../index.html?raw";
 import { defaultAppSettings, type AppSettings, type UiSkin, type UiTheme } from "../types/settings";
 import { applyAppearance, resolveAppearance } from "./appearance";
-import { openOldSettings } from "../test/oldSettings";
 
 /** An OS colour scheme the test can switch. */
 function fakeSystem(dark: boolean) {
@@ -107,7 +105,7 @@ describe("the application", () => {
         saved.push((args as { settings: AppSettings }).settings);
         return null;
       }
-      if (cmd === "load_settings") return settings;
+      if (cmd === "load_settings") return saved[saved.length - 1] ?? settings;
       if (cmd === "load_ui_queue_state") return { items: [], disk: {} };
       if (cmd === "list_whisper_models") return [];
       if (cmd === "default_documents_dir") return "C:\\Docs";
@@ -119,7 +117,7 @@ describe("the application", () => {
       await new Promise((r) => setTimeout(r, 30));
     });
 
-  it("shows the saved theme and skin, and saves a new choice from Preferences", async () => {
+  it("shows the saved theme and skin, and saves a new choice from the settings screen", async () => {
     fakeSystem(false);
     const saved: AppSettings[] = [];
     mockBackend({ ...defaultAppSettings, outputDir: "C:\\Out", uiTheme: "dark", uiSkin: "paper" }, saved);
@@ -127,11 +125,14 @@ describe("the application", () => {
     await settle();
     expect(look()).toBe("paper/dark");
 
-    await openOldSettings();
-    fireEvent.change(screen.getByLabelText(en.appearance.theme), { target: { value: "light" } });
-    fireEvent.change(screen.getByLabelText(en.appearance.skin), { target: { value: "studio" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    fireEvent.click(screen.getByTestId("open-preferences-header"));
     await settle();
+    // The screen saves one field at a time.
+    for (const [key, value] of [["uiTheme", "light"], ["uiSkin", "studio"]]) {
+      const field = document.querySelector<HTMLElement>(`[data-setting="${key}"]`)!;
+      fireEvent.change(within(field).getByRole("combobox"), { target: { value } });
+      await settle();
+    }
 
     expect(saved[saved.length - 1]).toMatchObject({ uiTheme: "light", uiSkin: "studio" });
     expect(look()).toBe("studio/light");

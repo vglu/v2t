@@ -10,7 +10,6 @@ import ruShell from "../locales/ru/shell.json";
 import ukShell from "../locales/uk/shell.json";
 import { QueuePanel } from "./QueuePanel";
 import { SendConsents } from "./SendConsents";
-import { SettingsPanel } from "./SettingsPanel";
 
 const KEY = "sk-made-up-secret-100";
 const GOOGLE = "generativelanguage.googleapis.com";
@@ -587,30 +586,6 @@ describe("where the text goes", () => {
     expect(calls("revoke_send_consent")).toEqual([{ kind: "summary", host: GOOGLE }]);
     expect(block).not.toHaveTextContent("Google");
     expect(block).toHaveTextContent("one.example");
-  });
-
-  it("is within reach in the simple profile too", async () => {
-    replies.list_send_consents = () => [];
-    const nothing = () => new Promise<never>(() => {});
-    render(
-      <SettingsPanel
-        settings={base}
-        onChange={() => {}}
-        onSave={() => {}}
-        apiInfo={null}
-        onApplyApiSettings={nothing}
-        onRegenerateApiToken={nothing}
-        onPersistChange={nothing}
-        onChangeAfterWait={() => {}}
-        onLanguageChange={() => {}}
-        saving={false}
-        depth="advanced"
-        embeddedInSheet
-        simpleSurface
-      />,
-    );
-    await settle();
-    expect(screen.getAllByTestId("send-consents")).toHaveLength(1);
   });
 
   it.each([

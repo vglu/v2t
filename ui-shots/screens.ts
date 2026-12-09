@@ -221,14 +221,6 @@ const emitDrag = (page: Page, event: string) =>
 
 const openSettings = (page: Page) => page.getByTestId("open-preferences-header").click();
 
-/** The old window, behind the advanced part of the settings screen. */
-async function openOldSettings(page: Page) {
-  await openSettings(page);
-  await page.getByTestId("settings-advanced-toggle").click();
-  await page.getByTestId("settings-open-old").click();
-  await page.getByTestId("preferences-sheet").waitFor();
-}
-
 /** One folding block of the advanced level (card 103), opened and at the top. */
 const settingsGroup = (field: string, over: Partial<AppSettings> = {}): Screen => ({
   state: (s) => backend({ ...s, ...over }),
@@ -1182,20 +1174,6 @@ const rawScreens: Record<string, Screen> = {
   },
   ...settingsScreens,
   ...componentScreens,
-  prefs: {
-    state: (s) => backend(s),
-    open: async (page) => {
-      await openOldSettings(page);
-      await page.getByTestId("settings-theme").scrollIntoViewIfNeeded();
-    },
-  },
-  "prefs-engine": {
-    state: (s) => backend(s),
-    open: async (page) => {
-      await openOldSettings(page);
-      await page.getByTestId("prefs-depth-engine").click();
-    },
-  },
   "send-consents": {
     state: (s) =>
       backend(s, {
@@ -1213,15 +1191,6 @@ const rawScreens: Record<string, Screen> = {
     state: (s) => backend(s),
     open: async (page) => {
       await page.getByTestId("open-help").click();
-    },
-  },
-  wizard: {
-    state: (s) => backend({ ...s, onboardingCompleted: false }),
-    open: async (page) => {
-      // The header has one button of help: the guide is reached through it.
-      await page.getByTestId("open-help").click();
-      await page.getByTestId("help-open-setup").click();
-      await page.getByTestId("onboarding-wizard").waitFor();
     },
   },
 };

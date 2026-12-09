@@ -47,8 +47,6 @@ type Props = {
   focus: SettingFocus | null;
   documentsPath: string | null;
   onBack: () => void;
-  /** Downloads of components and models live there still. */
-  onOpenOld: () => void;
   rest: RestServer;
   /** The lines of the log of the main screen. */
   logLines: () => string[];
@@ -206,7 +204,6 @@ export function SettingsScreen({
   focus,
   documentsPath,
   onBack,
-  onOpenOld,
   onGo,
   rest,
   logLines,
@@ -689,12 +686,6 @@ export function SettingsScreen({
           />
           {groups("advanced")}
           <LogSettings lines={logLines} />
-          <section className="settings-group">
-            <button type="button" data-testid="settings-open-old" onClick={onOpenOld}>
-              {t("screen.old_settings")}
-            </button>
-            <p className="hint">{t("screen.old_settings_hint")}</p>
-          </section>
         </div>
       ) : null}
     </div>

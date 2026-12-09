@@ -43,9 +43,6 @@ const GONE: RegExp[] = [
   /Brief chip|чип|чіп|batch|пакет/i,
 ];
 
-/** The one button that opens the guide, until card 110 removes it. */
-const GUIDE_BUTTON = "open_setup";
-
 describe("help words", () => {
   it("has a pattern for every removed control", () => {
     const removed = [
@@ -61,7 +58,8 @@ describe("help words", () => {
     "names no profile, wizard or removed control: %s",
     (_, words) => {
       const found = strings(words)
-        .filter(([key]) => key !== GUIDE_BUTTON)
+        // The text of the removed guide button stays in the files until the locales are cleaned.
+        .filter(([key]) => key !== "open_setup")
         .filter(([, text]) =>
           [...GONE, ...Object.values(REMOVED_WORDS)].some((re) => re.test(text)),
         );
@@ -117,13 +115,6 @@ describe("help statements", () => {
     expect(words.guide.summary.wrong).toContain(shell[lang].summary.again);
   });
 
-  it.each([
-    ["en", "Step-by-step setup"],
-    ["ru", "Пошаговая настройка"],
-    ["uk", "Покрокове налаштування"],
-  ] as const)("calls the button of the guide: %s", (lang, label) => {
-    expect(LANGUAGES[lang].open_setup).toBe(label);
-  });
 });
 
 describe("help layout", () => {
