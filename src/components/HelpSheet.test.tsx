@@ -58,8 +58,6 @@ describe("help words", () => {
     "names no profile, wizard or removed control: %s",
     (_, words) => {
       const found = strings(words)
-        // The text of the removed guide button stays in the files until the locales are cleaned.
-        .filter(([key]) => key !== "open_setup")
         .filter(([, text]) =>
           [...GONE, ...Object.values(REMOVED_WORDS)].some((re) => re.test(text)),
         );

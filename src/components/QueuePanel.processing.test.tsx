@@ -28,7 +28,6 @@ vi.mock("../lib/invokeSafe", () => ({
     const { storedState } = await import("../lib/queueLifecycle/testPorts");
     return { status: "loaded", ...storedState<{ id: string }>(await loadUiQueue()) };
   }),
-  estimateOcrBatch: vi.fn().mockResolvedValue(null),
   cancelQueueJob: vi.fn().mockResolvedValue(undefined),
   sessionLogAppendUi: vi.fn().mockResolvedValue(undefined),
   acquireMediaItem: vi.fn(),

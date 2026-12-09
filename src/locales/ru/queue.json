@@ -150,7 +150,6 @@
   "log": {
     "show": "Показать журнал ▾",
     "hide": "Скрыть журнал ▴",
-    "show_percents": "Показать процент загрузки",
     "open_file": "Открыть файл журнала",
     "copy": "Скопировать журнал",
     "region": "Журнал",
@@ -237,13 +236,5 @@
   "progress_aria": "{{phase}} прогресс",
   "progress": {
     "waiting_transcription": "Ожидание расшифровки…"
-  },
-  "ocr_cost": {
-    "images_one": "{{count}} картинка на документ",
-    "images_few": "{{count}} картинки на документ",
-    "images_many": "{{count}} картинок на документ",
-    "images_other": "{{count}} картинки на документ",
-    "estimate": "примерно ${{cost}}",
-    "free_tier": "примерно {{minutes}} мин на бесплатном тарифе"
   }
 }

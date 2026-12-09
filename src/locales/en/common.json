@@ -5,65 +5,13 @@
     "settings": "Settings"
   },
   "preferences": {
-    "title": "Settings",
-    "eyebrow": "Video to Text",
-    "subtitle": "Choose how the app works. Nothing changes until you save.",
-    "open": "Settings",
-    "close": "Close",
-    "close_aria": "Close settings",
-    "depth_aria": "Settings sections",
-    "depth": {
-      "essentials": "General",
-      "engine": "Transcription",
-      "advanced": "Tools & advanced",
-      "tools": "Tools"
-    },
-    "depth_hint": {
-      "essentials": "Where results go and what to keep",
-      "engine": "Online, on this computer, or in the app",
-      "advanced": "Downloads, automation, and troubleshooting",
-      "tools": "ffmpeg, yt-dlp, and browser cookies"
-    },
-    "profile_aria": "Usage profile",
-    "profile_label": "Profile",
-    "profile_hint": "Presets for quality and complexity. Keys, folders, and your online service stay when you switch.",
-    "profile": {
-      "simple": "Simple",
-      "quality": "Quality",
-      "power": "Power",
-      "custom": "Custom"
-    },
-    "profile_apply_title": "Switch to {{profile}}?",
-    "profile_apply_body": "This updates export, Whisper model, and quality defaults. API keys, the online service address and model, output folder, and tool paths are kept.",
-    "profile_apply_cancel": "Cancel",
-    "profile_apply_confirm": "Apply profile",
-    "saved": "All changes saved",
-    "unsaved": "You have unsaved changes",
-    "save": "Save changes",
-    "saving": "Saving…",
-    "discard": "Discard changes",
-    "close_confirm_title": "Save your changes?",
-    "close_confirm_body": "Your changes have not been saved yet.",
-    "keep_editing": "Keep editing",
-    "discard_close": "Discard and close"
-  },
-  "context": {
-    "mode_local": "Local Whisper",
-    "mode_browser": "In-app Whisper",
-    "mode_cloud": "Cloud API",
-    "engine_title": "Transcription mode — open Settings",
-    "output_unset": "Output folder not set",
-    "ready": "Ready",
-    "not_ready": "Setup needed"
+    "open": "Settings"
   },
   "header": {
     "lang_aria": "Language",
     "help_label": "Help",
     "help_title": "How to use Video to Text",
-    "help_aria": "Open help",
-    "setup_guide_label": "Setup guide",
-    "setup_guide_title": "Short setup walkthrough",
-    "setup_guide_aria": "Open setup guide"
+    "help_aria": "Open help"
   },
   "toast": {
     "saved": "Settings saved.",

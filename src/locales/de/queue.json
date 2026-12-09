@@ -37,7 +37,6 @@
   "log": {
     "show": "Zeige Protokoll ▾",
     "hide": "Versteck Protokoll ▴",
-    "show_percents": "Zeige Download-Prozentsatz %",
     "open_file": "Öffne Protokolldatei",
     "copy": "Kopieren",
     "empty": "Keine Einträge im Queue"

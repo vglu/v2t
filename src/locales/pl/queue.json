@@ -37,7 +37,6 @@
   "log": {
     "show": "Pokaż dziennik ▾",
     "hide": "Ukryj dziennik ▴",
-    "show_percents": "Pokaż procent pobrania %",
     "open_file": "Otwórz plik dziennika",
     "copy": "Kopiuj",
     "empty": "Nie ma żadnych zadań w kolejce."

@@ -36,7 +36,6 @@ vi.mock("../lib/invokeSafe", async () => ({
     const { status, items } = await loadUiQueue();
     return { status, ...storedState<{ id: string }>(items) };
   }),
-  estimateOcrBatch: vi.fn().mockResolvedValue(null),
   scanMediaFolder: vi.fn().mockResolvedValue(null),
   expandMediaPaths: vi.fn().mockResolvedValue(null),
   cancelQueueJob: vi.fn().mockResolvedValue(undefined),

@@ -56,11 +56,12 @@ const GONE_KEYS: Array<[namespace: string, key: RegExp]> = [
   ["settings", /^screen\.old_settings/],
   ["settings", /^rest\.(old_|msg_)/],
   ["help", /^open_setup$/],
-  ["help", /profiles_(title|note)$/],
+  ["help", /profiles_title$|^overview\.(profile_(simple|quality|power)|note)$/],
   ["queue", /^log\.show_percents$/],
   ["queue", /^ocr_cost\./],
   ["common", /^header\.setup_guide_/],
   ["common", /^preferences\.(?!open$)/],
+  ["common", /^context\./],
 ];
 
 describe("the keys, styles and wrappers of the removed windows are gone", () => {

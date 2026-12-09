@@ -37,7 +37,6 @@
   "log": {
     "show": "Mostrar registo ▾",
     "hide": "Ocultar log ▴",
-    "show_percents": "Mostrar porcentagem de download",
     "open_file": "Abrir arquivo de log",
     "copy": "Copiar",
     "empty": "A fila de tarefas está vazia."

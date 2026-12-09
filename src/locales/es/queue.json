@@ -37,7 +37,6 @@
   "log": {
     "show": "Mostrar registro ▾",
     "hide": "Ocultar registro ▴",
-    "show_percents": "Mostrar porcentaje de descarga %",
     "open_file": "Abrir archivo de registro",
     "copy": "Copiar",
     "empty": "Cola vacía"

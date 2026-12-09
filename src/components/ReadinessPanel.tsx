@@ -71,16 +71,16 @@ export function ReadinessPanel({
   const localOnly = !toolsUnknown && ffmpegOk && !ytDlpOk && outputOk && transcriptionReady;
 
   function fixTarget(): PrefsTarget {
-    if (!outputOk) return { depth: "essentials", focus: "output-dir" };
-    if (!toolsUnknown && !ffmpegOk) return { depth: "advanced", focus: "ffmpeg" };
-    if (!toolsUnknown && !ytDlpOk) return { depth: "advanced", focus: "yt-dlp" };
+    if (!outputOk) return { focus: "output-dir" };
+    if (!toolsUnknown && !ffmpegOk) return { focus: "ffmpeg" };
+    if (!toolsUnknown && !ytDlpOk) return { focus: "yt-dlp" };
     if (useLocal && (!whisperCliOk || !modelOk)) {
-      return { depth: "engine", focus: "whisper-model" };
+      return { focus: "whisper-model" };
     }
     if (!useLocal && !useBrowser && !apiKeyOk) {
-      return { depth: "engine", focus: "api-credentials" };
+      return { focus: "api-credentials" };
     }
-    return { depth: "essentials" };
+    return {};
   }
 
   const rows: {

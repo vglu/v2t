@@ -37,7 +37,6 @@
   "log": {
     "show": "Afficher le journal ▾",
     "hide": "Masquer le journal ▴",
-    "show_percents": "Afficher le pourcentage de téléchargement %",
     "open_file": "Ouvrir le fichier de journal",
     "copy": "Copier",
     "empty": "…"

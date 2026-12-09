@@ -311,28 +311,8 @@ export type WhisperModelMeta = {
   sizeMib: number;
 };
 
-export type DownloadedMediaTools = {
-  ffmpegPath: string;
-  ytDlpPath: string;
-};
-
-export type DownloadedWhisperCli = {
-  whisperCliPath: string;
-};
-
-export type InstalledDeno = {
-  jsRuntimes: string;
-};
-
 export type ModelValidationResult = {
   isValid: boolean;
   suggestedReplacement: string | null;
   error: string | null;
-};
-
-export type CostEstimate = {
-  imageCount: number;
-  flashCostUsd: number;
-  flashLiteCostUsd: number;
-  freeTierSeconds: number;
 };

@@ -150,7 +150,6 @@
   "log": {
     "show": "Show log ▾",
     "hide": "Hide log ▴",
-    "show_percents": "Show download %",
     "open_file": "Open log file",
     "copy": "Copy log",
     "region": "Log",
@@ -237,13 +236,5 @@
   "progress_aria": "{{phase}} progress",
   "progress": {
     "waiting_transcription": "Waiting for transcription…"
-  },
-  "ocr_cost": {
-    "images_one": "{{count}} picture per document",
-    "images_few": "{{count}} pictures per document",
-    "images_many": "{{count}} pictures per document",
-    "images_other": "{{count}} pictures per document",
-    "estimate": "about ${{cost}}",
-    "free_tier": "about {{minutes}} min on the free plan"
   }
 }
