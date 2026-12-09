@@ -32,7 +32,7 @@
     },
     "output": {
       "label": "Dossier de sortie",
-      "hint_missing": "Choisissez un dossier dans le guide d'installation ou les paramètres.",
+      "hint_missing": "Choisissez un dossier dans les paramètres.",
       "hint_documents": "Définir — utiliser les Documents (par défaut). Les transcripts sont enregistrés ici.",
       "hint_custom": "Enregistrer les sous-titres ici."
     },
@@ -55,7 +55,7 @@
     "api_key": {
       "label": "Clé API cloud",
       "hint_ok": "Enregistré dans le stockage sécurisé de l'OS — prêt à la transcription en nuage.",
-      "hint_missing": "Manquant — ajoutez votre clé dans le guide d'installation ou les Paramètres (non utilisé pour le Whisper local)."
+      "hint_missing": "Manquant — ajoutez votre clé dans les Paramètres (non utilisé pour le Whisper local)."
     }
   },
   "deps_bar": {

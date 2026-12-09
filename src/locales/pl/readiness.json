@@ -32,7 +32,7 @@
     },
     "output": {
       "label": "Folder wyjściowy",
-      "hint_missing": "Nie ustawiono — wybierz folder w przewodniku do konfiguracji lub Ustawieniach.",
+      "hint_missing": "Nie ustawiono — wybierz folder w Ustawieniach.",
       "hint_documents": "Ustawienia — używaj dokumentów (domyślnie). Transkrypcje zapisywane tutaj.",
       "hint_custom": "Ustawienia — transkrypcje zostaną zapisane tutaj."
     },
@@ -55,7 +55,7 @@
     "api_key": {
       "label": "Klucz API w chmurze",
       "hint_ok": "Zapisane w bezpiecznym magazynie systemu operacyjnego — gotowe do transkrypcji w chmurze.",
-      "hint_missing": "Brak — dodaj swój klucz w instrukcji do konfiguracji lub Ustawieniach (nie używany dla lokalnego Whisper)."
+      "hint_missing": "Brak — dodaj swój klucz w Ustawieniach (nie używany dla lokalnego Whisper)."
     }
   },
   "deps_bar": {

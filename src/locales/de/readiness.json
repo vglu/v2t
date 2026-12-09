@@ -32,7 +32,7 @@
     },
     "output": {
       "label": "Ausgabeordner",
-      "hint_missing": "Wählen Sie einen Ordner im Setup-Anleitung oder den Einstellungen.",
+      "hint_missing": "Wählen Sie einen Ordner in den Einstellungen.",
       "hint_documents": "Setzen Sie — mit Dokumenten (Standard). Transkripte werden hier gespeichert.",
       "hint_custom": "Setzt — Transkripte werden hier gespeichert."
     },
@@ -55,7 +55,7 @@
     "api_key": {
       "label": "Cloud-API-Schlüssel",
       "hint_ok": "Gespeichert in sicheren Systemspeicher – Cloud-Transkription bereit.",
-      "hint_missing": "Fehlt — fügen Sie Ihren Schlüssel im Setup-Anleitung oder den Einstellungen hinzu (wird für lokale Whisper nicht verwendet)."
+      "hint_missing": "Fehlt — fügen Sie Ihren Schlüssel in den Einstellungen hinzu (wird für lokale Whisper nicht verwendet)."
     }
   },
   "deps_bar": {

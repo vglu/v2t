@@ -58,7 +58,7 @@
     },
     "output": {
       "label": "Output folder",
-      "hint_missing": "Not set — choose a folder in the setup guide or Settings.",
+      "hint_missing": "Not set — choose a folder in Settings.",
       "hint_documents": "Set — using Documents (default). Transcripts save here.",
       "hint_custom": "Set — transcripts will save here."
     },
@@ -72,7 +72,7 @@
       "label": "Whisper model (.bin)",
       "hint_checking": "Checking…",
       "hint_ok": "Verified on disk (SHA-1) — ready for offline transcription.",
-      "hint_missing": "Missing or checksum mismatch — use Download / verify model in Settings or setup."
+      "hint_missing": "Missing or checksum mismatch — use Download / verify model in Settings."
     },
     "wasm_whisper": {
       "label": "In-app Whisper (WASM)",
@@ -81,7 +81,7 @@
     "api_key": {
       "label": "Cloud API key",
       "hint_ok": "Saved in OS secure storage — cloud transcription ready.",
-      "hint_missing": "Missing — add your key in the setup guide or Settings (not used for Local Whisper)."
+      "hint_missing": "Missing — add your key in Settings (not used for Local Whisper)."
     }
   },
   "deps_bar": {

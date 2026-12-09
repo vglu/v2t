@@ -9,7 +9,7 @@
   },
   "empty_hint": {
     "ready_when_you_are": "<strong>Bereit, wenn Sie es sind.</strong> Dateien oder Ordner hier ablegen, Video-Links einfügen oder die Schaltflächen unten verwenden – dann drücken Sie <strong>Anfrage starten</strong>.",
-    "finish_setup_first": "<strong>Zuerst die Einrichtung abschließen.</strong> Folgen Sie der Checklist (grüne Punkte). Öffnen Sie <strong>Einstellungen</strong>, wenn etwas fehlt, oder verwenden Sie den <strong>Einrichtungsleitfaden</strong> für eine kurze Einführung."
+    "finish_setup_first": "<strong>Zuerst die Einrichtung abschließen.</strong> Folgen Sie der Checklist (grüne Punkte). Öffnen Sie <strong>Einstellungen</strong>, wenn etwas fehlt."
   },
   "drop_zone": "Ziehen Sie Dateien oder Ordner hierher (natürliche Ziehung verwendet Systempfade).",
   "btn": {

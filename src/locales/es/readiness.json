@@ -32,7 +32,7 @@
     },
     "output": {
       "label": "Carpeta de salida",
-      "hint_missing": "No establecido — elija una carpeta en el asistente de configuración o Ajustes.",
+      "hint_missing": "No establecido — elija una carpeta en Ajustes.",
       "hint_documents": "Configurar — usando Documentos (predeterminado). Los transcripciones se guardan aquí.",
       "hint_custom": "Configurar — las transcripciones se guardarán aquí."
     },
@@ -55,7 +55,7 @@
     "api_key": {
       "label": "Clave de API en la nube",
       "hint_ok": "Guardado en almacenamiento seguro del sistema operativo — transcripción en la nube lista.",
-      "hint_missing": "Falta — añade tu clave en el guía de configuración o Ajustes (no se usa para Whisper local)."
+      "hint_missing": "Falta — añade tu clave en Ajustes (no se usa para Whisper local)."
     }
   },
   "deps_bar": {
