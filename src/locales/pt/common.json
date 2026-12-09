@@ -1,9 +1,4 @@
 {
-  "tagline": "v2t — vídeo / áudio portátil → texto",
-  "tab": {
-    "queue": "Fila",
-    "settings": "Configurações"
-  },
   "header": {
     "lang_aria": "Idioma da interface",
     "help_label": "Ajuda",

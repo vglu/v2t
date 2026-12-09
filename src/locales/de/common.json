@@ -1,9 +1,4 @@
 {
-  "tagline": "v2t — portierbares Video/Audio → Text",
-  "tab": {
-    "queue": "Warteschlange",
-    "settings": "Einstellungen"
-  },
   "preferences": {
     "open": "Einstellungen"
   },

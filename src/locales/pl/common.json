@@ -1,9 +1,4 @@
 {
-  "tagline": "v2t — przenośne wideo / dźwięk → tekst",
-  "tab": {
-    "queue": "Kolejka",
-    "settings": "Ustawienia"
-  },
   "header": {
     "lang_aria": "Język aplikacji",
     "help_label": "Pomoc",

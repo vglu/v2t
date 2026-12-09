@@ -13,14 +13,6 @@
     "skin_studio": "Estúdio",
     "hint": "Auto mostra Papel no tema claro e Estúdio no escuro."
   },
-  "section": {
-    "language": "Idioma",
-    "output": "Saída",
-    "transcription": "Transcrição e modelos",
-    "media_tools": "Ferramentas multimídia (ffmpeg, yt-dlp)",
-    "subtitles_fast_path": "Caminho rápido para legendas",
-    "other": "Outros"
-  },
   "language": {
     "field_label": "Idioma do aplicativo",
     "select_aria": "Idioma da interface do usuário (completo)",
@@ -50,52 +42,12 @@
     "transcription_aria": "Configurações de transcrição"
   },
   "local_whisper": {
-    "step1_title": "1 · whisper-cli (motor)",
-    "step1_hint": "<strong>Windows:</strong> oficial <code>whisper-bin-x64.zip</code> de <a>ggml-org/whisper.cpp</a> (MIT) — use o botão abaixo para baixar para os dados do aplicativo (inclui DLLs). <strong>macOS:</strong> sem zip CLI nesses lançamentos; o botão executa <code>which whisper-cli</code> / <code>whisper</code> / <code>main</code> e escaneia caminhos Homebrew, ou use <strong>Selecione arquivo…</strong> após <code>brew install whisper-cpp</code>.",
-    "linux_intro": "<strong>Linux:</strong> esta aplicação não baixa o whisper-cli aqui. Instale um pacote ou compile a partir do código-fonte, em seguida defina o caminho abaixo ou use <strong>Selecionar arquivo…</strong>.",
-    "linux_li_ubuntu": "<strong>Ubuntu / Debian:</strong> <code>sudo apt install whisper-cpp</code> (se disponível na sua versão) ou compile a partir de <a>ggml-org/whisper.cpp</a>",
-    "linux_li_fedora": "<strong>Fedora:</strong> <code>sudo dnf install whisper-cpp</code> (nome do pacote pode variar)",
-    "linux_li_arch": "<strong>Arch:</strong> AUR, por exemplo, <code>yay -S whisper-cpp</code>",
-    "btn_download_win": "Baixe o whisper-cli para mim (Windows)",
-    "btn_find_mac": "Encontre whisper-cli (macOS)",
-    "btn_pick_file": "Escolha o arquivo…",
-    "btn_working": "Trabalhando…",
-    "path_field_label": "Caminho para o executável (opcional se próximo ao aplicativo)",
-    "path_placeholder": "whisper-cli.exe / whisper-cli — ou selecione o arquivo…",
-    "install_success": "<strong>Caminho do whisper-cli salvo.</strong> A lista de verificação deve atualizar após a atualização.",
-    "step15_title": "1.5 · Aceleração do Whisper (Windows)",
-    "step15_hint": "Escolha a versão do whisper.cpp para baixar: <strong>CUDA</strong> requer uma GPU NVIDIA; <strong>CPU</strong> é a opção segura. Não há versão oficial <strong>Vulkan</strong> para Windows disponível para download; acima você pode informar o caminho para sua própria versão. A alteração não inicia o download; para CPU ou CUDA, clique em <strong>Re-download whisper-cli</strong> abaixo.",
-    "gpu_detected_prefix": "Detectado:",
-    "gpu_none": "Nenhuma GPU discreta reconhecida",
-    "gpu_unknown_adapter": "adaptador desconhecido",
-    "gpu_auto_nvidia": "Auto escolherá o CUDA.",
-    "gpu_auto_none": "— O automático permanece na CPU.",
-    "gpu_auto_other": " — Auto permanece na CPU.",
-    "accel_aria": "Aceleração do Whisper",
     "accel": {
       "auto": "Auto (recomendado)",
       "cuda": "CUDA — apenas da NVIDIA",
       "vulkan": "Vulkan — NVIDIA / AMD / Intel",
       "cpu": "CPU — linha de base segura"
-    },
-    "btn_redownload": "Rebaixar novamente o whisper-cli para o backend selecionado",
-    "step2_title": "2 · Modelo GGML (.bin)",
-    "step2_hint": "Escolha um tamanho de modelo, em seguida, faça o download. A lista de verificação fica verde quando o arquivo existe e a SHA-1 corresponde ao catálogo (mesma verificação após o download).",
-    "models_dir_label": "Pasta para arquivos .bin",
-    "models_dir_placeholder_default": "Padrão: dados do aplicativo / modelos",
-    "model_label": "Modelo",
-    "model_aria": "Modelo Whisper GGML",
-    "model_option": "{{id}} — ~{{sizeMib}} MiB ({{fileName}})",
-    "btn_download_model": "Baixar / verificar modelo",
-    "btn_downloading": "Baixando…",
-    "model_dl_msg_done": "Modelo pronto (verificado SHA-1)."
-  },
-  "browser_whisper": {
-    "model_size_title": "Tamanho do modelo (navegador)",
-    "model_size_hint": "Tamanho do modelo Whisper",
-    "model_label": "Modelo",
-    "model_aria": "Tamanho do modelo Whisper na aplicação",
-    "model_option": "{{id}} — ~{{sizeMib}} MiB (navegador, aproximado)"
+    }
   },
   "cloud": {
     "api_url_label": "URL base da API",
@@ -107,63 +59,10 @@
     "where_key_warning": "Trate a chave como uma senha: não compartilhe ou cole ela em conversas públicas ou repositórios git.",
     "credential_store_hint": "A chave da API é armazenada no repositório de credenciais do sistema operacional (Gerenciador de Credenciais do Windows, Chaveiro do macOS, Serviço Secretos no Linux). O arquivo de configurações mantém apenas outras opções (nenhuma chave em texto limpo)."
   },
-  "media_tools": {
-    "win_hint": "<strong>Download para mim (Windows):</strong> baixa <code>yt-dlp.exe</code> das versões do GitHub e um zip de FFmpeg GPL da <a>BtbN/FFmpeg-Builds</a>, extrai <code>ffmpeg.exe</code> para a pasta de dados da sua aplicação, depois salva os caminhos nas configurações.",
-    "mac_hint": "<strong>Baixar para mim (macOS):</strong> baixa <code>yt-dlp_macos</code> dos lançamentos do GitHub e um estático <code>ffmpeg</code> para o seu processador (<a>ffmpeg-static</a>), salva ambos na pasta de dados da aplicação e atualiza os caminhos. Se macOS bloquear, permita em <strong>Privacidade & Segurança</strong> ou limpe a quarantena (<code>xattr -dr com.apple.quarantine …</code>).",
-    "btn_download": "Baixe o ffmpeg e o yt-dlp para mim",
-    "btn_downloading": "Baixando…",
-    "linux_hint": "Abaixo é possível apenas no<strong>Windows</strong> e<strong>macOS</strong>. No<strong>Linux</strong>, instale<code>ffmpeg</code>e<code>yt-dlp</code>(por exemplo, gerenciador de pacotes) e cole os caminhos completos abaixo.",
-    "self_install_summary": "Eu instalei o ffmpeg / yt-dlp por conta própria",
-    "self_install_intro": "Coloque o <strong>ffmpeg</strong> e o <strong>yt-dlp</strong> ao lado do <code>v2t.exe</code> (ou em uma subpasta chamada <code>bin</code>), ou insira caminhos completos aqui.",
-    "ffmpeg_path_label": "caminho do ffmpeg (opcional)",
-    "ytdlp_path_label": "caminho do yt-dlp (opcional)",
-    "ytdlp_ignore_config_label": "Não usar os arquivos de configuração do yt-dlp (recomendado)",
-    "ytdlp_ignore_config_hint": "O yt-dlp pode receber instruções extras dos próprios arquivos de configuração neste computador, e um arquivo desses pode até iniciar outros programas. Enquanto a caixa estiver marcada, esses arquivos são ignorados. Desmarque-a somente se você mesmo criou um arquivo assim e quer que ele funcione.",
-    "auto_detect_placeholder": "Auto-detectar se próximo ao aplicativo",
-    "js_runtimes_label": "yt-dlp JS runtimes (opcional)",
-    "js_runtimes_aria": "yt-dlp JavaScript runtimes para EJS",
-    "js_runtimes_placeholder": "e.g. deno — veja a wiki do yt-dlp (EJS)",
-    "common_label": "Comum:",
-    "js_runtimes_hint": "Se o YouTube falhar com \"nenhum tempo de execução de JavaScript suportado\", instale Deno ou Node e defina isso como o nome do tempo de execução que yt-dlp espera (geralmente <code>deno</code>).",
-    "btn_install_deno": "Baixe e instale o Deno para mim",
-    "btn_install_deno_busy": "Instalando…",
-    "deno_success": "<strong>Feito.</strong> Deno instalado; runtimes de JavaScript definidos como <code>deno</code>.",
-    "cookies_label": "Origem de cookies para yt-dlp (YouTube / TikTok com verificação de idade)",
-    "cookies_aria": "Browser para ler cookies de",
-    "cookies_options": {
-      "auto": "Auto (Edge em Windows, Chrome em macOS, Firefox em Linux)",
-      "chrome": "Chrome",
-      "brave": "Brave",
-      "edge": "Edge",
-      "firefox": "Firefox",
-      "none": "Desabilitado — não usar cookies do navegador"
-    },
-    "cookies_hint": "Passa <code>--cookies-from-browser</code> para o yt-dlp. O navegador deve estar instalado e você deve estar logado no YouTube / TikTok nele. <strong>Chrome, Brave e Edge têm dois problemas conhecidos no Windows:</strong> (1) sua base de dados de cookies está bloqueada enquanto o navegador estiver em execução — feche-o primeiro; (2) desde o Chrome 127+, os cookies são criptografados com uma criptografia vinculada ao aplicativo (DPAPI), que o yt-dlp não pode descriptografar mesmo quando o navegador está fechado (<a>issue #10927</a>). <strong>O Firefox é a opção mais confiável</strong> — faça login nele e selecione Firefox.",
-    "tools_msg_done": "ffmpeg e yt-dlp salvos na pasta de dados do aplicativo e caminhos atualizados."
-  },
-  "filename_template_label": "Modelo de nome de arquivo",
-  "filename_template_placeholder": "{title}_{data}_{índice}_t{faixa}.txt",
-  "delete_audio_after": "Apagar áudio temporário após o sucesso",
-  "keep_video": "Salvar vídeo baixado para a pasta de saída (trabalhos URL — segundo passo do yt-dlp, melhor formato mp4)",
-  "keep_audio": "Salvar áudio baixado para a pasta de saída (tarefas URL + vídeo local — extraído via ffmpeg)",
   "audio_format": {
-    "label": "Formato de áudio",
     "original": "Original (melhor áudio / cópia de transmissão, sem re-encoding)",
     "m4a": "m4a (AAC)",
     "mp3": "mp3"
-  },
-  "recursive_scan": "Escanço de pastas recursivo (incluir subpastas)",
-  "language_iso": {
-    "label": "Idioma (opcional, código ISO)",
-    "placeholder": "auto",
-    "examples_label": "Exemplos:",
-    "ru_chip": "ru",
-    "ru_desc": "API key",
-    "uk_chip": "uk",
-    "uk_desc": "(Ucraniano)",
-    "en_chip": "API key",
-    "en_desc": "API key",
-    "hint": "Qualquer outro código ISO 639-1 (por exemplo, <code>de</code>, <code>fr</code>, <code>pl</code>)."
   },
   "subtitles": {
     "intro": "Para vídeos do YouTube com subtítulos <strong>manual</strong> em um idioma de prioridade, obtenha o SRT diretamente via yt-dlp e ignore a download + Whisper. As legendas <strong>geradas automaticamente</strong> são intencionalmente ignoradas (menor qualidade que Whisper-medium para não-idiomas). URLs de vídeos únicos apenas — URLs de listas de reprodução continuam baixando + transcrevendo normalmente.",
@@ -190,7 +89,5 @@
     "disabled_hint": "When disabled, image and document files dropped into the queue will return an error. Enable Gemini Vision to process them.",
     "cost_per_image_flash": "~$0.001 / image",
     "cost_per_image_lite": "~$0.0003 / image"
-  },
-  "btn_save": "Salvar configurações",
-  "btn_saving": "Salvando…"
+  }
 }

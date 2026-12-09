@@ -26,7 +26,6 @@ const LANGS = ["en", "ru", "uk", "de", "es", "fr", "pl", "pt"];
 /** The wizard (function 142) is gone, in every language that named it. */
 const WIZARD =
   /setup guide|руководств|посібник|leitfaden|setup-anleitung|asistente de configuraci|gu[ií]a de configuraci|guide d.installation|guide de mise|przewodnik|instrukcji do konfiguracji/i;
-const SETTINGS = /settings|настро|налаштув|einstellungen|ajustes|configura|paramètres|ustawieni/i;
 
 describe("the texts no longer send a person to the removed wizard", () => {
   it.each(LANGS)("%s: readiness (folder, key) and the queue banner name Settings only", (lang) => {
@@ -37,9 +36,8 @@ describe("the texts no longer send a person to the removed wizard", () => {
     );
     expect(hints.length).toBeGreaterThan(3);
     for (const hint of hints) expect(hint).not.toMatch(WIZARD);
-    const banner = ((wordsOf(lang, "queue").empty_hint as Tree).finish_setup_first as string);
-    expect(banner).not.toMatch(WIZARD);
-    expect(banner).toMatch(SETTINGS);
+    // The queue banner (empty_hint.finish_setup_first) was read by no screen: card 109 removed it.
+    expect((wordsOf(lang, "queue") as { empty_hint?: unknown }).empty_hint).toBeUndefined();
   });
 });
 

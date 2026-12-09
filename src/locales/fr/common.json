@@ -1,9 +1,4 @@
 {
-  "tagline": "v2t — vidéo / audio mobile → texte",
-  "tab": {
-    "queue": "File d'attente",
-    "settings": "Paramètres"
-  },
   "header": {
     "lang_aria": "Langue de l'interface utilisateur",
     "help_label": "Aide",

@@ -71,7 +71,6 @@
     "tagline": "Put a recording here and the voice lands on the page.",
     "link": "Link to a video or recording",
     "drop_title": "Drop files or a folder here",
-    "drop_hint": "Anywhere in the window works.",
-    "waiting": "Waiting to start"
+    "drop_hint": "Anywhere in the window works."
   }
 }

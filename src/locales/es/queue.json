@@ -7,36 +7,22 @@
     "retry": "Reintentar",
     "retrying": "Leyendo…"
   },
-  "empty_hint": {
-    "ready_when_you_are": "<strong>Listo cuando lo estés.</strong> Suelta archivos o carpetas aquí, pega enlaces de videos o usa los botones a continuación — luego presiona <strong>Iniciar la cola</strong>.",
-    "finish_setup_first": "<strong>Finalice la configuración primero.</strong> Siga la lista de verificación (puntos verdes). Abra <strong>Ajustes</strong> si falta algo."
-  },
-  "drop_zone": "Arrastra archivos o carpetas aquí (el arrastre nativo usa rutas del sistema).",
   "btn": {
     "stop_brief": "Detener Brief",
     "add_files": "Añadir archivos…",
     "add_folder": "Añadir carpeta…",
     "add_urls": "Añadir URLs",
     "start": "Iniciar la cola",
-    "stop": "Detener la cola",
     "clear_done": "Limpiar hechos",
     "clear_all": "Borrar todo"
   },
   "url_field": {
-    "label": "URLs (una por línea)",
     "placeholder": "URL de entrada"
   },
   "table": {
-    "label_header": "Etiqueta",
-    "kind_header": "Tipo",
-    "status_header": "Estado",
-    "actions_header": "Acciones",
-    "no_jobs": "Aún no hay trabajos.",
     "playlist_header": "{{title}} ({{count}} vídeos)"
   },
   "log": {
-    "show": "Mostrar registro ▾",
-    "hide": "Ocultar registro ▴",
     "open_file": "Abrir archivo de registro",
     "copy": "Copiar",
     "empty": "Cola vacía"
@@ -48,7 +34,6 @@
     "queue_already_running": "La cola ya está en ejecución",
     "nothing_to_run": "Nada por ejecutar (ningún trabajo pendiente)",
     "starting_queue": "Iniciando la cola ({{count}} trabajo(s))",
-    "queue_stopped": "Cola detenida (tareas restantes canceladas)",
     "queue_idle": "Cola inactiva",
     "start_refused": "La cola no se inició: {{reason}}",
     "clear_all_refused": "La cola no se vació: {{reason}}",
@@ -61,10 +46,6 @@
     "cleared_all": "Borró la cola",
     "queue_load_failed": "No se pudo leer la cola guardada: {{error}}",
     "queue_unread_rows": "No se pudieron leer {{count}} fila(s) de la cola guardada. No se muestran y se conservan sin cambios en la base de datos de la cola.",
-    "running": "Ejecutar: {{label}}",
-    "stopped_label": "Detenido: {{label}}",
-    "error_label": "Error: {{detail}} — {{label}}",
-    "error_no_label": "Error: {{detail}}",
     "retry_enqueued": "Reintentar encolar: {{title}}",
     "session_log_unavailable": "No se pudo abrir el archivo de registro de sesión (ejecute dentro de la aplicación o el registro no está disponible)"
   },

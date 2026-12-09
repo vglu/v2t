@@ -7,36 +7,22 @@
     "retry": "Erneut versuchen",
     "retrying": "Wird gelesen…"
   },
-  "empty_hint": {
-    "ready_when_you_are": "<strong>Bereit, wenn Sie es sind.</strong> Dateien oder Ordner hier ablegen, Video-Links einfügen oder die Schaltflächen unten verwenden – dann drücken Sie <strong>Anfrage starten</strong>.",
-    "finish_setup_first": "<strong>Zuerst die Einrichtung abschließen.</strong> Folgen Sie der Checklist (grüne Punkte). Öffnen Sie <strong>Einstellungen</strong>, wenn etwas fehlt."
-  },
-  "drop_zone": "Ziehen Sie Dateien oder Ordner hierher (natürliche Ziehung verwendet Systempfade).",
   "btn": {
     "stop_brief": "Brief stoppen",
     "add_files": "Dateien hinzufügen…",
     "add_folder": "Ordner hinzufügen…",
     "add_urls": "Fügen Sie URLs hinzu",
     "start": "Starte Warteschlange",
-    "stop": "Stopp die Warteschlange",
     "clear_done": "Abgeschlossene löschen",
     "clear_all": "Alle löschen"
   },
   "url_field": {
-    "label": "URLs (eine pro Zeile)",
     "placeholder": "https://www.youtube.com/watch?v=…"
   },
   "table": {
-    "label_header": "Überschrift",
-    "kind_header": "Art",
-    "status_header": "Status",
-    "actions_header": "Aktionen",
-    "no_jobs": "Keine Aufgaben noch.",
     "playlist_header": "{{title}} ({{count}} Videos)"
   },
   "log": {
-    "show": "Zeige Protokoll ▾",
-    "hide": "Versteck Protokoll ▴",
     "open_file": "Öffne Protokolldatei",
     "copy": "Kopieren",
     "empty": "Keine Einträge im Queue"
@@ -48,7 +34,6 @@
     "queue_already_running": "Die Warteschlange läuft bereits.",
     "nothing_to_run": "Keine Aufgaben zum Ausführen (keine anstehenden Jobs)",
     "starting_queue": "Starten Sie die Warteschlange ({{count}} Aufgabe(n))",
-    "queue_stopped": "Warteschlange gestoppt (verbleibende Aufgaben abgebrochen)",
     "queue_idle": "Warteschlange leert sich",
     "start_refused": "Warteschlange nicht gestartet: {{reason}}",
     "clear_all_refused": "Warteschlange nicht geleert: {{reason}}",
@@ -61,10 +46,6 @@
     "cleared_all": "Queue geleert",
     "queue_load_failed": "Gespeicherte Warteschlange konnte nicht gelesen werden: {{error}}",
     "queue_unread_rows": "{{count}} gespeicherte Zeile(n) der Warteschlange konnten nicht gelesen werden. Sie werden nicht angezeigt und bleiben unverändert in der Datenbank der Warteschlange.",
-    "running": "Starten: {{label}}",
-    "stopped_label": "Gestoppt: {{label}}",
-    "error_label": "Fehler: {{detail}} — {{label}}",
-    "error_no_label": "Fehler: {{detail}}",
     "retry_enqueued": "Wiederholen in der Warteschlange: {{title}}",
     "session_log_unavailable": "Konnte die Sitzungsprotokolldatei nicht öffnen (Führen Sie den Vorgang innerhalb der App durch oder das Protokoll ist nicht verfügbar)"
   },

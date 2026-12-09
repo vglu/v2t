@@ -1,9 +1,4 @@
 {
-  "tagline": "v2t — video / audio portátiles a texto",
-  "tab": {
-    "queue": "Cola",
-    "settings": "Configuración"
-  },
   "header": {
     "lang_aria": "Idioma de la interfaz",
     "help_label": "Ayuda",

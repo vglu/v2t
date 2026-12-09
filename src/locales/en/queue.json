@@ -8,45 +8,18 @@
     "retrying": "Reading…"
   },
   "workspace": {
-    "title": "Get text from video and audio",
-    "subtitle": "Add links, files, or folders."
+    "title": "Get text from video and audio"
   },
   "steps": {
-    "source": {
-      "title": "Choose what to transcribe",
-      "hint": "Paste links or choose files from this computer.",
-      "links": "Links",
-      "files": "Files & folders"
-    },
     "result": {
-      "title": "Check the result",
-      "hint": "Files are saved here when ready.",
-      "folder": "Save to",
-      "not_set": "Choose a folder",
-      "creates": "Creates",
-      "change": "Change"
-    },
-    "start": {
-      "title": "Get the text",
-      "empty": "Add a link or a file above.",
-      "count": "{{count}} ready"
-    },
-    "queue": {
-      "eyebrow": "Records",
-      "title": "Records",
-      "count": "{{count}} total",
-      "empty": "Nothing yet"
+      "not_set": "Choose a folder"
     }
   },
   "profile": {
     "title": "Defaults",
-    "applies_to_batch": "Used for everything you add",
     "save_to": "Save to",
-    "processing": "Transcription",
-    "files": "Files",
     "output": "Output",
     "change": "Change…",
-    "chip_txt_always": "Plain .txt is always saved",
     "chip_vtt": "Also save timed WebVTT (.vtt)",
     "chip_video": "Also save downloaded video (.mp4)",
     "chip_audio": "Also save extracted audio",
@@ -57,16 +30,10 @@
     "brief_privacy_local": "The design document is written by a service on this computer: the transcript and screenshots do not leave it.",
     "brief_privacy_service": "The design document will send your transcript and screenshots to {{address}}. Enable only if this is acceptable for your content.",
     "chip_brief_needs_key": "Design doc requires a Gemini API key — add it in Settings",
-    "chip_brief_needs_vtt": "Design doc requires VTT — enabling VTT too",
     "brief_privacy_title": "Privacy notice",
     "brief_privacy_warning": "The design document will send your transcript and screenshots to Google Gemini (a cloud service). Enable only if this is acceptable for your content.",
     "brief_privacy_confirm": "I understand — enable",
-    "brief_privacy_cancel": "Cancel",
-    "mode": {
-      "online": "Online service",
-      "computer": "On this computer",
-      "app": "Inside the app"
-    }
+    "brief_privacy_cancel": "Cancel"
   },
   "language": {
     "label": "Speech language",
@@ -92,26 +59,12 @@
       "hi": "Hindi"
     }
   },
-  "empty_hint": {
-    "ready_when_you_are": "<strong>Ready when you are.</strong> Drop files or folders here, paste video links, or use the buttons below — then press <strong>Start queue</strong>.",
-    "ready_lead": "<strong>Ready when you are.</strong> Add sources any way you like:",
-    "triad_drop": "Drop files here",
-    "triad_paste": "Paste URLs (one per line)",
-    "triad_folder": "Add a folder",
-    "ready_then": "Then press <strong>Start queue</strong>.",
-    "finish_setup_first": "<strong>Finish setup first.</strong> Follow the checklist above (green dots). Open <strong>Settings</strong> if anything is missing."
-  },
-  "drop_zone_title": "Drop files or a folder here",
-  "drop_zone": "Drop files or a folder here — folders are scanned for media.",
   "btn": {
     "stop_brief": "Stop Brief",
     "add_files": "Choose files…",
     "add_folder": "Choose folder…",
     "add_urls": "Only add",
-    "add_item": "Add to list",
-    "add_items": "Add to list: {{count}}",
     "start": "Get text",
-    "stop": "Stop",
     "stop_all": "Stop all",
     "stop_downloads": "Stop downloads",
     "stop_transcription": "Stop transcription",
@@ -119,16 +72,10 @@
     "clear_all": "Remove all",
     "save_broken_links": "Save broken links"
   },
-  "queue_lanes": {
-    "download_title": "Download queue",
-    "transcription_title": "Transcription queue"
-  },
   "url_field": {
-    "label": "Links (one per line)",
     "placeholder": "YouTube, TikTok, Instagram, podcasts… one link per line"
   },
   "format": {
-    "txt": "Text",
     "vtt": "Subtitles",
     "video": "Video",
     "audio": "Audio",
@@ -136,20 +83,12 @@
     "brief": "Summary"
   },
   "table": {
-    "label_header": "Label",
-    "kind_header": "Kind",
-    "language_header": "Language",
-    "status_header": "Status",
-    "actions_header": "Actions",
-    "no_jobs": "No jobs yet",
     "playlist_header_one": "{{title}} ({{count}} video)",
     "playlist_header_few": "{{title}} ({{count}} videos)",
     "playlist_header_many": "{{title}} ({{count}} videos)",
     "playlist_header_other": "{{title}} ({{count}} videos)"
   },
   "log": {
-    "show": "Show log ▾",
-    "hide": "Hide log ▴",
     "open_file": "Open log file",
     "copy": "Copy log",
     "region": "Log",
@@ -169,7 +108,6 @@
     "queue_already_running": "Queue is already running",
     "nothing_to_run": "Nothing to run (no pending jobs)",
     "starting_queue": "Starting queue ({{count}} job(s))",
-    "queue_stopped": "Queue stopped (remaining jobs cancelled)",
     "queue_idle": "Queue idle",
     "start_refused": "Queue not started: {{reason}}",
     "clear_all_refused": "Queue not cleared: {{reason}}",
@@ -185,13 +123,9 @@
     "summary_not_configured": "Choose a service for summaries: no summary for {{label}} yet. The text is ready.",
     "missing_ytDlpMissing": "{{label}}: yt-dlp is not found, so the link is not downloaded. Install it in Settings.",
     "missing_summaryNotConfigured": "{{label}}: no summary service is set up, so only the text will be made.",
-    "brief_not_utf8":"No summary for {{label}}: the transcript file is not saved as UTF-8 text. Save it as UTF-8 and try again.",
+    "brief_not_utf8": "No summary for {{label}}: the transcript file is not saved as UTF-8 text. Save it as UTF-8 and try again.",
     "brief_too_large": "No summary for {{label}}: the transcript file is larger than 5 MB. Split it into smaller files.",
     "queue_unread_rows": "{{count}} saved queue row(s) could not be read. They are not shown and are kept unchanged in the queue database.",
-    "running": "Run: {{label}}",
-    "stopped_label": "Stopped: {{label}}",
-    "error_label": "Error: {{detail}} — {{label}}",
-    "error_no_label": "Error: {{detail}}",
     "retry_enqueued": "Retry enqueued: {{title}}",
     "broken_links_saving": "Saving broken links → {{file}}",
     "broken_links_saved": "Broken links saved: {{count}} entries in the file → {{file}}",
@@ -233,8 +167,5 @@
     "show_in_folder": "Show in folder",
     "open_file": "Open text file"
   },
-  "progress_aria": "{{phase}} progress",
-  "progress": {
-    "waiting_transcription": "Waiting for transcription…"
-  }
+  "progress_aria": "{{phase}} progress"
 }

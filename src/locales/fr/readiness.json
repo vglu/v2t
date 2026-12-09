@@ -5,15 +5,6 @@
     "local_only_title": "Les fichiers locaux sont prêts",
     "local_only_body": "Installez yt-dlp pour traiter les liens. Les fichiers locaux peuvent être lancés maintenant."
   },
-  "sub": {
-    "all_ok": "Tout prêt — ajoutez des fichiers ou des URL ci-dessous et appuyez sur Démarrer la file d'attente.",
-    "needs_work": "Terminez la liste de contrôle (nous détectons automatiquement les outils et fichiers)."
-  },
-  "mode_hint": {
-    "local": "Mode : <strong>Whisper locale</strong> — la clé API cloud n'est pas requise.",
-    "browser": "Mode : <strong>Whisper dans l'application</strong> — WASM sur la couche UI ; pas d'API key ou de whisper-cli (ffmpeg / yt-dlp toujours nécessaires pour les URL).",
-    "cloud": "Mode : <strong>API Cloud</strong> — whisper-cli et le modèle ggml ne sont pas nécessaires."
-  },
   "tools_unknown": "Outils : inconnus (exécuter dans l'application de bureau pour détecter ffmpeg / yt-dlp)",
   "tool_hint": "Conseil : dans les <strong>Paramètres</strong> — sur Windows ou macOS, utilisez <strong>Télécharger ffmpeg et yt-dlp pour moi</strong>, ou installez manuellement.",
   "open_settings_btn": "Ouvrir les paramètres",
@@ -57,15 +48,5 @@
       "hint_ok": "Enregistré dans le stockage sécurisé de l'OS — prêt à la transcription en nuage.",
       "hint_missing": "Manquant — ajoutez votre clé dans les Paramètres (non utilisé pour le Whisper local)."
     }
-  },
-  "deps_bar": {
-    "tools_unknown": "Outils : inconnus (exécuter dans Tauri pour détecter ffmpeg / yt-dlp)",
-    "status_ok": "OK",
-    "status_missing": "Manquant",
-    "status_no": "pas trouvé",
-    "ffmpeg_label": "ffmpeg :",
-    "ytdlp_label": "yt-dlp :",
-    "whisper_label": "whisper-cli",
-    "ggml_label": "ggml:"
   }
 }

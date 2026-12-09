@@ -7,36 +7,22 @@
     "retry": "Réessayer",
     "retrying": "Lecture…"
   },
-  "empty_hint": {
-    "ready_when_you_are": "Prêt quand vous le souhaitez. Déposez des fichiers ou des dossiers ici, collez des liens vidéo ou utilisez les boutons ci-dessous — puis appuyez sur <strong>Démarrer la file</strong>.",
-    "finish_setup_first": "<strong>Terminez d'abord la configuration.</strong> Suivez la liste de contrôle ci-dessus (points verts). Ouvrez les <strong>Paramètres</strong> si quelque chose est manquant."
-  },
-  "drop_zone": "Déposez des fichiers ou des dossiers ici (le dépôt natif utilise les chemins système).",
   "btn": {
     "stop_brief": "Arrêter Brief",
     "add_files": "Ajouter des fichiers…",
     "add_folder": "Ajouter un dossier…",
     "add_urls": "Ajouter des URL",
     "start": "Démarrer la file d'attente",
-    "stop": "Arrêter la file d'attente",
     "clear_done": "Effacer les terminés",
     "clear_all": "Effacer tout"
   },
   "url_field": {
-    "label": "URLs (une par ligne)",
     "placeholder": "URL de la vidéo ou de l'audio à convertir"
   },
   "table": {
-    "label_header": "Étiquette",
-    "kind_header": "Type",
-    "status_header": "État",
-    "actions_header": "Actions",
-    "no_jobs": "Aucun travail en cours",
     "playlist_header": "{{title}} ({{count}} vidéos)"
   },
   "log": {
-    "show": "Afficher le journal ▾",
-    "hide": "Masquer le journal ▴",
     "open_file": "Ouvrir le fichier de journal",
     "copy": "Copier",
     "empty": "…"
@@ -48,7 +34,6 @@
     "queue_already_running": "La file d'attente est déjà en cours",
     "nothing_to_run": "Aucune tâche en cours d'exécution",
     "starting_queue": "Début de la file d'attente ({{count}} tâche(s))",
-    "queue_stopped": "La file d'attente a été arrêtée (les tâches restantes ont été annulées)",
     "queue_idle": "Queue inactif",
     "start_refused": "File d'attente non démarrée : {{reason}}",
     "clear_all_refused": "File d'attente non vidée : {{reason}}",
@@ -61,10 +46,6 @@
     "cleared_all": "Queue vidée",
     "queue_load_failed": "Impossible de lire la file d’attente enregistrée : {{error}}",
     "queue_unread_rows": "{{count}} ligne(s) de la file enregistrée n’ont pas pu être lues. Elles ne sont pas affichées et restent inchangées dans la base de données de la file.",
-    "running": "Exécuter : {{label}}",
-    "stopped_label": "Arrêté : {{label}}",
-    "error_label": "Erreur : {{detail}} — {{label}}",
-    "error_no_label": "Erreur : {{detail}}",
     "retry_enqueued": "Réessayer en file d'attente : {{title}}",
     "session_log_unavailable": "Impossible d'ouvrir le fichier de journal de session (exécutez à l'intérieur de l'application ou le journal n'est pas disponible)"
   },

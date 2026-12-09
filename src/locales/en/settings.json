@@ -13,19 +13,6 @@
     "skin_studio": "Studio",
     "hint": "Auto shows Paper in the light theme and Studio in the dark one."
   },
-  "section": {
-    "language": "Language",
-    "output": "Output",
-    "output_pack": "Also save…",
-    "transcription": "Transcription mode",
-    "engine": "Engine setup",
-    "speakers": "Speaker labels",
-    "diarize": "Speakers (pyannote diarize)",
-    "media_tools": "Media tools (ffmpeg, yt-dlp)",
-    "subtitles_fast_path": "Subtitles fast-path",
-    "brief": "Brief / FDD (Design Doc)",
-    "other": "Other"
-  },
   "brief": {
     "intro": "After transcription, generate a PDF design document from the transcript and screenshots.",
     "provider_label": "Service that writes the document",
@@ -62,9 +49,6 @@
     "fail_job": "Fail the job",
     "cost_hint": "Estimated cost: ~$0.07 per 1-hour meeting at Flash pricing. Free tier available.",
     "privacy_note": "Transcripts and screenshots are sent to Google Gemini. Use only with content you can share."
-  },
-  "output_pack": {
-    "intro": "Plain .txt is always written. Optionally keep timed or media siblings next to it."
   },
   "language": {
     "field_label": "UI language",
@@ -126,57 +110,15 @@
     "engine_depth_hint": "Setup details are under Transcription. Technical file locations stay hidden unless you need troubleshooting."
   },
   "local_whisper": {
-    "friendly_setup_title": "Set up private transcription",
-    "friendly_setup_hint": "The app can download everything it needs. You normally do not need to choose program files or folders.",
-    "custom_location_summary": "Troubleshooting or custom installation",
-    "custom_location_hint": "Only use this if you installed the speech engine yourself or automatic setup did not work.",
-    "step1_title": "1 · whisper-cli (engine)",
-    "step1_hint": "<strong>Windows:</strong> official <code>whisper-bin-x64.zip</code> from <a>ggml-org/whisper.cpp</a> (MIT) — use the button below to download into app data (includes DLLs). <strong>macOS:</strong> no CLI zip in those releases; the button runs <code>which whisper-cli</code> / <code>whisper</code> / <code>main</code> and scans Homebrew paths, or use <strong>Pick file…</strong> after <code>brew install whisper-cpp</code>.",
-    "linux_intro": "<strong>Linux:</strong> this app does not download whisper-cli here. Install a package or build from source, then set the path below or use <strong>Pick file…</strong>.",
-    "linux_li_ubuntu": "<strong>Ubuntu / Debian:</strong> <code>sudo apt install whisper-cpp</code> (if available in your release) or build from <a>ggml-org/whisper.cpp</a>",
-    "linux_li_fedora": "<strong>Fedora:</strong> <code>sudo dnf install whisper-cpp</code> (package name may vary)",
-    "linux_li_arch": "<strong>Arch:</strong> AUR e.g. <code>yay -S whisper-cpp</code>",
-    "btn_download_win": "Download whisper-cli for me (Windows)",
-    "btn_find_mac": "Find whisper-cli (macOS)",
-    "btn_pick_file": "Pick file…",
-    "btn_working": "Working…",
-    "path_field_label": "Path to executable (optional if next to app)",
-    "path_placeholder": "whisper-cli.exe / whisper-cli — or use Pick file…",
-    "install_success": "<strong>whisper-cli path saved.</strong> The checklist should update after refresh.",
-    "step15_title": "1.5 · Whisper acceleration (Windows)",
-    "step15_hint": "Choose a whisper.cpp build to download: <strong>CUDA</strong> requires an NVIDIA GPU; <strong>CPU</strong> is the safe baseline. No official Windows <strong>Vulkan</strong> build is available for download; you can set the path to your own Vulkan build above. Changing this does not automatically download a build; click <strong>Re-download whisper-cli</strong> below for CPU or CUDA.",
-    "gpu_detected_prefix": "Detected: ",
-    "gpu_none": "no discrete GPU recognized",
-    "gpu_unknown_adapter": "unknown adapter",
-    "gpu_auto_nvidia": " — Auto will pick CUDA.",
-    "gpu_auto_none": " — Auto stays on CPU.",
-    "gpu_auto_other": " — Auto stays on CPU.",
-    "accel_aria": "Whisper acceleration",
     "accel": {
       "auto": "Auto (recommended)",
       "cuda": "CUDA — NVIDIA only",
       "vulkan": "Vulkan — NVIDIA / AMD / Intel",
       "cpu": "CPU — safe baseline"
-    },
-    "btn_redownload": "Re-download whisper-cli for selected backend",
-    "step2_title": "2 · GGML model (.bin)",
-    "step2_hint": "Choose a model size, then download. The checklist turns green when the file exists and the SHA-1 matches the catalog (same check as after download).",
-    "models_dir_label": "Folder for .bin files",
-    "models_dir_placeholder_default": "Default: app data / models",
-    "model_label": "Model",
-    "model_aria": "Whisper GGML model",
-    "model_option": "{{id}} — ~{{sizeMib}} MB ({{fileName}})",
-    "btn_download_model": "Download / verify model",
-    "btn_downloading": "Downloading…",
-    "model_dl_msg_done": "Model ready (verified SHA-1)."
+    }
   },
   "browser_whisper": {
-    "model_size_title": "Model size (browser)",
-    "model_size_hint": "Same labels as the local catalog; the app maps them to Transformers.js checkpoints. No ggml <code>.bin</code> download here — weights load on first transcription (needs network once per model). <strong>large-v3</strong> is only for local whisper-cli — in-app stops at medium.",
-    "large_model_clamped": "large-v3 / turbo are too heavy for in-app WASM. Using medium here; switch to “On this computer” for large-v3 quality.",
-    "model_label": "Model",
-    "model_aria": "In-app Whisper model size",
-    "model_option": "{{id}} — ~{{sizeMib}} MB (browser, approximate)"
+    "large_model_clamped": "large-v3 / turbo are too heavy for in-app WASM. Using medium here; switch to “On this computer” for large-v3 quality."
   },
   "cloud": {
     "provider_details_summary": "Use another provider or model",
@@ -189,65 +131,12 @@
     "where_key_warning": "Treat the key like a password: do not share it or paste it into public chats or git.",
     "credential_store_hint": "API key is saved in the OS credential store (Windows Credential Manager, macOS Keychain, Secret Service on Linux). The settings file keeps other options only (no key in plain text)."
   },
-  "media_tools": {
-    "win_hint": "<strong>Download for me (Windows):</strong> fetches <code>yt-dlp.exe</code> from GitHub releases and a <strong>GPL</strong> FFmpeg zip from <a>BtbN/FFmpeg-Builds</a>, extracts <code>ffmpeg.exe</code> into your app data folder, then saves paths in settings.",
-    "mac_hint": "<strong>Download for me (macOS):</strong> fetches <code>yt-dlp_macos</code> from GitHub releases and a static <code>ffmpeg</code> for your CPU (<a>ffmpeg-static</a>), saves both under app data and updates paths. If macOS blocks them, allow in <strong>Privacy & Security</strong> or clear quarantine (<code>xattr -dr com.apple.quarantine …</code>).",
-    "btn_download": "Download ffmpeg & yt-dlp for me",
-    "btn_downloading": "Downloading…",
-    "linux_hint": "One-click download is only on <strong>Windows</strong> and <strong>macOS</strong>. On Linux install <code>ffmpeg</code> and <code>yt-dlp</code> (e.g. package manager) and paste full paths below.",
-    "self_install_summary": "I'll install ffmpeg / yt-dlp myself",
-    "self_install_intro": "Put <strong>ffmpeg</strong> and <strong>yt-dlp</strong> next to <code>v2t.exe</code> (or in a <code>bin</code> subfolder), or enter full paths here.",
-    "ffmpeg_path_label": "ffmpeg path (optional)",
-    "ytdlp_path_label": "yt-dlp path (optional)",
-    "ytdlp_ignore_config_label": "Do not use yt-dlp settings files (recommended)",
-    "ytdlp_ignore_config_hint": "yt-dlp can take extra instructions from its own settings files on this computer, and such a file can even start other programs. While this box is ticked, those files are ignored. Untick it only if you made such a file yourself and want it to work.",
-    "auto_detect_placeholder": "Auto-detect if next to app",
-    "js_runtimes_label": "yt-dlp JS runtimes (optional)",
-    "js_runtimes_aria": "yt-dlp JavaScript runtimes for EJS",
-    "js_runtimes_placeholder": "e.g. deno — see yt-dlp wiki (EJS)",
-    "common_label": "Common:",
-    "js_runtimes_hint": "If YouTube fails with \"no supported JavaScript runtime\", install Deno or Node and set this to the runtime name yt-dlp expects (often <code>deno</code>).",
-    "btn_install_deno": "Download & install Deno for me",
-    "btn_install_deno_busy": "Installing…",
-    "deno_success": "<strong>Done.</strong> Deno installed; JS runtimes set to <code>deno</code>.",
-    "cookies_label": "Cookies source for yt-dlp (YouTube / TikTok age-gate)",
-    "cookies_aria": "Browser to read cookies from",
-    "cookies_options": {
-      "auto": "Auto (Firefox on Windows/Linux, Chrome on macOS)",
-      "chrome": "Chrome",
-      "brave": "Brave",
-      "edge": "Edge",
-      "firefox": "Firefox",
-      "none": "Disabled — do not use browser cookies"
-    },
-    "cookies_hint": "Passes <code>--cookies-from-browser</code> to yt-dlp. The browser must be installed and you must be logged in to YouTube / TikTok in it. <strong>Chrome, Brave and Edge have two known issues on Windows:</strong> (1) their cookie database is locked while the browser is running — close it first; (2) since Chrome 127+ cookies are encrypted with app-bound encryption (DPAPI) that yt-dlp cannot decrypt even when the browser is closed (<a>issue #10927</a>). <strong>Firefox is the most reliable option</strong> — log in there and select Firefox.",
-    "download_interval_label": "Download min interval (seconds)",
-    "download_interval_aria": "Minimum seconds between yt-dlp starts for the same host",
-    "download_interval_hint": "Minimum pause between yt-dlp starts on one host (e.g. tiktok.com). <strong>15–30 s</strong> recommended for TikTok bulk queues — values around 1–2 s often trigger IP blocks.",
-    "download_jitter_label": "Download jitter (seconds)",
-    "download_jitter_aria": "Random extra seconds added to the download interval",
-    "download_jitter_hint": "Random extra wait (0…N seconds) on top of the min interval so requests look less robotic.",
-    "ytdlp_version_line": "yt-dlp version: {{version}}",
-    "ytdlp_outdated_hint": "Your yt-dlp is older than 60 days. Update it via <a>Download tools</a>.",
-    "tools_msg_done": "ffmpeg and yt-dlp saved to app data and paths updated."
-  },
-  "filename_template_label": "Filename template",
-  "filename_template_placeholder": "{title}_{date}_{index}_t{track}.txt",
-  "delete_audio_after": "Delete temp files after success (kept media uses Keep downloaded audio/video)",
-  "keep_video": "Save downloaded video to output folder (URL jobs — second yt-dlp pass, ≤720p mp4; playlists → one subfolder per playlist, every video)",
-  "keep_audio": "Save downloaded audio to output folder (URL jobs + local video — extracted via ffmpeg)",
-  "keep_media_info": "Save media info next to transcript (.info.json)",
-  "keep_media_info_hint": "Writes title, source URL/path, transcription time, and when possible channel, upload date, duration, views (via yt-dlp).",
   "audio_format": {
-    "label": "Audio format",
     "original": "Original (bestaudio / stream copy, no re-encode)",
     "m4a": "m4a (AAC)",
     "mp3": "mp3"
   },
-  "recursive_scan": "Recursive folder scan (include subfolders)",
   "language_iso": {
-    "label": "Default video language",
-    "default_hint": "Used for new batches. You can change it instantly while adding media or override individual queue items.",
     "options": {
       "auto": "Detect automatically",
       "en": "English",
@@ -266,16 +155,7 @@
       "ja": "Japanese",
       "ko": "Korean",
       "hi": "Hindi"
-    },
-    "placeholder": "auto",
-    "examples_label": "Examples:",
-    "ru_chip": "ru",
-    "ru_desc": "(Russian)",
-    "uk_chip": "uk",
-    "uk_desc": "(Ukrainian)",
-    "en_chip": "en",
-    "en_desc": "(English)",
-    "hint": "Or any other ISO 639-1 code (e.g. <code>de</code>, <code>fr</code>, <code>pl</code>)."
+    }
   },
   "subtitles": {
     "intro": "For YouTube videos with <strong>manual</strong> subtitles in a priority language, fetch the SRT directly via yt-dlp and skip download + Whisper. <strong>Auto-generated</strong> captions are intentionally ignored (lower quality than Whisper-medium for non-English). Single-video URLs only — pure-playlist URLs continue to download + transcribe normally.",
@@ -302,12 +182,6 @@
     "disabled_hint": "When disabled, image and document files dropped into the queue will return an error. Enable Gemini Vision to process them.",
     "cost_per_image_flash": "~$0.001 / image",
     "cost_per_image_lite": "~$0.0003 / image"
-  },
-  "rest": {
-    "webhook_hosts_label": "Webhook allowed hosts",
-    "webhook_hosts_hint": "One host per line, without http:// and port. Empty list: webhooks go only to this computer (localhost, 127.0.0.1, ::1). Save or apply for a change to take effect.",
-    "allowed_folders_label": "Allowed folders",
-    "allowed_folders_hint": "One full folder path per line. REST requests may read files from and write results to these folders and their subfolders. The results folder from Settings is always allowed; with an empty list it is the only one. Save for a change to take effect."
   },
   "catalog": {
     "outputDir": { "label": "Results folder", "hint": "Where the ready texts are saved." },
@@ -662,7 +536,5 @@
       "use_recommended": "Use the recommended one",
       "set_language": "Set the video language"
     }
-  },
-  "btn_save": "Save settings",
-  "btn_saving": "Saving…"
+  }
 }

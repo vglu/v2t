@@ -189,7 +189,5 @@ export const REMOVED_KEYS: readonly string[] = [
   "settings.rest.allowed_folders_hint",
   "settings.btn_save",
   "settings.btn_saving",
-  "shell.errors.diskFull.hint_keeps",
-  "shell.errors.downloaderOutdated.what_youtube",
   "shell.add.waiting",
 ];

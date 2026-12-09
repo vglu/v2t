@@ -1,9 +1,4 @@
 {
-  "tagline": "v2t — portable video / audio → text",
-  "tab": {
-    "queue": "Queue",
-    "settings": "Settings"
-  },
   "preferences": {
     "open": "Settings"
   },
