@@ -2,6 +2,7 @@
   "preferences": {
     "open": "Settings"
   },
+  "screen_loading": "Opening…",
   "header": {
     "lang_aria": "Language",
     "help_label": "Help",

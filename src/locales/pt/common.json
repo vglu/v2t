@@ -2,6 +2,7 @@
   "preferences": {
     "open": "Configurações"
   },
+  "screen_loading": "Abrindo…",
   "header": {
     "lang_aria": "Idioma",
     "help_label": "Ajuda",

@@ -13,6 +13,7 @@
     "test:run": "vitest run",
     "check:i18n": "node scripts/check-i18n-keys.mjs --strict",
     "check:i18n:core": "node scripts/check-i18n-keys.mjs --strict --langs=uk,ru",
+    "check:bundle-size": "node scripts/check-bundle-size.mjs --max-kb=500",
     "e2e": "playwright test",
     "e2e:ui": "playwright test --ui",
     "shots": "node scripts/shots.mjs",

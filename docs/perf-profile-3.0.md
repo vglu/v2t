@@ -139,3 +139,75 @@ model at start-up — is changed in 3.0: the command is `async` (`src-tauri/src/
    `content-visibility: auto` on rows. Target: DOM nodes and heap at 500 records within +20 % of empty.
 3. After 124 measures the real Lite/Standard size: if the exe dominates, try `strip = true` and `lto = true`
    in the release profile (already named as the first lever in `docs/installer-lite.md`).
+
+## After card 128
+
+Date: 2026-12-10. Branch `feat/p8-b` (from `release/3.0` after 127). Same machine, same commands: `npm run
+build`, then the 127 spec copied to `.scratch/perf128/` (only the output file differs; not committed), 3 runs,
+median, headless, `workers: 1`. "Before" was rerun on `9f0850b` (the code measured in 127) on the same day,
+not copied from the table above. The window was not started.
+
+### What changed (place 1 of 3: the start-up bundle)
+
+What the main chunk held: ≈ 2/3 of it were the locale catalogs of all 8 languages (`import.meta.glob(..., {
+eager: true })`), then the settings screen. Browser Whisper (`transformers-*.js`, 823.76 kB) was **already**
+a separate chunk and is not fetched at start-up (checked: not in `index.html`, and the new e2e asserts no
+request for it).
+
+- `src/i18n/resources.ts`, `src/i18n/index.ts`: English stays in the main chunk (fallback, first paint);
+  the other 7 languages are one chunk per namespace, read by a small i18next backend (no new dependency).
+  `changeLanguage` resolves after the catalog is in, so there is no English-then-switched frame. The `help`
+  namespace (all languages, English included) loads with the help screen. `main.tsx` renders after
+  `i18nReady` (the detected language is loaded first; for English nothing is fetched).
+- `src/lazyScreens.tsx`: the settings screen and the help sheet are `React.lazy` chunks behind `Suspense`
+  with an announced fallback (`role="status"`, `aria-live="polite"`, not focusable, text
+  `common:screen_loading` in 8 languages). Both chunks are fetched right after the first paint, and once in
+  they render synchronously, so a click does not wait and focus/headings behave as before.
+- Tests: `scripts/check-bundle-size.mjs` (`npm run check:bundle-size`, limit 500 kB, red first),
+  `src/lazyScreens.test.tsx`, `e2e/lazy-screens.spec.ts`. In vitest `./lazyScreens` is aliased to static
+  imports (`src/test/eagerScreens.ts`) and all catalogs are loaded in `src/test/setup.ts`, so existing tests
+  and their `vi.mock` keep their meaning.
+
+### Numbers
+
+| Metric | Before (3 runs) | Before median | After (3 runs) | After median |
+|---|---|---|---|---|
+| Main JS chunk `index-*.js`, kB (gzip) | identical | 1234.51 (371.53) | identical | **491.41 (155.31)**, −60 % (−58 %) |
+| Settings screen chunk, kB (gzip) | — | in main | — | 54.07 (17.67), fetched after first paint |
+| Help sheet chunk + its catalog, kB | — | in main | — | 5.86 + 9.37 (en `help`) |
+| Modules transformed | | 226 | | 227 |
+| `domContentLoaded`, ms, empty queue | 150.5 / 91.5 / 85.9 | 91.5 | 240.0 / 51.4 / 75.7 | **75.7** |
+| FCP, ms, empty queue | 292 / 184 / 192 | 192 | 548 / 168 / 188 | **188** |
+| Ready, ms, empty queue | 323.5 / 192.8 / 191.3 | 192.8 | 632.0 / 170.2 / 213.0 | **213.0** (+20, see note) |
+| JS heap after GC, MB, empty queue | 4.517 / 4.521 / 4.517 | 4.52 | 3.599 / 3.598 / 3.597 | **3.60** (−20 %) |
+| DOM nodes, empty queue | 435 ×3 | 435 | 438 ×3 | 438 (+3 `modulepreload` links Vite adds for the lazy chunks) |
+| Long tasks, empty queue | 1×83 / 1×57 / 1×62 | 1 task, 62 ms | 3 (305, max 170) / 1×61 / 1×73 | 1 task, 73 ms |
+| `domContentLoaded`, ms, 500 records | 98.3 / 96.3 / 86.3 | 96.3 | 54.3 / 51.8 / 52.0 | **52.0** |
+| FCP, ms, 500 records | 192 / 252 / 280 | 252 | 156 / 196 / 140 | **156** |
+| Ready, ms, 500 records | 303.3 / 477.1 / 313.3 | 313.3 | 304.0 / 229.5 / 234.0 | **234.0** |
+| Rows stable, ms, 500 records | 307.3 / 492.2 / 319.7 | 319.7 | 310.7 / 232.8 / 238.9 | **238.9** |
+| JS heap after GC, MB, 500 records | 9.270 / 9.272 / 9.302 | 9.27 | 8.352 / 8.475 / 8.352 | **8.35** |
+| DOM nodes, 500 records | 10 543 ×3 | 10 543 | 10 546 ×3 | 10 546 |
+| Long tasks, 500 records | 2 (120) / 2 (227, max 129) / 2 (136) | 2 tasks, 136 ms | 2 (144) / 1×55 / 1×56 | 1 task, 56 ms |
+
+Note: the first "after" run with an empty queue (632 ms ready, 548 ms FCP, three long tasks) is an outlier;
+the owner was working on the machine and load was not controlled. Without it, ready is 170 / 213 against
+191 / 193. FCP, the first-paint marker, did not regress (median 188 against 192). The window (WebView2) was
+not measured.
+
+Screens (light-paper, 800×600, en): `home`, `records`, `settings-simple`, `settings-licenses`, `help` taken
+with the ui-shots harness after the change; compared by eye with the shots of 2026-12-09/10 (before 128):
+`home`, `settings-simple`, `help` look identical (the `home` PNG differs in bytes only). Narrow
+`check:a11y` (`axe--` and `structure--` of the same five screens): 10/10 passed.
+
+### Not changed (place 2 of 3: the record list)
+
+`content-visibility: auto` with `contain-intrinsic-size: auto 62px` is **already** on `.feed-row`
+(`src/App.css:1966`, card 95, commit `9d9ef13`), so the 127 numbers include it. There is nothing smaller
+and safe left to add here; it does not reduce DOM nodes (10 543) by design. Bounding the nodes needs
+virtualisation or paging, which changes keyboard, focus, find-in-page and a11y behaviour: out of 128's
+scope → a separate card if wanted.
+
+### Not code (place 3 of 3: installer size)
+
+Unchanged: waits for real sizes from 124.

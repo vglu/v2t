@@ -1,9 +1,9 @@
 import i18next from "i18next";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { HelpSheet } from "./components/HelpSheet";
 import { QueuePanel } from "./components/QueuePanel";
-import { SettingsScreen, type SettingFocus } from "./components/shell/SettingsScreen";
+import type { SettingFocus } from "./components/shell/SettingsScreen";
+import { HelpSheet, LazyBoundary, preloadScreens, SettingsScreen } from "./lazyScreens";
 import type { Blocker, FixTarget } from "./lib/addInput";
 import { useFieldSaves, type SettingsChange } from "./lib/fieldSaves";
 import { useComponents } from "./lib/useComponents";
@@ -427,8 +427,18 @@ export default function App() {
     setSettingFocus({ key, turn: focusTurn.current });
   }
 
+  /** Help stays mounted once opened, as it was before it loaded lazily (card 128). */
+  const [helpUsed, setHelpUsed] = useState(false);
   const openHelp = useCallback(() => {
+    setHelpUsed(true);
     setHelpOpen(true);
+  }, []);
+
+  // Settings and help are not needed for the first paint: fetch their chunks
+  // right after it, so opening them does not wait (card 128).
+  useEffect(() => {
+    const timer = setTimeout(() => void preloadScreens().catch(() => undefined), 0);
+    return () => clearTimeout(timer);
   }, []);
 
   return (
@@ -516,6 +526,7 @@ export default function App() {
           and Tauri listeners survive opening it. */}
       <main className="main-workspace" data-view={view}>
         {view === "settings" ? (
+          <LazyBoundary>
           <SettingsScreen
             settings={settings}
             saves={fieldSaves}
@@ -542,6 +553,7 @@ export default function App() {
               onShown: setComponentsShown,
             }}
           />
+          </LazyBoundary>
         ) : null}
         <QueuePanel
           logLinesRef={logLinesRef}
@@ -561,12 +573,16 @@ export default function App() {
         />
       </main>
 
-      <HelpSheet
-        open={helpOpen}
-        onClose={() => setHelpOpen(false)}
-        onOpenPreferences={openSettings}
-        onOpenSetting={focusSetting}
-      />
+      {helpOpen || helpUsed ? (
+        <LazyBoundary>
+          <HelpSheet
+            open={helpOpen}
+            onClose={() => setHelpOpen(false)}
+            onOpenPreferences={openSettings}
+            onOpenSetting={focusSetting}
+          />
+        </LazyBoundary>
+      ) : null}
     </div>
   );
 }

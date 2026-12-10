@@ -16,11 +16,11 @@
  * - `detection.caches = []` — disables i18next's own LocalStorage cache so
  *   we don't end up with two competing sources of truth.
  */
-import i18n from "i18next";
+import i18n, { type BackendModule } from "i18next";
 import { initReactI18next } from "react-i18next";
 import LanguageDetector from "i18next-browser-languagedetector";
 
-import { resources } from "./resources";
+import { LAZY_NAMESPACES, loadCatalog, resources } from "./resources";
 import { settingsDetector } from "./customDetector";
 
 export const SUPPORTED_LANGUAGES = ["en", "uk", "ru", "de", "es", "fr", "pl", "pt"] as const;
@@ -37,14 +37,31 @@ export const I18N_NAMESPACES = [
 const detector = new LanguageDetector();
 detector.addDetector(settingsDetector);
 
-void i18n
+/** Non-English catalogs come from their own chunks (card 128); `changeLanguage`
+ * resolves only after they are loaded, so the switch has no untranslated frame. */
+const lazyCatalogs: BackendModule = {
+  type: "backend",
+  init() {},
+  read(language, namespace, callback) {
+    loadCatalog(language, namespace).then(
+      (catalog) => callback(null, catalog),
+      (error: unknown) => callback(error instanceof Error ? error : new Error(String(error)), false),
+    );
+  },
+};
+
+/** Resolves once the detected language is loaded; `main.tsx` renders after it. */
+export const i18nReady = i18n
   .use(detector)
+  .use(lazyCatalogs)
   .use(initReactI18next)
   .init({
     resources,
+    partialBundledLanguages: true,
     fallbackLng: "en",
     supportedLngs: [...SUPPORTED_LANGUAGES],
-    ns: [...I18N_NAMESPACES],
+    // `help` is loaded with the help screen (`loadLazyNamespaces`), not at start-up.
+    ns: I18N_NAMESPACES.filter((ns) => !(LAZY_NAMESPACES as readonly string[]).includes(ns)),
     defaultNS: "common",
     interpolation: { escapeValue: false },
     detection: {
@@ -65,5 +82,10 @@ function setHtmlLang(language: string | undefined) {
 setHtmlLang(i18n.language);
 i18n.on("initialized", () => setHtmlLang(i18n.language));
 i18n.on("languageChanged", setHtmlLang);
+
+/** Catalogs of the screens that load lazily, for the current and fallback language. */
+export function loadLazyNamespaces() {
+  return i18n.loadNamespaces([...LAZY_NAMESPACES]);
+}
 
 export default i18n;
