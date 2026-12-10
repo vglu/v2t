@@ -115,7 +115,7 @@ export function overlayResources(manifest, baseResources = []) {
 
 // ---------- zip (stored and deflate; no zip64, no encryption) ----------
 
-function readZip(buf, component) {
+export function readZip(buf, component) {
   const fail = (m) => {
     throw new Error(`${component}: ${m}`);
   };
@@ -150,7 +150,7 @@ function readZip(buf, component) {
   return entries;
 }
 
-function extract(buf, e, component, member) {
+export function extract(buf, e, component, member) {
   const fail = (m) => {
     throw new Error(`${component}: ${member}: ${m}`);
   };

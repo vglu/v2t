@@ -69,6 +69,7 @@ mod models_commands;
 mod output_names;
 mod output_template;
 mod pipeline;
+mod portable;
 mod process_kill;
 pub mod progress;
 #[cfg(test)]
@@ -1045,7 +1046,11 @@ pub fn run() {
             models_commands::models_language_hint
         ])
         .build(tauri::generate_context!())
-        .expect("error while building tauri application")
+        .unwrap_or_else(|e| {
+            // Card 120: a readable message instead of a silent exit (most often: no WebView2).
+            portable::report_startup_failure(&e.to_string());
+            std::process::exit(1);
+        })
         .run(|app_handle, event| {
             if let tauri::RunEvent::ExitRequested { .. } = event {
                 app_handle.state::<CancellationToken>().cancel();
