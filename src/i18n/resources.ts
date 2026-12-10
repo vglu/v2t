@@ -1,44 +1,67 @@
 /**
  * i18n resource bundler.
  *
- * Vite glob-imports all `src/locales/<lang>/<namespace>.json` at build time
- * and shapes them into the `{ lang: { namespace: keys… } }` structure that
- * `i18next.init({ resources })` expects.
+ * Vite glob-imports `src/locales/<lang>/<namespace>.json` at build time.
  *
- * **Why glob, not explicit imports?** When M3 lands the bot's drafts, new
- * `src/locales/{ru,de,…}/*.json` files appear without code changes; glob
- * picks them up automatically. Explicit imports would bottleneck every new
- * locale on a hand-edit of this file.
- *
- * **Empty placeholder JSONs are fine.** During M1 only `en/*.json` exist
- * (and they're `{}` until M3a extracts strings). i18next falls back to the
- * key itself when the value is missing, so the UI continues to render its
- * current hard-coded English while the catalogs are being filled — no
- * regression.
+ * - English (the fallback) is bundled eagerly into `resources`, so the first
+ *   render always has text — except `LAZY_NAMESPACES`, loaded with their screen.
+ * - Every other language is a separate chunk, fetched by `loadCatalog` only
+ *   when i18next asks for it (card 128: the catalogs were ~2/3 of the start-up
+ *   chunk). New `src/locales/<lang>/*.json` files are still picked up without
+ *   code changes.
  */
 
 type Catalog = Record<string, unknown>;
 type Resources = Record<string, Record<string, Catalog>>;
 
-const modules = import.meta.glob<Catalog>("../locales/*/*.json", {
+const eager = import.meta.glob<Catalog>(["../locales/en/*.json", "!../locales/en/help.json"], {
   eager: true,
   import: "default",
 });
 
+/** Namespaces that only a lazily loaded screen uses: not in the start-up chunk, even in English. */
+export const LAZY_NAMESPACES = ["help"] as const;
+
+const lazy = {
+  ...import.meta.glob<Catalog>(["../locales/*/*.json", "!../locales/en/*.json"], {
+    import: "default",
+  }),
+  ...import.meta.glob<Catalog>("../locales/en/help.json", { import: "default" }),
+};
+
+function key(path: string): { lang: string; ns: string } | null {
+  const m = path.match(/locales\/([a-z]+)\/([a-z]+)\.json$/);
+  return m ? { lang: m[1]!, ns: m[2]! } : null;
+}
+
 function buildResources(): Resources {
   const out: Resources = {};
-  for (const [path, content] of Object.entries(modules)) {
-    const m = path.match(/locales\/([a-z]+)\/([a-z]+)\.json$/);
-    if (!m) continue;
-    const lang = m[1]!;
-    const ns = m[2]!;
-    if (!out[lang]) out[lang] = {};
-    out[lang][ns] = content;
+  for (const [path, content] of Object.entries(eager)) {
+    const k = key(path);
+    if (!k) continue;
+    if (!out[k.lang]) out[k.lang] = {};
+    out[k.lang][k.ns] = content;
   }
   return out;
 }
 
 export const resources: Resources = buildResources();
 
+const loaders = new Map<string, () => Promise<Catalog>>();
+for (const [path, load] of Object.entries(lazy)) {
+  const k = key(path);
+  if (k) loaders.set(`${k.lang}/${k.ns}`, load);
+}
+
+/** One namespace of one language; `{}` when there is no such file. */
+export async function loadCatalog(lang: string, ns: string): Promise<Catalog> {
+  const bundled = resources[lang]?.[ns];
+  if (bundled) return bundled;
+  const load = loaders.get(`${lang}/${ns}`);
+  return load ? load() : {};
+}
+
 /** All language codes with at least one namespace file present. */
-export const detectedLanguages: string[] = Object.keys(resources);
+export const detectedLanguages: string[] = [
+  ...new Set([...Object.keys(resources), ...[...loaders.keys()].map((k) => k.split("/")[0]!)]),
+];

@@ -1,0 +1,46 @@
+import { expect, test } from "@playwright/test";
+
+/** Card 128: settings, help and other languages load from their own chunks. */
+
+test("start-up loads neither browser Whisper nor another language's catalog", async ({ page }) => {
+  const scripts: string[] = [];
+  page.on("request", (r) => {
+    if (r.resourceType() === "script") scripts.push(new URL(r.url()).pathname);
+  });
+  await page.goto("/");
+  await expect(page.getByRole("heading", { level: 1, name: "Video to Text" })).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  expect(scripts.filter((s) => /transformers-/.test(s))).toEqual([]);
+  // English is in the main chunk; no other catalog was fetched.
+  expect(scripts.filter((s) => /\/(common|settings|queue|readiness|shell)-/.test(s))).toEqual([]);
+});
+
+test("settings opened at once after the first paint show their heading", async ({ page }) => {
+  await page.goto("/");
+  await page.getByTestId("open-preferences-header").click();
+  await expect(page.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
+  await expect(page.getByTestId("open-preferences-header")).toHaveAttribute("aria-current", "page");
+  await page.getByTestId("settings-back").click();
+  await expect(page.getByTestId("open-preferences-header")).toBeFocused();
+});
+
+test("help opens as a dialog with the focus on Close, and gives it back", async ({ page }) => {
+  await page.goto("/");
+  await page.getByTestId("open-help").click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await expect(page.getByTestId("help-close")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByTestId("open-help")).toBeFocused();
+});
+
+test("switching the language loads its catalog, help included", async ({ page }) => {
+  await page.goto("/");
+  await page.getByTestId("header-language-switcher").selectOption("ru");
+  await expect(page.getByTestId("open-preferences-header")).toHaveText("Настройки");
+  await expect(page.locator("html")).toHaveAttribute("lang", "ru");
+  await page.getByTestId("open-help").click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  // Russian words, not raw keys like "sections.text.title".
+  await expect(page.getByRole("dialog").getByRole("heading").first()).toHaveText(/^[^a-z_.]*[А-Яа-яЁё][^_]*$/);
+});
