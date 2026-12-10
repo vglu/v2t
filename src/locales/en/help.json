@@ -65,11 +65,11 @@
     "internet": {
       "nav": "What goes online",
       "title": "What goes to the internet",
-      "intro": "In short, with the settings you start with: a link goes to the site you download the video from, and by default the sound is transcribed by an online service, so it goes there. If the video has ready subtitles of its author, the app may take them, and then the sound is not sent. A summary is made only when you ask for it.",
+      "intro": "In short, with the settings you start with: a link goes to the site you download the video from, and the sound is transcribed on this computer, so it is not sent anywhere. If the video has ready subtitles of its author, the app may take them instead of transcribing. A summary is made only when you ask for it.",
       "usual_title": "In ordinary work",
       "optional_title": "Only if you use it",
       "item1": "A link: the app contacts the site to download the recording. If you switched on the browser sign-in, the sign-in data is taken from your browser and used only for downloading; the app does not take passwords.",
-      "item2": "Transcription by an online service: the sound of the recording goes to the service. Transcribing on this computer or inside the app does not send the sound.",
+      "item2": "Transcription by an online service, only if you chose it in the settings and entered a key: then the sound of the recording goes to the service. Transcribing on this computer or inside the app does not send the sound.",
       "item3": "Summary: the summary service gets the text, screenshots from the video and the file name. If the service address is on this computer, they stay here.",
       "item4": "Text from images and PDF (if switched on): the images and pages go to Google Gemini.",
       "item5": "The “Check” button of the summary service sends it the key and a short test request.",

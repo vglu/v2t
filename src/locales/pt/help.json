@@ -65,11 +65,11 @@
     "internet": {
       "nav": "O que vai para a internet",
       "title": "O que vai para a internet",
-      "intro": "Em resumo, com as configurações com que você começa: um link vai para o site de onde o vídeo é baixado e, por padrão, um serviço online converte o som em texto, então o som vai para lá. Se o vídeo tem legendas prontas do autor, o programa pode usá-las e então o som não é enviado. Um resumo só é feito quando você pede.",
+      "intro": "Em resumo, com as configurações com que você começa: um link vai para o site de onde o vídeo é baixado e o som é convertido em texto neste computador, então não é enviado a lugar nenhum. Se o vídeo tem legendas prontas do autor, o programa pode usá-las em vez de converter a voz. Um resumo só é feito quando você pede.",
       "usual_title": "No trabalho comum",
       "optional_title": "Só se você usar",
       "item1": "Um link: o programa se conecta ao site para baixar a gravação. Se você ativou o login do navegador, os dados de login são tirados do seu navegador e usados só para baixar; o programa não pega senhas.",
-      "item2": "Conversão por um serviço online: o som da gravação vai para o serviço. Converter neste computador ou dentro do programa não envia o som.",
+      "item2": "Conversão por um serviço online, só se você o escolheu nas configurações e digitou uma chave: então o som da gravação vai para o serviço. Converter neste computador ou dentro do programa não envia o som.",
       "item3": "Resumo: o serviço de resumos recebe o texto, capturas do vídeo e o nome do arquivo. Se o endereço do serviço é neste computador, eles ficam aqui.",
       "item4": "Texto de imagens e PDF (se ativado): as imagens e as páginas vão para o Google Gemini.",
       "item5": "O botão “Verificar” do serviço de resumos envia a ele a chave e uma solicitação curta de teste.",

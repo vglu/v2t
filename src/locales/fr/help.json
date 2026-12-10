@@ -65,11 +65,11 @@
     "internet": {
       "nav": "Ce qui part sur internet",
       "title": "Ce qui part sur internet",
-      "intro": "En bref, avec les réglages de départ : un lien va au site d’où la vidéo est téléchargée et, par défaut, un service en ligne convertit le son en texte, donc le son va là-bas. Si la vidéo a des sous-titres prêts de son auteur, le programme peut les prendre, et le son n’est alors pas envoyé. Un résumé n’est fait que sur demande.",
+      "intro": "En bref, avec les réglages de départ : un lien va au site d’où la vidéo est téléchargée et le son est converti en texte sur cet ordinateur, donc il n’est envoyé nulle part. Si la vidéo a des sous-titres prêts de son auteur, le programme peut les prendre au lieu de convertir la voix. Un résumé n’est fait que sur demande.",
       "usual_title": "En travail ordinaire",
       "optional_title": "Seulement si vous l’utilisez",
       "item1": "Un lien : le programme contacte le site pour télécharger l’enregistrement. Si vous avez activé la connexion du navigateur, les données de connexion sont prises dans votre navigateur et servent uniquement au téléchargement ; le programme ne prend pas les mots de passe.",
-      "item2": "Conversion par un service en ligne : le son de l’enregistrement va au service. Convertir sur cet ordinateur ou dans le programme n’envoie pas le son.",
+      "item2": "Conversion par un service en ligne, seulement si vous l’avez choisi dans les réglages et avez saisi une clé : alors le son de l’enregistrement va au service. Convertir sur cet ordinateur ou dans le programme n’envoie pas le son.",
       "item3": "Résumé : le service de résumés reçoit le texte, des captures de la vidéo et le nom du fichier. Si l’adresse du service est sur cet ordinateur, ils y restent.",
       "item4": "Texte d’images et de PDF (si activé) : les images et les pages vont à Google Gemini.",
       "item5": "Le bouton « Vérifier » du service de résumés lui envoie la clé et une courte requête de test.",
