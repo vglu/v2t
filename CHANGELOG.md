@@ -2,6 +2,86 @@
 
 Формат основан на [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/).
 
+## [3.0.0] - Unreleased
+
+Version 3.0 is a new interface written from scratch, a components manager, a local speech engine as the default, and a safer REST API. **It is not published.** The version files still say 2.0.26 and are bumped at release time ([docs/RELEASE.md](docs/RELEASE.md)). "Not checked" below means nobody ran it on a real computer for this release.
+
+### Added
+
+- **New interface.** The first screen has two scenarios, **Get text** and **Summary**, with one queue and one list of records. Every record has its own scenario. A finished record shows its text with **Copy text** (plain text, no timestamps; a setting copies it with timestamps), says whether the speech was transcribed here, by an online service, or taken from the video's own subtitles, and can make a summary later. You can remove one record, continue a stopped one, or make a finished one again.
+- **Look.** Light, dark and system themes, and two looks (Paper, Studio). The window works from 360 to 1600 px wide and at 800×600.
+- **No setup wizard needed.** A new installation starts with local recognition (model `large-v3-turbo`) and the results folder `Documents\v2t`. No summary service is chosen for you.
+- **Help in plain words** (English, Russian, Ukrainian), with links into the settings: what goes to the internet, what is saved where, YouTube sign-in, limits, what to do when something fails.
+- **Components** (Settings → Show advanced settings → Components): what the program needs besides itself, with versions and sizes. One button downloads what a first text lacks. Update, update all, **go back to the previous version**, delete, or set your own path. Every download is pinned by address, size and SHA-256; a file that fails the check is thrown away; a new version is installed aside and switched in only after it passes a test run. When a job fails because a component is missing, the error offers the button that fixes it. The list now holds yt-dlp, Deno and ffmpeg (LGPL build).
+- **Speech models** with a catalog: pinned SHA-256, resumable downloads, a check for free disk space before the download, a hint to pick a smaller model for a weak computer, a warning to set the language explicitly for Ukrainian, and Silero VAD (finds where speech is, so subtitle times are more exact). A damaged file is reported and replaced only on request.
+- **Graphics card acceleration** choice (Auto, CUDA, Vulkan, processor). If an accelerated run fails, the app repeats once on the processor and says it will be slower. Built into the code and tested with fakes; **not tried on a real video card**.
+- **whisper-cli build workflow** (whisper.cpp 1.9.6): builds for Windows (processor, Vulkan) and macOS. It ran once on GitHub and all four builds passed. The files are **not in the components list and not in the installers yet**.
+- **Summaries** (Brief): besides Gemini, **any OpenAI-compatible address**, a local one such as Ollama included; a recording without video gives a text-only summary; long texts are summarised in parts and merged, nothing is cut off; a summary can be made from any ready `.txt`, `.srt` or `.vtt` with no recording; the result is also saved as `.brief.json`, and the screen shows it from that file. A warning appears when a key would go unencrypted over `http://` to another computer.
+- **Permission before sending.** Before sound, text, pictures or the file name go to an outside service, a window says what, to whom and why, and asks (once per service and kind of send). It can be taken back in Settings, under **Where your text goes**. A paid-service warning replaces the old price estimate.
+- **YouTube sign-in** block in Settings: off until chosen; pick the browser and, if needed, the profile; **Check** tells in words whether it works. Errors name the reason: `[botCheck]`, `[rateLimited]`.
+- **Installers and the release process** (Windows Standard and Lite, Portable ZIP, macOS Lite, `SHA256SUMS`, source archive, license folder, a **Licenses** section in Settings, a draft-only release workflow). The scripts and their parts are tested; **no installer was built or run, and the workflow was not run on GitHub**.
+- The **MIT** license file; license fields in the package files.
+- Only **one copy** of the app can run at a time.
+- A setting to let yt-dlp read its own config files (off by default, so a stray config cannot change what the app does).
+- A screenshot harness with automatic layout and accessibility checks (axe, contrast of text in four looks, keyboard-only walk-through, reduced motion).
+
+### Changed
+
+- **Settings save each field as you change it.** There is no Save button and no draft window; a field that could not be saved says so at the field. A settings file that cannot be read no longer wipes the settings or the keys.
+- **Browser cookies only by explicit choice.** The old default read Firefox without asking. Now "Auto" means "not chosen" and the app tells you once. Cookie paths are cut out of yt-dlp messages.
+- **A file of another recording is never overwritten**, in the window and over REST: the result gets `name (2).txt`. Audio and video follow the same rule. A failed write of the text-and-subtitles pair keeps the old pair or the new text, not half.
+- **Downloads are checked.** Every tool download needs a size and a SHA-256; archives are unpacked with path checks; redirects must stay on `https`; models come only from the pinned address. A link starting with a dash is refused and every source is passed to yt-dlp after `--`.
+- **The program window is hardened:** narrower permissions and content policy, only the results folder for opening saved files, program paths from the window must be full local paths (no network shares, no `..`). The Gemini key goes in a header and stays out of error texts.
+- **Queue rebuilt around one lifecycle.** Stop, retry, resume, restart and clear behave the same way everywhere; a queue that cannot be read is no longer wiped; temporary folders are cleaned after errors and cancels; files of a stopped job are kept.
+- **Speech output hygiene:** timestamps of a lost-marker move with their cue; `-->` never lands in WebVTT text; subtitle tags and a byte-order mark no longer leak into the text; a partly written result is not taken as finished.
+- **Faster start.** The first JavaScript download is 491 kB instead of 1234 kB: other languages, the settings screen and the help load when needed.
+- **Languages.** English, Russian and Ukrainian are complete and free of mixed languages. German, Spanish, French, Polish and Portuguese now have every text of English, in plain words, but are **machine-translated and not checked by native speakers**.
+- **Ukrainian** interface cleaned of Russian words and broken strings. 190 texts that no screen reads were removed from all languages.
+- The README, Help and release documents were rewritten for 3.0.
+
+### Removed, and what replaces it
+
+Nothing was removed without a working replacement.
+
+| Removed | Replaced by |
+|---|---|
+| The setup wizard and its button in Help | Start with no wizard; local recognition by default for new installs; the wizard's actions are in Settings and Components |
+| Profiles Simple / Quality / Power | Two scenarios plus quick switches for the result; the separate settings stay; saved settings are not changed |
+| The old settings window with a Save button | The settings screen with a simple and an advanced level; each field is saved at once |
+| The "TXT" plaque in the queue | The line "The text is always saved as a .txt file." |
+| The checkbox "delete temporary files" (it did nothing) | The note that temporary files are deleted automatically, and the cleanup after cancels and errors was fixed first |
+| The price estimate for pictures and documents | The warning about a paid send before the start |
+| The "Kind" column | A link / file / folder mark with a spoken label on each record |
+| The field for the path of `broken_links.txt` | The file lies in the results folder; a button saves it, shows where, and opens the folder |
+| The checkbox for percent lines in the log | The percent is on the job itself; the log has no percent lines (the log file does not change) |
+| The Deno / Node buttons | What yt-dlp needs is installed in Components; the field for JavaScript runtimes stays in advanced settings |
+| The "Gemini free tier" checkbox | A clear error and the next step when the limit is exceeded |
+| Unused code and texts nobody sees | Nothing is needed: a person cannot see them; functions REST uses were kept |
+
+**Kept on purpose:** the recognition mode **Inside the app** is still there. It is to be removed only after local recognition ships inside the installers and works on a clean computer; that is not yet true.
+
+### REST API
+
+The API keeps its behaviour. Security holes were closed, and a few things became visible. The complete list, with examples, is in [docs/API.md](docs/API.md), section "What changed since 2.x".
+
+### Known problems
+
+- **Local recognition needs whisper, which is not in the installers or the components list.** A clean install cannot make its first text locally until it is added (or an own `whisper-cli` is set, or an online service is used).
+- **Ukrainian speech can be detected as Russian** with automatic language, on some recordings. Setting the language to Ukrainian fixes the one recording that showed it.
+- **Long subtitle cues:** with the voice-activity filter and the `small` model, one cue can cover up to about 77 seconds of mostly silence. Seen with the bare speech program; **not checked inside the app**, which builds cues from words in a different way.
+- Silent recordings give an empty text; what the app shows for it was **not checked**.
+- The "Inside the app" mode crashes on large models; use "On this computer".
+
+### Not checked
+
+- Installers, Portable ZIP, the release workflow, a clean Windows computer, upgrade from 2.x, uninstall, SmartScreen and Smart App Control behaviour.
+- macOS: any build or run.
+- CUDA and Vulkan on a real video card.
+- Screen readers (NVDA, VoiceOver).
+- Summaries by a local model and of very long recordings.
+- People using it without help; the translations by native speakers.
+- Updating the program from inside the app: **not built**. Install a new version by hand. Components update inside the app.
+
 ## [2.0.26] - 2026-11-26
 
 ### Added
@@ -494,6 +574,7 @@ Domain spot-check (opening phrase “bulk upload”): Teams / OpenAI / `large-v3
 [1.1.1]: https://github.com/vglu/v2t/releases/tag/v1.1.1
 [1.1.0]: https://github.com/vglu/v2t/releases/tag/v1.1.0
 [1.0.0]: https://github.com/vglu/v2t/releases/tag/v1.0.0
+[3.0.0]: https://github.com/vglu/v2t/releases/tag/v3.0.0
 [2.0.26]: https://github.com/vglu/v2t/releases/tag/v2.0.26
 [2.0.25]: https://github.com/vglu/v2t/releases/tag/v2.0.25
 [2.0.24]: https://github.com/vglu/v2t/releases/tag/v2.0.24
