@@ -150,6 +150,14 @@ pub struct ComponentEntry {
     /// The version of the copy that comes with the installer (not read from `--version`).
     #[serde(default)]
     pub bundled_version: Option<String>,
+    /// Card 118: SPDX id (or short name) of the license, the license text in the repository
+    /// (`licenses/…`), and where the sources of this version are. Shown on the "Licenses" screen.
+    #[serde(default)]
+    pub license: Option<String>,
+    #[serde(default)]
+    pub license_file: Option<String>,
+    #[serde(default)]
+    pub source_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

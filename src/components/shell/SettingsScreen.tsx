@@ -23,6 +23,7 @@ import type { SettingKey } from "../../lib/settingsFocus";
 import { SPEECH_LANGUAGE_OPTIONS } from "../../lib/speechLanguages";
 import type { AppSettings, GpuInfo, WhisperModelMeta } from "../../types/settings";
 import { ComponentsSection, type ComponentsProps } from "./ComponentsSection";
+import { LicensesSection } from "./LicensesSection";
 import { LogSettings } from "./LogSettings";
 import { RestSettings, type RestServer } from "./RestSettings";
 import { SendConsents } from "../SendConsents";
@@ -705,6 +706,7 @@ export function SettingsScreen({
               void saves.save("whisperModel", id, () => ({ whisperModel: id }))
             }
           />
+          <LicensesSection />
           {groups("advanced")}
           <LogSettings lines={logLines} />
         </div>

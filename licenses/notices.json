@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "notices": [
+    {
+      "name": "whisper.cpp",
+      "title": "whisper.cpp (whisper-cli)",
+      "version": "v1.9.6",
+      "license": "MIT",
+      "license_file": "licenses/whisper.cpp-MIT.txt",
+      "source_url": "https://github.com/ggml-org/whisper.cpp/releases/tag/v1.9.6"
+    },
+    {
+      "name": "whisper-models",
+      "title": "Whisper (ggml)",
+      "version": "unknown",
+      "license": "MIT",
+      "license_file": "licenses/whisper-models-MIT.txt",
+      "source_url": "https://huggingface.co/ggerganov/whisper.cpp"
+    },
+    {
+      "name": "silero-vad",
+      "title": "Silero VAD",
+      "version": "v6.2.0",
+      "license": "MIT",
+      "license_file": "licenses/silero-vad-MIT.txt",
+      "source_url": "https://huggingface.co/ggml-org/whisper-vad"
+    },
+    {
+      "name": "noto-sans",
+      "title": "Noto Sans",
+      "version": "unknown",
+      "license": "OFL-1.1",
+      "license_file": "src-tauri/assets/fonts/OFL.txt",
+      "source_url": "https://github.com/notofonts/latin-greek-cyrillic"
+    }
+  ]
+}

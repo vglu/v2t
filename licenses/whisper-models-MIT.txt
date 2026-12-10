@@ -1,0 +1,14 @@
+Whisper models in ggml format — MIT License (OpenAI)
+
+TEXT TO BE ADDED FROM UPSTREAM, CARD 124.
+The full license text with its copyright line is not in the repository yet. This file is a
+placeholder, not the license.
+
+What is known (research/28 §3, not a legal review):
+- The Hugging Face repository ggerganov/whisper.cpp is marked MIT
+  (https://huggingface.co/api/models/ggerganov/whisper.cpp).
+- The code and weights of OpenAI Whisper are MIT
+  (https://raw.githubusercontent.com/openai/whisper/main/README.md).
+- tinydiarize (ggml-small.en-tdrz.bin, only on request) is MIT; the terms of the AMI corpus it was
+  tuned on were not checked.
+- The models are downloaded on request, each pinned by file name and SHA-256 in the model catalog.

@@ -113,7 +113,8 @@ test("licenses/THIRD-PARTY.md is generated from the lock files of the repository
   const crates = parseCargoLock(readFileSync(join(root, "src-tauri/Cargo.lock"), "utf8"));
   const npm = parsePackageLock(json("package-lock.json"));
   assert.ok(crates.length > 50 && npm.length > 50);
-  assert.equal(readFileSync(THIRD_PARTY, "utf8"), thirdPartyMarkdown({ crates, npm }), "run: node scripts/gen-third-party.mjs");
+  // A checkout with autocrlf turns the line ends into CRLF; the list itself is the same.
+  assert.equal(readFileSync(THIRD_PARTY, "utf8").replace(/\r\n/g, "\n"), thirdPartyMarkdown({ crates, npm }), "run: node scripts/gen-third-party.mjs");
 });
 
 test("the source archive is git archive of a ref into a zip, named by version", () => {

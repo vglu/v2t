@@ -425,6 +425,20 @@
     "suggest_smaller": "Não há memória suficiente para este modelo. Tente: {{name}}.",
     "redownload": "Baixar de novo"
   },
+  "licenses": {
+    "title": "Licenças",
+    "intro": "Programas fornecidos com o v2t e as suas licenças. Esta secção funciona sem internet.",
+    "version": "Versão",
+    "license": "Licença",
+    "source": "Código-fonte",
+    "open_source": "Abrir o código-fonte",
+    "open_source_for": "Abrir o código-fonte: {{name}}",
+    "text_show": "Texto da licença",
+    "text_missing": "O texto da licença não está nesta cópia do programa.",
+    "version_unknown": "não registada",
+    "third_party": "A lista de bibliotecas com que o programa é construído está no ficheiro licenses/THIRD-PARTY.md junto ao programa.",
+    "open_failed": "Não foi possível abrir o endereço: {{message}}"
+  },
   "components": {
     "title": "Componentes",
     "intro": "O que o programa precisa além de si mesmo. Nada é baixado até você clicar em um botão.",

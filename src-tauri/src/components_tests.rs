@@ -128,6 +128,9 @@ fn entry(version: &str, url: String, bytes: &[u8]) -> ComponentEntry {
         probe_args: vec!["--version".to_string()],
         min_app_version: None,
         bundled_version: None,
+        license: None,
+        license_file: None,
+        source_url: None,
     }
 }
 

@@ -1,0 +1,13 @@
+yt-dlp.exe — GNU General Public License v3.0 or later (GPL-3.0-or-later)
+
+TEXT TO BE ADDED FROM UPSTREAM, CARD 124.
+The full license text is not in the repository yet. This file is a placeholder, not the license.
+
+What is known (research/28 §3, not a legal review):
+- The yt-dlp source code is released under the Unlicense:
+  https://raw.githubusercontent.com/yt-dlp/yt-dlp/2026.11.23/THIRD_PARTY_LICENSES.txt
+- The Windows build yt-dlp.exe (PyInstaller) contains GPLv3+ code; the combined work is GPLv3+
+  (yt-dlp README). Distributing it means: the license text, the list of third parties
+  (THIRD_PARTY_LICENSES.txt of the same version), and access to the sources of this version.
+- Sources of the bundled version: https://github.com/yt-dlp/yt-dlp/releases/tag/2026.12.06
+- GPL-3.0 text (SPDX): https://raw.githubusercontent.com/spdx/license-list-data/main/text/GPL-3.0-only.txt

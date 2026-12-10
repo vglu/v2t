@@ -18,6 +18,11 @@ fn installed(exe_dir: &Path) {
     std::fs::create_dir_all(exe_dir).unwrap();
     for (_, target) in overlay_resources() {
         let dest = exe_dir.join(&target);
+        // A folder of resources (card 118: `licenses/`) lands as a folder.
+        if target.ends_with('/') {
+            std::fs::create_dir_all(&dest).unwrap();
+            continue;
+        }
         std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
         std::fs::write(dest, b"bundled").unwrap();
     }

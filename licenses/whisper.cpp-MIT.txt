@@ -1,0 +1,13 @@
+whisper.cpp (whisper-cli) — MIT License
+
+TEXT TO BE ADDED FROM UPSTREAM, CARD 124.
+The full license text with its copyright line is not in the repository yet. This file is a
+placeholder, not the license.
+
+What is known (research/28 §3, ADR 0006, not a legal review):
+- License: https://raw.githubusercontent.com/ggml-org/whisper.cpp/v1.8.4/LICENSE (MIT)
+- The own build (ADR 0006, v1.9.6) puts LICENSES.txt and DEPENDENCIES.txt beside the binary;
+  those files go here when whisper-cli enters the manifest (card 114/117).
+- ggml (vendored) MIT; Vulkan build: Vulkan-Headers Apache-2.0 OR MIT — to be checked on the
+  build result (ADR 0006).
+- Sources: https://github.com/ggml-org/whisper.cpp/releases/tag/v1.9.6

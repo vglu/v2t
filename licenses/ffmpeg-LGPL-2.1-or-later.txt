@@ -1,0 +1,14 @@
+FFmpeg (ffmpeg.exe, ffprobe.exe) — GNU Lesser General Public License v2.1 or later (LGPL-2.1-or-later)
+
+TEXT TO BE ADDED FROM UPSTREAM, CARD 124.
+The full license text is not in the repository yet. This file is a placeholder, not the license.
+
+What is known (research/28 §3, not a legal review):
+- FFmpeg base is LGPL 2.1+; with GPL parts the whole build is GPL (https://www.ffmpeg.org/legal.html).
+- The bundled build is the "lgpl" variant of FFmpeg-Builds
+  (ffmpeg-n9.1-10-g918444b930-win64-lgpl-9.1.zip), which leaves out the GPL libraries.
+- NOT VERIFIED: the exact license version of this build (2.1 or 3) and its configure flags.
+  Take both from the LICENSE file inside the archive itself (card 124).
+- Build page: https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/tag/autobuild-2026-12-05-12-43
+- FFmpeg sources: https://ffmpeg.org/download.html (version n9.1-10-g918444b930; the matching
+  source revision is to be confirmed from the archive, card 124).

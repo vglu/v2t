@@ -425,6 +425,20 @@
     "suggest_smaller": "Für dieses Modell reicht der Speicher nicht. Versuchen Sie: {{name}}.",
     "redownload": "Erneut herunterladen"
   },
+  "licenses": {
+    "title": "Lizenzen",
+    "intro": "Programme, die mit v2t geliefert werden, und ihre Lizenzen. Dieser Bereich funktioniert ohne Internet.",
+    "version": "Version",
+    "license": "Lizenz",
+    "source": "Quellcode",
+    "open_source": "Quellcode öffnen",
+    "open_source_for": "Quellcode öffnen: {{name}}",
+    "text_show": "Lizenztext",
+    "text_missing": "Der Lizenztext fehlt in dieser Kopie des Programms.",
+    "version_unknown": "nicht erfasst",
+    "third_party": "Die Liste der Bibliotheken, aus denen das Programm gebaut ist, steht in der Datei licenses/THIRD-PARTY.md neben dem Programm.",
+    "open_failed": "Die Adresse konnte nicht geöffnet werden: {{message}}"
+  },
   "components": {
     "title": "Komponenten",
     "intro": "Was das Programm außer sich selbst braucht. Es wird nichts heruntergeladen, bis Sie eine Taste drücken.",
