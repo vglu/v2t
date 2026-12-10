@@ -44,7 +44,7 @@ hmac = "0.12"
 rand = "0.8"
 async-stream = "0.3"
 utoipa = { version = "5", features = ["axum_extras", "chrono", "uuid"] }
-utoipa-swagger-ui = { version = "8", features = ["axum"] }
+utoipa-swagger-ui = { version = "8", features = ["axum", "vendored"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
 lopdf = "0.34"
 roxmltree = "0.20"
