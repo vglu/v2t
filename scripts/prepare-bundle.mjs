@@ -11,6 +11,8 @@
 //
 //   node scripts/prepare-bundle.mjs --list            expected files of the installer, nothing read
 //   node scripts/prepare-bundle.mjs [--from <dir>] [--out <dir>]
+//   node scripts/prepare-bundle.mjs --download [...]  CI only (CI=true): fetch the archives into --from
+//                                                     from the manifest URLs, each checked before use
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -211,18 +213,50 @@ export function prepareBundle({ manifest, from = DEFAULT_FROM, out = DEFAULT_OUT
   return ready.map((r) => r.target);
 }
 
-function main(argv) {
-  const args = { list: false, from: DEFAULT_FROM, out: DEFAULT_OUT };
+// ---------- download (card 123: CI only) ----------
+
+/**
+ * Fetch every archive of the manifest into `to`. Each download is checked here (https only, size,
+ * then SHA-256) before it is written; a mismatch writes nothing and stops. `prepareBundle` then
+ * checks the files once more. Only the release workflow uses this (`--download` needs CI=true).
+ */
+export async function downloadComponents({ manifest, to, fetchImpl = globalThis.fetch, log = console.log }) {
+  const p = plan(manifest);
+  const written = [];
+  for (const c of p.components) {
+    const url = manifest.components.find((e) => e.name === c.name).url;
+    if (new URL(url).protocol !== "https:") throw new Error(`${c.name}: only https URLs are downloaded: ${url}`);
+    const res = await fetchImpl(url, { redirect: "follow" });
+    if (!res.ok) throw new Error(`${c.name}: HTTP ${res.status} for ${url}`);
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length !== c.size) throw new Error(`${c.name}: size ${buf.length}, the manifest says ${c.size}`);
+    const got = createHash("sha256").update(buf).digest("hex");
+    if (got !== c.sha256) throw new Error(`${c.name}: SHA-256 ${got}, the manifest says ${c.sha256}`);
+    mkdirSync(to, { recursive: true });
+    writeFileSync(join(to, c.archiveName), buf);
+    written.push(c.archiveName);
+    log(`${c.name} ${c.version}: downloaded, size and SHA-256 match the manifest`);
+  }
+  return written;
+}
+
+async function main(argv) {
+  const args = { list: false, download: false, from: DEFAULT_FROM, out: DEFAULT_OUT };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--list") args.list = true;
+    else if (a === "--download") args.download = true;
     else if (a === "--from" || a === "--out") {
       const v = argv[++i];
       if (!v) throw new Error(`${a} needs a folder`);
       args[a.slice(2)] = resolve(v);
     } else throw new Error(`unknown argument ${a}`);
   }
+  if (args.download && process.env.CI !== "true") {
+    throw new Error("--download is for CI only (the release workflow); put the archives in the cache folder by hand");
+  }
   const manifest = JSON.parse(readFileSync(MANIFEST, "utf8"));
+  if (args.download) await downloadComponents({ manifest, to: args.from });
   if (args.list) {
     const { files, pending } = expectedList(manifest);
     for (const f of files) console.log(f);
@@ -235,10 +269,8 @@ function main(argv) {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
-  try {
-    main(process.argv.slice(2));
-  } catch (e) {
+  main(process.argv.slice(2)).catch((e) => {
     console.error(`prepare-bundle: ${e.message}`);
     process.exit(1);
-  }
+  });
 }

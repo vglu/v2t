@@ -25,7 +25,7 @@
     "bundle:prepare": "node scripts/prepare-bundle.mjs",
     "bundle:lite": "tauri build --config src-tauri/tauri.lite.conf.json",
     "bundle:portable": "node scripts/make-portable.mjs",
-    "test:bundle": "node --test scripts/prepare-bundle.test.mjs scripts/version-sync.test.mjs scripts/licenses.test.mjs scripts/make-portable.test.mjs",
+    "test:bundle": "node --test scripts/prepare-bundle.test.mjs scripts/version-sync.test.mjs scripts/licenses.test.mjs scripts/make-portable.test.mjs scripts/prepare-bundle-download.test.mjs scripts/make-sha256sums.test.mjs",
     "licenses:third-party": "node scripts/gen-third-party.mjs",
     "release:sources": "node scripts/source-archive.mjs"
   },

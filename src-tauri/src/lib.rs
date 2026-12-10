@@ -111,6 +111,8 @@ mod whisper_accel;
 mod whisper_accel_tests;
 #[cfg(test)]
 mod whisper_build_workflow_tests;
+#[cfg(test)]
+mod release_workflow_tests;
 mod whisper_catalog;
 mod whisper_local;
 mod net_pacing;
