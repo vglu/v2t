@@ -15,6 +15,7 @@ const sources = import.meta.glob<string>(
     "../components/shell/*.tsx",
     "../components/shell/*.ts",
     "../lib/errorCatalog.ts",
+    "../lib/settingsCatalog.ts",
     "!../**/*.test.ts",
     "!../**/*.test.tsx",
   ],
@@ -63,6 +64,11 @@ export function usedPatterns(codes: Record<string, string>): RegExp[] {
   return [...found].map((p) => new RegExp(`^${p.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*")}$`));
 }
 
+/** The key as the code writes it: without the namespace and the plural suffix (card 131). */
+export function spoken(key: string): string {
+  return key.replace(/^\w+?\./, "").replace(/_(zero|one|two|few|many|other)$/, "");
+}
+
 function forbidden(lang: string): { words: RegExp[]; except: string[] } {
   const block = glossary.replace(/\r\n/g, "\n").match(/```forbidden\n([\s\S]*?)```/)?.[1] ?? "";
   const line = (name: string) =>
@@ -91,6 +97,13 @@ describe("card 108: the words of the glossary", () => {
     expect(usedPatterns(sources).length).toBeGreaterThan(300);
   });
 
+  it("sees the keys of the settings catalog and of plural forms (card 131)", () => {
+    const patterns = usedPatterns(sources);
+    for (const key of ["settings.catalog.outputDir.label", "queue.table.playlist_header_few"]) {
+      expect(patterns.some((re) => re.test(spoken(key))), key).toBe(true);
+    }
+  });
+
   it("sees a forbidden word in a text", () => {
     expect(forbiddenIn("Модель распознавания и транскрипт", "ru")).toEqual(["распознавания", "транскрипт"]);
     expect(forbiddenIn("Зупинити транскрипцію у теці", "uk")).toEqual(["транскрипцію", "теці"]);
@@ -107,7 +120,7 @@ describe("card 108: the words of the glossary", () => {
     it(`${lang}: no forbidden word in a text that the new screens show`, () => {
       const patterns = usedPatterns(sources);
       const found = Object.entries(locale(lang))
-        .filter(([key]) => ALWAYS_SHOWN.test(key) || patterns.some((re) => re.test(key.replace(/^\w+?\./, ""))))
+        .filter(([key]) => ALWAYS_SHOWN.test(key) || patterns.some((re) => re.test(spoken(key))))
         .map(([key, value]) => [key, forbiddenIn(value, lang)] as const)
         .filter(([, words]) => words.length > 0)
         .map(([key, words]) => `${key}: ${words.join(", ")}`);

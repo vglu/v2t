@@ -71,6 +71,8 @@ export const REMOVED_KEYS: readonly string[] = [
   "readiness.deps_bar.ytdlp_label",
   "readiness.deps_bar.whisper_label",
   "readiness.deps_bar.ggml_label",
+  "settings.language.hint",
+  "settings.output.hint",
   "settings.section.language",
   "settings.section.output",
   "settings.section.output_pack",
