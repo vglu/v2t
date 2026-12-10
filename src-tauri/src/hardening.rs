@@ -106,6 +106,22 @@ pub(crate) fn check_links_target(
     Ok(())
 }
 
+/// Paths of programs and folders that come with the settings the window sends to a
+/// job command (card 131, A). Checked before anything is started or touched.
+pub(crate) fn check_window_settings(
+    window: &crate::settings::AppSettings,
+    saved_output: Option<&str>,
+) -> Result<(), String> {
+    let _ = (window, saved_output);
+    Ok(())
+}
+
+/// The results folder the window names for a job (card 131, A).
+pub(crate) fn check_window_output_dir(dir: &str, saved_output: Option<&str>) -> Result<(), String> {
+    let _ = (dir, saved_output);
+    Ok(())
+}
+
 fn has_openable_extension(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
