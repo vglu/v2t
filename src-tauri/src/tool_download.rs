@@ -972,8 +972,7 @@ pub(crate) async fn await_download<F: std::future::Future>(
 /// (card 131, B): the same rule as the components (https only, at most 5 hops).
 #[cfg(any(windows, target_os = "macos"))]
 fn tool_redirect_allowed(url: &reqwest::Url, hops: usize) -> bool {
-    let _ = (url, hops);
-    true
+    hops < 5 && crate::components::url_allowed(url, false)
 }
 
 #[cfg(all(test, any(windows, target_os = "macos")))]
@@ -1011,7 +1010,13 @@ async fn download_file_streaming(
 
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(7200))
-        .redirect(reqwest::redirect::Policy::limited(10))
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            if tool_redirect_allowed(attempt.url(), attempt.previous().len()) {
+                attempt.follow()
+            } else {
+                attempt.stop()
+            }
+        }))
         .build()
         .map_err(|e| format!("HTTP client: {e}"))?;
 

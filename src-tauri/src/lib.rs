@@ -223,6 +223,16 @@ fn open_result_file(app: tauri::AppHandle, path: String) -> Result<(), String> {
     tauri_plugin_opener::open_path(&real, None::<&str>).map_err(|e| e.to_string())
 }
 
+/// The saved results folder: the only network folder a job from the window may name.
+fn saved_output_dir(app: &tauri::AppHandle) -> Option<String> {
+    settings::load(app).ok().and_then(|saved| saved.output_dir)
+}
+
+/// Paths of programs and folders in the settings the window sends with a job (card 131, A).
+fn check_window_paths(app: &tauri::AppHandle, settings: &AppSettings) -> Result<(), String> {
+    hardening::check_window_settings(settings, saved_output_dir(app).as_deref())
+}
+
 #[tauri::command]
 fn browser_queue_job_finish(
     app: tauri::AppHandle,
@@ -238,6 +248,10 @@ fn browser_queue_job_finish(
     let trimmed = output_dir.trim();
     let res = if trimmed.is_empty() {
         Err("Output folder is not set".to_string())
+    } else if let Err(e) =
+        hardening::check_window_output_dir(trimmed, saved_output_dir(&app).as_deref())
+    {
+        Err(e)
     } else {
         job::finish_browser_queue_job_timed(
             &app,
@@ -364,6 +378,7 @@ async fn acquire_media_item(
     display_label: String,
     settings: AppSettings,
 ) -> Result<AcquireOutcome, String> {
+    check_window_paths(&app, &settings)?;
     send_consent::admit_acquire(|| consent_gate(&app), &source, &settings)?;
     let slot = artifact::StageSlot::register(&registry, &job_id, ":acquire");
     let job_id_for_slot = job_id.clone();
@@ -417,6 +432,9 @@ async fn transcribe_artifact(
     settings: AppSettings,
 ) -> Result<ProcessQueueItemResult, job::StageFailure> {
     let files = artifact.clone();
+    if let Err(refused) = check_window_paths(&app, &settings) {
+        return Err(job::StageFailure::new(refused, None, &files));
+    }
     let mut settings = settings;
     let video = artifact.video_for_brief.is_some();
     let summary_refused =
@@ -709,6 +727,7 @@ async fn run_brief_for_item(
     video_path: Option<String>,
     settings: AppSettings,
 ) -> Result<String, String> {
+    check_window_paths(&app, &settings)?;
     let cancel = registry.register_brief_retry(&job_id)?;
     let sink: SinkHandle = TauriSink::handle(app.clone());
 

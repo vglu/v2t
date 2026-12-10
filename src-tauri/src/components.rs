@@ -772,7 +772,7 @@ pub trait Launch: Send + Sync {
 }
 
 /// https always; plain http only to loopback and only when `allow_loopback_http` (tests).
-fn url_allowed(url: &reqwest::Url, allow_loopback_http: bool) -> bool {
+pub(crate) fn url_allowed(url: &reqwest::Url, allow_loopback_http: bool) -> bool {
     match url.scheme() {
         "https" => true,
         "http" => {
