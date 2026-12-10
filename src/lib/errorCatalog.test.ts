@@ -201,7 +201,7 @@ describe("no keys and tokens in the details", () => {
   it.each([
     ["key sk-proj-AbC123_def456ghi789 was refused", "sk-proj-AbC123"],
     ["Incorrect API key provided: sk-abc12***wxyz.", "sk-abc12"],
-    ["AIzaSyD-abcdefghijklmnopqrstuvwxyz12345 not valid", "AIzaSy"],
+    ["AIza" + "SyD-abcdefghijklmnopqrstuvwxyz12345 not valid", "AIzaSy"],
     ["gsk_abcdefghij1234567890 and hf_abcdefghij1234567890", "abcdefghij1234567890"],
     ["Authorization: Bearer abc.def-ghi_123", "abc.def-ghi_123"],
     ["bearer ZZZsecretZZZ", "ZZZsecretZZZ"],
