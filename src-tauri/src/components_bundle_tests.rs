@@ -1,0 +1,80 @@
+//! Card 117: the Standard installer puts the manifest components beside the program
+//! (`tauri.bundle.conf.json`, filled by `scripts/prepare-bundle.mjs`). With an empty store and no
+//! network the pipeline must run those files; a newer download still wins. Nothing is fetched.
+
+use super::*;
+
+/// `resources` of the installer overlay: source (under `src-tauri`) -> target in the install folder.
+fn overlay_resources() -> Vec<(String, String)> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tauri.bundle.conf.json");
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let map = v["bundle"]["resources"].as_object().expect("bundle.resources is a map");
+    map.iter().map(|(k, t)| (k.clone(), t.as_str().unwrap().to_string())).collect()
+}
+
+/// The install folder the way NSIS leaves it: every target of the overlay, beside the program.
+fn installed(exe_dir: &Path) {
+    std::fs::create_dir_all(exe_dir).unwrap();
+    for (_, target) in overlay_resources() {
+        std::fs::write(exe_dir.join(&target), b"bundled").unwrap();
+    }
+}
+
+#[test]
+fn every_resource_of_the_overlay_lands_beside_the_program() {
+    let res = overlay_resources();
+    assert!(!res.is_empty());
+    for (src, target) in &res {
+        assert!(src.starts_with("bundle-staging/"), "{src} is not taken from bundle-staging");
+        assert!(
+            Path::new(target).file_name().map(|n| n.to_string_lossy().to_string()) == Some(target.clone()),
+            "{target} is not a bare file name: the app looks for bundled files beside the program"
+        );
+    }
+}
+
+#[test]
+fn the_overlay_holds_every_file_of_the_manifest() {
+    let targets: Vec<String> = overlay_resources().into_iter().map(|(_, t)| t).collect();
+    for e in &Manifest::embedded().components {
+        for f in &e.files {
+            let name = Path::new(f).file_name().unwrap().to_string_lossy().to_string();
+            assert!(targets.contains(&name), "{}: {name} is missing from the installer", e.name);
+        }
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn without_network_and_with_an_empty_store_the_bundled_files_are_run() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (exe_dir, store) = (tmp.path().join("app"), tmp.path().join("data").join("components"));
+    std::fs::create_dir_all(&store).unwrap();
+    installed(&exe_dir);
+    let manifest = Manifest::embedded().clone();
+    for (stem, file) in [
+        ("yt-dlp", "yt-dlp.exe"),
+        ("deno", "deno.exe"),
+        ("ffmpeg", "ffmpeg.exe"),
+        ("ffprobe", "ffprobe.exe"),
+    ] {
+        assert_eq!(tool_in(Some(&store), &manifest, stem, Some(&exe_dir)), Some(exe_dir.join(file)), "{stem}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn a_downloaded_version_still_wins_over_the_bundled_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (exe_dir, store) = (tmp.path().join("app"), tmp.path().join("data").join("components"));
+    installed(&exe_dir);
+    let manifest = Manifest::embedded().clone();
+    let e = manifest.get("yt-dlp").unwrap();
+    let dir = store.join("yt-dlp").join(&e.version);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("yt-dlp.exe"), b"downloaded").unwrap();
+    let ptr = serde_json::json!({ "version": POINTER_FORMAT, "current": e.version, "previous": null });
+    std::fs::write(store.join("yt-dlp").join("pointer.json"), ptr.to_string()).unwrap();
+    assert_eq!(tool_in(Some(&store), &manifest, "yt-dlp", Some(&exe_dir)), Some(dir.join("yt-dlp.exe")));
+}
