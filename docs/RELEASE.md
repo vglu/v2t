@@ -1,8 +1,30 @@
-# Выпуск версии (maintainers)
+# Выпуск версии (для того, кто выпускает)
 
-## 1. Синхронизировать версию
+Порядок: версия и CHANGELOG → тег → черновик релиза → проверка → публикация. Сам workflow релиз **не публикует**: публикует человек, после проверки.
 
-Одно и то же значение (например `1.0.1`) во всех файлах:
+Push в `main`, слияние в `main`, теги и публикация релиза — только по команде владельца.
+
+## Что проверено и что нет (на 2026-12-10)
+
+Не вводите в заблуждение себя и людей: ниже границы того, что известно.
+
+| Что | Состояние |
+|---|---|
+| Сценарии сборки Standard, Portable, Lite, суммы, архив исходников | Написаны, части проверены тестами (без сети, с подменой `fetch`). |
+| Установщики и ZIP | **Не собирались.** Размеры не измерены, запуск на чистой Windows не делался. |
+| Workflow `release.yml` | **Не запускался на GitHub.** Не проверено: сами сборки, `gh run download` внутри запуска, версия Node на раннерах (нужна ≥ 20.19 для Vite 7), имена файлов в `bundle/nsis` и `bundle/dmg`, `--bundles dmg` поверх `targets: ["nsis"]` из конфига Lite. |
+| `whisper-cli` | Сборка (`whisper-build.yml`) прошла один раз на GitHub (все четыре). **Нет в манифесте компонентов, нет ни в одном установщике.** Локальное распознавание из коробки в Standard/Lite/Portable **не работает**, пока владелец не опубликует файлы (ADR 0006). |
+| macOS | **Не проверялся.** Только Lite (DMG arm64 и x64); Standard для macOS не существует: в манифесте компоненты Windows. Нет проверки `cargo check` и `cargo test` под macOS. |
+| Подпись | **Нет** ни Windows, ни macOS (решение владельца). SmartScreen и Smart App Control на чистой машине не наблюдались. |
+| Обновление приложения | **Не сделано.** Ключа обновлений нет. См. раздел «Ключ обновлений». |
+| Переводы de, es, fr, pl, pt | Машинные, носителями не проверены. |
+| Программы чтения с экрана | NVDA, VoiceOver не проверялись. |
+
+Пока эти строки не изменились, в описании релиза и в README не пишите обратного.
+
+## 1. Версия
+
+Одно и то же значение (для 3.0 — `3.0.0`) в трёх файлах:
 
 | Файл | Поле |
 |------|------|
@@ -10,98 +32,114 @@
 | `src-tauri/Cargo.toml` | `[package] version` |
 | `src-tauri/tauri.conf.json` | `version` |
 
-При необходимости обновите примеры имён установщиков в `README.md`.
+Сейчас во всех трёх `2.0.26`. Тест `scripts/version-sync.test.mjs` падает, если они расходятся. Оверлеи установщиков (`tauri.bundle.conf.json`, `tauri.lite.conf.json`) версию не задают: она берётся из `tauri.conf.json`.
 
-Если в GitHub Actions падает шаг **`npm ci`** на Linux/macOS с сообщением вроде *Missing: @tauri-apps/cli-linux-x64-gnu from lock file*, значит в `package-lock.json` не хватает записей для optional-пакетов других ОС (часто после сборки lock-файла только на Windows). Пересоберите lock-файл: удалите `node_modules` и `package-lock.json`, выполните **`npm install`**, закоммитьте новый `package-lock.json` (в нём должны появиться секции `node_modules/@tauri-apps/cli-linux-*`, `node_modules/@esbuild/*` и т.д.).
+Если в GitHub Actions падает шаг `npm ci` на Linux/macOS с сообщением вроде *Missing: @tauri-apps/cli-linux-x64-gnu from lock file*, в `package-lock.json` не хватает записей для optional-пакетов других ОС (часто после сборки lock-файла только на Windows). Удалите `node_modules` и `package-lock.json`, выполните `npm install`, закоммитьте новый `package-lock.json`.
 
-## 2. Обновить `CHANGELOG.md`
+## 2. CHANGELOG
 
-Добавьте секцию с датой и списком изменений для пользователей.
+В `CHANGELOG.md` у раздела версии замените `Unreleased` на дату. Ссылка внизу (`[3.0.0]: …/releases/tag/v3.0.0`) уже есть. Раздел «Known problems» и «Not checked» обновите по факту: что проверили, уберите; чего не проверили, оставьте.
 
-## 3. Закоммитить и запушить
+## 3. Коммит
 
 ```bash
 git add -A
-git commit -m "chore: release v1.0.1"
-git push origin main
+git commit -m "chore: release v3.0.0"
 ```
 
-(ветка может называться `master` — подставьте свою.)
+Слияние в `main` и push — по команде владельца.
 
-## 4. Тег и GitHub Release
+## 4. Тег → сборки → черновик
 
 ```bash
-git tag v1.0.1
-git push origin v1.0.1
+git tag v3.0.0
+git push origin v3.0.0
 ```
 
-Push и тег — только по команде владельца. Тег должен быть ровно `v<версия из package.json>`, иначе
-задание Windows остановится на первом шаге.
+Тег должен быть ровно `v<версия из package.json>`, иначе задание Windows остановится на первом шаге.
 
-### Что делает `.github/workflows/release.yml` (карточка 123)
-
-Тег → сборки → **черновик** релиза → проверка владельцем → публикация вручную. Сам workflow
-релиз не публикует.
+Что делает `.github/workflows/release.yml`:
 
 | Задание | Что собирает |
 |---------|--------------|
-| `windows` | Standard (`prepare-bundle.mjs --download`: архивы по URL из `components.manifest.json`, размер и SHA-256 проверяет сам скрипт, режим только при `CI=true`), Portable ZIP (`make-portable.mjs`), Lite |
-| `windows-msi` | MSI прежнего релиза (оставлен до решения, карточка 134) |
+| `windows` | **Standard** (`prepare-bundle.mjs --download`: архивы по адресам из `components.manifest.json`, размер и SHA-256 проверяет сам скрипт, режим только при `CI=true`), **Portable ZIP** (`make-portable.mjs`), **Lite** |
+| `windows-msi` | MSI прежнего релиза (оставлен до решения владельца) |
 | `macos` | macOS Lite DMG: arm64 и x64 |
-| `linux` | `.deb` и AppImage прежнего релиза (оставлены до решения, карточка 134) |
-| `sources` | архив исходников (`source-archive.mjs`, docs/release-sources.md) и `licenses.zip` |
-| `publish` | собирает файлы (`gh run download`), проверяет «каждый файл < 2 ГиБ», пишет `SHA256SUMS` (`scripts/make-sha256sums.mjs`) и проверяет его, создаёт черновик `gh release create --draft --verify-tag` с текстом из `.github/release-template.md` |
+| `linux` | `.deb` и AppImage прежнего релиза (оставлены до решения владельца) |
+| `sources` | архив исходников (`source-archive.mjs`, `docs/release-sources.md`) и `licenses.zip` |
+| `publish` | собирает файлы (`gh run download`), проверяет «каждый файл < 2 ГиБ», пишет `SHA256SUMS` и проверяет его, создаёт **черновик** (`gh release create --draft --verify-tag`) с текстом из `.github/release-template.md` |
 
-Правила workflow (их проверяют тесты `src-tauri/src/release_workflow_tests.rs`): запуск только по
-тегам `v*`; права по умолчанию `contents: read`, `contents: write` (и `actions: read` для скачивания
-артефактов) — только у `publish`; секретов нет, кроме `secrets.GITHUB_TOKEN` в `publish`; actions
-закреплены по 40-символьным commit (те же, что в `whisper-build.yml`: checkout v7.0.1,
-upload-artifact v7.0.2); вместо `tauri-action`, `rust-toolchain`, `rust-cache`, `setup-node` —
-шаги `run` (rustup и Node из образа раннера, без кэша).
+Правила workflow (держат тесты `src-tauri/src/release_workflow_tests.rs`): запуск только по тегам `v*`; права по умолчанию `contents: read`, `contents: write` и `actions: read` только у `publish`; секретов нет, кроме `secrets.GITHUB_TOKEN` в `publish`; actions закреплены по 40-символьным commit; вместо `tauri-action`, `rust-toolchain`, `rust-cache`, `setup-node` — шаги `run`.
 
-### Проверка черновика владельцем
+Если релиз падает с **Resource not accessible by integration**: Settings → Actions → General → Workflow permissions → **Read and write permissions**.
 
-1. Открыть черновик в Releases: список файлов совпадает с таблицей «что скачать».
-2. Скачать `SHA256SUMS` и хотя бы Standard; `sha256sum -c SHA256SUMS` (или `Get-FileHash`).
-3. Установить Standard на чистой Windows (карточка 124), открыть, получить первый текст.
-4. Только после этого — **Publish release**.
+## 5. Проверка черновика (владелец)
 
-### Pending
+1. Откройте черновик в Releases. Список файлов совпадает с таблицей «что скачать» в описании: `v2t-<версия>-standard-x64-setup.exe`, `-lite-x64-setup.exe`, `-portable-x64.zip`, `-lite-macos-arm64.dmg`, `-lite-macos-x64.dmg`, `.msi`, `.deb`, `.AppImage`, `-sources.zip`, `-licenses.zip`, `SHA256SUMS`.
+2. Скачайте `SHA256SUMS` и проверьте файлы (раздел «Контрольные суммы»).
+3. Установите Standard на **чистую** Windows без прав администратора, откройте, получите первый текст из локального файла **без интернета**. Тот же путь для Lite (с интернетом) и Portable из папки с кириллицей и пробелами. Обновление с 2.x: NSIS и MSI. Удаление с галочкой и без. Что показали SmartScreen и Smart App Control. Каждый пункт: результат и доказательство, или «не проверено».
+4. Только после этого — **Publish release**. Пункты, которые не проверили, оставьте в описании как «не проверено».
 
-- **macOS Standard** — не собирается: в манифесте только компоненты Windows, whisper-cli для macOS
-  не опубликован (карточки 114, 124, 125).
-- **whisper-cli в Standard/Portable** — нет в манифесте (карточка 117, `PENDING.json`).
-- **Подпись** Windows и macOS — нет (описано в шаблоне релиза: SmartScreen, Smart App Control).
-- `actions/download-artifact` с проверенным commit — нет, артефакты скачиваются через `gh run download`.
+## 6. Контрольные суммы
 
-### Не проверено
+- `SHA256SUMS` — по одной строке на файл релиза, формат `sha256sum` (`<hex>  <имя>`), по именам файлов. Делает `scripts/make-sha256sums.mjs`, workflow сразу проверяет его же (`--check`).
+- Проверка: в папке с файлами `sha256sum -c SHA256SUMS`; в Windows `Get-FileHash <файл> -Algorithm SHA256` и сверить с строкой файла.
+- Отдельные `.sha256` рядом со сборками (Portable, архив исходников) в релиз не кладутся: они удаляются, остаётся один `SHA256SUMS`.
+- Компоненты (yt-dlp, Deno, ffmpeg) закреплены в `src-tauri/components.manifest.json` по адресу, размеру и SHA-256; скрипты сборки и приложение отказываются от файла, у которого сумма не сошлась. Суммы моделей — в каталоге `whisper_catalog.rs`.
+- Суммы четырёх zip `whisper-cli` первого прогона — в `docs/adr/0006-whisper-build.md`. Они не доказывают происхождение: файлы и суммы из одного запуска. Предложено владельцу подтверждение артефактов (attestation); решение — владельца.
 
-- Сам запуск workflow на GitHub (до разрешения владельца на push и тег): сборки, `gh run download`
-  внутри идущего запуска, версия Node в образах раннеров (нужна ≥ 20.19 для Vite 7), имена файлов
-  в `bundle/nsis` и `bundle/dmg`, `--bundles dmg` поверх `targets: ["nsis"]` из Lite-конфига.
-- Скачивание компонентов по настоящим URL (локально проверено только с подменой `fetch`).
+## 7. Ключ обновлений
 
-### Права `GITHUB_TOKEN`
+**Обновления приложения не сделаны.** В приложении нет `tauri-plugin-updater`, в `tauri.conf.json` нет открытого ключа, секретов подписи обновлений нет ни в репозитории, ни в workflow. Новые версии пользователи ставят вручную с страницы Releases. Компоненты (yt-dlp, Deno, ffmpeg, модели) обновляются в самом приложении: это другое.
 
-Если релиз падает с **Resource not accessible by integration**: **Settings → Actions → General → Workflow permissions** → **Read and write permissions**.
+Когда обновление будет делаться (по документации Tauri, здесь не проверялось):
 
-## 5. Локальная сборка (без CI)
+- Пару ключей создаёт и хранит **владелец**. Закрытый ключ и пароль к нему не попадают ни в репозиторий, ни в чат, ни в журналы. Копия ключа лежит в отдельном надёжном месте: **потерянный ключ означает, что уже установленные копии не удастся обновить**.
+- В `tauri.conf.json` попадёт только **открытый** ключ.
+- Закрытый ключ нужен только заданию, которое подписывает; он передаётся как секрет GitHub, и тест прав workflow придётся обновить осознанно.
+- Portable обновление отключено: рядом с `v2t.exe` лежит `portable.txt`, и `app_update_allowed()` возвращает `false` (`src-tauri/src/portable.rs`).
+- Не обновлять во время задач, не ставить скрыто, принимать только более новые версии.
+
+Значения ключей в этом документе не пишутся и писаться не будут.
+
+## 8. Откат
+
+**Пока релиз — черновик:** удалите черновик (Releases → черновик → Delete). Если тег уже отправлен и сборка плохая, удаление тега — решение владельца.
+
+**Релиз уже опубликован и плох:** владелец переводит его обратно в черновик или удаляет файлы, и пишет в описании, какую версию ставить. Тег не переписывают; исправление выходит новой версией. Не проверялось на настоящем релизе.
+
+**Пользователю, который хочет вернуть прежнюю версию:**
+
+- Поставьте нужный установщик со страницы Releases (для 2.x — релиз 2.0.26).
+- Настройки лежат в `%APPDATA%\com.v2t.app\settings.json`. Перед первой записью в новом формате 3.0 копирует прежний файл в `settings.json.pre-3.0` (копия не перезаписывается; ключи из неё убраны так же, как из самого файла). Чтобы вернуться на 2.x, закройте v2t и положите копию на место `settings.json`.
+- **Не проверено:** что 2.x читает файлы очереди и базу REST, записанные 3.0; что установка 2.x поверх 3.0 проходит без следов.
+- **Компонент:** в «Компонентах» есть «Go back to the previous version»; текущая версия остаётся на диске. Проверено тестами менеджера компонентов, не на чистой машине.
+- Удаление с галочкой «Delete app data» стирает настройки, скачанные компоненты и модели; без галочки они остаются.
+
+## 9. Ждёт решения или работы
+
+- **`whisper-cli` в Standard/Portable/Lite** — нужно опубликовать zip по общедоступному адресу (артефакты workflow требуют входа в GitHub) и внести записи в манифест с суммами; после этого Standard станет «работает без интернета» на самом деле. Это же — условие удаления режима «Внутри приложения» (решение владельца).
+- **macOS Standard** и проверка сборки macOS.
+- **Подпись** Windows и macOS; условия SignPath (заявку без владельца не подавать).
+- **Обновление приложения** и ключ (раздел 7).
+- **Кнопка «Доустановить CUDA»** для NVIDIA (в 3.0 только выбор ускорения).
+- **MSI и Linux** — оставлены от прежних релизов до решения владельца.
+- **Полные тексты лицензий** в `licenses/*.txt` частично заглушки: заполнить из upstream до релиза (`docs/release-sources.md`).
+- **Исходники закреплённых программ:** по GPLv3 к объектному коду нужны исходники; безопаснее выложить архивы исходников каждой закреплённой версии рядом с релизом (`docs/release-sources.md`).
+
+## 10. Локальная сборка (без CI)
 
 ```bash
 npm ci
 npm run tauri build
 ```
 
-**Windows:** перед сборкой закройте запущенное приложение **Video to Text**, иначе линкер не сможет перезаписать `v2t.exe` (ошибка *Access is denied*).
+Варианты: `npm run bundle:prepare` (компоненты из `src-tauri/bundle-cache/`), `npm run tauri build -- --config src-tauri/tauri.bundle.conf.json` (Standard), `npm run bundle:lite` (Lite), `npm run bundle:portable` (ZIP). Подробности: `docs/installer-standard.md`, `docs/installer-lite.md`, `docs/portable.md`.
 
-**Linux:** зависимости как в CI — см. шаг `Install Linux dependencies` в `.github/workflows/ci.yml`.
+**Windows:** перед сборкой закройте запущенное приложение **Video to Text**, иначе линкер не сможет перезаписать `v2t.exe` (*Access is denied*).
 
-## 6. Опционально: подпись и нотаризация
+**Linux:** зависимости как в CI — шаг `Install Linux dependencies` в `.github/workflows/ci.yml`.
 
-Подписи нет (карточка 123 её не делает). Когда появятся сертификаты, шаги подписи добавляются в
-`release.yml` отдельно, по [документации Tauri](https://v2.tauri.app/distribute/); секреты — только
-через `secrets.` и только в задании, которое подписывает (тест прав придётся обновить осознанно).
+## 11. Подпись и нотаризация
 
-## 7. Ссылка в CHANGELOG
-
-Внизу `CHANGELOG.md` замените `OWNER/REPO` на реальный путь репозитория на GitHub.
+Подписи нет. Условия приняты владельцем: издатель — физическое лицо, проект открытый (MIT), бюджета на подпись нет. Предупреждение для пользователей (SmartScreen, Smart App Control, macOS) — в `.github/release-template.md` и в README. Когда появятся сертификаты, шаги подписи добавляются в `release.yml` отдельно, по [документации Tauri](https://v2.tauri.app/distribute/); секреты — только через `secrets.` и только в задании, которое подписывает.
