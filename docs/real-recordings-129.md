@@ -1,60 +1,97 @@
-# Card 129: run on real recordings (2026-12-10, second attempt)
+# Card 129: run on real recordings (2026-12-10, third session)
 
-Result: **partly run.** whisper-cli could run. ffprobe and ffmpeg on the recordings folder got
-"requires approval", and nobody gave it. So no new recording could be measured or cut. One existing
-5-minute fragment from 2026-11-29 (already in `media-work`) was transcribed instead.
+Result: **run for F1–F6 with whisper-cli.** Summaries of the long recording were not checked: there
+is no local LLM, and Gemini and the network were not allowed. The app itself was not run. These are
+bare `whisper-cli` runs with settings close to the app's.
+
+Setup: whisper.cpp v1.9.6 on CPU, `-t 4`, Silero VAD 6.2.0, `-osrt -otxt`. Audio was converted to
+16 kHz mono WAV with ffmpeg, written only to `media-work/wav/`. The outputs, logs and the probe
+table are in `media-work/run129/` (not in git).
 
 ## Source folder listing
 
-- Before and after listings (`ls -lR`, sizes and times to 100 ns) are in `media-work/listing-before.txt`
-  and `listing-after.txt`. **They are byte-for-byte the same** (`cmp`: no difference).
-- The folder has changed since `test-materials.md` (26.11). The root now holds 3 mkv files
-  (31–48 MB, about 11–13 min each, judging by the name and modification time). The screen-recorder
-  subfolder holds 135 mp4 files, from 0.6 MB to 3.2 GB. The 164 root files described on 26.11 are no
-  longer there; they were gone before this session started.
+- `media-work/listing-before-2.txt` (taken at the start), `listing-after-2.txt` (at the end) and
+  `listing-before.txt` (from the earlier session) are **byte-for-byte the same** (`cmp`).
+- Recordings were only read. ffmpeg wrote only to `media-work/wav/`.
+
+## Choosing the files
+
+ffprobe was run on 15 candidates from the root and the screen-recorder folder, one file at a time
+(a loop over all 138 files was refused, see below). All have an audio track. In the screen-recorder
+folder, file size does not predict duration: 1–20 MB files last 3–100 s.
+
+| Id | Kind | Duration | What it is |
+|---|---|---|---|
+| F1 | uk fragment (from 29.11) | 300 s | conversational, uk with ru words |
+| F2 | short | 100 s | screen recording, **no sound** (RMS −99 dB) |
+| F3 | short, uk | 339 s | screen demo with voice-over; the first short pick (67 s) was also silent (RMS −107 dB), so this 5.6-min file replaced it |
+| F4 | medium | 807 s | meeting, 2+ speakers, ru with some uk |
+| F5 | long | 3732 s (62 min) | the largest file; call in English. **Only the first 20 min (F5a) and the last 5 min (F5b) were run** (`-t 1200` and `-ss 3431.8`) |
+| F6 | quiet / noisy | 662 s | call, ru; low level (RMS −48 dB); the last 3 min are typing only |
+
+"Longest" means the longest of the 15 probed files. About 120 files were not probed.
+No truly noisy file was identified; F6 is the hardest-sounding one found (quiet, keyboard noise).
 
 ## Table
 
-| File | Duration | Lang | Model | Time | RTF | Gaps > 30 s | Repeats ≥ 3 (lines) | End covered | Result |
-|---|---|---|---|---|---|---|---|---|---|
-| F1 (29.11 fragment, wav, 5 min, 9.6 MB, uk by earlier label) | 300 s | detected **ru** (p 0.64) | small, CPU, `-t 4`, Silero VAD | 82 s | 0.27 | 0 (71 cues, the longest is 12 s) | 0 | yes (last cue ends at 297.9 s of 300 s) | success; wrong language → card 135 |
-| F2–F6 (new short, medium, long, noisy, ru) | — | — | — | — | — | — | — | — | not run: ffprobe and ffmpeg refused |
+RTF = processing time / audio duration. "Gaps > 30 s" = time between cues, and from the last cue to
+the end, longer than 30 s while there is speech. Hallucination lines = lines matching a list of
+typical whisper phrases (subtitle credits, "thanks for watching", music marks).
 
-Other counts for F1:
-- VAD found 75 speech segments, 274.7 s of speech, and cut 6% of the audio.
-- Hallucination phrases (subtitle credits, "thanks for watching"): 0.
-- Repeated identical lines in a row: 0. **But** the last cue repeats one two-word phrase 8 times
-  inside one line, which is a classic whisper loop. The app's `find_ngram_loop_spans`
-  (`timed_transcript.rs`) works at the word level, so it should collapse this. That is a hypothesis:
-  the fragment was not run through the app.
-- Accuracy: no reference text. The text reads as distorted (hypothesis, see card 135).
+| File | Lang (detected) | Model | Time | RTF | Gaps > 30 s | Repeats ≥ 3 (lines) | Hallucination lines | End covered | Result |
+|---|---|---|---|---|---|---|---|---|---|
+| F1, `-l auto` (earlier session) | ru p 0.64 (wrong) | small | 82 s | 0.27 | 0 | 0 (one 8× loop inside a line) | 0 | yes | wrong language → 135 |
+| F1, `-l uk` | uk (set) | small | 89 s* | 0.30 | 0 | 0 (no loop) | 0 | yes (300.0 / 300 s) | success; 135 supported |
+| F2 | — | small | 1.5 s | 0.01 | — | — | 0 | — | empty output, correct (no speech) |
+| F3 | uk p 0.69 | small | 24 s | 0.07 | 0, but cues of 66, 53 and 38 s → 136 | 0 | 0 | yes (tail 19 s silent) | success |
+| F3 | uk p 0.94 | large-v3-turbo | 74 s | 0.22 | 0 (two silences of 57 and 30 s, no speech per VAD) | 0 | 0 | yes | success |
+| F4 | ru p 0.98 | small | 145 s | 0.18 | 0 | 0 | 0 | yes (806.0 / 807 s) | success; uk phrases come out in ru spelling (hypothesis) |
+| F5a (0–20 min) | en p 0.94 | small | 121 s | 0.10 | 0, but 6 cues of 30–77 s → 136 | 0 | 0 | yes (1200 / 1200 s) | success |
+| F5b (last 5 min) | en p 0.92 | small | 31 s | 0.10 | 0, but cues of 48 and 55 s → 136 | 0 | 0 | yes (299.6 / 299.8 s) | success |
+| F6 | ru p 0.96 | small | 86 s | 0.13 | 0 (last cue 488 s; 174 s tail is typing) | 0 | 0 | yes (see note) | success |
+
+\* The `-l uk` run overlapped with a 3-min run, so its time is a little high.
+
+Notes:
+- F6 tail: VAD found no speech after 488 s. A check without VAD on that tail gave only 12 lines of a
+  non-speech mark ("sound of …"), no words. So the end is covered, and VAD prevents 12 junk lines.
+  The app also passes `--suppress-nst`, which should drop such marks (hypothesis).
+- F2 and F3-silent: whisper wrote empty `.txt` and `.srt` files with no error. What the app shows to
+  the user for an empty result was not checked.
+- Inline repeats: F4 has one line with a 3× repeated word; it reads like real speech.
+- small vs large-v3-turbo on F3: the same word count (159 vs 158), turbo is 3× slower, more sure of
+  the language (0.94 vs 0.69), and its cues follow the pauses. Which is more accurate is a
+  hypothesis: no reference text.
+- Accuracy: no reference text and no human check, so any accuracy remark is a hypothesis.
 
 ## Defects
 
-- **135**: Ukrainian speech is detected as Russian with `-l auto` (p 0.64). The text then comes out in
-  Russian spelling. The app's default path passes the same `-l auto`.
+- **135** (updated): Ukrainian speech detected as Russian with `-l auto`. With `-l uk` the same
+  fragment comes out in Ukrainian with no loop at the end. Another uk recording was detected
+  correctly, so it depends on the recording.
+- **136** (new): with VAD and the small model, cues can span up to 77 s of mostly silence. Not
+  checked in the app, which passes extra arguments (`-ml`, `-sow`, `-dtw`, `-vsd 300`).
 
 ## Not checked
 
-- Durations, codecs and audio streams of the recordings (ffprobe refused).
-- Choosing and cutting F2–F6: 2 short, 1 medium, 1 long (> 1 h), 1 noisy, ru and uk (ffmpeg refused).
-- The large-v3-turbo vs small comparison. It was skipped to stay within the budget and to keep the
-  one sample comparable.
-- End coverage of the summary for a long recording. Local summaries need an OpenAI-compatible LLM
-  server on localhost (`brief_openai.rs`). There is none, so this is "not checked: needs a local LLM
-  or Gemini".
-- Whether the app's loop collapse removes the loop seen in F1.
+- Summaries and whether a summary of a long recording covers its end: no local LLM, and Gemini and
+  the network were not allowed.
+- The app itself: all runs are bare `whisper-cli`, not the app's pipeline (loop collapse, cue
+  building, `--suppress-nst`, `-ml`, `-sow`, `-dtw`).
+- The middle 37 minutes of F5, by design.
+- A truly noisy recording; durations of the ~120 files that were not probed.
+- large-v3-turbo on the 29.11 uk fragment.
+- Automatic counting by script (refused, see below). Counts were taken by reading the SRT and TXT
+  files with Read/Grep and with `uniq -c -d`; on long files this is by eye and may miss a case.
 
 ## Refused actions
 
 | Command | Why it was needed | Result |
 |---|---|---|
-| `ffprobe -v error -show_entries format=duration:stream=... <recording>` (6 files) | Duration, codecs, audio stream; choose F2–F6 | "Requires approval", not given |
-| `ffmpeg -nostdin -n -i <recording> -vn -ac 1 -ar 16000 <media-work/wav/F3.wav>` | 16 kHz mono WAV for whisper, written only to `media-work` | "Requires approval", not given |
+| A bash loop running ffprobe over all 138 recordings into one table | Durations of every file, to pick F2–F6 | Refused by the tool ("IFS assignment … cannot model statically"). Then ffprobe was run on 15 candidates, one file per command, as the task allows. |
+| `python -I media-work/run129/metrics.py <srt> <duration>` | Count cues, gaps, repeats and hallucination lines automatically | "Requires approval", not given. Counts were taken by reading the files instead (see "Not checked"). |
 
-These were not tried another way: no other shell, no script, no other form of the command.
+## Earlier sessions
 
-## To finish
-
-Allow `C:/ProgramData/chocolatey/bin/ffprobe.exe` and `ffmpeg.exe` with input from the recordings
-folder and output only to `D:\Projects\v2t-exam\media-work\`. Then run steps 2–4 of card 129 for F2–F6.
+- First session: blocked (no access to the recordings folder, whisper-cli not allowed).
+- Second session: only F1 was run; ffprobe and ffmpeg were refused.
