@@ -1698,3 +1698,7 @@ mod tests;
 #[cfg(test)]
 #[path = "components_screen_tests.rs"]
 mod screen_tests;
+
+#[cfg(test)]
+#[path = "components_bundle_tests.rs"]
+mod bundle_tests;
