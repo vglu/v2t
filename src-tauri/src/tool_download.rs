@@ -968,6 +968,29 @@ pub(crate) async fn await_download<F: std::future::Future>(
     }
 }
 
+/// Whether a tool download may follow a redirect to `url` after `hops` earlier ones
+/// (card 131, B): the same rule as the components (https only, at most 5 hops).
+#[cfg(any(windows, target_os = "macos"))]
+fn tool_redirect_allowed(url: &reqwest::Url, hops: usize) -> bool {
+    hops < 5 && crate::components::url_allowed(url, false)
+}
+
+#[cfg(all(test, any(windows, target_os = "macos")))]
+mod redirect_tests {
+    /// Card 131, B: a tool download follows a redirect only to https, at most 5 times.
+    #[test]
+    fn a_tool_download_does_not_follow_a_redirect_to_http() {
+        let url = |u: &str| reqwest::Url::parse(u).unwrap();
+        let ok = super::tool_redirect_allowed;
+        assert!(ok(&url("https://objects.githubusercontent.com/x.zip"), 0));
+        assert!(!ok(&url("http://objects.githubusercontent.com/x.zip"), 0));
+        assert!(!ok(&url("http://127.0.0.1:8080/x.zip"), 0));
+        assert!(!ok(&url("ftp://example.com/x.zip"), 0));
+        assert!(ok(&url("https://example.com/x.zip"), 4));
+        assert!(!ok(&url("https://example.com/x.zip"), 5));
+    }
+}
+
 /// `dest` must be a staging path: on any error it holds an incomplete or unverified file.
 #[cfg(any(windows, target_os = "macos"))]
 async fn download_file_streaming(
@@ -987,7 +1010,13 @@ async fn download_file_streaming(
 
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(7200))
-        .redirect(reqwest::redirect::Policy::limited(10))
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            if tool_redirect_allowed(attempt.url(), attempt.previous().len()) {
+                attempt.follow()
+            } else {
+                attempt.stop()
+            }
+        }))
         .build()
         .map_err(|e| format!("HTTP client: {e}"))?;
 

@@ -266,3 +266,81 @@ fn diarize_script_is_never_taken_from_the_working_directory() {
     }
     assert!(crate::diarize::diarize_script_candidates(None).is_empty());
 }
+
+// Card 131, A: paths of programs and folders sent by the window with a job.
+
+type Setter = fn(&mut crate::settings::AppSettings, String);
+
+const PATH_FIELDS: [Setter; 6] = [
+    |s, p| s.ffmpeg_path = Some(p),
+    |s, p| s.yt_dlp_path = Some(p),
+    |s, p| s.whisper_cli_path = Some(p),
+    |s, p| s.diarize_python_path = Some(p),
+    |s, p| s.diarize_script_path = Some(p),
+    |s, p| s.whisper_models_dir = Some(p),
+];
+
+fn window_with(set: impl FnOnce(&mut crate::settings::AppSettings)) -> crate::settings::AppSettings {
+    let mut s = crate::settings::AppSettings::default();
+    s.output_dir = None;
+    set(&mut s);
+    s
+}
+
+#[test]
+fn a_program_path_on_a_network_share_is_refused_before_anything_runs() {
+    use crate::hardening::check_window_settings;
+    for set in PATH_FIELDS {
+        for unc in [r"\\host\share\x.exe", "//host/share/x.exe"] {
+            let window = window_with(|s| set(s, unc.to_string()));
+            assert!(check_window_settings(&window, None).is_err(), "{unc} accepted");
+        }
+    }
+}
+
+#[test]
+fn a_relative_program_path_or_one_with_dot_dot_is_refused() {
+    use crate::hardening::check_window_settings;
+    let (_tmp, out, _other) = disk();
+    let sep = std::path::MAIN_SEPARATOR;
+    let up = format!("{}{sep}..{sep}ffmpeg.exe", text(&out));
+    for set in PATH_FIELDS {
+        for bad in ["ffmpeg.exe", r".\tools\ffmpeg.exe", "../ffmpeg.exe", up.as_str()] {
+            let window = window_with(|s| set(s, bad.to_string()));
+            assert!(check_window_settings(&window, None).is_err(), "{bad} accepted");
+        }
+    }
+}
+
+#[test]
+fn ordinary_program_paths_and_empty_ones_are_accepted() {
+    use crate::hardening::check_window_settings;
+    let (_tmp, out, _other) = disk();
+    let exe = put(&out, "ffmpeg.exe");
+    let window = window_with(|s| {
+        s.ffmpeg_path = Some(text(&exe).to_string());
+        s.yt_dlp_path = Some(String::new());
+        s.whisper_cli_path = Some("  ".to_string());
+        s.whisper_models_dir = Some(text(&out).to_string());
+        s.output_dir = Some(text(&out).to_string());
+    });
+    assert_eq!(check_window_settings(&window, None), Ok(()));
+    assert_eq!(check_window_settings(&window_with(|_| {}), None), Ok(()));
+}
+
+#[test]
+fn the_results_folder_from_the_window_must_be_absolute_and_a_share_only_the_saved_one() {
+    use crate::hardening::{check_window_output_dir, check_window_settings};
+    let (_tmp, out, _other) = disk();
+    assert_eq!(check_window_output_dir(text(&out), None), Ok(()));
+    assert!(check_window_output_dir("results", None).is_err());
+    let up = format!("{}{}..", text(&out), std::path::MAIN_SEPARATOR);
+    assert!(check_window_output_dir(&up, None).is_err());
+    let share = r"\\host\share\v2t";
+    assert!(check_window_output_dir(share, None).is_err());
+    assert!(check_window_output_dir(share, Some(r"\\host\share\other")).is_err());
+    assert_eq!(check_window_output_dir(share, Some(share)), Ok(()));
+    let window = window_with(|s| s.output_dir = Some(share.to_string()));
+    assert!(check_window_settings(&window, None).is_err());
+    assert_eq!(check_window_settings(&window, Some(share)), Ok(()));
+}

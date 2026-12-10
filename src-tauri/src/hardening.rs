@@ -106,6 +106,57 @@ pub(crate) fn check_links_target(
     Ok(())
 }
 
+/// Paths of programs and folders that come with the settings the window sends to a
+/// job command (card 131, A). Checked before anything is started or touched.
+pub(crate) fn check_window_settings(
+    window: &crate::settings::AppSettings,
+    saved_output: Option<&str>,
+) -> Result<(), String> {
+    // An empty path means the app's own choice. A path that does not exist falls
+    // back to it later (deps.rs), so only the form of the path is judged here.
+    let local = [
+        ("ffmpeg", &window.ffmpeg_path),
+        ("yt-dlp", &window.yt_dlp_path),
+        ("whisper-cli", &window.whisper_cli_path),
+        ("diarize python", &window.diarize_python_path),
+        ("diarize script", &window.diarize_script_path),
+        ("whisper models folder", &window.whisper_models_dir),
+    ];
+    for (label, value) in local {
+        let Some(value) = given(value.as_deref()) else { continue };
+        let path = Path::new(value);
+        if !is_plain_absolute(path) || is_unc(path) {
+            return Err(format!("The {label} path must be a full local path: {value}"));
+        }
+    }
+    match given(window.output_dir.as_deref()) {
+        Some(dir) => check_window_output_dir(dir, saved_output),
+        None => Ok(()),
+    }
+}
+
+/// The results folder the window names for a job (card 131, A): a full path without
+/// `..`; a network folder only when it is the saved results folder.
+pub(crate) fn check_window_output_dir(dir: &str, saved_output: Option<&str>) -> Result<(), String> {
+    let dir = dir.trim();
+    let path = Path::new(dir);
+    if !is_plain_absolute(path) {
+        return Err(format!("The results folder must be a full path: {dir}"));
+    }
+    if is_unc(path) && given(saved_output) != Some(dir) {
+        return Err(format!("The results folder is not the saved one: {dir}"));
+    }
+    Ok(())
+}
+
+fn given(value: Option<&str>) -> Option<&str> {
+    value.map(str::trim).filter(|v| !v.is_empty())
+}
+
+fn is_plain_absolute(path: &Path) -> bool {
+    path.is_absolute() && !path.components().any(|c| matches!(c, Component::ParentDir))
+}
+
 fn has_openable_extension(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())

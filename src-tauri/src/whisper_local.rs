@@ -2117,6 +2117,33 @@ mod report_tests;
 mod tests {
     use super::*;
 
+    /// Card 131, C (card 135): the recording language the user chose goes to whisper-cli as
+    /// `-l`; "auto" only when none is chosen. Subtitles with speaker labels (tinydiarize) force `en`.
+    #[test]
+    fn the_chosen_recording_language_is_passed_as_l() {
+        let lang_of = |language: Option<&str>, webvtt: bool, speakers: bool| {
+            let args = build_whisper_args(
+                Path::new("a.wav"),
+                Path::new("ggml-small.bin"),
+                None,
+                language,
+                Path::new("out"),
+                webvtt,
+                speakers,
+                false,
+            );
+            let at = args.iter().position(|a| a == "-l").expect("-l");
+            args[at + 1].clone()
+        };
+        for webvtt in [false, true] {
+            assert_eq!(lang_of(Some("uk"), webvtt, false), "uk");
+            assert_eq!(lang_of(Some(" ru "), webvtt, false), "ru");
+            assert_eq!(lang_of(None, webvtt, false), "auto");
+            assert_eq!(lang_of(Some(""), webvtt, false), "auto");
+        }
+        assert_eq!(lang_of(Some("uk"), true, true), "en");
+    }
+
     #[tokio::test]
     async fn card62_single_whisper_pass_survives_retry_before_publication() {
         let dir = tempfile::tempdir().unwrap();
