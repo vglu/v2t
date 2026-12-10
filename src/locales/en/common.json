@@ -3,6 +3,8 @@
     "open": "Settings"
   },
   "screen_loading": "Opening…",
+  "screen_load_failed": "Could not open this screen.",
+  "screen_retry": "Try again",
   "header": {
     "lang_aria": "Language",
     "help_label": "Help",
@@ -11,7 +13,8 @@
   },
   "toast": {
     "saved": "Settings saved.",
-    "save_failed": "Could not save settings."
+    "save_failed": "Could not save settings.",
+    "gemini_model_replaced": "The Gemini model \"{{old}}\" is no longer available, so \"{{new}}\" is used now. You can change it in Settings, section \"Pictures and documents\"."
   },
   "youtube_signin": {
     "title": "YouTube sign-in",

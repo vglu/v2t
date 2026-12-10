@@ -290,9 +290,7 @@ export default function App() {
           const updated = { ...settingsRef.current, geminiModel: newModel };
           applySettings(updated);
           void writeSettings(updated);
-          setToast(
-            `Gemini model "${oldModel}" is deprecated → switched to "${newModel}". Check Settings → Vision.`,
-          );
+          setToast(t("toast.gemini_model_replaced", { old: oldModel, new: newModel }));
         }
       },
     );

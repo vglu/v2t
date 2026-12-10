@@ -605,3 +605,19 @@ describe("the words", () => {
     }
   });
 });
+
+describe("opening the advanced level (card 131)", () => {
+  it("leaves the focus on the button, not on the heading", async () => {
+    mockBackend({});
+    render(<App />);
+    await settle();
+    await click(screen.getByTestId("open-preferences-header"));
+    const toggle = screen.getByTestId("settings-advanced-toggle");
+    toggle.focus();
+    await click(toggle);
+    expect(screen.getByTestId("settings-advanced")).toBeInTheDocument();
+    expect(document.activeElement).toBe(toggle);
+    await click(toggle);
+    expect(document.activeElement).toBe(toggle);
+  });
+});

@@ -166,8 +166,9 @@ export const LOCALE_LABELS: Record<TargetLocale, string> = {
 /** Friendly description of an i18n namespace prefix (used in prompt context). */
 export const NAMESPACE_HINTS: Record<string, string> = {
   common: 'app header, main tabs (Queue / Settings), generic toasts and buttons',
-  onboarding: 'first-run setup wizard for ffmpeg / yt-dlp / Whisper, 6 steps',
   settings: 'preferences panel — output dir, transcription mode, Whisper models, subtitles fast-path, media tools',
   queue: 'job queue table, drop zone, per-job progress, subtask list, log toolbar',
   readiness: 'top-bar dependency checklist (ffmpeg / yt-dlp / Whisper model status)',
+  shell: 'main screens of 3.0: add files and links, the list of records, a record with its text and summary, setup notices',
+  help: 'help sheet: short sections on how to get a text, summaries, settings and problems',
 };

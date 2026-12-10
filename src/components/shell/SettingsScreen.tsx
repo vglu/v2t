@@ -254,11 +254,17 @@ export function SettingsScreen({
 
   // Bring the asked field into sight; without a request, start at the top.
   const arrived = useRef<number | null>(null);
+  // The heading takes the focus when the screen opens or the request changes,
+  // not when the advanced level opens (card 131).
+  const headed = useRef<SettingFocus | null | undefined>(undefined);
   useEffect(() => {
     if (!focus || !target) {
+      if (headed.current === focus) return;
+      headed.current = focus;
       heading.current?.focus();
       return;
     }
+    headed.current = undefined;
     if (arrived.current === focus.turn) return;
     if (target === "components") {
       const title = root.current?.querySelector<HTMLElement>('[data-testid="settings-components"] h3');

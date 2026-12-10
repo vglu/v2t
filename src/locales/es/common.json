@@ -3,6 +3,8 @@
     "open": "Ajustes"
   },
   "screen_loading": "Abriendo…",
+  "screen_load_failed": "No se pudo abrir esta pantalla.",
+  "screen_retry": "Reintentar",
   "header": {
     "lang_aria": "Idioma",
     "help_label": "Ayuda",
@@ -11,7 +13,8 @@
   },
   "toast": {
     "saved": "Ajustes guardados.",
-    "save_failed": "No se pudieron guardar los ajustes."
+    "save_failed": "No se pudieron guardar los ajustes.",
+    "gemini_model_replaced": "El modelo de Gemini «{{old}}» ya no está disponible; ahora se usa «{{new}}». Puedes cambiarlo en Ajustes, sección «Imágenes y documentos»."
   },
   "youtube_signin": {
     "title": "Inicio de sesión en YouTube",

@@ -263,11 +263,12 @@ describe("a playlist", () => {
   });
 
   it.each([
-    ["ru", 1, "(1 видеоролик)"],
-    ["ru", 4, "(4 видеоролика)"],
-    ["ru", 11, "(11 видеороликов)"],
-    ["uk", 3, "(3 відеоролики)"],
-    ["uk", 5, "(5 відеороликів)"],
+    // The word of the glossary (card 131): «ролик», not «видеоролик».
+    ["ru", 1, "(1 ролик)"],
+    ["ru", 4, "(4 ролика)"],
+    ["ru", 11, "(11 роликов)"],
+    ["uk", 3, "(3 ролики)"],
+    ["uk", 5, "(5 роликів)"],
   ])("declines the count in %s: %i", async (language, count, words) => {
     await act(() => i18next.changeLanguage(language));
     try {

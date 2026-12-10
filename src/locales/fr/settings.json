@@ -52,15 +52,13 @@
   },
   "language": {
     "field_label": "Langue de l’interface",
-    "select_aria": "Langue de l’interface (complète)",
-    "hint": "<strong>Automatique</strong> suit la langue de votre système ; les autres choix en imposent une précise. Enregistré tout de suite — inutile d’appuyer sur quoi que ce soit en bas. Le même sélecteur (compact, drapeau seul) se trouve en haut à droite, dans l’en-tête."
+    "select_aria": "Langue de l’interface (complète)"
   },
   "output": {
     "folder_label": "Dossier des résultats (textes .txt)",
     "folder_placeholder": "Non défini",
     "browse": "Parcourir…",
     "use_documents": "Utiliser Documents",
-    "hint": "<strong>Utiliser Documents</strong> fixe le dossier « Documents » de votre système et enregistre les réglages. Vous pouvez le changer à tout moment avec « Parcourir ».",
     "export_webvtt_label": "Enregistrer le texte horodaté en WebVTT",
     "export_webvtt_hint": "Crée un fichier .vtt supplémentaire avec les temps de chaque segment à côté de chaque texte .txt. Le fichier de texte simple est toujours créé. Les étiquettes d’intervenants des sous-titres d’origine sont conservées si elles existent (ce n’est pas une séparation des intervenants).",
     "label_speakers_label": "Étiqueter les intervenants (Personne 1 / Personne 2)",

@@ -3,6 +3,8 @@
     "open": "Ustawienia"
   },
   "screen_loading": "Otwieranie…",
+  "screen_load_failed": "Nie udało się otworzyć tego ekranu.",
+  "screen_retry": "Spróbuj ponownie",
   "header": {
     "lang_aria": "Język",
     "help_label": "Pomoc",
@@ -11,7 +13,8 @@
   },
   "toast": {
     "saved": "Ustawienia zapisane.",
-    "save_failed": "Nie udało się zapisać ustawień."
+    "save_failed": "Nie udało się zapisać ustawień.",
+    "gemini_model_replaced": "Model Gemini „{{old}}” nie jest już dostępny, teraz używany jest „{{new}}”. Możesz go zmienić w ustawieniach, sekcja „Obrazy i dokumenty”."
   },
   "youtube_signin": {
     "title": "Logowanie do YouTube",

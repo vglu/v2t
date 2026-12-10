@@ -413,7 +413,9 @@ export function QueuePanel({
         }),
       )
       .then((fn) => {
-        if (!ac.signal.aborted) unlisten = fn;
+        // Closed before the subscription arrived: release it now (card 131).
+        if (ac.signal.aborted) fn();
+        else unlisten = fn;
       })
       .catch(() => {
         /* web / tests without Tauri */
@@ -540,7 +542,9 @@ export function QueuePanel({
         return [u1, u2, u3, u4, u5, u6] as const;
       })
       .then((tuple) => {
-        if (!ac.signal.aborted && tuple) {
+        // Closed before the subscriptions arrived: release them now (card 131).
+        if (ac.signal.aborted && tuple) for (const fn of tuple) fn();
+        else if (tuple) {
           unlistenProgress = tuple[0];
           unlistenPipeline = tuple[1];
           unlistenPlaylist = tuple[2];
