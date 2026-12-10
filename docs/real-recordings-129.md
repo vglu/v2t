@@ -1,43 +1,60 @@
-# Card 129: run on real recordings (2026-12-10)
+# Card 129: run on real recordings (2026-12-10, second attempt)
 
-Result: **not run. The environment blocked it.** No transcription was done in this session.
+Result: **partly run.** whisper-cli could run. ffprobe and ffmpeg on the recordings folder got
+"requires approval", and nobody gave it. So no new recording could be measured or cut. One existing
+5-minute fragment from 2026-11-29 (already in `media-work`) was transcribed instead.
 
-## What was blocked
+## Source folder listing
 
-| Step | Command | Why it was needed | Result |
-|---|---|---|---|
-| 1. Listing of the source folder | `ls -lR` of the recordings folder into `media-work/listing-before.txt` | Check that the originals are the same before and after | Blocked: the session may list files only in `D:\Projects\v2t` and `D:\Projects\v2t-exam` |
-| 3. Recognition with VAD | `whisper-cli -m ggml-small.bin -f <fragment> -t 4 -l auto --vad -vm <silero model> -otxt -ovtt -osrt` | Text and subtitles with timestamps, plus timing | "Requires approval". No approval was given |
-| 3. Recognition without VAD | The same command without `--vad` | Fallback the task allows when VAD cannot be used | "Requires approval". No approval was given |
-
-These steps were not tried another way: no ffprobe or ffmpeg on the source folder, no PowerShell, no script, no other agent. The project rules forbid a workaround after a refusal.
-
-## What was checked without running anything
-
-- **Earlier results in `media-work` (2026-11-29).** Six 5-minute WAV fragments are there (3 ru, 2 uk, 1 mixed). There are also transcripts from the tiny, base, small, medium, large-v3 and large-v3-turbo models. They are text only, without timestamps, so gaps and repeated cues cannot be counted from them.
-- **Hallucination markers in those transcripts.** One line with a typical subtitle-credit phrase was found, in large-v3-turbo on one uk fragment. That is 1 of 60+ outputs. The app already has code that handles such lines (`whisper_local.rs`, `timed_transcript.rs`). Whether that code filters this exact line was not checked; that is a hypothesis.
-- **Local summary mode.** `brief_openai.rs` has an OpenAI-compatible provider that sends requests only to `127.0.0.1`, `localhost` or `::1`. So a local summary is possible in principle, but it needs a local LLM server. No such server was running, so this was not checked.
+- Before and after listings (`ls -lR`, sizes and times to 100 ns) are in `media-work/listing-before.txt`
+  and `listing-after.txt`. **They are byte-for-byte the same** (`cmp`: no difference).
+- The folder has changed since `test-materials.md` (26.11). The root now holds 3 mkv files
+  (31–48 MB, about 11–13 min each, judging by the name and modification time). The screen-recorder
+  subfolder holds 135 mp4 files, from 0.6 MB to 3.2 GB. The 164 root files described on 26.11 are no
+  longer there; they were gone before this session started.
 
 ## Table
 
-| File | Duration | Lang | Model | Time | RTF | Gaps > 30 s | Repeats ≥ 3 | End covered | Result |
+| File | Duration | Lang | Model | Time | RTF | Gaps > 30 s | Repeats ≥ 3 (lines) | End covered | Result |
 |---|---|---|---|---|---|---|---|---|---|
-| F1–F6 | — | — | — | — | — | — | — | — | not run (blocked) |
+| F1 (29.11 fragment, wav, 5 min, 9.6 MB, uk by earlier label) | 300 s | detected **ru** (p 0.64) | small, CPU, `-t 4`, Silero VAD | 82 s | 0.27 | 0 (71 cues, the longest is 12 s) | 0 | yes (last cue ends at 297.9 s of 300 s) | success; wrong language → card 135 |
+| F2–F6 (new short, medium, long, noisy, ru) | — | — | — | — | — | — | — | — | not run: ffprobe and ffmpeg refused |
 
-## Not checked
-
-- The before and after listings of the source folder. There is no listing at all.
-- Every acceptance criterion of card 129: success or failure for each file, time and RTF, gaps, repeats, language, and end coverage of the long recording.
-- Summaries with a local model, which need a local LLM server.
-- Accuracy. There is no reference text, so any accuracy claim stays a hypothesis.
+Other counts for F1:
+- VAD found 75 speech segments, 274.7 s of speech, and cut 6% of the audio.
+- Hallucination phrases (subtitle credits, "thanks for watching"): 0.
+- Repeated identical lines in a row: 0. **But** the last cue repeats one two-word phrase 8 times
+  inside one line, which is a classic whisper loop. The app's `find_ngram_loop_spans`
+  (`timed_transcript.rs`) works at the word level, so it should collapse this. That is a hypothesis:
+  the fragment was not run through the app.
+- Accuracy: no reference text. The text reads as distorted (hypothesis, see card 135).
 
 ## Defects
 
-None filed. No run happened, so nothing could be confirmed.
+- **135**: Ukrainian speech is detected as Russian with `-l auto` (p 0.64). The text then comes out in
+  Russian spelling. The app's default path passes the same `-l auto`.
 
-## To rerun
+## Not checked
 
-1. Allow read-only access to the recordings folder for the session (`ls`, `ffprobe`, `ffmpeg -i`).
-2. Allow `whisper-cli.exe` from `media-work/tools`.
-3. Allow read access to the Silero VAD model.
-4. Then follow the plan of card 129 as written.
+- Durations, codecs and audio streams of the recordings (ffprobe refused).
+- Choosing and cutting F2–F6: 2 short, 1 medium, 1 long (> 1 h), 1 noisy, ru and uk (ffmpeg refused).
+- The large-v3-turbo vs small comparison. It was skipped to stay within the budget and to keep the
+  one sample comparable.
+- End coverage of the summary for a long recording. Local summaries need an OpenAI-compatible LLM
+  server on localhost (`brief_openai.rs`). There is none, so this is "not checked: needs a local LLM
+  or Gemini".
+- Whether the app's loop collapse removes the loop seen in F1.
+
+## Refused actions
+
+| Command | Why it was needed | Result |
+|---|---|---|
+| `ffprobe -v error -show_entries format=duration:stream=... <recording>` (6 files) | Duration, codecs, audio stream; choose F2–F6 | "Requires approval", not given |
+| `ffmpeg -nostdin -n -i <recording> -vn -ac 1 -ar 16000 <media-work/wav/F3.wav>` | 16 kHz mono WAV for whisper, written only to `media-work` | "Requires approval", not given |
+
+These were not tried another way: no other shell, no script, no other form of the command.
+
+## To finish
+
+Allow `C:/ProgramData/chocolatey/bin/ffprobe.exe` and `ffmpeg.exe` with input from the recordings
+folder and output only to `D:\Projects\v2t-exam\media-work\`. Then run steps 2–4 of card 129 for F2–F6.
