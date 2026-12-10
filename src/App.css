@@ -2224,8 +2224,10 @@ button.feed-item:focus-visible {
   margin: var(--space-2) 0 var(--space-1);
   overflow: hidden;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  line-clamp: 3;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  /* Two lines are always reserved: the buttons below do not jump between records. */
+  min-height: 2.36em;
   overflow-wrap: anywhere;
   font: 700 clamp(22px, 1rem + 1.3vw, 34px) / 1.18 var(--display);
   letter-spacing: var(--track);
@@ -2241,6 +2243,8 @@ button.feed-item:focus-visible {
 
 .record-source {
   margin: 0;
+  /* Two lines are always reserved (a long path wraps). */
+  min-height: 2.8em;
   overflow-wrap: anywhere;
   font-size: 12.5px;
   color: var(--muted);
@@ -3351,6 +3355,7 @@ button.summary-time {
     margin: 2px 0;
     -webkit-line-clamp: 1;
     line-clamp: 1;
+    min-height: 1.18em;
     font-size: 18px;
   }
 
