@@ -23,6 +23,7 @@
     "check:responsive:pseudo":"node scripts/check-responsive-pseudo.mjs",
     "bundle:list": "node scripts/prepare-bundle.mjs --list",
     "bundle:prepare": "node scripts/prepare-bundle.mjs",
+    "bundle:lite": "tauri build --config src-tauri/tauri.lite.conf.json",
     "test:bundle": "node --test scripts/prepare-bundle.test.mjs scripts/version-sync.test.mjs"
   },
   "dependencies": {
