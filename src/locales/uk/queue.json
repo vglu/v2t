@@ -83,10 +83,10 @@
     "brief": "Короткий зміст"
   },
   "table": {
-    "playlist_header_one": "{{title}} ({{count}} відеоролик)",
-    "playlist_header_few": "{{title}} ({{count}} відеоролики)",
-    "playlist_header_many": "{{title}} ({{count}} відеороликів)",
-    "playlist_header_other": "{{title}} ({{count}} відеоролика)"
+    "playlist_header_one": "{{title}} ({{count}} ролик)",
+    "playlist_header_few": "{{title}} ({{count}} ролики)",
+    "playlist_header_many": "{{title}} ({{count}} роликів)",
+    "playlist_header_other": "{{title}} ({{count}} ролика)"
   },
   "log": {
     "open_file": "Відкрити файл журналу",

@@ -52,15 +52,13 @@
   },
   "language": {
     "field_label": "UI language",
-    "select_aria": "UI language (full)",
-    "hint": "<strong>Auto</strong> follows your OS language; other options force a specific one. Saved instantly — no need to press Save below. The same switcher (compact, flag-only) lives in the top-right header."
+    "select_aria": "UI language (full)"
   },
   "output": {
     "folder_label": "Output folder (transcripts .txt)",
     "folder_placeholder": "Not set",
     "browse": "Browse…",
     "use_documents": "Use Documents",
-    "hint": "<strong>Use Documents</strong> sets your OS \"Documents\" folder and saves settings. You can change it anytime with Browse.",
     "export_webvtt_label": "Export timed transcript as WebVTT",
     "export_webvtt_hint": "Creates an additional .vtt file with segment timestamps next to each .txt transcript. The plain-text file is still created. Speaker labels from source subtitles are preserved when present (this is not ASR speaker diarization).",
     "label_speakers_label": "Label speakers (Person 1 / Person 2)",

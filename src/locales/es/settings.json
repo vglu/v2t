@@ -52,15 +52,13 @@
   },
   "language": {
     "field_label": "Idioma de la interfaz",
-    "select_aria": "Idioma de la interfaz (completo)",
-    "hint": "<strong>Automático</strong> sigue el idioma de tu sistema; las demás opciones fuerzan uno concreto. Se guarda al instante: no hace falta pulsar nada abajo. El mismo selector (compacto, solo con bandera) está arriba a la derecha, en la cabecera."
+    "select_aria": "Idioma de la interfaz (completo)"
   },
   "output": {
     "folder_label": "Carpeta de resultados (textos .txt)",
     "folder_placeholder": "Sin definir",
     "browse": "Examinar…",
     "use_documents": "Usar Documentos",
-    "hint": "<strong>Usar Documentos</strong> fija la carpeta «Documentos» de tu sistema y guarda los ajustes. Puedes cambiarla cuando quieras con «Examinar».",
     "export_webvtt_label": "Guardar el texto con tiempos como WebVTT",
     "export_webvtt_hint": "Crea un archivo .vtt adicional con los tiempos de cada segmento junto a cada texto .txt. El archivo de texto simple se sigue creando. Las etiquetas de hablantes de los subtítulos de origen se conservan si existen (esto no es separar hablantes).",
     "label_speakers_label": "Etiquetar hablantes (Persona 1 / Persona 2)",

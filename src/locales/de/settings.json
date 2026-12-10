@@ -52,15 +52,13 @@
   },
   "language": {
     "field_label": "Sprache der Oberfläche",
-    "select_aria": "Sprache der Oberfläche (vollständig)",
-    "hint": "<strong>Automatisch</strong> folgt der Sprache Ihres Systems; die anderen Einträge erzwingen eine bestimmte. Wird sofort gespeichert — unten muss nichts gedrückt werden. Dieselbe Auswahl (kompakt, nur Flagge) gibt es oben rechts in der Kopfzeile."
+    "select_aria": "Sprache der Oberfläche (vollständig)"
   },
   "output": {
     "folder_label": "Ergebnisordner (Texte .txt)",
     "folder_placeholder": "Nicht festgelegt",
     "browse": "Durchsuchen …",
     "use_documents": "„Dokumente“ verwenden",
-    "hint": "<strong>„Dokumente“ verwenden</strong> setzt den Ordner „Dokumente“ Ihres Systems und speichert die Einstellungen. Mit „Durchsuchen“ ändern Sie das jederzeit.",
     "export_webvtt_label": "Text mit Zeitangaben als WebVTT speichern",
     "export_webvtt_hint": "Erstellt neben jedem .txt-Text eine zusätzliche .vtt-Datei mit Zeitangaben je Abschnitt. Die reine Textdatei entsteht weiterhin. Sprecherlabels aus vorhandenen Untertiteln bleiben erhalten (das ist keine Sprechertrennung).",
     "label_speakers_label": "Sprecher kennzeichnen (Person 1 / Person 2)",

@@ -52,15 +52,13 @@
   },
   "language": {
     "field_label": "Język interfejsu",
-    "select_aria": "Język interfejsu (pełny)",
-    "hint": "<strong>Automatyczny</strong> podąża za językiem Twojego systemu; pozostałe opcje wymuszają konkretny. Zapisuje się od razu — nie trzeba nic naciskać poniżej. Ten sam przełącznik (zwarty, tylko flaga) jest w prawym górnym rogu nagłówka."
+    "select_aria": "Język interfejsu (pełny)"
   },
   "output": {
     "folder_label": "Folder wyników (teksty .txt)",
     "folder_placeholder": "Nie ustawiono",
     "browse": "Przeglądaj…",
     "use_documents": "Użyj Dokumentów",
-    "hint": "<strong>Użyj Dokumentów</strong> ustawia folder „Dokumenty” Twojego systemu i zapisuje ustawienia. Możesz go zmienić w każdej chwili przyciskiem „Przeglądaj”.",
     "export_webvtt_label": "Zapisz tekst z czasem jako WebVTT",
     "export_webvtt_hint": "Tworzy dodatkowy plik .vtt z czasami fragmentów obok każdego tekstu .txt. Plik zwykłego tekstu nadal powstaje. Etykiety mówców z napisów źródłowych są zachowane, jeśli są (to nie jest rozdzielanie mówców).",
     "label_speakers_label": "Oznacz mówców (Osoba 1 / Osoba 2)",

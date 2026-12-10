@@ -88,4 +88,9 @@ export function loadLazyNamespaces() {
   return i18n.loadNamespaces([...LAZY_NAMESPACES]);
 }
 
+/** Whether those catalogs are in: a failed load resolves too, without them (card 131). */
+export function lazyNamespacesLoaded() {
+  return LAZY_NAMESPACES.every((ns) => i18n.hasLoadedNamespace(ns));
+}
+
 export default i18n;

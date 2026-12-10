@@ -52,15 +52,13 @@
   },
   "language": {
     "field_label": "Idioma da interface",
-    "select_aria": "Idioma da interface (completo)",
-    "hint": "<strong>Automático</strong> segue o idioma do seu sistema; as outras opções forçam um específico. Salva na hora — não precisa clicar em nada abaixo. O mesmo seletor (compacto, só bandeira) está no canto superior direito, no cabeçalho."
+    "select_aria": "Idioma da interface (completo)"
   },
   "output": {
     "folder_label": "Pasta de resultados (textos .txt)",
     "folder_placeholder": "Não definida",
     "browse": "Procurar…",
     "use_documents": "Usar Documentos",
-    "hint": "<strong>Usar Documentos</strong> define a pasta “Documentos” do seu sistema e salva as configurações. Você pode mudar quando quiser com “Procurar”.",
     "export_webvtt_label": "Salvar o texto com marcação de tempo como WebVTT",
     "export_webvtt_hint": "Cria um arquivo .vtt adicional com os tempos de cada trecho ao lado de cada texto .txt. O arquivo de texto simples continua sendo criado. Os rótulos de falantes das legendas de origem são mantidos quando existem (isto não é separação de falantes).",
     "label_speakers_label": "Rotular falantes (Pessoa 1 / Pessoa 2)",
