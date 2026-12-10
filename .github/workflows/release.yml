@@ -1,7 +1,9 @@
-# Build installers and attach to a GitHub Release when you push a version tag.
-# Bump version in package.json, src-tauri/Cargo.toml, and src-tauri/tauri.conf.json first,
-# then: git tag v1.0.0 && git push origin v1.0.0
-# See docs/RELEASE.md for the full checklist.
+# Card 123 (docs/release.md): build every variant when a version tag is pushed and create a DRAFT
+# release. The owner checks the draft and publishes it by hand. Nothing is signed (see the template).
+# Bump the version first (package.json, src-tauri/Cargo.toml, src-tauri/tauri.conf.json); the tag must
+# be v<that version>, the Windows job stops otherwise.
+# Actions: only the two commits already agreed in whisper-build.yml. Rust comes from rustup and Node
+# from the runner image; no cache: these files go into a release.
 name: Release
 
 on:
@@ -10,99 +12,271 @@ on:
       - "v*"
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  publish:
+  windows:
+    name: Windows Standard, Lite, Portable
+    runs-on: windows-2022
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: The tag matches the version
+        shell: bash
+        run: |
+          set -euo pipefail
+          v=$(node -p "require('./package.json').version")
+          test "v$v" = "$GITHUB_REF_NAME" || { echo "::error::tag $GITHUB_REF_NAME, package.json $v"; exit 1; }
+          echo "V2T_VERSION=$v" >> "$GITHUB_ENV"
+
+      - name: Rust
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      - name: Node packages
+        run: npm ci
+
+      # Standard: the archives come from the URLs of src-tauri/components.manifest.json; the script
+      # checks size and SHA-256 of each download and of each file it stages.
+      - name: Components from the manifest
+        shell: bash
+        run: node scripts/prepare-bundle.mjs --download
+
+      - name: Standard installer
+        shell: bash
+        run: npx tauri build --config src-tauri/tauri.bundle.conf.json
+
+      - name: Keep the Standard installer
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          cp src-tauri/target/release/bundle/nsis/*-setup.exe "out/v2t-$V2T_VERSION-standard-x64-setup.exe"
+          rm -rf src-tauri/target/release/bundle/nsis
+
+      # The same v2t.exe and staged components as the Standard installer, plus licenses/ (card 120).
+      - name: Portable ZIP
+        shell: bash
+        run: node scripts/make-portable.mjs --out out
+
+      - name: Lite installer
+        shell: bash
+        run: |
+          set -euo pipefail
+          npx tauri build --config src-tauri/tauri.lite.conf.json
+          cp src-tauri/target/release/bundle/nsis/*-setup.exe "out/v2t-$V2T_VERSION-lite-x64-setup.exe"
+
+      - name: Upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows
+          if-no-files-found: error
+          path: out/*
+
+  # The MSI of the old release stays until the owner decides (card 134).
+  windows-msi:
+    name: Windows MSI
+    runs-on: windows-2022
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Rust
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      - name: Node packages
+        run: npm ci
+
+      - name: MSI
+        shell: bash
+        run: |
+          set -euo pipefail
+          npx tauri build --bundles msi
+          mkdir -p out
+          cp src-tauri/target/release/bundle/msi/*.msi out/
+
+      - name: Upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-msi
+          if-no-files-found: error
+          path: out/*
+
+  # macOS Lite only. Standard for macOS is pending: the manifest holds Windows components only, and
+  # whisper-cli for macOS is not published yet (cards 114, 124, 125, docs/release.md).
+  macos:
+    name: macOS Lite ${{ matrix.arch }}
+    runs-on: macos-15
     strategy:
       fail-fast: false
       matrix:
         include:
-          # rust-cache key must differ per Rust target; otherwise parallel macOS jobs share one cache and corrupt incremental / target artifacts.
-          - platform: macos-latest
-            args: --target aarch64-apple-darwin
-            rust_cache_key: macos-aarch64
-          - platform: macos-latest
-            args: --target x86_64-apple-darwin
-            rust_cache_key: macos-x86_64
-          - platform: windows-latest
-            args: ""
-            rust_cache_key: windows-x64
-          - platform: ubuntu-22.04
-            args: ""
-            rust_cache_key: linux-x64
-
-    runs-on: ${{ matrix.platform }}
+          - arch: arm64
+            target: aarch64-apple-darwin
+          - arch: x64
+            target: x86_64-apple-darwin
     steps:
-      - uses: actions/checkout@v6
-
-      - uses: actions/setup-node@v6
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: lts/*
-          cache: npm
+          persist-credentials: false
 
-      - name: Install Linux dependencies for Tauri
-        if: startsWith(matrix.platform, 'ubuntu')
+      - name: Rust
+        env:
+          TARGET: ${{ matrix.target }}
         run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            build-essential \
-            curl \
-            wget \
-            file \
-            libssl-dev \
-            libwebkit2gtk-4.1-dev \
-            libayatana-appindicator3-dev \
-            librsvg2-dev \
-            libxdo-dev \
-            patchelf
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add "$TARGET"
 
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-          key: ${{ matrix.rust_cache_key }}
-
-      - name: Install dependencies
+      - name: Node packages
         run: npm ci
 
-      - name: Build and upload bundles
-        uses: tauri-apps/tauri-action@v0
+      - name: Lite DMG
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Optional: Apple code signing & notarization (add repo secrets when ready)
-          # APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          # APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          # APPLE_ID: ${{ secrets.APPLE_ID }}
-          # APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          # APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          TARGET: ${{ matrix.target }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          v=$(node -p "require('./package.json').version")
+          npx tauri build --config src-tauri/tauri.lite.conf.json --bundles dmg --target "$TARGET"
+          mkdir -p out
+          cp src-tauri/target/"$TARGET"/release/bundle/dmg/*.dmg "out/v2t-$v-lite-macos-$ARCH.dmg"
+
+      - name: Upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          tagName: ${{ github.ref_name }}
-          releaseName: Video to Text ${{ github.ref_name }}
-          releaseBody: |
-            **Video to Text (v2t)** — video / audio / URLs → text via ffmpeg, yt-dlp, and either an OpenAI-compatible HTTP API or local whisper.cpp.
+          name: macos-${{ matrix.arch }}
+          if-no-files-found: error
+          path: out/*
 
-            | OS | Assets |
-            |----|--------|
-            | **Windows** | NSIS setup `.exe`, MSI `.msi` (x64) |
-            | **macOS** | DMG per arch: **aarch64** = Apple Silicon, **x86_64** = Intel |
-            | **Linux** | `.deb` and AppImage (built on Ubuntu 22.04; install WebKitGTK deps per distro if the app fails to start) |
+  # The Linux packages of the old release stay until the owner decides (card 134).
+  linux:
+    name: Linux deb and AppImage
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-            Close the running app before reinstalling on Windows. Optional: put `ffmpeg` / `yt-dlp` next to the executable or use in-app download (Windows/macOS).
+      - name: Linux packages for Tauri
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential curl wget file libssl-dev libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev librsvg2-dev libxdo-dev patchelf
 
-            ---
-          generateReleaseNotes: true
-          releaseDraft: false
-          prerelease: false
-          includeUpdaterJson: false
-          args: ${{ matrix.args }}
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      - name: Node packages
+        run: npm ci
+
+      - name: deb and AppImage
+        run: |
+          set -euo pipefail
+          npx tauri build --bundles deb,appimage
+          mkdir -p out
+          cp src-tauri/target/release/bundle/deb/*.deb src-tauri/target/release/bundle/appimage/*.AppImage out/
+
+      - name: Upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux
+          if-no-files-found: error
+          path: out/*
+
+  # Source archive of the tagged commit (card 118, docs/release-sources.md) and the license texts.
+  sources:
+    name: Sources and licenses
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Source archive and licenses/
+        run: |
+          set -euo pipefail
+          v=$(node -p "require('./package.json').version")
+          node scripts/source-archive.mjs --ref HEAD --out out
+          rm out/*.sha256
+          zip -r -q "out/v2t-$v-licenses.zip" licenses/
+
+      - name: Upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sources
+          if-no-files-found: error
+          path: out/*
+
+  # The only job that may write: it creates the draft. Artifacts are fetched with gh (no download
+  # action with an agreed commit yet), which needs actions: read.
+  publish:
+    name: Draft release
+    needs: [windows, windows-msi, macos, linux, sources]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Collect the build artifacts
+        run: |
+          set -euo pipefail
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --dir artifacts
+          mkdir release
+          find artifacts -type f -exec mv -n -t release {} +
+          test -z "$(find artifacts -type f)" || { echo "::error::two artifacts share a file name"; exit 1; }
+          rm -f release/*.sha256
+
+      - name: Check that every file is under 2 GiB
+        run: |
+          set -euo pipefail
+          limit=2147483648
+          fail=0
+          for f in release/*; do
+            size=$(stat -c %s "$f")
+            echo "$size  $f"
+            if [ "$size" -ge "$limit" ]; then echo "::error::$f is $size bytes, a release file must be under 2 GiB"; fail=1; fi
+          done
+          exit "$fail"
+
+      - name: SHA256SUMS
+        run: |
+          set -euo pipefail
+          node scripts/make-sha256sums.mjs --out SHA256SUMS release/*
+          mv SHA256SUMS release/
+          node scripts/make-sha256sums.mjs --check release/SHA256SUMS
+
+      - name: Release notes from the template
+        run: sed "s/@VERSION@/${GITHUB_REF_NAME#v}/g" .github/release-template.md > notes.md
+
+      - name: Create the draft release
+        run: gh release create "$GITHUB_REF_NAME" --draft --verify-tag --repo "$GITHUB_REPOSITORY" --title "v2t $GITHUB_REF_NAME" --notes-file notes.md release/*
