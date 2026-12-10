@@ -1702,3 +1702,7 @@ mod screen_tests;
 #[cfg(test)]
 #[path = "components_bundle_tests.rs"]
 mod bundle_tests;
+
+#[cfg(test)]
+#[path = "components_lite_tests.rs"]
+mod lite_tests;
