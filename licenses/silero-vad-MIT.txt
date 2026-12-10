@@ -1,0 +1,10 @@
+Silero VAD (ggml-silero-v6.2.0.bin) — MIT License
+
+TEXT TO BE ADDED FROM UPSTREAM, CARD 124.
+The full license text with its copyright line is not in the repository yet. This file is a
+placeholder, not the license.
+
+What is known (research/28 §3, not a legal review):
+- Upstream license: https://raw.githubusercontent.com/snakers4/silero-vad/master/LICENSE (MIT)
+- The ggml version on Hugging Face is marked MIT (https://huggingface.co/api/models/ggml-org/whisper-vad).
+- Source of the file: https://huggingface.co/ggml-org/whisper-vad

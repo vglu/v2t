@@ -290,6 +290,19 @@ const settingsScreens: Record<string, Screen> = {
       await page.getByTestId("settings-log").evaluate((el) => el.scrollIntoView({ block: "center" }));
     },
   },
+  /** Card 118: the folded "Licenses" section opened, one license text open. One look (paper). */
+  "settings-licenses": {
+    skins: ["paper"],
+    state: (s) => backend(s),
+    open: async (page) => {
+      await openSettings(page);
+      await page.getByTestId("settings-advanced-toggle").click();
+      const section = page.getByTestId("settings-licenses");
+      await section.locator(":scope > details > summary").click();
+      await section.getByTestId("license-deno").locator("details > summary").click();
+      await section.evaluate((el) => el.scrollIntoView({ block: "start" }));
+    },
+  },
   "settings-simple": {
     state: (s) => backend(s),
     open: async (page) => {

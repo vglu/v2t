@@ -128,6 +128,9 @@ fn entry(version: &str, url: String, bytes: &[u8]) -> ComponentEntry {
         probe_args: vec!["--version".to_string()],
         min_app_version: None,
         bundled_version: None,
+        license: None,
+        license_file: None,
+        source_url: None,
     }
 }
 
@@ -1145,6 +1148,17 @@ fn manifest_in_the_sources_has_no_empty_sums() {
         .unwrap();
     Manifest::parse(&raw).expect("components.manifest.json breaks the manifest rules");
     let _ = Manifest::embedded();
+}
+
+/// Card 118: the license fields are part of an entry; the real manifest fills them for every entry.
+#[test]
+fn manifest_entries_carry_license_fields() {
+    for c in &Manifest::embedded().components {
+        let name = &c.name;
+        assert!(c.license.as_deref().is_some_and(|s| !s.is_empty()), "{name}: license");
+        assert!(c.license_file.as_deref().is_some_and(|s| !s.is_empty()), "{name}: license_file");
+        assert!(c.source_url.as_deref().is_some_and(|s| s.starts_with("https://")), "{name}: source_url");
+    }
 }
 
 // ---------- card 112: the real entries ----------

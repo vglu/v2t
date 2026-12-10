@@ -425,6 +425,20 @@
     "suggest_smaller": "There is not enough memory for this model. Try: {{name}}.",
     "redownload": "Download again"
   },
+  "licenses": {
+    "title": "Licenses",
+    "intro": "Programs that come with v2t, and their licenses. This section works without the internet.",
+    "version": "Version",
+    "license": "License",
+    "source": "Source code",
+    "open_source": "Open the source code",
+    "open_source_for": "Open the source code of {{name}}",
+    "text_show": "License text",
+    "text_missing": "The license text is not in this copy of the program.",
+    "version_unknown": "not recorded",
+    "third_party": "The list of libraries the program is built from is in the file licenses/THIRD-PARTY.md beside the program.",
+    "open_failed": "Could not open the address: {{message}}"
+  },
   "components": {
     "title": "Components",
     "intro": "What the program needs besides itself. Nothing is downloaded until you press a button.",

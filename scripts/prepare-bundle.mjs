@@ -97,9 +97,16 @@ export function expectedList(manifest) {
  * merges `--config` as a JSON merge patch, so this object replaces the array of tauri.conf.json:
  * its entries (`baseResources`) are kept at the same place.
  */
+/**
+ * Card 118: the license texts of the repository (`licenses/`) go beside the program as `licenses/`.
+ * Both overlays (Standard and Lite) carry it; the Portable ZIP takes the same folder (card 120).
+ */
+export const LICENSE_RESOURCES = Object.freeze({ "../licenses/": "licenses/" });
+
 export function overlayResources(manifest, baseResources = []) {
   const out = {};
   for (const r of baseResources) out[r] = r;
+  Object.assign(out, LICENSE_RESOURCES);
   for (const c of plan(manifest).components) {
     for (const f of c.files) out[`${STAGING_REL}/${f.target}`] = f.base;
   }

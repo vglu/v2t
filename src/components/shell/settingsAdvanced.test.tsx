@@ -379,6 +379,8 @@ describe("the groups", () => {
     );
     const group = en.screen.group;
     expect(titles).toEqual([
+      // Card 118: the folded "Licenses" section stands right under the components.
+      en.licenses.title,
       group.recognition,
       group.result,
       group.summary,

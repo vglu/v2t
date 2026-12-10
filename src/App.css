@@ -4095,6 +4095,57 @@ button.settings-more {
   }
 }
 
+/* The "Licenses" section (card 118): addresses and license texts wrap, never widen the screen. */
+.license-list {
+  list-style: none;
+  margin: var(--space-2) 0;
+  padding: 0;
+}
+
+.license-row {
+  padding-block: var(--space-2);
+  border-top: 1px solid var(--line);
+}
+
+.license-row h4 {
+  margin: 0 0 var(--space-1);
+}
+
+.license-facts {
+  margin: 0 0 var(--space-2);
+}
+
+.license-facts > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-2);
+}
+
+.license-facts dt {
+  color: var(--muted);
+}
+
+.license-facts dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.license-text {
+  margin-top: var(--space-2);
+}
+
+.license-text > summary {
+  cursor: pointer;
+}
+
+.license-text pre {
+  margin: var(--space-2) 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+
 .setting-notes {
   display: flex;
   flex-direction: column;

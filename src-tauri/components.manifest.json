@@ -10,7 +10,10 @@
       "archive": "file",
       "files": ["yt-dlp.exe"],
       "entry": "yt-dlp.exe",
-      "probe_args": ["--ignore-config", "--version"]
+      "probe_args": ["--ignore-config", "--version"],
+      "license": "GPL-3.0-or-later",
+      "license_file": "licenses/yt-dlp-GPL-3.0-or-later.txt",
+      "source_url": "https://github.com/yt-dlp/yt-dlp/releases/tag/2026.12.06"
     },
     {
       "name": "deno",
@@ -21,7 +24,10 @@
       "archive": "zip",
       "files": ["deno.exe"],
       "entry": "deno.exe",
-      "probe_args": ["--version"]
+      "probe_args": ["--version"],
+      "license": "MIT",
+      "license_file": "licenses/deno-MIT.txt",
+      "source_url": "https://github.com/denoland/deno/releases/tag/v2.9.8"
     },
     {
       "name": "ffmpeg",
@@ -35,7 +41,10 @@
         "ffmpeg-n9.1-10-g918444b930-win64-lgpl-9.1/bin/ffprobe.exe"
       ],
       "entry": "ffmpeg-n9.1-10-g918444b930-win64-lgpl-9.1/bin/ffmpeg.exe",
-      "probe_args": ["-version"]
+      "probe_args": ["-version"],
+      "license": "LGPL-2.1-or-later",
+      "license_file": "licenses/ffmpeg-LGPL-2.1-or-later.txt",
+      "source_url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/tag/autobuild-2026-12-05-12-43"
     }
   ]
 }

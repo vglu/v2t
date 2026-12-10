@@ -4,6 +4,7 @@
     "targets": ["nsis"],
     "resources": {
       "assets/fonts/OFL.txt": "assets/fonts/OFL.txt",
+      "../licenses/": "licenses/",
       "bundle-staging/yt-dlp/yt-dlp.exe": "yt-dlp.exe",
       "bundle-staging/deno/deno.exe": "deno.exe",
       "bundle-staging/ffmpeg/ffmpeg.exe": "ffmpeg.exe",

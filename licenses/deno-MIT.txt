@@ -1,0 +1,10 @@
+Deno — MIT License
+
+TEXT TO BE ADDED FROM UPSTREAM, CARD 124.
+The full license text with its copyright line is not in the repository yet. This file is a
+placeholder, not the license.
+
+What is known (research/28 §3, not a legal review):
+- License: https://raw.githubusercontent.com/denoland/deno/main/LICENSE.md
+- The notices of the libraries built into deno.exe (V8 and others) were not studied.
+- Sources of the bundled version: https://github.com/denoland/deno/releases/tag/v2.9.8

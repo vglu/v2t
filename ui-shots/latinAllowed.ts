@@ -46,6 +46,8 @@ export const LATIN_TECH_TOKENS: ReadonlySet<string> = new Set([
   "youtube.com", "tiktok.com", "huggingface.co", "github.com", "ggml-org", "tools/diarize", "huggingface.co/settings/tokens",
   "ggml-org/whisper.cpp", "audio/transcriptions", "/audio/transcriptions", "tools/diarize/requirements.txt",
   "tools/diarize/run_diarize.py", "pyannote/speaker-diarization-3.1", "BtbN/FFmpeg-Builds", "bestaudio",
+  // The list of libraries as the file is named beside the program (card 118).
+  "licenses/THIRD-PARTY.md",
   // Formats, checksums, encodings, language tags, protocol names.
   "mp3", "mp4", "m4a", "SHA-1", "UTF-8", "ZIP", "en-US", "http", "https",
 ]);

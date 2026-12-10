@@ -24,7 +24,9 @@
     "bundle:list": "node scripts/prepare-bundle.mjs --list",
     "bundle:prepare": "node scripts/prepare-bundle.mjs",
     "bundle:lite": "tauri build --config src-tauri/tauri.lite.conf.json",
-    "test:bundle": "node --test scripts/prepare-bundle.test.mjs scripts/version-sync.test.mjs"
+    "test:bundle": "node --test scripts/prepare-bundle.test.mjs scripts/version-sync.test.mjs scripts/licenses.test.mjs",
+    "licenses:third-party": "node scripts/gen-third-party.mjs",
+    "release:sources": "node scripts/source-archive.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",
