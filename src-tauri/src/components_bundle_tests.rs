@@ -17,7 +17,9 @@ fn overlay_resources() -> Vec<(String, String)> {
 fn installed(exe_dir: &Path) {
     std::fs::create_dir_all(exe_dir).unwrap();
     for (_, target) in overlay_resources() {
-        std::fs::write(exe_dir.join(&target), b"bundled").unwrap();
+        let dest = exe_dir.join(&target);
+        std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        std::fs::write(dest, b"bundled").unwrap();
     }
 }
 
@@ -25,8 +27,9 @@ fn installed(exe_dir: &Path) {
 fn every_resource_of_the_overlay_lands_beside_the_program() {
     let res = overlay_resources();
     assert!(!res.is_empty());
-    for (src, target) in &res {
-        assert!(src.starts_with("bundle-staging/"), "{src} is not taken from bundle-staging");
+    assert!(res.iter().any(|(src, _)| src.starts_with("bundle-staging/")));
+    // Other entries are the resources of tauri.conf.json, kept because the overlay replaces them.
+    for (src, target) in res.iter().filter(|(src, _)| src.starts_with("bundle-staging/")) {
         assert!(
             Path::new(target).file_name().map(|n| n.to_string_lossy().to_string()) == Some(target.clone()),
             "{target} is not a bare file name: the app looks for bundled files beside the program"

@@ -33,6 +33,9 @@ gak.txt
 
 # Tauri / Rust
 src-tauri/target/
+# Installer components (card 117): archives and staged binaries never go to git
+src-tauri/bundle-cache/
+src-tauri/bundle-staging/
 # Debug build with the WebView2 debug port for `npm run check:live` (card 63)
 /target-live/
 src-tauri/target-live/

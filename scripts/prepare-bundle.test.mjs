@@ -127,13 +127,19 @@ test("expectedList names one staged file per manifest file, by component", () =>
 
 test("the installer overlay takes exactly the staged files and puts them beside the program", () => {
   const conf = JSON.parse(readFileSync(join(root, "src-tauri/tauri.bundle.conf.json"), "utf8"));
-  assert.deepEqual(conf.bundle.resources, overlayResources(realManifest));
+  const base = JSON.parse(readFileSync(join(root, "src-tauri/tauri.conf.json"), "utf8"));
+  // A merge patch replaces the array: the resources of the base config must be kept by the overlay.
+  assert.deepEqual(conf.bundle.resources, overlayResources(realManifest, base.bundle.resources));
+  assert.equal(conf.bundle.resources["assets/fonts/OFL.txt"], "assets/fonts/OFL.txt");
   assert.equal(conf.bundle.windows.nsis.installMode, "currentUser");
   assert.equal(conf.bundle.windows.webviewInstallMode.type, "downloadBootstrapper");
   assert.equal(conf.identifier, undefined, "the overlay must not change identifier");
   assert.ok(!("signCommand" in (conf.bundle.windows ?? {})) && !conf.bundle.windows.certificateThumbprint);
-  const base = JSON.parse(readFileSync(join(root, "src-tauri/tauri.conf.json"), "utf8"));
   assert.equal(base.identifier, "com.v2t.app");
+  const hooks = readFileSync(join(root, "src-tauri", conf.bundle.windows.nsis.installerHooks), "utf8");
+  const text = hooks.match(/^LangString deleteAppData 1033 "([^"]+)"/m)?.[1] ?? "";
+  assert.match(text, /settings/i, "the delete-data checkbox names the settings");
+  assert.match(text, /models/i, "the delete-data checkbox names the models");
   assert.ok(!JSON.stringify(base.bundle.resources).includes("bundle-staging"), "dev builds must not need the bundle");
 });
 

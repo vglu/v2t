@@ -1,0 +1,20 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "targets": ["nsis"],
+    "resources": {
+      "assets/fonts/OFL.txt": "assets/fonts/OFL.txt",
+      "bundle-staging/yt-dlp/yt-dlp.exe": "yt-dlp.exe",
+      "bundle-staging/deno/deno.exe": "deno.exe",
+      "bundle-staging/ffmpeg/ffmpeg.exe": "ffmpeg.exe",
+      "bundle-staging/ffmpeg/ffprobe.exe": "ffprobe.exe"
+    },
+    "windows": {
+      "webviewInstallMode": { "type": "downloadBootstrapper", "silent": true },
+      "nsis": {
+        "installMode": "currentUser",
+        "installerHooks": "windows/installer-hooks.nsh"
+      }
+    }
+  }
+}

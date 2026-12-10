@@ -20,7 +20,10 @@
     "check:responsive": "playwright test -c playwright.shots.config.ts responsive",
     "check:live": "node e2e-live/check-live.mjs",
     "check:latin":"playwright test -c playwright.shots.config.ts latin",
-    "check:responsive:pseudo":"node scripts/check-responsive-pseudo.mjs"
+    "check:responsive:pseudo":"node scripts/check-responsive-pseudo.mjs",
+    "bundle:list": "node scripts/prepare-bundle.mjs --list",
+    "bundle:prepare": "node scripts/prepare-bundle.mjs",
+    "test:bundle": "node --test scripts/prepare-bundle.test.mjs scripts/version-sync.test.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",
