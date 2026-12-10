@@ -69,6 +69,7 @@ mod models_commands;
 mod output_names;
 mod output_template;
 mod pipeline;
+mod portable;
 mod process_kill;
 pub mod progress;
 #[cfg(test)]
