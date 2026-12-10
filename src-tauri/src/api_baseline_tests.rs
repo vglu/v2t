@@ -2038,3 +2038,15 @@ async fn a_failed_delivery_is_only_written_to_the_session_log() {
     assert!(api.registry.get(&id).unwrap().error.is_none());
     assert_eq!(api.host.logs.lock().unwrap().len(), 1);
 }
+
+/// Card 64: the Swagger UI of `/v1/docs` comes from the locked `utoipa-swagger-ui-vendored` crate,
+/// not from a download the build script makes from GitHub (no sum was checked there).
+#[test]
+fn card64_swagger_ui_is_vendored_not_downloaded_during_the_build() {
+    let manifest = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml")).unwrap();
+    let line = manifest.lines().find(|l| l.starts_with("utoipa-swagger-ui")).expect("the dependency");
+    assert!(line.contains("\"vendored\""), "{line}");
+    let lock = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.lock")).unwrap();
+    let at = lock.find("name = \"utoipa-swagger-ui-vendored\"").expect("locked");
+    assert!(lock[at..].lines().take(4).any(|l| l.starts_with("checksum = ")), "no checksum");
+}
