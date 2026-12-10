@@ -65,11 +65,11 @@
     "internet": {
       "nav": "Was ins Internet geht",
       "title": "Was ins Internet geht",
-      "intro": "Kurz, mit den Einstellungen, mit denen Sie beginnen: Ein Link geht an die Website, von der das Video geladen wird, und standardmäßig wird der Ton von einem Online-Dienst in Text umgewandelt, geht also dorthin. Hat das Video fertige Untertitel seines Autors, kann das Programm sie nehmen; dann wird der Ton nicht gesendet. Eine Zusammenfassung entsteht nur auf Ihre Bitte.",
+      "intro": "Kurz, mit den Einstellungen, mit denen Sie beginnen: Ein Link geht an die Website, von der das Video geladen wird, und der Ton wird auf diesem Computer in Text umgewandelt, wird also nirgendwohin gesendet. Hat das Video fertige Untertitel seines Autors, kann das Programm sie statt der Umwandlung nehmen. Eine Zusammenfassung entsteht nur auf Ihre Bitte.",
       "usual_title": "Bei gewöhnlicher Arbeit",
       "optional_title": "Nur wenn Sie es nutzen",
       "item1": "Ein Link: Das Programm wendet sich an die Website, um die Aufnahme zu laden. Haben Sie die Anmeldung des Browsers eingeschaltet, werden die Anmeldedaten aus Ihrem Browser genommen und nur zum Herunterladen verwendet; Passwörter nimmt das Programm nicht.",
-      "item2": "Umwandlung durch einen Online-Dienst: Der Ton der Aufnahme geht an den Dienst. Bei der Umwandlung auf diesem Computer oder im Programm wird der Ton nicht gesendet.",
+      "item2": "Umwandlung durch einen Online-Dienst, nur wenn Sie ihn in den Einstellungen gewählt und einen Schlüssel eingegeben haben: Dann geht der Ton der Aufnahme an den Dienst. Bei der Umwandlung auf diesem Computer oder im Programm wird der Ton nicht gesendet.",
       "item3": "Zusammenfassung: Der Zusammenfassungsdienst bekommt den Text, Bildschirmfotos aus dem Video und den Dateinamen. Liegt die Adresse des Dienstes auf diesem Computer, bleiben sie hier.",
       "item4": "Text aus Bildern und PDF (wenn eingeschaltet): Die Bilder und Seiten gehen an Google Gemini.",
       "item5": "Die Taste „Prüfen“ beim Zusammenfassungsdienst sendet ihm den Schlüssel und eine kurze Testanfrage.",

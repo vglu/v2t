@@ -65,11 +65,11 @@
     "internet": {
       "nav": "Co idzie do internetu",
       "title": "Co idzie do internetu",
-      "intro": "Krótko, przy ustawieniach, od których zaczynasz: link idzie do strony, z której pobierany jest film, a domyślnie dźwięk zamienia na tekst usługa online, więc dźwięk idzie tam. Jeśli film ma gotowe napisy autora, program może je wziąć i wtedy dźwięk nie jest wysyłany. Podsumowanie powstaje tylko na Twoją prośbę.",
+      "intro": "Krótko, przy ustawieniach, od których zaczynasz: link idzie do strony, z której pobierany jest film, a dźwięk jest zamieniany na tekst na tym komputerze, więc nie jest nigdzie wysyłany. Jeśli film ma gotowe napisy autora, program może je wziąć zamiast zamiany mowy na tekst. Podsumowanie powstaje tylko na Twoją prośbę.",
       "usual_title": "Przy zwykłej pracy",
       "optional_title": "Tylko jeśli z tego korzystasz",
       "item1": "Link: program łączy się ze stroną, aby pobrać nagranie. Jeśli włączono logowanie z przeglądarki, dane logowania są brane z Twojej przeglądarki i służą tylko do pobierania; program nie bierze haseł.",
-      "item2": "Zamiana przez usługę online: dźwięk nagrania idzie do usługi. Zamiana na tym komputerze lub w programie nie wysyła dźwięku.",
+      "item2": "Zamiana przez usługę online, tylko jeśli wybierzesz ją w ustawieniach i wpiszesz klucz: wtedy dźwięk nagrania idzie do usługi. Zamiana na tym komputerze lub w programie nie wysyła dźwięku.",
       "item3": "Podsumowanie: usługa podsumowań dostaje tekst, zrzuty ekranu z filmu i nazwę pliku. Jeśli adres usługi jest na tym komputerze, zostają tutaj.",
       "item4": "Tekst z obrazów i PDF (jeśli włączono): obrazy i strony idą do Google Gemini.",
       "item5": "Przycisk „Sprawdź” przy usłudze podsumowań wysyła jej klucz i krótkie zapytanie testowe.",

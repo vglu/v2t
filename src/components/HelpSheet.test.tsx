@@ -4,6 +4,11 @@ import { describe, expect, it, vi } from "vitest";
 import en from "../locales/en/help.json";
 import ru from "../locales/ru/help.json";
 import uk from "../locales/uk/help.json";
+import de from "../locales/de/help.json";
+import es from "../locales/es/help.json";
+import fr from "../locales/fr/help.json";
+import pl from "../locales/pl/help.json";
+import pt from "../locales/pt/help.json";
 import enShell from "../locales/en/shell.json";
 import ruShell from "../locales/ru/shell.json";
 import ukShell from "../locales/uk/shell.json";
@@ -95,12 +100,11 @@ describe("help statements", () => {
   });
 
   it.each(cases)("starts the internet section with the default case: %s", (_, words) => {
-    // The default recognition is the online service (`transcriptionMode: "httpApi"`).
-    expect(defaultAppSettings.transcriptionMode).toBe("httpApi");
-    expect(words.guide.internet.intro).toMatch(/by default|изначально|спочатку/i);
-    expect(words.guide.internet.intro).toMatch(/online service|онлайн-серв[иі]с/i);
+    // A new install transcribes on this computer (`AppSettings::new_install` in
+    // settings.rs: LocalWhisper); `defaultAppSettings` mirrors the 2.x serde default.
+    expect(words.guide.internet.intro).toMatch(/this computer|этом компьютере|цьому комп/i);
     expect(words.guide.internet.item1).not.toMatch(
-      /passed to the site|передаётся сайту|передається сайту/i,
+      /passed to the site|передаётся сайту|передается сайту|передається сайту/i,
     );
   });
 
@@ -113,6 +117,37 @@ describe("help statements", () => {
     expect(words.guide.summary.wrong).toContain(shell[lang].summary.again);
   });
 
+});
+
+describe("what goes to the internet, all languages", () => {
+  const ALL = { en, ru, uk, de, es, fr, pl, pt };
+  const all = Object.entries(ALL);
+  // A new install transcribes on this computer, so no language may say that by
+  // default (or at the start) the sound goes to an online service.
+  const BY_DEFAULT =
+    /by default|изначально|по умолчанию|спочатку|за замовчуванням|standardmäßig|por defecto|par défaut|domyślnie|por padrão/i;
+  const ONLINE = /online|онлайн|en línea|en ligne/i;
+  const THIS_COMPUTER =
+    /this computer|этом компьютере|цьому комп|diesem Computer|este ordenador|cet ordinateur|tym komputerze|neste computador/i;
+  const marks = (text: string) => (text.match(/\{\{[^}]+\}\}|<\/?[a-z0-9]+>/gi) ?? []).sort();
+
+  it.each(all)("does not say the sound goes online by default: %s", (_, words) => {
+    for (const [, text] of strings(words.guide.internet)) {
+      for (const sentence of text.split(/(?<=[.!?])\s+/)) {
+        expect(BY_DEFAULT.test(sentence) && ONLINE.test(sentence), sentence).toBe(false);
+      }
+    }
+    expect(words.guide.internet.intro).toMatch(THIS_COMPUTER);
+  });
+
+  it.each(all)("has the keys and the placeholders of English: %s", (_, words) => {
+    const base = strings(en.guide.internet);
+    const here = new Map(strings(words.guide.internet));
+    expect([...here.keys()].sort()).toEqual(base.map(([key]) => key).sort());
+    for (const [key, text] of base) {
+      expect(marks(here.get(key) ?? ""), key).toEqual(marks(text));
+    }
+  });
 });
 
 describe("help layout", () => {

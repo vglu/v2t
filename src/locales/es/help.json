@@ -65,11 +65,11 @@
     "internet": {
       "nav": "Qué sale a internet",
       "title": "Qué sale a internet",
-      "intro": "En breve, con los ajustes con los que empiezas: un enlace va al sitio del que se descarga el vídeo y, por defecto, un servicio en línea convierte el sonido en texto, así que el sonido va allí. Si el vídeo trae subtítulos de su autor, el programa puede tomarlos y entonces no se envía el sonido. Un resumen se hace solo cuando lo pides.",
+      "intro": "En breve, con los ajustes con los que empiezas: un enlace va al sitio del que se descarga el vídeo y el sonido se convierte en texto en este ordenador, así que no se envía a ningún sitio. Si el vídeo trae subtítulos de su autor, el programa puede tomarlos en lugar de convertir la voz. Un resumen se hace solo cuando lo pides.",
       "usual_title": "En el trabajo normal",
       "optional_title": "Solo si lo usas",
       "item1": "Un enlace: el programa se conecta con el sitio para descargar la grabación. Si activaste el inicio de sesión del navegador, los datos de sesión se toman de tu navegador y se usan solo para descargar; el programa no toma contraseñas.",
-      "item2": "Conversión por un servicio en línea: el sonido de la grabación va al servicio. Convertir en este ordenador o dentro del programa no envía el sonido.",
+      "item2": "Conversión por un servicio en línea, solo si lo elegiste en los ajustes e introdujiste una clave: entonces el sonido de la grabación va al servicio. Convertir en este ordenador o dentro del programa no envía el sonido.",
       "item3": "Resumen: el servicio de resúmenes recibe el texto, capturas del vídeo y el nombre del archivo. Si la dirección del servicio está en este ordenador, se quedan aquí.",
       "item4": "Texto de imágenes y PDF (si está activado): las imágenes y las páginas van a Google Gemini.",
       "item5": "El botón «Comprobar» del servicio de resúmenes le envía la clave y una petición de prueba corta.",
