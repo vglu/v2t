@@ -2681,6 +2681,10 @@ fn build_asr_provenance(
 }
 
 #[cfg(test)]
+#[path = "job_g0_tests.rs"]
+mod job_g0_tests;
+
+#[cfg(test)]
 #[path = "acquire_wire_tests.rs"]
 mod acquire_wire_tests;
 

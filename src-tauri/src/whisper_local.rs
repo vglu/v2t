@@ -2056,6 +2056,10 @@ pub fn cleanup_whisper_chunk_checkpoints(checkpoint_dir: &Path) {
 }
 
 #[cfg(test)]
+#[path = "whisper_g0_tests.rs"]
+mod whisper_g0_tests;
+
+#[cfg(test)]
 #[path = "whisper_report_tests.rs"]
 mod report_tests;
 
