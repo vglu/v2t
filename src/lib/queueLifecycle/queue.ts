@@ -307,12 +307,13 @@ export function createQueue(ports: QueuePorts): Queue {
     return done;
   }
 
-  function redo(itemId: string): Outcome {
+  function redo(itemId: string, language?: string | null): Outcome {
     if (run) return refused("running");
     if (busy.has(itemId) || briefs.has(itemId)) return refused("busy");
     if (find(itemId)?.transcribe.status !== "done") return refused("notAllowed");
-    update(itemId, ({ reused: _r, artifact: _a, browserPrepared: _b, summaryIssue: _s, ...it }) => ({
+    update(itemId, ({ reused: _r, artifact: _a, browserPrepared: _b, summaryIssue: _s, detectedLanguage: _d, ...it }) => ({
       ...it,
+      ...(language !== undefined && { language }),
       noSpeech: undefined,
       madeBy: undefined,
       madeByHost: undefined,

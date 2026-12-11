@@ -346,7 +346,12 @@
     "redo_hint": "Zapisywany jest nowy plik; poprzedni zostaje.",
     "saved_as": "Zapisano jako",
     "language": "Język filmu",
-    "details": "Szczegóły",
+    "detected": {
+      "line": "Rozpoznany język: {{language}}. Błędnie?",
+      "choose": "Wybierz język",
+      "run": "Zamień na tekst jeszcze raz"
+    },
+    "details":"Szczegóły",
     "reason": {
       "forbidden": "Strona odmówiła wydania pliku. Poczekaj kilka minut i spróbuj ponownie albo zaloguj się na stronie w ustawieniach.",
       "rateLimited": "Strona prosi o zwolnienie tempa. Poczekaj godzinę i spróbuj ponownie.",

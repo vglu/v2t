@@ -346,7 +346,12 @@
     "redo_hint": "Un nouveau fichier est écrit ; le précédent reste.",
     "saved_as": "Enregistré sous",
     "language": "Langue de la vidéo",
-    "details": "Détails",
+    "detected": {
+      "line": "Langue détectée : {{language}}. Ce n’est pas la bonne ?",
+      "choose": "Choisir la langue",
+      "run": "Reconvertir en texte"
+    },
+    "details":"Détails",
     "reason": {
       "forbidden": "Le site a refusé de donner le fichier. Attendez quelques minutes et réessayez, ou connectez-vous au site dans les réglages.",
       "rateLimited": "Le site demande de ralentir. Attendez une heure et réessayez.",

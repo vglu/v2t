@@ -53,6 +53,7 @@ fn saved() -> ProcessQueueItemResult {
         transcript_path: "C:\\Out\\a.txt".into(),
         summary: "Saved: C:\\Out\\a.txt".into(),
         brief_video: None,
+        detected_language: None,
     }
 }
 
