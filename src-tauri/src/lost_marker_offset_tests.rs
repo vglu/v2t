@@ -270,7 +270,7 @@ async fn loss_inside_an_accepted_clip_is_on_the_track_timeline() {
             minutes_recovered: 144_000.0 / 60_000.0,
         }
     );
-    // Until step M4a the marker text keeps the times of the whole clip loop.
+    // The clip loop lies inside the target, so its times are kept as they are.
     let (from, to) = (clip_from + 70_000, clip_from + 110_000);
     assert_eq!(clean.lost(), vec![collapsed(from, to, from + 5_000, to)]);
     assert_eq!(

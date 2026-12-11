@@ -679,7 +679,8 @@ fn replace_range(cues: Vec<Cue>, from_ms: u64, to_ms: u64, replacement: Vec<Cue>
     out
 }
 
-/// Cues overlapping `[from_ms, to_ms)`, cut to it. Lost spans keep their own times.
+/// Cues overlapping `[from_ms, to_ms)`, cut to it. A lost span is cut too, so
+/// its marker never claims audio outside the range.
 fn clip_to_range(cues: Vec<Cue>, from_ms: u64, to_ms: u64) -> Vec<Cue> {
     let to_ms = to_ms.max(from_ms.saturating_add(1));
     cues.into_iter()
@@ -694,6 +695,17 @@ fn clip_to_range(cues: Vec<Cue>, from_ms: u64, to_ms: u64) -> Vec<Cue> {
             }
             let start_ms = cue.start_ms().max(from_ms);
             let end_ms = cue.end_ms().min(to_ms).max(start_ms.saturating_add(1));
+            let cue = match cue {
+                Cue::Lost(span) => {
+                    let span_from = span.from_ms.max(from_ms);
+                    Cue::Lost(LostSpan {
+                        from_ms: span_from,
+                        to_ms: span.to_ms.min(to_ms).max(span_from),
+                        ..span
+                    })
+                }
+                speech => speech,
+            };
             Some(cue.with_times(start_ms, end_ms))
         })
         .collect()
@@ -830,15 +842,8 @@ fn accept_clip(clip: Vec<Cue>, clip_from: u64, span: LoopSpan) -> Option<Vec<Cue
     if stats.had_loops() && stats.lost_ms >= span.duration_ms() / 2 {
         return None;
     }
-    let accepted: Vec<Cue> = if stats.had_loops() {
-        // Until step M4a the lost spans of such a clip are dropped, as before.
-        collapsed
-            .into_iter()
-            .filter(|cue| matches!(cue, Cue::Speech(_)))
-            .collect()
-    } else {
-        clipped
-    };
+    // Small losses stay, inside the target (L5): nothing is dropped silently.
+    let accepted = if stats.had_loops() { collapsed } else { clipped };
     (!accepted.is_empty()).then_some(accepted)
 }
 

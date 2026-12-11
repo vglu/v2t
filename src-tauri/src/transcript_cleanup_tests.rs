@@ -199,7 +199,8 @@ async fn clip_is_collapsed_whole_before_it_is_cut_to_its_target() {
             seg(1_000, 2_000, "recovered speech"),
             seg(2_000, 3_000, "more speech"),
             seg(6_000, 7_000, "clip echo"),
-            seg(7_000, 9_000, &crate::timed_transcript::lost_loop_marker(6_000, 14_000)),
+            // Cut to the target since step M4a.
+            seg(7_000, 9_000, &crate::timed_transcript::lost_loop_marker(6_000, 9_000)),
             seg(9_000, 10_000, "important conclusion"),
         ]
     );
@@ -279,6 +280,63 @@ async fn target_with_a_tiny_clip_window_is_skipped() {
         vec![
             "Collapsed 1 ASR loop(s) (~0.0 min marked lost)",
             "ASR loop recovery: 1 span(s) — re-decoding ±60s clips…",
+        ]
+    );
+}
+
+/// Remainder of card 03: a loss inside an accepted clip stays inside the target
+/// it replaces, in its data and in its marker text.
+#[tokio::test]
+async fn clip_loss_stays_inside_its_target() {
+    let cancel = CancellationToken::new();
+    let mut clip = vec![seg(1_000, 3_000, "recovered speech")];
+    // The clip loop runs from 6 s to 14 s; the target ends at 9 s.
+    clip.extend((0..8).map(|i| seg(6_000 + i * 1_000, 7_000 + i * 1_000, "clip echo")));
+    let mut decoder = FakeRangeDecoder::new(
+        &cancel,
+        vec![((0, 1), Answer::Give(RangeDecode::Segments(clip)))],
+    );
+    let (transcript, _) = recover(&mut decoder, &cancel, &mut Vec::new()).await.unwrap();
+    assert_eq!(
+        transcript.segments,
+        vec![
+            seg(0, 1_000, "important introduction"),
+            seg(1_000, 3_000, "recovered speech"),
+            seg(6_000, 7_000, "clip echo"),
+            seg(7_000, 9_000, &crate::timed_transcript::lost_loop_marker(6_000, 9_000)),
+            seg(9_000, 10_000, "important conclusion"),
+        ]
+    );
+}
+
+/// L5: a loss the second collapse finds in an accepted clip is kept (cut to the
+/// target), not dropped.
+#[test]
+fn clip_loss_found_by_the_second_collapse_is_kept() {
+    let target = LoopSpan {
+        from_ms: 10_000,
+        to_ms: 30_000,
+    };
+    // Under eight cues the loop search finds nothing; the collapse still sees
+    // one word repeated inside a cue.
+    let clip = speech_cues(vec![
+        seg(10_000, 15_000, "first answer"),
+        seg(15_000, 17_000, "no no no no no no no no no"),
+        seg(17_000, 30_000, "second answer"),
+    ]);
+    let accepted = accept_clip(clip, 0, target).expect("clip accepted");
+    assert_eq!(
+        accepted,
+        vec![
+            Cue::Speech(seg(10_000, 15_000, "first answer")),
+            Cue::Lost(LostSpan {
+                from_ms: 15_000,
+                to_ms: 17_000,
+                cue_from_ms: 15_000,
+                cue_to_ms: 17_000,
+                kind: LostKind::Collapsed,
+            }),
+            Cue::Speech(seg(17_000, 30_000, "second answer")),
         ]
     );
 }
