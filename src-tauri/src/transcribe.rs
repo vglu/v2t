@@ -5,13 +5,18 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
-use crate::chunk_loop::{chunk_layout, ChunkCutter, FfmpegCutter};
+use crate::chunk_loop::{
+    chunk_layout, run_split, ChunkCutter, ChunkDecode, ChunkDecoder, ChunkSpec, ChunkingProfile,
+    FfmpegCutter, SplitRun,
+};
+use crate::decode_plan::HttpLaunch;
 use crate::pipeline::JOB_CANCELLED_MSG;
+use crate::transcript_cleanup::{ChunkBody, DecodedChunk};
 use crate::timed_transcript::{
     build_cues_from_words, chunk_checkpoint_set_key, merge_overlapping_chunk_transcripts,
-    plain_text_from_segments, read_timed_checkpoint, require_timed_segments_for_export, secs_to_ms,
+    plain_text_from_segments, require_timed_segments_for_export, secs_to_ms,
     sha256_file_hex, summarize_cue_quality, text_compression_ratio,
-    validate_segments_against_media_duration, write_timed_checkpoint, SegmentQualitySample,
+    validate_segments_against_media_duration, SegmentQualitySample,
     TimedSegment, TimedTranscript, TimedWord, CHUNK_OVERLAP_SECS, SEGMENT_END_DURATION_TOLERANCE_MS,
 };
 
@@ -579,7 +584,7 @@ pub fn build_chunk_checkpoint_key(
     ))
 }
 
-fn api_chunk_checkpoint_path(checkpoint_dir: &Path, i: u32, timed: bool) -> PathBuf {
+pub(crate) fn api_chunk_checkpoint_path(checkpoint_dir: &Path, i: u32, timed: bool) -> PathBuf {
     let ext = if timed { "json" } else { "txt" };
     checkpoint_dir.join(format!("chunk-{i}.{ext}"))
 }
@@ -598,7 +603,7 @@ pub fn cleanup_api_chunk_checkpoints(checkpoint_dir: &Path) {
     let _ = fs::remove_dir(checkpoint_dir);
 }
 
-fn read_plain_checkpoint(path: &Path) -> Result<Option<String>, String> {
+pub(crate) fn read_plain_checkpoint(path: &Path) -> Result<Option<String>, String> {
     match fs::read_to_string(path) {
         Ok(saved) if !saved.trim().is_empty() => Ok(Some(saved)),
         Ok(_) => Ok(None),
@@ -611,35 +616,31 @@ fn read_plain_checkpoint(path: &Path) -> Result<Option<String>, String> {
 ///
 /// `work_dir` holds temporary chunk WAV files. `checkpoint_dir` is a stable app-data
 /// cache keyed by content+settings so retries across unique work dirs can resume.
+///
+/// The request fields come from `launch` (the decode plan), the key from the job.
 #[allow(clippy::too_many_arguments)]
 pub async fn transcribe_wav_maybe_split(
     wav_path: &Path,
     ffmpeg: &Path,
     work_dir: &Path,
     checkpoint_dir: &Path,
-    base_url: &str,
-    model: &str,
+    launch: &HttpLaunch,
     api_key: &str,
-    language: Option<&str>,
-    export_webvtt: bool,
     cancel: &CancellationToken,
 ) -> Result<TimedTranscribeOutcome, String> {
     let mut cutter = FfmpegCutter {
         ffmpeg,
         wav: wav_path,
         cancel,
-        cut_failure: "ffmpeg chunk failed",
+        cut_failure: ChunkingProfile::http().cut_failure,
     };
     transcribe_wav_maybe_split_with(
         &mut cutter,
         wav_path,
         work_dir,
         checkpoint_dir,
-        base_url,
-        model,
+        launch,
         api_key,
-        language,
-        export_webvtt,
         cancel,
     )
     .await
@@ -652,23 +653,21 @@ async fn transcribe_wav_maybe_split_with<C: ChunkCutter>(
     wav_path: &Path,
     work_dir: &Path,
     checkpoint_dir: &Path,
-    base_url: &str,
-    model: &str,
+    launch: &HttpLaunch,
     api_key: &str,
-    language: Option<&str>,
-    export_webvtt: bool,
     cancel: &CancellationToken,
 ) -> Result<TimedTranscribeOutcome, String> {
+    let export_webvtt = launch.export_webvtt;
     let payload = pcm_payload_bytes(wav_path)?;
     let layout = chunk_layout(payload, export_webvtt);
     let duration_sec = layout.duration_sec;
     if !layout.split {
         let transcript = transcribe_wav_file(
             wav_path,
-            base_url,
-            model,
+            &launch.base_url,
+            &launch.model,
             api_key,
-            language,
+            launch.language.as_deref(),
             export_webvtt,
             cancel,
         )
@@ -695,61 +694,74 @@ async fn transcribe_wav_maybe_split_with<C: ChunkCutter>(
         });
     }
 
-    fs::create_dir_all(checkpoint_dir).map_err(|e| format!("create checkpoint dir: {e}"))?;
-    let mut chunks: Vec<(u64, TimedTranscript)> = Vec::new();
-
-    for spec in &layout.chunks {
-        let i = spec.index;
-        if cancel.is_cancelled() {
-            return Err(JOB_CANCELLED_MSG.to_string());
-        }
-        if i >= layout.max_chunks {
-            return Err("Chunk split safety limit exceeded".to_string());
-        }
-
-        let chunk_start_ms = spec.start_ms;
-        let checkpoint = api_chunk_checkpoint_path(checkpoint_dir, i, export_webvtt);
-
-        if export_webvtt {
-            if let Some((stored_start, saved)) = read_timed_checkpoint(&checkpoint)? {
-                let offset = if stored_start > 0 {
-                    stored_start
-                } else {
-                    chunk_start_ms
-                };
-                chunks.push((offset, saved));
-                continue;
-            }
-        } else if let Some(saved) = read_plain_checkpoint(&checkpoint)? {
-            chunks.push((chunk_start_ms, TimedTranscript::plain_text_only(saved)));
-            continue;
-        }
-
-        let chunk_path: PathBuf = work_dir.join(format!("v2t-api-chunk-{i}.wav"));
-        cutter.cut_chunk(spec, &chunk_path).await?;
-
-        let piece = transcribe_wav_file(
-            &chunk_path,
-            base_url,
-            model,
-            api_key,
-            language,
+    let mut decoder = HttpChunkDecoder {
+        launch,
+        api_key,
+        cancel,
+    };
+    let split = run_split(
+        SplitRun {
+            layout: &layout,
+            profile: ChunkingProfile::http(),
             export_webvtt,
+            work_dir,
+            checkpoint_dir,
             cancel,
+        },
+        cutter,
+        &mut decoder,
+    )
+    .await?;
+    finish_http_chunks(split.chunks, export_webvtt, duration_sec, checkpoint_dir)
+}
+
+/// Production [`ChunkDecoder`] of the HTTP engine: one request per chunk, and the
+/// provider's answer must carry timed segments when WebVTT is asked for.
+struct HttpChunkDecoder<'a> {
+    launch: &'a HttpLaunch,
+    api_key: &'a str,
+    cancel: &'a CancellationToken,
+}
+
+impl ChunkDecoder for HttpChunkDecoder<'_> {
+    async fn decode_chunk(&mut self, wav: &Path, _spec: &ChunkSpec) -> Result<ChunkDecode, String> {
+        let piece = transcribe_wav_file(
+            wav,
+            &self.launch.base_url,
+            &self.launch.model,
+            self.api_key,
+            self.launch.language.as_deref(),
+            self.launch.export_webvtt,
+            self.cancel,
         )
         .await?;
-        require_timed_segments_for_export(&piece, export_webvtt, "HTTP API")?;
-
-        if export_webvtt {
-            write_timed_checkpoint(&checkpoint, &piece, chunk_start_ms)?;
-        } else {
-            crate::settings_file::write_atomic(&checkpoint, piece.text.as_bytes())
-                .map_err(|e| format!("write checkpoint: {e}"))?;
-        }
-        chunks.push((chunk_start_ms, piece));
-        let _ = fs::remove_file(&chunk_path);
+        require_timed_segments_for_export(&piece, self.launch.export_webvtt, "HTTP API")?;
+        Ok(ChunkDecode {
+            transcript: piece,
+            samples: Vec::new(),
+            runs: Vec::new(),
+        })
     }
+}
 
+/// Joins the chunks of an HTTP run (the provider's text rules, not the local
+/// cleanup: owner decision "c" of card 14) and builds the outcome.
+fn finish_http_chunks(
+    chunks: Vec<DecodedChunk>,
+    export_webvtt: bool,
+    duration_sec: f64,
+    checkpoint_dir: &Path,
+) -> Result<TimedTranscribeOutcome, String> {
+    let chunks: Vec<(u64, TimedTranscript)> = chunks
+        .into_iter()
+        .map(|chunk| {
+            let transcript = match chunk.body {
+                ChunkBody::Timed(transcript) => transcript,
+                ChunkBody::Plain(text) => TimedTranscript::plain_text_only(text),
+            };
+            (chunk.start_ms, transcript)
+        })
+        .collect();
     let transcript = if export_webvtt {
         let overlap_ms = secs_to_ms(CHUNK_OVERLAP_SECS);
         merge_overlapping_chunk_transcripts(chunks, overlap_ms)?
@@ -794,7 +806,9 @@ mod http_wire_g0_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::timed_transcript::{merge_chunk_transcripts, write_timed_checkpoint};
+    use crate::timed_transcript::{
+        merge_chunk_transcripts, read_timed_checkpoint, write_timed_checkpoint,
+    };
 
     /// Answers 429 once, then succeeds; returns how long the client took.
     async fn time_one_rate_limit(retry_after: Option<u64>) -> Duration {

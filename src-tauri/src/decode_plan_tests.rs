@@ -100,9 +100,8 @@ fn one_plan_gives_key_launch_and_provenance() {
                 let tdrz = plan.tdrz();
                 assert_eq!(launch.tdrz, tdrz, "{name}: P3");
                 assert_eq!(launch.model.id == "small.en-tdrz", tdrz, "{name}: P3");
-                assert_eq!(
+                assert!(
                     key.provider_scope.contains(if tdrz { ":tdrz:" } else { ":plain:" }),
-                    true,
                     "{name}: P3 {}",
                     key.provider_scope
                 );

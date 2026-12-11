@@ -1280,11 +1280,8 @@ pub async fn run_transcribe_stage(
                             &ffmpeg_pb,
                             &work_dir,
                             &checkpoint_dir,
-                            &launch.base_url,
-                            &launch.model,
+                            &launch,
                             &settings.api_key,
-                            launch.language.as_deref(),
-                            launch.export_webvtt,
                             &cancel,
                         )
                         .await

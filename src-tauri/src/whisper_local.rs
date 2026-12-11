@@ -1676,7 +1676,7 @@ pub async fn transcribe_wav_maybe_split_whisper(
     outcome_from(clean, Some(checkpoint_dir.to_path_buf()), runs)
 }
 
-fn chunk_body(transcript: TimedTranscript, export_webvtt: bool) -> ChunkBody {
+pub(crate) fn chunk_body(transcript: TimedTranscript, export_webvtt: bool) -> ChunkBody {
     if export_webvtt {
         ChunkBody::Timed(transcript)
     } else {
@@ -1685,25 +1685,61 @@ fn chunk_body(transcript: TimedTranscript, export_webvtt: bool) -> ChunkBody {
 }
 
 /// A chunk an earlier run of this job saved (raw decoder output), placed where
-/// that run cut it.
+/// that run cut it, with the decoder runs that made it.
+pub(crate) fn read_resumed_chunk(
+    checkpoint: &Path,
+    export_webvtt: bool,
+    duration_ms: u64,
+) -> Result<Option<crate::chunk_loop::ResumedChunk>, String> {
+    let Some(saved) = read_whisper_checkpoint(checkpoint, export_webvtt)? else {
+        return Ok(None);
+    };
+    Ok(Some(crate::chunk_loop::ResumedChunk {
+        chunk: DecodedChunk {
+            start_ms: saved.chunk_start_ms,
+            duration_ms,
+            body: chunk_body(saved.transcript, export_webvtt),
+            samples: Vec::new(),
+        },
+        runs: saved.decode_runs,
+    }))
+}
+
+/// [`read_resumed_chunk`] for the loop that keeps its runs in `runs`.
 fn resumed_chunk(
     checkpoint: &Path,
     export_webvtt: bool,
     duration_ms: u64,
     runs: &DecodeRuns,
 ) -> Result<Option<DecodedChunk>, String> {
-    let Some(saved) = read_whisper_checkpoint(checkpoint, export_webvtt)? else {
+    let Some(resumed) = read_resumed_chunk(checkpoint, export_webvtt, duration_ms)? else {
         return Ok(None);
     };
     runs.lock()
         .map_err(|e| format!("Decode provenance lock failed: {e}"))?
-        .extend(saved.decode_runs);
-    Ok(Some(DecodedChunk {
-        start_ms: saved.chunk_start_ms,
-        duration_ms,
-        body: chunk_body(saved.transcript, export_webvtt),
-        samples: Vec::new(),
-    }))
+        .extend(resumed.runs);
+    Ok(Some(resumed.chunk))
+}
+
+/// Saves a decoded chunk: the raw transcript, where it was cut and the runs that made it.
+pub(crate) fn write_chunk_checkpoint(
+    path: &Path,
+    transcript: &TimedTranscript,
+    chunk_start_ms: u64,
+    decode_runs: &[AsrDecodeRun],
+    export_webvtt: bool,
+) -> Result<(), String> {
+    write_whisper_checkpoint(
+        path,
+        &WhisperCheckpoint {
+            transcript: transcript.clone(),
+            chunk_start_ms,
+            decode_runs: decode_runs.to_vec(),
+            plain_timed_fallback: export_webvtt
+                && !transcript.text.trim().is_empty()
+                && transcript.segments.is_empty(),
+        },
+    )
 }
 
 /// The request for [`transcript_cleanup`], with the lengths computed as before it.
@@ -1928,7 +1964,7 @@ struct WhisperCheckpoint {
     plain_timed_fallback: bool,
 }
 
-fn whisper_chunk_checkpoint_path(checkpoint_dir: &Path, i: u32) -> PathBuf {
+pub(crate) fn whisper_chunk_checkpoint_path(checkpoint_dir: &Path, i: u32) -> PathBuf {
     checkpoint_dir.join(format!("chunk-{i}.json"))
 }
 

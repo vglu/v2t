@@ -7,6 +7,7 @@
 //! without), the texts of their errors, and resume from a plain `.txt` set.
 
 use super::*;
+use crate::decode_plan::HttpLaunch;
 use crate::timed_transcript::{read_timed_checkpoint, write_timed_checkpoint};
 
 const WAV_HEADER_BYTES: u64 = 64;
@@ -217,11 +218,13 @@ async fn g0_f_http_plain_resume_joins_the_txt_checkpoints() {
         &dir.path().join("no-ffmpeg.exe"),
         dir.path(),
         &checkpoints,
-        "http://127.0.0.1:9/v1",
-        "whisper-1",
+        &HttpLaunch {
+            base_url: "http://127.0.0.1:9/v1".to_string(),
+            model: "whisper-1".to_string(),
+            language: None,
+            export_webvtt: false,
+        },
         "test-key",
-        None,
-        false,
         &CancellationToken::new(),
     )
     .await

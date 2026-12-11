@@ -9,7 +9,8 @@
 
 use super::*;
 use crate::timed_transcript::{
-    format_webvtt, lost_loop_marker, plain_text_from_segments_with_stamps, TXT_PARAGRAPH_STAMP_MS,
+    format_webvtt, lost_loop_marker, plain_text_from_segments_with_stamps, read_timed_checkpoint,
+    write_timed_checkpoint, TXT_PARAGRAPH_STAMP_MS,
 };
 
 const WAV_HEADER_BYTES: u64 = 64;
@@ -22,6 +23,17 @@ fn seg(start_ms: u64, end_ms: u64, text: &str) -> TimedSegment {
         end_ms,
         text: text.to_string(),
         speaker: None,
+    }
+}
+
+/// The request fields of the HTTP engine for these tests: the provider at `base_url`,
+/// model `whisper-1`, no language.
+fn http_launch(base_url: &str, export_webvtt: bool) -> HttpLaunch {
+    HttpLaunch {
+        base_url: base_url.to_string(),
+        model: "whisper-1".to_string(),
+        language: None,
+        export_webvtt,
     }
 }
 
@@ -120,11 +132,8 @@ async fn http_engine_returns_loops_uncollapsed() {
         &dir.path().join("no-ffmpeg.exe"),
         dir.path(),
         &checkpoints,
-        &base,
-        "whisper-1",
+        &http_launch(&base, true),
         "test-key",
-        None,
-        true,
         &CancellationToken::new(),
     )
     .await
@@ -252,11 +261,8 @@ async fn http_overlap_duplicates_are_dropped_and_loops_kept() {
         &dir.path().join("no-ffmpeg.exe"),
         dir.path(),
         &checkpoints,
-        "http://127.0.0.1:9/v1",
-        "whisper-1",
+        &http_launch("http://127.0.0.1:9/v1", true),
         "test-key",
-        None,
-        true,
         &CancellationToken::new(),
     )
     .await
@@ -430,11 +436,8 @@ async fn http_fresh_run_cuts_requests_and_writes_checkpoints() {
         &wav,
         dir.path(),
         &checkpoints,
-        &base,
-        "whisper-1",
+        &http_launch(&base, true),
         "test-key",
-        None,
-        true,
         &CancellationToken::new(),
     )
     .await
@@ -522,6 +525,66 @@ null
     );
 }
 
+/// Suite item 11 (card 15): the real HTTP decoder asks the provider only for the
+/// chunk without a checkpoint, and the result equals the fresh run's bytes.
+#[tokio::test]
+async fn http_partial_resume_asks_for_the_missing_chunk_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let wav = wav_of(dir.path(), 600_000);
+    let checkpoints = dir.path().join("checkpoints");
+    let mut late: Vec<(f64, f64, &str)> = vec![(5.0, 9.0, "final words")];
+    for i in 0..8 {
+        late.push((20.0 + f64::from(i) * 5.0, 25.0 + f64::from(i) * 5.0, "thank you for watching"));
+    }
+    let bodies = vec![
+        verbose(&[
+            (10.0, 14.0, "opening"),
+            (262.0, 266.0, "we move to hiring"),
+            (280.0, 284.0, "the tail of chunk one"),
+        ]),
+        verbose(&[
+            (7.0, 11.0, "we move to hiring"),
+            (25.8, 29.8, "The tail of chunk ONE"),
+            (40.0, 44.0, "filled from the next chunk"),
+        ]),
+        verbose(&late),
+    ];
+    let (base, server) = serve_many(bodies.clone()).await;
+    let mut cutter = RecordingCutter::default();
+    let launch = http_launch(&base, true);
+    let fresh = transcribe_wav_maybe_split_with(
+        &mut cutter,
+        &wav,
+        dir.path(),
+        &checkpoints,
+        &launch,
+        "test-key",
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(server.await.unwrap(), 3);
+
+    // Chunk 1 is lost; the provider is asked once, for chunk 1 alone.
+    std::fs::remove_file(checkpoints.join("chunk-1.json")).unwrap();
+    let (base, server) = serve_many(vec![bodies[1].clone()]).await;
+    let mut cutter = RecordingCutter::default();
+    let resumed = transcribe_wav_maybe_split_with(
+        &mut cutter,
+        &wav,
+        dir.path(),
+        &checkpoints,
+        &http_launch(&base, true),
+        "test-key",
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(server.await.unwrap(), 1);
+    assert_eq!(cutter.cuts, ["1 255.000"]);
+    assert_eq!(snapshot(&resumed), snapshot(&fresh));
+}
+
 #[tokio::test]
 async fn http_resume_reads_checkpoints_in_their_current_shape() {
     let dir = tempfile::tempdir().unwrap();
@@ -550,11 +613,8 @@ async fn http_resume_reads_checkpoints_in_their_current_shape() {
         &dir.path().join("no-ffmpeg.exe"),
         dir.path(),
         &checkpoints,
-        "http://127.0.0.1:9/v1",
-        "whisper-1",
+        &http_launch("http://127.0.0.1:9/v1", true),
         "test-key",
-        None,
-        true,
         &CancellationToken::new(),
     )
     .await
