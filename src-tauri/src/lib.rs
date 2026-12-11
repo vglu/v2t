@@ -39,6 +39,7 @@ pub mod brief_pipeline;
 pub mod brief_provider;
 mod cancel_registry;
 mod castbox;
+mod chunk_loop;
 mod close_guard;
 // `resolve` and `busy_guard` are joined to the pipeline by cards 112/114/115.
 mod components;
@@ -46,6 +47,9 @@ mod components_commands;
 mod component_fault;
 #[cfg(test)]
 mod component_fault_tests;
+#[cfg(test)]
+mod decode_matrix_tests;
+mod decode_plan;
 pub mod deps;
 mod diarize;
 mod doc_extract;

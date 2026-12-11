@@ -9,6 +9,7 @@ use crate::audio_save;
 use crate::brief_pipeline;
 use crate::cancel_registry::JobCancelRegistry;
 use crate::castbox;
+use crate::decode_plan::{DecodePlan, EngineKind};
 use crate::deps;
 use crate::diarize;
 use crate::effective_settings::{effective_settings, unmet_requests, SourceKind};
@@ -26,12 +27,12 @@ use crate::progress::{
 };
 use crate::settings::{AppSettings, BriefFailPolicy, TranscriptionMode};
 use crate::subs;
+#[cfg(test)]
+use crate::timed_transcript::AsrProvenance;
 use crate::timed_transcript::{
-    sha256_file_hex, transcript_content_hash, write_transcript_pair, AsrProvenance,
-    TimedTranscript,
+    sha256_file_hex, transcript_content_hash, write_transcript_pair, TimedTranscript,
 };
 use crate::transcribe;
-use crate::whisper_catalog;
 use crate::whisper_local;
 use crate::yt_dlp_args::{YtDlpArgs, YtDlpConfigFiles};
 use crate::yt_dlp_error;
@@ -84,7 +85,9 @@ pub struct ProcessQueueItemResult {
 }
 
 /// The language local whisper detected, kept only when the record had none chosen (card 135).
+/// `plan` is the decode plan of the track; the browser engine has none.
 fn detected_language_for_record(
+    plan: Option<&DecodePlan>,
     settings: &AppSettings,
     runs: &[crate::timed_transcript::AsrDecodeRun],
 ) -> Option<String> {
@@ -92,10 +95,25 @@ fn detected_language_for_record(
         .language
         .as_deref()
         .is_none_or(|l| l.trim().is_empty());
-    if !auto || settings.transcription_mode != TranscriptionMode::LocalWhisper {
+    if !auto || !plan.is_some_and(DecodePlan::is_local) {
         return None;
     }
     whisper_local::record_detected_language(runs)
+}
+
+/// The decode plan of a track: none for the in-app engine, which the Transcribe
+/// stage answers with an error of its own; for the others an unknown model or a
+/// missing catalog entry fails here.
+fn decode_plan_for_track(
+    settings: &AppSettings,
+    vad_model: Option<&Path>,
+) -> Result<Option<DecodePlan>, String> {
+    match settings.transcription_mode {
+        TranscriptionMode::BrowserWhisper => Ok(None),
+        TranscriptionMode::HttpApi | TranscriptionMode::LocalWhisper => {
+            DecodePlan::from_settings(settings, vad_model).map(Some)
+        }
+    }
 }
 
 /// All data produced by the Acquire stage that the Transcribe stage needs.
@@ -352,10 +370,9 @@ fn write_browser_track_result(
 fn resolve_stable_checkpoint_dir(
     app: &tauri::AppHandle,
     wav_path: &Path,
-    settings: &AppSettings,
-    vad_model: Option<&Path>,
+    plan: &DecodePlan,
 ) -> Result<PathBuf, String> {
-    let key = stable_checkpoint_key(wav_path, settings, vad_model)?;
+    let key = plan.checkpoint_key(wav_path)?;
     let dir = app
         .path()
         .app_data_dir()
@@ -363,78 +380,6 @@ fn resolve_stable_checkpoint_dir(
         .join("chunk-checkpoints")
         .join(key);
     Ok(dir)
-}
-
-fn stable_checkpoint_key(
-    wav_path: &Path,
-    settings: &AppSettings,
-    vad_model: Option<&Path>,
-) -> Result<String, String> {
-    use crate::timed_transcript::{normalize_http_provider_scope, LOCAL_WHISPER_PROVIDER_SCOPE};
-
-    let use_tdrz = local_label_speakers(settings);
-    let (mode, provider_scope, model) = match settings.transcription_mode {
-        TranscriptionMode::HttpApi => (
-            "httpApi",
-            normalize_http_provider_scope(&settings.api_base_url),
-            settings.api_model.as_str(),
-        ),
-        TranscriptionMode::LocalWhisper => (
-            "localWhisper",
-            // Legacy keys cannot distinguish pyannote from tinydiarize. Leave the old
-            // directories untouched and start a fresh, mode-specific checkpoint set.
-            // v5 (card 14): chunk checkpoints hold the raw decode, not a collapsed one.
-            format!(
-                "{LOCAL_WHISPER_PROVIDER_SCOPE}:v5:{}:{}",
-                if use_tdrz { "tdrz" } else { "plain" },
-                match vad_model {
-                    Some(path) => sha256_file_hex(path)?,
-                    None => "no-vad".to_string(),
-                }
-            ),
-            local_whisper_model(settings, use_tdrz)?.id,
-        ),
-        TranscriptionMode::BrowserWhisper => (
-            "browserWhisper",
-            "browserWhisper".to_string(),
-            settings.whisper_model.as_str(),
-        ),
-    };
-    let language_for_key = if use_tdrz {
-        Some("en")
-    } else {
-        settings.language.as_deref()
-    };
-    transcribe::build_chunk_checkpoint_key(
-        wav_path,
-        mode,
-        &provider_scope,
-        model,
-        language_for_key,
-        settings.export_webvtt,
-    )
-}
-
-/// Whether tinydiarize runs. False unless the mode is local Whisper.
-fn local_label_speakers(settings: &AppSettings) -> bool {
-    effective_settings(settings, SourceKind::File).label_speakers
-}
-
-fn local_whisper_model(
-    settings: &AppSettings,
-    label_speakers: bool,
-) -> Result<&'static whisper_catalog::WhisperModelCatalogEntry, String> {
-    if label_speakers {
-        whisper_catalog::catalog_entry("small.en-tdrz")
-            .ok_or_else(|| "Speaker labels require catalog model 'small.en-tdrz'".to_string())
-    } else {
-        whisper_catalog::catalog_entry(&settings.whisper_model).ok_or_else(|| {
-            format!(
-                "Unknown whisper model '{}' (pick a model in Settings)",
-                settings.whisper_model
-            )
-        })
-    }
 }
 
 /// Write browser/WASM results as a transcript pair when `export_webvtt` is set.
@@ -1319,27 +1264,31 @@ pub async fn run_transcribe_stage(
         } else {
             None
         };
-        let checkpoint_dir =
-            resolve_stable_checkpoint_dir(&app, wav_path, &settings, vad_model.as_deref())?;
+        // The key, every launch and the provenance of this track come from one plan.
+        let decode_plan = decode_plan_for_track(&settings, vad_model.as_deref())?;
 
         let transcribe_result: Result<transcribe::TimedTranscribeOutcome, String> =
-            match settings.transcription_mode {
-                TranscriptionMode::HttpApi => {
-                    transcribe::transcribe_wav_maybe_split(
-                        wav_path,
-                        &ffmpeg_pb,
-                        &work_dir,
-                        &checkpoint_dir,
-                        &settings.api_base_url,
-                        &settings.api_model,
-                        &settings.api_key,
-                        lang,
-                        settings.export_webvtt,
-                        &cancel,
-                    )
-                    .await
-                }
-                TranscriptionMode::LocalWhisper => {
+            match decode_plan.as_ref() {
+                None => Err(crate::decode_plan::BROWSER_HAS_NO_PLAN.to_string()),
+                Some(track_plan) => {
+                    let checkpoint_dir = resolve_stable_checkpoint_dir(&app, wav_path, track_plan)?;
+                    match track_plan.kind() {
+                EngineKind::Http => match track_plan.http_launch() {
+                    Some(launch) => {
+                        transcribe::transcribe_wav_maybe_split(
+                            wav_path,
+                            &ffmpeg_pb,
+                            &work_dir,
+                            &checkpoint_dir,
+                            &launch,
+                            &settings.api_key,
+                            &cancel,
+                        )
+                        .await
+                    }
+                    None => Err("Decode plan has no HTTP launch".to_string()),
+                },
+                EngineKind::Local => {
                     async {
                         let models_dir = model_download::resolve_models_dir(
                             &app,
@@ -1348,7 +1297,7 @@ pub async fn run_transcribe_stage(
                         std::fs::create_dir_all(&models_dir)
                             .map_err(|e| format!("create models dir: {e}"))?;
                         let diarize_on = diarize::diarize_speakers_effective(&settings);
-                        let label_speakers = local_label_speakers(&settings);
+                        let label_speakers = track_plan.tdrz();
                         if diarize_on && settings.label_speakers {
                             pipeline::emit_pipeline_text(
                                 &sink,
@@ -1367,8 +1316,11 @@ pub async fn run_transcribe_stage(
                                 "Speaker labels skipped: tinydiarize is English-only (needs language = English). WebVTT timed cues are still written; only Person 1/2 tags are omitted. Transcription continues with your selected language/model.",
                             );
                         }
-                        let entry = local_whisper_model(&settings, label_speakers)?;
-                        let model_path = models_dir.join(entry.file_name);
+                        let launch = track_plan
+                            .whisper_launch(&models_dir)
+                            .ok_or_else(|| "Decode plan has no whisper launch".to_string())?;
+                        let entry = launch.model;
+                        let model_path = launch.model_path.clone();
                         if label_speakers {
                             if !model_path.is_file() {
                                 return Err(
@@ -1413,14 +1365,10 @@ pub async fn run_transcribe_stage(
                         whisper_local::transcribe_wav_maybe_split_whisper(
                             wav_path,
                             &cli,
-                            &model_path,
-                            vad_model.as_deref(),
+                            &launch,
                             &ffmpeg_pb,
                             &work_dir,
                             &checkpoint_dir,
-                            lang,
-                            settings.export_webvtt,
-                            label_speakers,
                             &cancel,
                             &sink,
                             &app,
@@ -1431,8 +1379,7 @@ pub async fn run_transcribe_stage(
                     }
                     .await
                 }
-                TranscriptionMode::BrowserWhisper => {
-                    Err("BrowserWhisper cannot be used in the Transcribe stage directly".to_string())
+                    }
                 }
             };
 
@@ -1449,7 +1396,11 @@ pub async fn run_transcribe_stage(
         };
 
         if detected_language.is_none() {
-            detected_language = detected_language_for_record(&settings, &outcome.asr_decode_runs);
+            detected_language = detected_language_for_record(
+                decode_plan.as_ref(),
+                &settings,
+                &outcome.asr_decode_runs,
+            );
         }
 
         let transcript = if diarize::diarize_speakers_effective(&settings) {
@@ -1508,7 +1459,9 @@ pub async fn run_transcribe_stage(
                 .and_then(|r| r.original_title.as_deref())
                 .filter(|s| !s.is_empty())
                 .unwrap_or(display_label.as_str());
-            let provenance = build_asr_provenance(&settings, lang, &outcome.asr_decode_runs)?;
+            let provenance = decode_plan
+                .as_ref()
+                .map(|p| p.provenance(&outcome.asr_decode_runs));
             Some(media_info::build_document_with_asr(
                 title_for_info,
                 &source,
@@ -1525,14 +1478,14 @@ pub async fn run_transcribe_stage(
                 outcome.asr_loop_quality.clone(),
                 outcome.asr_vad.clone(),
                 outcome.asr_cue_quality.clone(),
-                Some(provenance),
+                provenance,
                 Some(transcript_content_hash(&transcript.text)),
                 source_hash.clone(),
             ))
         } else {
             None
         };
-        if settings.transcription_mode == TranscriptionMode::LocalWhisper && cancel.is_cancelled() {
+        if decode_plan.as_ref().is_some_and(DecodePlan::is_local) && cancel.is_cancelled() {
             return Err(pipeline::JOB_CANCELLED_MSG.to_string());
         }
         write_planned_track(
@@ -1547,15 +1500,7 @@ pub async fn run_transcribe_stage(
 
         // Cleanup stable checkpoints only after the required output pair is saved.
         if let Some(dir) = outcome.chunk_checkpoint_dir.as_ref() {
-            match settings.transcription_mode {
-                TranscriptionMode::HttpApi => {
-                    transcribe::cleanup_api_chunk_checkpoints(dir);
-                }
-                TranscriptionMode::LocalWhisper => {
-                    whisper_local::cleanup_whisper_chunk_checkpoints(dir);
-                }
-                TranscriptionMode::BrowserWhisper => {}
-            }
+            crate::chunk_loop::cleanup_chunk_checkpoints(dir);
         }
 
         emit_subtask_status(&sink, &job_id, track, "done", None);
@@ -2605,80 +2550,9 @@ fn prepare_browser_tracks(
     Ok(tracks)
 }
 
-fn build_asr_provenance(
-    settings: &AppSettings,
-    language: Option<&str>,
-    runs: &[crate::timed_transcript::AsrDecodeRun],
-) -> Result<AsrProvenance, String> {
-    let (mode, model) = match settings.transcription_mode {
-        TranscriptionMode::LocalWhisper => (
-            "localWhisper".to_string(),
-            local_whisper_model(settings, local_label_speakers(settings))?
-                .id
-                .to_string(),
-        ),
-        TranscriptionMode::HttpApi => ("httpApi".to_string(), settings.api_model.clone()),
-        TranscriptionMode::BrowserWhisper => (
-            "browserWhisper".to_string(),
-            settings.whisper_model.trim().to_string(),
-        ),
-    };
-    let selected: Vec<_> = runs.iter().filter(|run| run.selected).collect();
-    let first = selected.first().copied();
-    let temperature = first.and_then(|first| {
-        selected.iter()
-            .all(|run| run.temperature == first.temperature)
-            .then_some(first.temperature)
-    });
-    let vad_enabled = first.and_then(|first| {
-        selected.iter()
-            .all(|run| run.vad_enabled == first.vad_enabled)
-            .then_some(first.vad_enabled)
-    });
-    let vad_model = first.and_then(|first| {
-        selected.iter()
-            .all(|run| run.vad_model == first.vad_model)
-            .then(|| first.vad_model.clone())
-            .flatten()
-    });
-    let vad_min_speech_ms = first.and_then(|first| {
-        selected.iter()
-            .all(|run| run.vad_min_speech_ms == first.vad_min_speech_ms)
-            .then_some(first.vad_min_speech_ms)
-            .flatten()
-    });
-    let condition_on_previous_text = first.and_then(|first| {
-        selected.iter()
-            .all(|run| run.condition_on_previous_text == first.condition_on_previous_text)
-            .then_some(first.condition_on_previous_text)
-    });
-    let suppress_nst = first.and_then(|first| {
-        selected.iter()
-            .all(|run| run.suppress_nst == first.suppress_nst)
-            .then_some(first.suppress_nst)
-    });
-    Ok(AsrProvenance {
-        mode,
-        model,
-        language: if local_label_speakers(settings) {
-            Some("en".to_string())
-        } else {
-            language
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_string)
-        },
-        temperature,
-        condition_on_previous_text,
-        suppress_nst,
-        vad_enabled,
-        vad_model,
-        vad_min_speech_ms,
-        seed: None,
-        export_webvtt: settings.export_webvtt,
-        decode_runs: runs.to_vec(),
-    })
-}
+#[cfg(test)]
+#[path = "job_g0_tests.rs"]
+mod job_g0_tests;
 
 #[cfg(test)]
 #[path = "acquire_wire_tests.rs"]
@@ -2708,6 +2582,33 @@ mod stage_failure_tests;
 #[path = "silent_effects_tests.rs"]
 mod silent_effects_tests;
 
+/// Test helpers over the decode plan: the checkpoint key and the provenance of
+/// `settings` as the job builds them.
+#[cfg(test)]
+fn stable_checkpoint_key(
+    wav_path: &Path,
+    settings: &AppSettings,
+    vad_model: Option<&Path>,
+) -> Result<String, String> {
+    DecodePlan::from_settings(settings, vad_model)?.checkpoint_key(wav_path)
+}
+
+#[cfg(test)]
+fn plan_model(settings: &AppSettings) -> String {
+    DecodePlan::from_settings(settings, None)
+        .unwrap()
+        .provenance(&[])
+        .model
+}
+
+#[cfg(test)]
+fn build_asr_provenance(
+    settings: &AppSettings,
+    runs: &[crate::timed_transcript::AsrDecodeRun],
+) -> Result<AsrProvenance, String> {
+    Ok(DecodePlan::from_settings(settings, None)?.provenance(runs))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2731,20 +2632,10 @@ mod tests {
             ..AppSettings::default()
         };
         assert!(diarize::diarize_speakers_effective(&settings));
-        assert_eq!(
-            local_whisper_model(&settings, local_label_speakers(&settings))
-                .unwrap()
-                .id,
-            "base"
-        );
+        assert_eq!(plan_model(&settings), "base");
         let base_key = stable_checkpoint_key(&wav, &settings, None).unwrap();
         settings.whisper_model = "large-v3-turbo".into();
-        assert_eq!(
-            local_whisper_model(&settings, local_label_speakers(&settings))
-                .unwrap()
-                .id,
-            "large-v3-turbo"
-        );
+        assert_eq!(plan_model(&settings), "large-v3-turbo");
         assert_ne!(
             base_key,
             stable_checkpoint_key(&wav, &settings, None).unwrap()
@@ -2822,7 +2713,8 @@ mod tests {
             whisper_model: "base".into(),
             ..AppSettings::default()
         };
-        let model = local_whisper_model(&local, false).unwrap().id;
+        let model = plan_model(&local);
+        let model = model.as_str();
         let local_key_with = |version: &str| {
             transcribe::build_chunk_checkpoint_key(
                 &wav,
@@ -2874,14 +2766,18 @@ mod tests {
             language: None,
             ..AppSettings::default()
         };
-        assert_eq!(detected_language_for_record(&settings, &runs).as_deref(), Some("ru"));
+        let record = |settings: &AppSettings| {
+            let plan = decode_plan_for_track(settings, None).unwrap();
+            detected_language_for_record(plan.as_ref(), settings, &runs)
+        };
+        assert_eq!(record(&settings).as_deref(), Some("ru"));
         settings.language = Some("  ".into());
-        assert_eq!(detected_language_for_record(&settings, &runs).as_deref(), Some("ru"));
+        assert_eq!(record(&settings).as_deref(), Some("ru"));
         settings.language = Some("uk".into());
-        assert_eq!(detected_language_for_record(&settings, &runs), None);
+        assert_eq!(record(&settings), None);
         settings.language = None;
         settings.transcription_mode = TranscriptionMode::HttpApi;
-        assert_eq!(detected_language_for_record(&settings, &runs), None);
+        assert_eq!(record(&settings), None);
 
         let result = ProcessQueueItemResult {
             transcript_path: "a.txt".into(),
@@ -2905,21 +2801,15 @@ mod tests {
             whisper_model: "base".into(),
             ..AppSettings::default()
         };
-        let provenance =
-            build_asr_provenance(&settings, settings.language.as_deref(), &[]).unwrap();
+        let provenance = build_asr_provenance(&settings, &[]).unwrap();
         assert_eq!(provenance.model, "small.en-tdrz");
         assert_eq!(provenance.language.as_deref(), Some("en"));
         settings.diarize_speakers = true;
         settings.hf_token = "test-token".into();
         settings.diarize_python_path = Some("python".into());
-        assert_eq!(
-            build_asr_provenance(&settings, Some("en"), &[])
-                .unwrap()
-                .model,
-            "base"
-        );
+        assert_eq!(build_asr_provenance(&settings, &[]).unwrap().model, "base");
         settings.export_webvtt = false;
-        let provenance = build_asr_provenance(&settings, Some("en"), &[]).unwrap();
+        let provenance = build_asr_provenance(&settings, &[]).unwrap();
         assert_eq!(provenance.suppress_nst, None);
         let run = crate::timed_transcript::AsrDecodeRun {
             temperature: 0.0,
@@ -2932,7 +2822,7 @@ mod tests {
             vad_min_speech_ms: None,
             detected_language: None,
         };
-        let provenance = build_asr_provenance(&settings, Some("en"), &[run]).unwrap();
+        let provenance = build_asr_provenance(&settings, &[run]).unwrap();
         assert_eq!(provenance.suppress_nst, Some(true));
     }
 
@@ -2967,7 +2857,7 @@ mod tests {
                 detected_language: None,
             },
         ];
-        let provenance = build_asr_provenance(&settings, None, &runs).unwrap();
+        let provenance = build_asr_provenance(&settings, &runs).unwrap();
         assert_eq!(provenance.temperature, None);
         assert_eq!(provenance.vad_enabled, None);
         assert_eq!(provenance.decode_runs, runs);
@@ -2976,7 +2866,7 @@ mod tests {
         assert!(json["vadEnabled"].is_null());
         assert_eq!(json["decodeRuns"][1]["temperature"], 0.2);
         assert_eq!(json["decodeRuns"][1]["vadMinSpeechMs"], 400);
-        let single = build_asr_provenance(&settings, None, &runs[1..]).unwrap();
+        let single = build_asr_provenance(&settings, &runs[1..]).unwrap();
         assert_eq!(single.temperature, Some(0.2));
         assert_eq!(single.suppress_nst, Some(true));
         assert_eq!(single.vad_enabled, Some(true));
@@ -2984,7 +2874,7 @@ mod tests {
         assert_eq!(single.vad_min_speech_ms, Some(400));
         let mut rejected = runs.clone();
         rejected[1].selected = false;
-        let provenance = build_asr_provenance(&settings, None, &rejected).unwrap();
+        let provenance = build_asr_provenance(&settings, &rejected).unwrap();
         assert_eq!(provenance.temperature, Some(0.0));
         assert_eq!(provenance.vad_enabled, Some(false));
         assert!(!provenance.decode_runs[1].selected);

@@ -23,7 +23,7 @@ recording (B6). The recovery policy lived inside the whisper adapter and was not
   goes from `localWhisper:v4` to `localWhisper:v5`. The HTTP key and checkpoint format do not change.
 - Detector thresholds, retry margin and attempts, marker wording and `.info.json` shape are unchanged.
 - The HTTP engine does not collapse loops and does not go through the module; its merge and
-  quality functions keep their text rules until card 15.
+  quality functions keep their text rules (see ADR 0008: no end date; the owner's call).
 
 ## Consequences
 
