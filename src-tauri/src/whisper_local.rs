@@ -17,7 +17,7 @@ use crate::whisper_accel::{
     launch_with_cpu_fallback, run_accelerator, Acceleration, TIMED_OUT_PREFIX,
 };
 use crate::timed_transcript::{
-    build_cues_from_words, collapse_hallucination_loops, find_loop_spans,
+    build_cues_from_words, find_loop_spans,
     has_hallucination_loops, plain_text_from_segments, require_timed_segments_for_export,
     secs_to_ms, text_compression_ratio, validate_segments, AsrDecodeRun, SegmentQualitySample, TimedSegment,
     TimedTranscript, TimedWord, CHUNK_OVERLAP_SECS,
@@ -762,18 +762,7 @@ where
         }
     }
 
-    let (transcript, loop_stats) = collapse_hallucination_loops(transcript);
-    if loop_stats.had_loops() {
-        emit_cleanup_note(
-            sink,
-            job_id,
-            CleanupNote::ChunkCollapsed {
-                runs: loop_stats.collapsed_runs,
-                lost_ms: loop_stats.lost_ms,
-            },
-        );
-    }
-
+    // The result stays raw: loops are collapsed by `transcript_cleanup`.
     if cancel.is_cancelled() {
         return Err(JOB_CANCELLED_MSG.to_string());
     }
@@ -2368,7 +2357,8 @@ mod tests {
         let sink: SinkHandle = Arc::new(TestSink);
         let cancel = CancellationToken::new();
         let original = card57_loop();
-        let expected = collapse_hallucination_loops(original.clone()).0;
+        // The decoder hands back the raw first result; cleanup collapses it later.
+        let expected = original.clone();
         let (actual, _, selected_retry) = finish_whisper_decode(original, vec![], true, &cancel, &sink, "test", || async {
             Ok(Some((TimedTranscript::plain_text_only(""), vec![])))
         }).await.unwrap();
@@ -2381,7 +2371,8 @@ mod tests {
         let sink: SinkHandle = Arc::new(TestSink);
         let cancel = CancellationToken::new();
         let original = card57_loop();
-        let fallback = collapse_hallucination_loops(original.clone()).0;
+        // A rejected retry keeps the raw first result; cleanup collapses it later.
+        let fallback = original.clone();
         let mut good = original.clone();
         good.segments.splice(1..9, [TimedSegment {
             start_ms: 1_000,

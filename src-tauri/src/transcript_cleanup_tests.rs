@@ -147,6 +147,68 @@ fn constrain_error_keeps_its_text() {
     );
 }
 
+#[test]
+fn raw_chunk_loop_is_collapsed_by_the_module() {
+    let cancel = CancellationToken::new();
+    let request = one_timed_chunk(MEDIA_END_MS, looped().segments, &cancel);
+    let mut notes = Vec::new();
+    let clean =
+        clean_transcript_without_redecode(request, &mut |note| notes.push(note.message())).unwrap();
+    assert_eq!(notes, vec!["Collapsed 1 ASR loop(s) (~0.1 min marked lost)"]);
+    assert_eq!(
+        clean.render().segments,
+        vec![
+            seg(0, 1_000, "important introduction"),
+            seg(1_000, 2_000, "loop phrase"),
+            seg(2_000, 9_000, &crate::timed_transcript::lost_loop_marker(1_000, 9_000)),
+            seg(9_000, 10_000, "important conclusion"),
+        ]
+    );
+}
+
+/// The clip comes back raw. Its loop is collapsed over the whole clip before the
+/// clip is cut to its target: cut first, only three copies would be left and the
+/// loop would pass as speech.
+#[tokio::test]
+async fn clip_is_collapsed_whole_before_it_is_cut_to_its_target() {
+    let cancel = CancellationToken::new();
+    let mut clip = vec![
+        seg(1_000, 2_000, "recovered speech"),
+        seg(2_000, 3_000, "more speech"),
+    ];
+    for i in 0..8 {
+        clip.push(seg(6_000 + i * 1_000, 7_000 + i * 1_000, "clip echo"));
+    }
+    let mut decoder = FakeRangeDecoder::new(
+        &cancel,
+        vec![((0, 1), Answer::Give(RangeDecode::Segments(clip)))],
+    );
+    let mut notes = Vec::new();
+    let (transcript, quality) = recover(&mut decoder, &cancel, &mut notes).await.unwrap();
+
+    assert_eq!(decoder.requests, vec![request(1)]);
+    assert_eq!(
+        transcript.segments,
+        vec![
+            seg(0, 1_000, "important introduction"),
+            seg(1_000, 2_000, "recovered speech"),
+            seg(2_000, 3_000, "more speech"),
+            seg(6_000, 7_000, "clip echo"),
+            seg(7_000, 9_000, &crate::timed_transcript::lost_loop_marker(6_000, 14_000)),
+            seg(9_000, 10_000, "important conclusion"),
+        ]
+    );
+    assert_eq!(quality.minutes_recovered, 8_000.0 / 60_000.0);
+    assert_eq!(
+        notes,
+        vec![
+            "ASR loop recovery: 1 span(s) — re-decoding ±60s clips…",
+            "Span 1 retry 1/2: 00:00:01–00:00:09 (±margin)",
+            "Collapsed 1 ASR loop(s) (~0.1 min marked lost)",
+        ]
+    );
+}
+
 #[tokio::test]
 async fn fatal_clip_error_stops_the_job() {
     let cancel = CancellationToken::new();

@@ -383,8 +383,9 @@ fn stable_checkpoint_key(
             "localWhisper",
             // Legacy keys cannot distinguish pyannote from tinydiarize. Leave the old
             // directories untouched and start a fresh, mode-specific checkpoint set.
+            // v5 (card 14): chunk checkpoints hold the raw decode, not a collapsed one.
             format!(
-                "{LOCAL_WHISPER_PROVIDER_SCOPE}:v4:{}:{}",
+                "{LOCAL_WHISPER_PROVIDER_SCOPE}:v5:{}:{}",
                 if use_tdrz { "tdrz" } else { "plain" },
                 match vad_model {
                     Some(path) => sha256_file_hex(path)?,
@@ -2802,6 +2803,59 @@ mod tests {
             with_vad,
             stable_checkpoint_key(&wav, &settings, Some(&vad)).unwrap()
         );
+    }
+
+    /// Card 14: local whisper checkpoints now hold raw chunks, so the local key
+    /// scope moves to v5 and old (collapsed) checkpoints are not read. The HTTP
+    /// key does not change.
+    #[test]
+    fn local_checkpoint_key_changes_scope_but_http_key_does_not() {
+        use crate::timed_transcript::{normalize_http_provider_scope, LOCAL_WHISPER_PROVIDER_SCOPE};
+
+        let dir = tempfile::tempdir().unwrap();
+        let wav = dir.path().join("audio.wav");
+        std::fs::write(&wav, b"test audio").unwrap();
+        let local = AppSettings {
+            transcription_mode: TranscriptionMode::LocalWhisper,
+            export_webvtt: true,
+            language: Some("de".into()),
+            whisper_model: "base".into(),
+            ..AppSettings::default()
+        };
+        let model = local_whisper_model(&local, false).unwrap().id;
+        let local_key_with = |version: &str| {
+            transcribe::build_chunk_checkpoint_key(
+                &wav,
+                "localWhisper",
+                &format!("{LOCAL_WHISPER_PROVIDER_SCOPE}:{version}:plain:no-vad"),
+                model,
+                Some("de"),
+                true,
+            )
+            .unwrap()
+        };
+        let local_key = stable_checkpoint_key(&wav, &local, None).unwrap();
+        assert_eq!(local_key, local_key_with("v5"));
+        assert_ne!(local_key, local_key_with("v4"));
+
+        let http = AppSettings {
+            transcription_mode: TranscriptionMode::HttpApi,
+            export_webvtt: true,
+            language: Some("de".into()),
+            api_base_url: "https://api.example.test/v1".into(),
+            api_model: "whisper-1".into(),
+            ..AppSettings::default()
+        };
+        let http_key = transcribe::build_chunk_checkpoint_key(
+            &wav,
+            "httpApi",
+            &normalize_http_provider_scope(&http.api_base_url),
+            "whisper-1",
+            Some("de"),
+            true,
+        )
+        .unwrap();
+        assert_eq!(stable_checkpoint_key(&wav, &http, None).unwrap(), http_key);
     }
 
     /// Card 135: the record says which language was heard only when none was chosen.

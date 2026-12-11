@@ -8,8 +8,9 @@
 //! ([`RangeDecoder`]); the whisper adapter cuts the clip with ffmpeg and runs
 //! whisper-cli on it.
 //!
-//! Until step M2b-2 the chunks arrive already collapsed by the adapter, and lost
-//! spans are still marker text. The module cuts each timed chunk to its length.
+//! The decoder hands back raw results: the module collapses each chunk and each
+//! re-decoded clip, and cuts each timed chunk to its length. Lost spans are
+//! still marker text until step M3.
 
 use tokio_util::sync::CancellationToken;
 
@@ -263,14 +264,39 @@ fn constrain_to_duration(
     Ok(transcript)
 }
 
-/// The chunk's transcript, timed cues cut to the chunk length.
-fn chunk_transcript(chunk: DecodedChunk) -> Result<TimedTranscript, CleanupError> {
-    match chunk.body {
-        ChunkBody::Timed(transcript) => {
-            constrain_to_duration(transcript, chunk.duration_ms).map_err(CleanupError::Invalid)
-        }
-        ChunkBody::Plain(text) => Ok(TimedTranscript::plain_text_only(text)),
+/// The chunk's transcript: loops collapsed, then timed cues cut to the chunk
+/// length (collapse first: a loop cut by the chunk end would fall under the
+/// detector's threshold).
+fn chunk_transcript(
+    chunk: DecodedChunk,
+    note: &mut (dyn FnMut(CleanupNote) + Send),
+) -> Result<TimedTranscript, CleanupError> {
+    let (timed, transcript) = match chunk.body {
+        ChunkBody::Timed(transcript) => (true, transcript),
+        ChunkBody::Plain(text) => (false, TimedTranscript::plain_text_only(text)),
+    };
+    let transcript = collapse_with_note(transcript, note);
+    if timed {
+        constrain_to_duration(transcript, chunk.duration_ms).map_err(CleanupError::Invalid)
+    } else {
+        Ok(transcript)
     }
+}
+
+/// First collapse of one decode (a chunk or a re-decoded clip), told as
+/// [`CleanupNote::ChunkCollapsed`].
+fn collapse_with_note(
+    transcript: TimedTranscript,
+    note: &mut (dyn FnMut(CleanupNote) + Send),
+) -> TimedTranscript {
+    let (transcript, stats) = collapse_hallucination_loops(transcript);
+    if stats.had_loops() {
+        note(CleanupNote::ChunkCollapsed {
+            runs: stats.collapsed_runs,
+            lost_ms: stats.lost_ms,
+        });
+    }
+    transcript
 }
 
 /// Puts the chunks on the track timeline: one chunk is taken as it is; several
@@ -287,7 +313,7 @@ fn assemble(
 
     if chunks.len() == 1 {
         let chunk = chunks.pop().expect("one chunk");
-        return Ok((chunk_transcript(chunk)?, samples));
+        return Ok((chunk_transcript(chunk, note)?, samples));
     }
 
     let all_plain = chunks
@@ -296,7 +322,7 @@ fn assemble(
     let mut placed = Vec::with_capacity(chunks.len());
     for chunk in chunks {
         let start_ms = chunk.start_ms;
-        placed.push((start_ms, chunk_transcript(chunk)?));
+        placed.push((start_ms, chunk_transcript(chunk, note)?));
     }
     let merged = if all_plain {
         TimedTranscript::plain_text_only(
@@ -411,7 +437,11 @@ async fn recover_lost_spans<D: RangeDecoder>(
                 // A stop that came while the clip was decoded wins over its result.
                 Ok(_) if cancel.is_cancelled() => return Err(CleanupError::Cancelled),
                 Ok(RangeDecode::Failed) => continue,
-                Ok(RangeDecode::Segments(segments)) => segments,
+                // The whole clip, before it is cut to the target: a loop that only
+                // partly falls in the target would stay under the threshold.
+                Ok(RangeDecode::Segments(segments)) => {
+                    collapse_with_note(TimedTranscript::from_segments(segments), note).segments
+                }
             };
             if let Some(accepted) = accept_clip(segments, clip_from, span) {
                 recovered = Some(accepted);
