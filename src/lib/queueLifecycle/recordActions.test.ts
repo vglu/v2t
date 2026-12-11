@@ -133,6 +133,42 @@ describe("the same input again", () => {
   });
 });
 
+describe("the language whisper detected (card 135)", () => {
+  it("is kept on the record and dropped when it is made again in another language", async () => {
+    const h = harness();
+    await h.seed(row("a", "done", "pending", { artifact: artifact("a") }));
+    void h.queue.start(settings, options);
+    await tick();
+    h.transcribe[0].resolve({
+      kind: "done",
+      transcriptPath: "C:\\Out\\a.txt",
+      summary: "Saved",
+      detectedLanguage: "ru",
+    });
+    await tick();
+    expect(h.item("a")).toMatchObject({ language: null, detectedLanguage: "ru" });
+
+    expect(h.queue.redo("a", "uk")).toEqual({ ok: true });
+    expect(h.item("a")).toMatchObject({
+      language: "uk",
+      transcriptPath: null,
+      transcribe: { status: "pending" },
+    });
+    expect(h.item("a").detectedLanguage).toBeUndefined();
+
+    void h.queue.start(settings, { ...options, only: ["a"] });
+    await tick();
+    expect(h.acquire.map((c) => c.language)).toEqual(["uk"]);
+  });
+
+  it("a redo without a language keeps the chosen one", async () => {
+    const h = harness();
+    await h.seed(row("a", "done", "done", { transcriptPath: "C:\\Out\\a.txt", language: "de" }));
+    h.queue.redo("a");
+    expect(h.item("a").language).toBe("de");
+  });
+});
+
 describe("date and title of a record", () => {
   it("dates a new record and titles a playlist by its own name", async () => {
     const h = harness();

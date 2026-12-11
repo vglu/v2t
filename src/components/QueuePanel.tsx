@@ -1026,6 +1026,14 @@ export function QueuePanel({
     setChoice(itemId);
   }
 
+  /** The language heard was wrong: the record is made again in this one, now (card 135). */
+  function redoRecordIn(itemId: string, language: string) {
+    if (!queue.redo(itemId, language).ok) return;
+    setExistingIds((ids) => ids.filter((id) => id !== itemId));
+    setChoice(itemId);
+    void startQueue(itemId);
+  }
+
   // Progress in percent is on the record itself (decision 58): the log has no such lines.
   const visibleLogLines = useMemo(
     () => logLines.filter((l) => !YT_DLP_PERCENT_LINE_RE.test(l)),
@@ -1717,6 +1725,7 @@ export function QueuePanel({
               onPersistSettings || onFix ? () => setUpSummary(selected.id) : undefined
             }
             onLanguageChange={changeItemLanguage}
+            onRedoInLanguage={(language) => redoRecordIn(selected.id, language)}
             onOpenSubtaskLink={openSubtaskLink}
             gpuFallback={gpuFellBack.has(selected.id)}
             onFix={onFix}

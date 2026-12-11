@@ -346,7 +346,12 @@
     "redo_hint": "Es wird eine neue Datei geschrieben; die frühere bleibt.",
     "saved_as": "Gespeichert als",
     "language": "Sprache im Video",
-    "details": "Details",
+    "detected": {
+      "line": "Erkannte Sprache: {{language}}. Falsch?",
+      "choose": "Sprache wählen",
+      "run": "Noch einmal in Text umwandeln"
+    },
+    "details":"Details",
     "reason": {
       "forbidden": "Die Website hat die Datei nicht herausgegeben. Warten Sie ein paar Minuten und versuchen Sie es erneut, oder melden Sie sich in den Einstellungen bei der Website an.",
       "rateLimited": "Die Website bittet, langsamer zu machen. Warten Sie eine Stunde und versuchen Sie es erneut.",

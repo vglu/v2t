@@ -12,6 +12,7 @@ import { componentFix } from "../../lib/componentFix";
 import { isProbablyWindows } from "../../lib/platform";
 import type { ComponentsStore } from "../../lib/useComponents";
 import { ComponentFix, FixSource, useFixWords } from "./ComponentFix";
+import { DetectedLanguage } from "./DetectedLanguage";
 import { serviceLabel } from "../../lib/addInput";
 import { recordTitle } from "../../lib/queueLifecycle/queue";
 import { fieldForError, type SettingKey } from "../../lib/settingsFocus";
@@ -95,6 +96,8 @@ type Props = {
   /** Opens the settings of the summary service. */
   onSetUpSummary?: () => void;
   onLanguageChange: (itemId: string, language: string | null) => void;
+  /** Makes a finished record again in another language (card 135). */
+  onRedoInLanguage?: (language: string) => void;
   onOpenSubtaskLink: (url: string) => void;
   /** The graphics card was given up on while this record was worked on. */
   gpuFallback?: boolean;
@@ -135,6 +138,7 @@ export function RecordView({
   onCancelBrief,
   onSetUpSummary,
   onLanguageChange,
+  onRedoInLanguage,
   onOpenSubtaskLink,
   gpuFallback,
   onFix,
@@ -527,6 +531,10 @@ export function RecordView({
             {t(`processing.stopped_${after}`)}
             {subtasks.some((s) => s.status === "done") ? ` ${t("processing.saved_stay")}` : ""}
           </p>
+        ) : null}
+        {/* Above the text: a wrong language spoils all of it (card 135). */}
+        {ready && onRedoInLanguage ? (
+          <DetectedLanguage item={item} disabled={retryDisabled} onRedoIn={onRedoInLanguage} />
         ) : null}
         {/* What worked comes first, then what was not made. */}
         {item.summaryIssue === "summaryFailed" && !briefRunning && !summaryScreen && !silent ? (

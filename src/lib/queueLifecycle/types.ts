@@ -36,7 +36,14 @@ type Unfinished = {
 };
 
 export type TranscribeResult =
-  | { kind: "done"; transcriptPath: string; summary: string; briefVideo?: string | null }
+  | {
+      kind: "done";
+      transcriptPath: string;
+      summary: string;
+      briefVideo?: string | null;
+      /** The language heard when none was chosen (card 135). */
+      detectedLanguage?: string | null;
+    }
   | ({ kind: "failed"; message: string } & Unfinished)
   | ({ kind: "cancelled" } & Unfinished);
 
@@ -187,8 +194,8 @@ export interface Queue {
   remove(itemId: string): Promise<Outcome>;
   /** A stopped row waits for Start again; what is done is not done again. */
   resume(itemId: string): Outcome;
-  /** A finished row is made again, into new files. */
-  redo(itemId: string): Outcome;
+  /** A finished row is made again, into new files; with `language`, in that language. */
+  redo(itemId: string, language?: string | null): Outcome;
   stop(scope: "downloads" | "transcription" | "all"): void;
   /** Stop one row; the others of the run go on. */
   stopItem(itemId: string): void;

@@ -91,8 +91,57 @@ fn record_decode_run(
         vad_enabled,
         vad_model,
         vad_min_speech_ms,
+        detected_language: None,
     });
     Ok(index)
+}
+
+/// The language whisper-cli says it chose: `auto-detected language: ru (p = 0.64)`.
+fn parse_detected_language(stderr: &str) -> Option<String> {
+    const MARK: &str = "auto-detected language:";
+    let at = stderr.rfind(MARK)?;
+    let code = stderr[at + MARK.len()..].split_whitespace().next()?;
+    let valid = (2..=3).contains(&code.len()) && code.chars().all(|c| c.is_ascii_alphabetic());
+    valid.then(|| code.to_ascii_lowercase())
+}
+
+/// The detected language of one run: only a run with `-l auto` detects one.
+fn detected_language_of_run(args: &[String], stderr: &str) -> Option<String> {
+    let at = args.iter().position(|a| a == "-l")?;
+    if args.get(at + 1).map(String::as_str) != Some("auto") {
+        return None;
+    }
+    parse_detected_language(stderr)
+}
+
+fn note_detected_language(runs: &DecodeRuns, index: usize, args: &[String], stderr: &[u8]) {
+    let detected = detected_language_of_run(args, &String::from_utf8_lossy(stderr));
+    if let (Some(detected), Ok(mut runs)) = (detected, runs.lock()) {
+        if let Some(run) = runs.get_mut(index) {
+            run.detected_language = Some(detected);
+        }
+    }
+}
+
+/// The language of the whole record: the one most of its selected pieces were heard in.
+/// Repaired clips are short and do not count; a tie keeps the earlier piece's language.
+pub(crate) fn record_detected_language(runs: &[AsrDecodeRun]) -> Option<String> {
+    let mut counts: Vec<(&str, usize)> = Vec::new();
+    for lang in runs
+        .iter()
+        .filter(|run| run.selected && !run.isolated_clip)
+        .filter_map(|run| run.detected_language.as_deref())
+    {
+        match counts.iter_mut().find(|(l, _)| *l == lang) {
+            Some((_, n)) => *n += 1,
+            None => counts.push((lang, 1)),
+        }
+    }
+    let best = counts.iter().map(|(_, n)| *n).max()?;
+    counts
+        .into_iter()
+        .find(|(_, n)| *n == best)
+        .map(|(l, _)| l.to_string())
 }
 
 fn safe_job_token(job_id: &str) -> String {
@@ -574,6 +623,7 @@ async fn transcribe_one_wav_opts(
             pipeline::tail_stderr(&out.stderr)
         ));
     }
+    note_detected_language(runs, primary_run, &args, &out.stderr);
 
     let (transcript, quality_samples) =
         read_whisper_transcript(out_base, export_webvtt, label_speakers)?;
@@ -614,6 +664,7 @@ async fn transcribe_one_wav_opts(
             .await
             {
                 Ok(retry_out) if retry_out.status.success() => {
+                    note_detected_language(runs, index, &retry_args, &retry_out.stderr);
                     read_whisper_transcript(&retry_base, export_webvtt, label_speakers).map(Some)
                 }
                 Ok(retry_out) => Err(format!(
@@ -2144,6 +2195,77 @@ mod tests {
         assert_eq!(lang_of(Some("uk"), true, true), "en");
     }
 
+    /// Card 135: with `-l auto`, whisper-cli names the language it chose in its output.
+    #[test]
+    fn card135_the_detected_language_is_read_from_whisper_output() {
+        let stderr = "whisper_init_from_file_with_params_no_state: loading model\n\
+            whisper_full_with_state: auto-detected language: ru (p = 0.640000)\n\
+            whisper_print_timings: total time = 82000.00 ms\n";
+        assert_eq!(parse_detected_language(stderr).as_deref(), Some("ru"));
+        assert_eq!(
+            parse_detected_language("auto-detected language: UK (p = 0.94)").as_deref(),
+            Some("uk")
+        );
+        assert_eq!(parse_detected_language("whisper_print_timings: total"), None);
+        assert_eq!(parse_detected_language("auto-detected language: (p = 0.1)"), None);
+        assert_eq!(parse_detected_language("auto-detected language: r$u"), None);
+    }
+
+    /// Card 135: only an `-l auto` run reports a detected language; a chosen one is not "detected".
+    #[test]
+    fn card135_only_an_auto_run_records_a_detected_language() {
+        let stderr = "whisper_full_with_state: auto-detected language: ru (p = 0.64)";
+        let args = |language: Option<&str>| {
+            build_whisper_args(
+                Path::new("a.wav"),
+                Path::new("ggml-small.bin"),
+                None,
+                language,
+                Path::new("out"),
+                false,
+                false,
+                false,
+            )
+        };
+        assert_eq!(detected_language_of_run(&args(None), stderr).as_deref(), Some("ru"));
+        assert_eq!(detected_language_of_run(&args(Some("uk")), stderr), None);
+    }
+
+    /// Card 135: the language of the record is the one most of its selected pieces were heard in.
+    #[test]
+    fn card135_the_record_language_is_the_most_common_detected_one() {
+        let run = |lang: Option<&str>, selected: bool, isolated_clip: bool| AsrDecodeRun {
+            temperature: 0.0,
+            selected,
+            condition_on_previous_text: true,
+            isolated_clip,
+            suppress_nst: true,
+            vad_enabled: false,
+            vad_model: None,
+            vad_min_speech_ms: None,
+            detected_language: lang.map(str::to_string),
+        };
+        assert_eq!(record_detected_language(&[]), None);
+        assert_eq!(
+            record_detected_language(&[run(Some("ru"), true, false)]).as_deref(),
+            Some("ru")
+        );
+        // Two pieces of three say uk; a rejected run and a repaired clip do not count.
+        let runs = [
+            run(Some("ru"), true, false),
+            run(Some("uk"), true, false),
+            run(Some("uk"), true, false),
+            run(Some("ru"), false, false),
+            run(Some("ru"), true, true),
+            run(Some("ru"), true, true),
+        ];
+        assert_eq!(record_detected_language(&runs).as_deref(), Some("uk"));
+        // A tie keeps the first piece's language.
+        let tie = [run(Some("de"), true, false), run(Some("en"), true, false)];
+        assert_eq!(record_detected_language(&tie).as_deref(), Some("de"));
+        assert_eq!(record_detected_language(&[run(None, true, false)]), None);
+    }
+
     #[tokio::test]
     async fn card62_single_whisper_pass_survives_retry_before_publication() {
         let dir = tempfile::tempdir().unwrap();
@@ -2248,6 +2370,8 @@ mod tests {
                 vad_enabled: false,
                 vad_model: None,
                 vad_min_speech_ms: None,
+                // Card 135: a resumed job still knows the language of the piece.
+                detected_language: Some("uk".into()),
             }],
         };
         write_whisper_checkpoint(&path, &saved).unwrap();

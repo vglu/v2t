@@ -119,6 +119,8 @@ export type QueueItem = {
   redo?: boolean;
   /** Spoken-language override for this item. null = automatic detection. */
   language: string | null;
+  /** With `language` null: the language the transcription heard (card 135). */
+  detectedLanguage?: string;
   acquire: StageState;
   transcribe: StageState;
   artifact?: ArtifactRef;

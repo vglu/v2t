@@ -78,6 +78,24 @@ pub struct ProcessQueueItemResult {
     /// The Brief video that outlives the artifact, for a repeat of Brief.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub brief_video: Option<String>,
+    /// The language whisper chose itself when none was set (card 135).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detected_language: Option<String>,
+}
+
+/// The language local whisper detected, kept only when the record had none chosen (card 135).
+fn detected_language_for_record(
+    settings: &AppSettings,
+    runs: &[crate::timed_transcript::AsrDecodeRun],
+) -> Option<String> {
+    let auto = settings
+        .language
+        .as_deref()
+        .is_none_or(|l| l.trim().is_empty());
+    if !auto || settings.transcription_mode != TranscriptionMode::LocalWhisper {
+        return None;
+    }
+    whisper_local::record_detected_language(runs)
 }
 
 /// All data produced by the Acquire stage that the Transcribe stage needs.
@@ -567,6 +585,7 @@ fn finish_browser_tracks(
         transcript_path,
         summary,
         brief_video: None,
+        detected_language: None,
     })
 }
 
@@ -1225,6 +1244,8 @@ pub async fn run_transcribe_stage(
     let mut transcripts: Vec<(u32, PathBuf)> = Vec::new();
     // One for the job: after a failed run on the graphics card the other tracks do not try it.
     let acceleration = crate::whisper_accel::Acceleration::new(settings.whisper_acceleration);
+    // The language of the first track transcribed here with "auto" (card 135).
+    let mut detected_language: Option<String> = None;
 
     for (ti, wav_s) in artifact.wav_paths.iter().enumerate() {
         if cancel.is_cancelled() {
@@ -1426,6 +1447,10 @@ pub async fn run_transcribe_stage(
             }
         };
 
+        if detected_language.is_none() {
+            detected_language = detected_language_for_record(&settings, &outcome.asr_decode_runs);
+        }
+
         let transcript = if diarize::diarize_speakers_effective(&settings) {
             emit_progress(
                 &sink,
@@ -1581,6 +1606,7 @@ pub async fn run_transcribe_stage(
         transcript_path,
         summary,
         brief_video: artifact::surviving_brief_video(&artifact),
+        detected_language,
     })
 }
 
@@ -2778,6 +2804,47 @@ mod tests {
         );
     }
 
+    /// Card 135: the record says which language was heard only when none was chosen.
+    #[test]
+    fn card135_detected_language_is_kept_only_for_auto() {
+        use crate::timed_transcript::AsrDecodeRun;
+        let runs = vec![AsrDecodeRun {
+            temperature: 0.0,
+            selected: true,
+            condition_on_previous_text: true,
+            isolated_clip: false,
+            suppress_nst: true,
+            vad_enabled: false,
+            vad_model: None,
+            vad_min_speech_ms: None,
+            detected_language: Some("ru".into()),
+        }];
+        let mut settings = AppSettings {
+            transcription_mode: TranscriptionMode::LocalWhisper,
+            language: None,
+            ..AppSettings::default()
+        };
+        assert_eq!(detected_language_for_record(&settings, &runs).as_deref(), Some("ru"));
+        settings.language = Some("  ".into());
+        assert_eq!(detected_language_for_record(&settings, &runs).as_deref(), Some("ru"));
+        settings.language = Some("uk".into());
+        assert_eq!(detected_language_for_record(&settings, &runs), None);
+        settings.language = None;
+        settings.transcription_mode = TranscriptionMode::HttpApi;
+        assert_eq!(detected_language_for_record(&settings, &runs), None);
+
+        let result = ProcessQueueItemResult {
+            transcript_path: "a.txt".into(),
+            summary: "Saved".into(),
+            brief_video: None,
+            detected_language: Some("ru".into()),
+        };
+        let json = serde_json::to_value(&result).unwrap();
+        assert_eq!(json["detectedLanguage"], "ru");
+        let none = ProcessQueueItemResult { detected_language: None, ..result };
+        assert!(serde_json::to_value(&none).unwrap().get("detectedLanguage").is_none());
+    }
+
     #[test]
     fn card10_provenance_reports_local_model_and_suppression() {
         let mut settings = AppSettings {
@@ -2813,6 +2880,7 @@ mod tests {
             vad_enabled: false,
             vad_model: None,
             vad_min_speech_ms: None,
+            detected_language: None,
         };
         let provenance = build_asr_provenance(&settings, Some("en"), &[run]).unwrap();
         assert_eq!(provenance.suppress_nst, Some(true));
@@ -2835,6 +2903,7 @@ mod tests {
                 vad_enabled: false,
                 vad_model: None,
                 vad_min_speech_ms: None,
+                detected_language: None,
             },
             AsrDecodeRun {
                 temperature: 0.2,
@@ -2845,6 +2914,7 @@ mod tests {
                 vad_enabled: true,
                 vad_model: Some("vad.bin".into()),
                 vad_min_speech_ms: Some(400),
+                detected_language: None,
             },
         ];
         let provenance = build_asr_provenance(&settings, None, &runs).unwrap();

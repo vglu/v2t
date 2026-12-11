@@ -346,7 +346,12 @@
     "redo_hint": "Um arquivo novo é gravado; o anterior fica.",
     "saved_as": "Salvo como",
     "language": "Idioma do vídeo",
-    "details": "Detalhes",
+    "detected": {
+      "line": "Idioma detectado: {{language}}. Está errado?",
+      "choose": "Escolher idioma",
+      "run": "Converter em texto de novo"
+    },
+    "details":"Detalhes",
     "reason": {
       "forbidden": "O site se recusou a entregar o arquivo. Espere alguns minutos e tente de novo, ou entre no site nas Configurações.",
       "rateLimited": "O site pede para ir mais devagar. Espere uma hora e tente de novo.",

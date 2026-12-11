@@ -346,7 +346,12 @@
     "redo_hint": "A new file is written; the earlier one stays.",
     "saved_as": "Saved as",
     "language": "Speech language",
-    "details": "Details",
+    "detected": {
+      "line": "Language detected as {{language}}. Wrong?",
+      "choose": "Choose language",
+      "run": "Transcribe again"
+    },
+    "details":"Details",
     "reason": {
       "forbidden": "The site refused to give the file. Wait a few minutes and retry, or sign in to the site in Settings.",
       "rateLimited": "The site asks to slow down. Wait an hour and retry.",

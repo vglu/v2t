@@ -356,9 +356,12 @@ function transcribed(
 
   if (result.kind === "done") {
     // Success released the files: only the Brief video may outlive them (I5).
-    host.update(id, ({ artifact: _a, browserPrepared: _b, redo: _r, ...it }) => ({
+    host.update(id, ({ artifact: _a, browserPrepared: _b, redo: _r, detectedLanguage: _d, ...it }) => ({
       ...it,
       transcriptPath: result.transcriptPath,
+      ...(result.detectedLanguage && it.language === null && {
+        detectedLanguage: result.detectedLanguage,
+      }),
       // A result found on disk was made some other time, by who knows what.
       ...(it.reused || result.summary.startsWith("Already done")
         ? { madeBy: undefined, madeByHost: undefined }

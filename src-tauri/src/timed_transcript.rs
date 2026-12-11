@@ -961,6 +961,9 @@ pub struct AsrDecodeRun {
     pub vad_model: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vad_min_speech_ms: Option<u32>,
+    /// The language whisper chose itself, for a run with `-l auto` (card 135).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detected_language: Option<String>,
 }
 
 /// Decode provenance for comparable runs (TASK-ASR-L5).
