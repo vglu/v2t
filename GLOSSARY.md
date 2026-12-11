@@ -65,6 +65,23 @@ Design: `docs/adr/0007-lost-spans-are-data.md` (proposed).
   for) it again. Its file format and resume rules belong to the engine; the whole set is versioned by
   its key. Only the job removes checkpoints, after the transcript is written.
 
+## Results
+
+Design: `docs/adr/0009-one-output-law-for-every-source.md` (proposed). Tests:
+`src-tauri/src/publish_contract_tests.rs`.
+
+- **Output law** — the one rule for every result name: a file of another source is never written over;
+  a finished result of the same source is reused. Speech recognition (HTTP, local, in-app), subtitles
+  and OCR all go through it (`output_names`).
+- **Same source** — the same link (tracking parameters dropped; a YouTube link is its video and list
+  id) or the same local file, and the same track number. Kept as a hash in `output-owners.json`.
+- **Finished result** — a nonempty `.txt` of this source, plus its `.vtt` when WebVTT is on. Model,
+  language and engine are not part of it: a finished result is reused after they change.
+- **Make again** (сделать заново) — the window-only setting `redoExisting`: ignore the finished result;
+  the new result gets a free name and the old files stay. REST has no such request.
+- **Same audio** — another source whose audio hash matches; its finished result is reused and the job
+  log says so (card 76). Decided outside the output law and only for speech recognition.
+
 ## Queue item states
 
 | State | Acquire | Transcribe | Holding |
