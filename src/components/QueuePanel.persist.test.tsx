@@ -6,7 +6,7 @@
  */
 import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "../i18n";
 import { defaultAppSettings } from "../types/settings";
 import type { QueueItem } from "../types/queue";
@@ -20,6 +20,12 @@ const LOAD_ERROR =
 
 /** Longer than the 400 ms save debounce. */
 const AFTER_DEBOUNCE_MS = 600;
+
+// The real panel saves after a real 400 ms debounce, and a test waits for it up
+// to three times: about 2.5 s on an idle machine, over the default 5 s when the
+// machine is busy and every render in between is slower. Only the limit is
+// raised; what each test waits for and checks is the same.
+vi.setConfig({ testTimeout: 30_000 });
 
 type Handler = (args: Record<string, unknown>) => unknown;
 
@@ -1036,7 +1042,7 @@ describe("a refused intent is said, not passed over", () => {
     expect(logText()).toContain("Queue idle");
   });
 
-  it("Clear all during a run logs why nothing was cleared", async () => {
+  it("Clear all during a run stops the queue first, then clears", async () => {
     const acquire = deferred<unknown>();
     mockBackend({ load_ui_queue: () => [storedItem("a")], acquire_media_item: () => acquire.promise });
     await renderPanel();
@@ -1044,10 +1050,16 @@ describe("a refused intent is said, not passed over", () => {
 
     clearAll(); await settle();
 
-    expect(logText()).toContain("Queue not cleared: Queue is already running");
-    expect(logText()).not.toContain("Cleared queue");
+    // Nothing is removed while the job still runs; it is asked to stop.
+    expect(calls).toContain("cancel_queue_job");
     expect(rows()).toHaveLength(1);
-    await act(async () => acquire.resolve(completed));
+    expect(logText()).not.toContain("Cleared queue");
+
+    await act(async () => acquire.reject("Job cancelled"));
+    // Clear all looks at the queue every 100 ms of real time.
+    await waitFor(() => expect(rows()).toHaveLength(0), { timeout: 5000 });
+    expect(logText()).toContain("Cleared queue");
+    expect(logText()).not.toContain("Queue not cleared");
   });
 });
 

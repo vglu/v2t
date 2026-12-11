@@ -2060,8 +2060,10 @@ mod tests {
 
         let addr = std::env::var("V2T_PIPE_DRAIN_ADDR").unwrap();
         let mut connection = std::net::TcpStream::connect(addr).unwrap();
+        // Longer than the parent ever waits: had cancellation spared this process, it
+        // would still be here to answer, however slow the machine.
         connection
-            .set_read_timeout(Some(Duration::from_secs(15)))
+            .set_read_timeout(Some(Duration::from_secs(120)))
             .unwrap();
         let mut request = [0];
         if connection.read_exact(&mut request).is_ok() {
@@ -2112,6 +2114,10 @@ mod tests {
 
     #[tokio::test]
     async fn streaming_cancellation_interrupts_pipe_drain() {
+        // The test binary starts twice (child and grandchild) before the drain is
+        // reached; a loaded machine may take many seconds for that. These are upper
+        // bounds only: a passing run does not wait for them.
+        let under_load = Duration::from_secs(60);
         let cancel = CancellationToken::new();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let draining = Arc::new(tokio::sync::Notify::new());
@@ -2123,7 +2129,7 @@ mod tests {
         let args = streaming_test_args("pipeline::tests::streaming_exit_with_open_pipe_child");
         let run = PIPE_DRAIN_FIXTURE.scope(
             fixture,
-            run_yt_dlp_streaming(&exe, &args, Duration::from_secs(10), &cancel, None, "test"),
+            run_yt_dlp_streaming(&exe, &args, under_load, &cancel, None, "test"),
         );
         let trigger = async {
             let (accepted, ()) = tokio::join!(listener.accept(), draining.notified());
@@ -2131,7 +2137,7 @@ mod tests {
             accepted.unwrap().0
         };
         let (result, mut connection) =
-            tokio::time::timeout(Duration::from_secs(10), async { tokio::join!(run, trigger) })
+            tokio::time::timeout(under_load, async { tokio::join!(run, trigger) })
                 .await
                 .expect("runner did not reach or did not cancel pipe drain");
         assert_eq!(result.unwrap_err(), JOB_CANCELLED_MSG);
@@ -2141,7 +2147,7 @@ mod tests {
             Ok(()) => {
                 let mut response = Vec::new();
                 let result = tokio::time::timeout(
-                    Duration::from_secs(3),
+                    under_load,
                     connection.read_to_end(&mut response),
                 )
                 .await

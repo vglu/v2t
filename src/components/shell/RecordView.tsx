@@ -423,7 +423,8 @@ export function RecordView({
             <button type="button" onClick={onStop}>
               {t("processing.stop")}
             </button>
-            <span>{t(`processing.stop_${after}`)}</span>
+            {/* Nothing starts over for a record that has not started yet. */}
+            {working || after === "keeps" ? <span>{t(`processing.stop_${after}`)}</span> : null}
           </div>
         ) : null}
 

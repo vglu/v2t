@@ -192,6 +192,49 @@ fn the_handler_list_is_parsed_by_names() {
     assert!(names.len() > 20, "{names:?}");
 }
 
+/// Each command in lib.rs that takes `settings: AppSettings` from the window, with its body.
+fn commands_taking_window_settings() -> Vec<(String, String)> {
+    let source = LIB_RS.replace("\r\n", "\n");
+    source
+        .split("#[tauri::command]")
+        .skip(1)
+        .filter_map(|chunk| {
+            let chunk = &chunk[..chunk.find("\n}\n").unwrap_or(chunk.len())];
+            let open = chunk.find(") ->").or_else(|| chunk.find(") {"))?;
+            let signature = &chunk[..open];
+            if !signature.contains("settings: AppSettings") {
+                return None;
+            }
+            let name = signature.split("fn ").nth(1)?.split('(').next()?.trim().to_string();
+            Some((name, chunk[open..].to_string()))
+        })
+        .collect()
+}
+
+/// Card 131, A: settings the window sends with a job. Not jobs: saving settings (the
+/// saved results folder is what makes a network folder allowed) and `pending_sends`
+/// (it only lists the hosts a job would send to; it runs and writes nothing),
+/// `check_brief_service` (one request to the summary service; no local path is used).
+#[test]
+fn every_command_with_settings_from_the_window_checks_their_paths() {
+    let not_jobs = ["save_settings", "pending_sends", "check_brief_service"];
+    let commands: Vec<_> = commands_taking_window_settings()
+        .into_iter()
+        .filter(|(name, _)| !not_jobs.contains(&name.as_str()))
+        .collect();
+    assert!(
+        commands.iter().any(|(name, _)| name == "begin_browser_queue_job"),
+        "the scan no longer finds the commands: {:?}",
+        commands.iter().map(|(n, _)| n).collect::<Vec<_>>()
+    );
+    for (name, body) in &commands {
+        assert!(
+            body.contains("check_window_paths("),
+            "{name} uses settings from the window without check_window_paths"
+        );
+    }
+}
+
 #[test]
 fn unused_prepare_media_audio_is_not_a_command() {
     assert!(

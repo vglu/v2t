@@ -754,9 +754,15 @@ mod tests {
     async fn card47_brief_stop_interrupts_a_running_frame_command() {
         const READY: &str = "V2T_FRAME_COMMAND_TEST_READY";
         const TEST: &str = "brief_frames::tests::card47_brief_stop_interrupts_a_running_frame_command";
+        // A loaded machine may take seconds to start the child or to cancel. The child
+        // runs far longer than the parent waits for the stop, so a stop in time can
+        // only be the cancellation, never the child ending by itself.
+        let child_runs = std::time::Duration::from_secs(60);
+        let start_within = std::time::Duration::from_secs(60);
+        let stop_within = std::time::Duration::from_secs(10);
         if let Some(marker) = std::env::var_os(READY) {
             std::fs::write(marker, b"started").unwrap();
-            std::thread::sleep(std::time::Duration::from_secs(3));
+            std::thread::sleep(child_runs);
             return;
         }
 
@@ -774,13 +780,13 @@ mod tests {
         };
         tokio::select! {
             result = &mut run => panic!("test child exited early: {result:?}"),
-            result = tokio::time::timeout(std::time::Duration::from_secs(5), wait_for_start) => {
+            result = tokio::time::timeout(start_within, wait_for_start) => {
                 result.expect("test child did not start");
             }
         }
         cancel.cancel();
         assert_eq!(
-            tokio::time::timeout(std::time::Duration::from_secs(1), run)
+            tokio::time::timeout(stop_within, run)
                 .await
                 .expect("frame command did not stop")
                 .unwrap_err(),

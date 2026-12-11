@@ -293,6 +293,7 @@ fn begin_browser_queue_job(
     settings: AppSettings,
     tracks: Vec<BrowserTrackInfo>,
 ) -> Result<Option<Vec<BrowserTrackInfo>>, String> {
+    check_window_paths(&app, &settings)?;
     job::begin_browser_queue_job(
         &output_names::OutputLaw::for_app(&app).redoing(settings.redo_existing),
         &TauriSink::handle(app),
