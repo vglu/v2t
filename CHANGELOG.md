@@ -2,7 +2,7 @@
 
 Формат основан на [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/).
 
-## [3.0.0] - Unreleased
+## [3.0.0] - 2026-12-11
 
 Version 3.0 is a new interface written from scratch, a components manager, a local speech engine as the default, and a safer REST API. **It is not published.** The version files still say 2.0.26 and are bumped at release time ([docs/RELEASE.md](docs/RELEASE.md)). "Not checked" below means nobody ran it on a real computer for this release.
 
