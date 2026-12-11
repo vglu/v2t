@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
-use crate::pipeline::{self, JOB_CANCELLED_MSG};
+use crate::chunk_loop::{chunk_layout, ChunkCutter, FfmpegCutter};
+use crate::pipeline::JOB_CANCELLED_MSG;
 use crate::timed_transcript::{
     build_cues_from_words, chunk_checkpoint_set_key, merge_overlapping_chunk_transcripts,
     plain_text_from_segments, read_timed_checkpoint, require_timed_segments_for_export, secs_to_ms,
@@ -623,11 +624,45 @@ pub async fn transcribe_wav_maybe_split(
     export_webvtt: bool,
     cancel: &CancellationToken,
 ) -> Result<TimedTranscribeOutcome, String> {
+    let mut cutter = FfmpegCutter {
+        ffmpeg,
+        wav: wav_path,
+        cancel,
+        cut_failure: "ffmpeg chunk failed",
+    };
+    transcribe_wav_maybe_split_with(
+        &mut cutter,
+        wav_path,
+        work_dir,
+        checkpoint_dir,
+        base_url,
+        model,
+        api_key,
+        language,
+        export_webvtt,
+        cancel,
+    )
+    .await
+}
+
+/// [`transcribe_wav_maybe_split`] with the cut behind the [`ChunkCutter`] seam.
+#[allow(clippy::too_many_arguments)]
+async fn transcribe_wav_maybe_split_with<C: ChunkCutter>(
+    cutter: &mut C,
+    wav_path: &Path,
+    work_dir: &Path,
+    checkpoint_dir: &Path,
+    base_url: &str,
+    model: &str,
+    api_key: &str,
+    language: Option<&str>,
+    export_webvtt: bool,
+    cancel: &CancellationToken,
+) -> Result<TimedTranscribeOutcome, String> {
     let payload = pcm_payload_bytes(wav_path)?;
-    let duration_sec = (payload as f64 / PCM_BYTES_PER_SEC as f64).max(1.0);
-    let must_split =
-        payload > MAX_UPLOAD_BYTES || (export_webvtt && duration_sec > CHUNK_SECS + 0.5);
-    if !must_split {
+    let layout = chunk_layout(payload, export_webvtt);
+    let duration_sec = layout.duration_sec;
+    if !layout.split {
         let transcript = transcribe_wav_file(
             wav_path,
             base_url,
@@ -661,25 +696,18 @@ pub async fn transcribe_wav_maybe_split(
     }
 
     fs::create_dir_all(checkpoint_dir).map_err(|e| format!("create checkpoint dir: {e}"))?;
-    let mut start = 0.0f64;
-    let mut i = 0u32;
     let mut chunks: Vec<(u64, TimedTranscript)> = Vec::new();
-    let chunk_step = if export_webvtt {
-        CHUNK_SECS - CHUNK_OVERLAP_SECS
-    } else {
-        CHUNK_SECS
-    };
-    let max_chunks = ((duration_sec / chunk_step).ceil() as u32).saturating_add(4);
 
-    while start < duration_sec - 0.05 {
+    for spec in &layout.chunks {
+        let i = spec.index;
         if cancel.is_cancelled() {
             return Err(JOB_CANCELLED_MSG.to_string());
         }
-        if i >= max_chunks {
+        if i >= layout.max_chunks {
             return Err("Chunk split safety limit exceeded".to_string());
         }
 
-        let chunk_start_ms = secs_to_ms(start);
+        let chunk_start_ms = spec.start_ms;
         let checkpoint = api_chunk_checkpoint_path(checkpoint_dir, i, export_webvtt);
 
         if export_webvtt {
@@ -690,44 +718,15 @@ pub async fn transcribe_wav_maybe_split(
                     chunk_start_ms
                 };
                 chunks.push((offset, saved));
-                start += chunk_step;
-                i += 1;
                 continue;
             }
         } else if let Some(saved) = read_plain_checkpoint(&checkpoint)? {
             chunks.push((chunk_start_ms, TimedTranscript::plain_text_only(saved)));
-            start += chunk_step;
-            i += 1;
             continue;
         }
 
         let chunk_path: PathBuf = work_dir.join(format!("v2t-api-chunk-{i}.wav"));
-        let args: Vec<String> = vec![
-            "-y".into(),
-            "-ss".into(),
-            format!("{start:.3}"),
-            "-i".into(),
-            wav_path.to_string_lossy().into_owned(),
-            "-t".into(),
-            format!("{CHUNK_SECS:.1}"),
-            "-ar".into(),
-            "16000".into(),
-            "-ac".into(),
-            "1".into(),
-            "-c:a".into(),
-            "pcm_s16le".into(),
-            "-f".into(),
-            "wav".into(),
-            chunk_path.to_string_lossy().into_owned(),
-        ];
-
-        let out = pipeline::run_cmd(ffmpeg, &args, FFMPEG_CHUNK_TIMEOUT, cancel).await?;
-        if !out.status.success() {
-            return Err(format!(
-                "ffmpeg chunk failed: {}",
-                pipeline::tail_stderr(&out.stderr)
-            ));
-        }
+        cutter.cut_chunk(spec, &chunk_path).await?;
 
         let piece = transcribe_wav_file(
             &chunk_path,
@@ -749,8 +748,6 @@ pub async fn transcribe_wav_maybe_split(
         }
         chunks.push((chunk_start_ms, piece));
         let _ = fs::remove_file(&chunk_path);
-        start += chunk_step;
-        i += 1;
     }
 
     let transcript = if export_webvtt {

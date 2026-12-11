@@ -8,6 +8,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::Command as TokioCommand;
 use tokio_util::sync::CancellationToken;
 
+use crate::chunk_loop::{chunk_layout, ChunkCutter, FfmpegCutter};
 use crate::decode_plan::WhisperLaunch;
 use crate::effective_settings::{Reason, ReasonCode};
 use crate::pipeline::{self, JOB_CANCELLED_MSG};
@@ -20,7 +21,7 @@ use crate::whisper_accel::{
 use crate::timed_transcript::{
     build_cues_from_words, plain_text_from_segments, require_timed_segments_for_export,
     secs_to_ms, text_compression_ratio, validate_segments, AsrDecodeRun, SegmentQualitySample, TimedSegment,
-    TimedTranscript, TimedWord, CHUNK_OVERLAP_SECS,
+    TimedTranscript, TimedWord,
 };
 use crate::transcript_cleanup::{
     clean_transcript, clean_transcript_without_redecode, raw_loop_spans, ChunkBody,
@@ -28,8 +29,7 @@ use crate::transcript_cleanup::{
     RangeAbort, RangeDecode, RangeDecoder,
 };
 use crate::transcribe::{
-    pcm_payload_bytes, TimedTranscribeOutcome, CHUNK_SECS, FFMPEG_CHUNK_TIMEOUT, MAX_UPLOAD_BYTES,
-    PCM_BYTES_PER_SEC,
+    pcm_payload_bytes, TimedTranscribeOutcome, FFMPEG_CHUNK_TIMEOUT, PCM_BYTES_PER_SEC,
 };
 use tauri::Manager;
 
@@ -1514,13 +1514,12 @@ pub async fn transcribe_wav_maybe_split_whisper(
     let runs = DecodeRuns::new(Vec::new());
     let token = safe_job_token(job_id);
     let payload = pcm_payload_bytes(wav_path)?;
-    let duration_sec = (payload as f64 / PCM_BYTES_PER_SEC as f64).max(1.0);
     // Split whenever the upload cap is exceeded, and also for timed WebVTT when
     // the file is longer than one chunk window — a single whisper-cli pass on
     // 8–12 minute audio often loses the last minutes even with intact sound.
-    let must_split =
-        payload > MAX_UPLOAD_BYTES || (export_webvtt && duration_sec > CHUNK_SECS + 0.5);
-    if !must_split {
+    let layout = chunk_layout(payload, export_webvtt);
+    let duration_sec = layout.duration_sec;
+    if !layout.split {
         return single_whisper_pass(checkpoint_dir, || async move {
             let out_base = work_dir.join(format!("v2t-whisper-{token}-0"));
             let (transcript, quality_samples) = transcribe_one_wav(
@@ -1579,33 +1578,30 @@ pub async fn transcribe_wav_maybe_split_whisper(
     }
 
     std::fs::create_dir_all(checkpoint_dir).map_err(|e| format!("create checkpoint dir: {e}"))?;
-    let mut start = 0.0f64;
-    let mut i = 0u32;
     let mut chunks: Vec<DecodedChunk> = Vec::new();
-    let chunk_step = if export_webvtt {
-        CHUNK_SECS - CHUNK_OVERLAP_SECS
-    } else {
-        CHUNK_SECS
+    let mut cutter = FfmpegCutter {
+        ffmpeg,
+        wav: wav_path,
+        cancel,
+        cut_failure: "ffmpeg whisper chunk failed",
     };
-    let max_chunks = ((duration_sec / chunk_step).ceil() as u32).saturating_add(4);
 
-    while start < duration_sec - 0.05 {
+    for spec in &layout.chunks {
+        let i = spec.index;
         if cancel.is_cancelled() {
             return Err(JOB_CANCELLED_MSG.to_string());
         }
-        if i >= max_chunks {
+        if i >= layout.max_chunks {
             return Err("Whisper chunk split safety limit exceeded".to_string());
         }
 
-        let chunk_start_ms = secs_to_ms(start);
-        let chunk_duration_ms = secs_to_ms((duration_sec - start).min(CHUNK_SECS));
+        let chunk_start_ms = spec.start_ms;
+        let chunk_duration_ms = spec.duration_ms;
         let checkpoint = whisper_chunk_checkpoint_path(checkpoint_dir, i);
         if let Some(resumed) =
             resumed_chunk(&checkpoint, export_webvtt, chunk_duration_ms, &runs)?
         {
             chunks.push(resumed);
-            start += chunk_step;
-            i += 1;
             continue;
         }
 
@@ -1614,32 +1610,7 @@ pub async fn transcribe_wav_maybe_split_whisper(
             .map_err(|e| format!("Decode provenance lock failed: {e}"))?
             .len();
         let chunk_path: PathBuf = work_dir.join(format!("v2t-whisper-{token}-chunk-{i}.wav"));
-        let args: Vec<String> = vec![
-            "-y".into(),
-            "-ss".into(),
-            format!("{start:.3}"),
-            "-i".into(),
-            wav_path.to_string_lossy().into_owned(),
-            "-t".into(),
-            format!("{CHUNK_SECS:.1}"),
-            "-ar".into(),
-            "16000".into(),
-            "-ac".into(),
-            "1".into(),
-            "-c:a".into(),
-            "pcm_s16le".into(),
-            "-f".into(),
-            "wav".into(),
-            chunk_path.to_string_lossy().into_owned(),
-        ];
-
-        let out = pipeline::run_cmd(ffmpeg, &args, FFMPEG_CHUNK_TIMEOUT, cancel).await?;
-        if !out.status.success() {
-            return Err(format!(
-                "ffmpeg whisper chunk failed: {}",
-                pipeline::tail_stderr(&out.stderr)
-            ));
-        }
+        cutter.cut_chunk(spec, &chunk_path).await?;
 
         let out_base = work_dir.join(format!("v2t-whisper-{token}-out-{i}"));
         let (piece, piece_samples) = transcribe_one_wav(
@@ -1680,8 +1651,6 @@ pub async fn transcribe_wav_maybe_split_whisper(
             samples: piece_samples,
         });
         let _ = std::fs::remove_file(&chunk_path);
-        start += chunk_step;
-        i += 1;
     }
 
     let request = cleanup_request(chunks, payload, duration_sec, export_webvtt, vad_model, cancel);
@@ -2021,7 +1990,10 @@ mod cleanup_g0_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::timed_transcript::{AsrLoopQuality, LOOP_SPAN_MAX_RETRIES};
+    use crate::timed_transcript::{
+        AsrLoopQuality, CHUNK_OVERLAP_SECS, LOOP_SPAN_MAX_RETRIES,
+    };
+    use crate::transcribe::CHUNK_SECS;
 
     /// A launch with the given language, as the decode plan hands it out.
     fn launch_of(language: &str, vad: Option<&str>, webvtt: bool) -> WhisperLaunch {
