@@ -8,7 +8,10 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::Command as TokioCommand;
 use tokio_util::sync::CancellationToken;
 
-use crate::chunk_loop::{chunk_layout, ChunkCutter, FfmpegCutter};
+use crate::chunk_loop::{
+    chunk_layout, run_split, ChunkDecode, ChunkDecoder, ChunkSpec, ChunkingProfile, FfmpegCutter,
+    SplitRun,
+};
 use crate::decode_plan::WhisperLaunch;
 use crate::effective_settings::{Reason, ReasonCode};
 use crate::pipeline::{self, JOB_CANCELLED_MSG};
@@ -1577,81 +1580,41 @@ pub async fn transcribe_wav_maybe_split_whisper(
         .await;
     }
 
-    std::fs::create_dir_all(checkpoint_dir).map_err(|e| format!("create checkpoint dir: {e}"))?;
-    let mut chunks: Vec<DecodedChunk> = Vec::new();
     let mut cutter = FfmpegCutter {
         ffmpeg,
         wav: wav_path,
         cancel,
         cut_failure: "ffmpeg whisper chunk failed",
     };
-
-    for spec in &layout.chunks {
-        let i = spec.index;
-        if cancel.is_cancelled() {
-            return Err(JOB_CANCELLED_MSG.to_string());
-        }
-        if i >= layout.max_chunks {
-            return Err("Whisper chunk split safety limit exceeded".to_string());
-        }
-
-        let chunk_start_ms = spec.start_ms;
-        let chunk_duration_ms = spec.duration_ms;
-        let checkpoint = whisper_chunk_checkpoint_path(checkpoint_dir, i);
-        if let Some(resumed) =
-            resumed_chunk(&checkpoint, export_webvtt, chunk_duration_ms, &runs)?
-        {
-            chunks.push(resumed);
-            continue;
-        }
-
-        let run_start = runs
-            .lock()
-            .map_err(|e| format!("Decode provenance lock failed: {e}"))?
-            .len();
-        let chunk_path: PathBuf = work_dir.join(format!("v2t-whisper-{token}-chunk-{i}.wav"));
-        cutter.cut_chunk(spec, &chunk_path).await?;
-
-        let out_base = work_dir.join(format!("v2t-whisper-{token}-out-{i}"));
-        let (piece, piece_samples) = transcribe_one_wav(
-            &chunk_path,
-            cli,
-            launch,
-            &out_base,
+    let mut decoder = WhisperChunkDecoder {
+        cli,
+        launch,
+        work_dir,
+        token: &token,
+        cancel,
+        sink,
+        app,
+        job_id,
+        acceleration,
+    };
+    let split = run_split(
+        SplitRun {
+            layout: &layout,
+            profile: ChunkingProfile::local(&token),
+            export_webvtt,
+            work_dir,
+            checkpoint_dir,
             cancel,
-            sink,
-            app,
-            job_id,
-            &runs,
-            acceleration,
-        )
-        .await?;
-
-        if cancel.is_cancelled() {
-            return Err(JOB_CANCELLED_MSG.to_string());
-        }
-        let decode_runs = runs
-            .lock()
-            .map_err(|e| format!("Decode provenance lock failed: {e}"))?[run_start..].to_vec();
-        write_whisper_checkpoint(
-            &checkpoint,
-            &WhisperCheckpoint {
-                transcript: piece.clone(),
-                chunk_start_ms,
-                decode_runs,
-                plain_timed_fallback: export_webvtt
-                    && !piece.text.trim().is_empty()
-                    && piece.segments.is_empty(),
-            },
-        )?;
-        chunks.push(DecodedChunk {
-            start_ms: chunk_start_ms,
-            duration_ms: chunk_duration_ms,
-            body: chunk_body(piece, export_webvtt),
-            samples: piece_samples,
-        });
-        let _ = std::fs::remove_file(&chunk_path);
-    }
+        },
+        &mut cutter,
+        &mut decoder,
+    )
+    .await?;
+    // The chunks' runs come first; the clip repair appends its own after them.
+    runs.lock()
+        .map_err(|e| format!("Decode provenance lock failed: {e}"))?
+        .extend(split.runs);
+    let chunks = split.chunks;
 
     let request = cleanup_request(chunks, payload, duration_sec, export_webvtt, vad_model, cancel);
     let clean = if export_webvtt {
@@ -1674,6 +1637,51 @@ pub async fn transcribe_wav_maybe_split_whisper(
         clean_without_redecode(request, sink, job_id)?
     };
     outcome_from(clean, Some(checkpoint_dir.to_path_buf()), runs)
+}
+
+/// Local whisper as the loop's decoder. The anti-loop temperature retry stays
+/// inside `transcribe_one_wav`; the chunk gets its own run list, so the runs
+/// that made it are exactly what its checkpoint saves.
+struct WhisperChunkDecoder<'a> {
+    cli: &'a Path,
+    launch: &'a WhisperLaunch,
+    work_dir: &'a Path,
+    token: &'a str,
+    cancel: &'a CancellationToken,
+    sink: &'a SinkHandle,
+    app: &'a tauri::AppHandle,
+    job_id: &'a str,
+    acceleration: &'a Acceleration,
+}
+
+impl ChunkDecoder for WhisperChunkDecoder<'_> {
+    async fn decode_chunk(&mut self, wav: &Path, spec: &ChunkSpec) -> Result<ChunkDecode, String> {
+        let runs = DecodeRuns::new(Vec::new());
+        let out_base = self
+            .work_dir
+            .join(format!("v2t-whisper-{}-out-{}", self.token, spec.index));
+        let (transcript, samples) = transcribe_one_wav(
+            wav,
+            self.cli,
+            self.launch,
+            &out_base,
+            self.cancel,
+            self.sink,
+            self.app,
+            self.job_id,
+            &runs,
+            self.acceleration,
+        )
+        .await?;
+        let runs = runs
+            .into_inner()
+            .map_err(|e| format!("Decode provenance lock failed: {e}"))?;
+        Ok(ChunkDecode {
+            transcript,
+            samples,
+            runs,
+        })
+    }
 }
 
 pub(crate) fn chunk_body(transcript: TimedTranscript, export_webvtt: bool) -> ChunkBody {
@@ -1705,7 +1713,8 @@ pub(crate) fn read_resumed_chunk(
     }))
 }
 
-/// [`read_resumed_chunk`] for the loop that keeps its runs in `runs`.
+/// [`read_resumed_chunk`] with the runs added to `runs` (the tests' view).
+#[cfg(test)]
 fn resumed_chunk(
     checkpoint: &Path,
     export_webvtt: bool,
@@ -1997,20 +2006,6 @@ fn write_whisper_checkpoint(path: &Path, saved: &WhisperCheckpoint) -> Result<()
         .map_err(|e| format!("write checkpoint {}: {e}", path.display()))
 }
 
-/// Remove whisper chunk checkpoints from a stable checkpoint directory.
-pub fn cleanup_whisper_chunk_checkpoints(checkpoint_dir: &Path) {
-    let Ok(rd) = std::fs::read_dir(checkpoint_dir) else {
-        return;
-    };
-    for e in rd.flatten() {
-        let name = e.file_name().to_string_lossy().into_owned();
-        if name.starts_with("chunk-") && (name.ends_with(".txt") || name.ends_with(".json")) {
-            let _ = std::fs::remove_file(e.path());
-        }
-    }
-    let _ = std::fs::remove_dir(checkpoint_dir);
-}
-
 #[cfg(test)]
 #[path = "whisper_g0_tests.rs"]
 mod whisper_g0_tests;
@@ -2173,7 +2168,7 @@ mod tests {
         assert_eq!(second.transcript, first.transcript);
         assert_eq!(second.asr_loop_quality, first.asr_loop_quality);
         assert_eq!(second.chunk_checkpoint_dir.as_deref(), Some(dir.path()));
-        cleanup_whisper_chunk_checkpoints(dir.path());
+        crate::chunk_loop::cleanup_chunk_checkpoints(dir.path());
         assert!(!dir.path().join("chunk-single.json").exists());
     }
 

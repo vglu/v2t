@@ -100,3 +100,23 @@ fn the_ffmpeg_cut_arguments_are_the_old_ones() {
         ]
     );
 }
+
+/// C2b: one cleanup for both engines. It takes every chunk checkpoint of either
+/// format and the single-pass one, leaves foreign files alone and removes the
+/// folder only when it is empty afterwards.
+#[test]
+fn one_cleanup_removes_the_checkpoints_of_both_engines() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["chunk-0.txt", "chunk-1.json", "chunk-single.json"] {
+        std::fs::write(dir.path().join(name), "x").unwrap();
+    }
+    cleanup_chunk_checkpoints(dir.path());
+    assert!(!dir.path().exists());
+
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("chunk-0.json"), "x").unwrap();
+    std::fs::write(dir.path().join("notes.md"), "keep").unwrap();
+    cleanup_chunk_checkpoints(dir.path());
+    assert!(!dir.path().join("chunk-0.json").exists());
+    assert!(dir.path().join("notes.md").exists());
+}

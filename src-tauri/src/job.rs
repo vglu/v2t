@@ -1500,15 +1500,7 @@ pub async fn run_transcribe_stage(
 
         // Cleanup stable checkpoints only after the required output pair is saved.
         if let Some(dir) = outcome.chunk_checkpoint_dir.as_ref() {
-            match decode_plan.as_ref().map(DecodePlan::kind) {
-                Some(EngineKind::Http) => {
-                    transcribe::cleanup_api_chunk_checkpoints(dir);
-                }
-                Some(EngineKind::Local) => {
-                    whisper_local::cleanup_whisper_chunk_checkpoints(dir);
-                }
-                None => {}
-            }
+            crate::chunk_loop::cleanup_chunk_checkpoints(dir);
         }
 
         emit_subtask_status(&sink, &job_id, track, "done", None);

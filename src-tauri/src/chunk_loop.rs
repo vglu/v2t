@@ -167,7 +167,6 @@ pub(crate) enum ChunkFileName {
     /// `v2t-api-chunk-{i}.wav`
     Api,
     /// `v2t-whisper-{token}-chunk-{i}.wav`
-    #[allow(dead_code)] // the local whisper loop moves onto `run_split` at step C2b
     Whisper(String),
 }
 
@@ -186,7 +185,6 @@ pub(crate) enum CheckpointFormat {
     /// `chunk-{i}.json` with WebVTT (`TimedCheckpoint`), `chunk-{i}.txt` without.
     Http,
     /// `chunk-{i}.json` always (`WhisperCheckpoint`).
-    #[allow(dead_code)] // the local whisper loop moves onto `run_split` at step C2b
     LocalWhisper,
 }
 
@@ -307,7 +305,6 @@ impl ChunkingProfile {
         }
     }
 
-    #[allow(dead_code)] // the local whisper loop moves onto `run_split` at step C2b
     pub(crate) fn local(job_token: &str) -> Self {
         Self {
             format: CheckpointFormat::LocalWhisper,
@@ -332,7 +329,6 @@ pub(crate) struct SplitRun<'a> {
 /// The chunks of a track, raw and in order, and the decoder runs behind them.
 pub(crate) struct SplitOutcome {
     pub chunks: Vec<DecodedChunk>,
-    #[allow(dead_code)] // read by the local whisper loop from step C2b (HTTP has no runs)
     pub runs: Vec<AsrDecodeRun>,
 }
 
@@ -401,6 +397,22 @@ pub(crate) async fn run_split<C: ChunkCutter, D: ChunkDecoder>(
         let _ = std::fs::remove_file(&chunk_path);
     }
     Ok(SplitOutcome { chunks, runs })
+}
+
+/// Removes the chunk checkpoints of a track (either engine, either format, and
+/// the single-pass one) and then the folder if it is empty. Called by the job
+/// only, after the transcript pair is written.
+pub(crate) fn cleanup_chunk_checkpoints(checkpoint_dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(checkpoint_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with("chunk-") && (name.ends_with(".txt") || name.ends_with(".json")) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+    let _ = std::fs::remove_dir(checkpoint_dir);
 }
 
 #[cfg(test)]

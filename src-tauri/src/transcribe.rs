@@ -589,20 +589,6 @@ pub(crate) fn api_chunk_checkpoint_path(checkpoint_dir: &Path, i: u32, timed: bo
     checkpoint_dir.join(format!("chunk-{i}.{ext}"))
 }
 
-/// Remove API chunk checkpoints in a stable checkpoint directory.
-pub fn cleanup_api_chunk_checkpoints(checkpoint_dir: &Path) {
-    let Ok(rd) = fs::read_dir(checkpoint_dir) else {
-        return;
-    };
-    for e in rd.flatten() {
-        let name = e.file_name().to_string_lossy().into_owned();
-        if name.starts_with("chunk-") && (name.ends_with(".txt") || name.ends_with(".json")) {
-            let _ = fs::remove_file(e.path());
-        }
-    }
-    let _ = fs::remove_dir(checkpoint_dir);
-}
-
 pub(crate) fn read_plain_checkpoint(path: &Path) -> Result<Option<String>, String> {
     match fs::read_to_string(path) {
         Ok(saved) if !saved.trim().is_empty() => Ok(Some(saved)),
@@ -1167,7 +1153,7 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("chunk-0.txt"), "a").unwrap();
         fs::write(dir.join("chunk-1.json"), "{}").unwrap();
-        cleanup_api_chunk_checkpoints(&dir);
+        crate::chunk_loop::cleanup_chunk_checkpoints(&dir);
         assert!(!dir.exists());
     }
 
