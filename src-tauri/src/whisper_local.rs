@@ -17,15 +17,14 @@ use crate::whisper_accel::{
     launch_with_cpu_fallback, run_accelerator, Acceleration, TIMED_OUT_PREFIX,
 };
 use crate::timed_transcript::{
-    build_cues_from_words, find_loop_spans,
-    has_hallucination_loops, plain_text_from_segments, require_timed_segments_for_export,
+    build_cues_from_words, plain_text_from_segments, require_timed_segments_for_export,
     secs_to_ms, text_compression_ratio, validate_segments, AsrDecodeRun, SegmentQualitySample, TimedSegment,
     TimedTranscript, TimedWord, CHUNK_OVERLAP_SECS,
 };
 use crate::transcript_cleanup::{
-    clean_transcript, clean_transcript_without_redecode, ChunkBody, CleanTranscript,
-    CleanupError, CleanupNote, CleanupRequest, ClipRequest, DecodedChunk, RangeAbort,
-    RangeDecode, RangeDecoder,
+    clean_transcript, clean_transcript_without_redecode, raw_loop_spans, ChunkBody,
+    CleanTranscript, CleanupError, CleanupNote, CleanupRequest, ClipRequest, DecodedChunk,
+    RangeAbort, RangeDecode, RangeDecoder,
 };
 use crate::transcribe::{
     pcm_payload_bytes, TimedTranscribeOutcome, CHUNK_SECS, FFMPEG_CHUNK_TIMEOUT, MAX_UPLOAD_BYTES,
@@ -719,7 +718,7 @@ where
     // One anti-loop retry: temperature bump + VAD (if not already) when the first
     // pass produced consecutive identical cues (classic silence hallucination).
     let mut selected_retry = false;
-    if has_hallucination_loops(&transcript) {
+    if !raw_loop_spans(&transcript.segments).is_empty() {
         sink.emit(JobEvent::QueueJobProgress(QueueJobProgressEvent {
             job_id: job_id.to_string(),
             phase: "whisper".to_string(),
@@ -773,15 +772,12 @@ where
 }
 
 fn retry_preserves_first(first: &TimedTranscript, retry: &TimedTranscript) -> bool {
-    let spans = find_loop_spans(first);
+    // Both decodes are raw: text that reads like a marker is speech (card 14, L1).
+    let spans = raw_loop_spans(&first.segments);
     if spans.is_empty()
         || retry.segments.is_empty()
         || validate_segments(&retry.segments).is_err()
-        || has_hallucination_loops(retry)
-        || retry.segments.iter().any(|segment| {
-            let text = segment.text.trim_start();
-            text.starts_with("[lost ") || text.starts_with("[unrecoverable ")
-        })
+        || !raw_loop_spans(&retry.segments).is_empty()
         || spans.iter().any(|span| {
             !retry
                 .segments
@@ -1625,13 +1621,6 @@ pub async fn transcribe_wav_maybe_split_whisper(
     let mut start = 0.0f64;
     let mut i = 0u32;
     let mut chunks: Vec<DecodedChunk> = Vec::new();
-    let body_of = |transcript: TimedTranscript| {
-        if export_webvtt {
-            ChunkBody::Timed(transcript)
-        } else {
-            ChunkBody::Plain(transcript.text)
-        }
-    };
     let chunk_step = if export_webvtt {
         CHUNK_SECS - CHUNK_OVERLAP_SECS
     } else {
@@ -1650,18 +1639,10 @@ pub async fn transcribe_wav_maybe_split_whisper(
         let chunk_start_ms = secs_to_ms(start);
         let chunk_duration_ms = secs_to_ms((duration_sec - start).min(CHUNK_SECS));
         let checkpoint = whisper_chunk_checkpoint_path(checkpoint_dir, i);
-        if let Some(saved) = read_whisper_checkpoint(&checkpoint, export_webvtt)? {
-            let transcript = saved.transcript;
-            runs
-                .lock()
-                .map_err(|e| format!("Decode provenance lock failed: {e}"))?
-                .extend(saved.decode_runs);
-            chunks.push(DecodedChunk {
-                start_ms: saved.chunk_start_ms,
-                duration_ms: chunk_duration_ms,
-                body: body_of(transcript),
-                samples: Vec::new(),
-            });
+        if let Some(resumed) =
+            resumed_chunk(&checkpoint, export_webvtt, chunk_duration_ms, &runs)?
+        {
+            chunks.push(resumed);
             start += chunk_step;
             i += 1;
             continue;
@@ -1738,7 +1719,7 @@ pub async fn transcribe_wav_maybe_split_whisper(
         chunks.push(DecodedChunk {
             start_ms: chunk_start_ms,
             duration_ms: chunk_duration_ms,
-            body: body_of(piece),
+            body: chunk_body(piece, export_webvtt),
             samples: piece_samples,
         });
         let _ = std::fs::remove_file(&chunk_path);
@@ -1770,6 +1751,36 @@ pub async fn transcribe_wav_maybe_split_whisper(
         clean_without_redecode(request, sink, job_id)?
     };
     outcome_from(clean, Some(checkpoint_dir.to_path_buf()), runs)
+}
+
+fn chunk_body(transcript: TimedTranscript, export_webvtt: bool) -> ChunkBody {
+    if export_webvtt {
+        ChunkBody::Timed(transcript)
+    } else {
+        ChunkBody::Plain(transcript.text)
+    }
+}
+
+/// A chunk an earlier run of this job saved (raw decoder output), placed where
+/// that run cut it.
+fn resumed_chunk(
+    checkpoint: &Path,
+    export_webvtt: bool,
+    duration_ms: u64,
+    runs: &DecodeRuns,
+) -> Result<Option<DecodedChunk>, String> {
+    let Some(saved) = read_whisper_checkpoint(checkpoint, export_webvtt)? else {
+        return Ok(None);
+    };
+    runs.lock()
+        .map_err(|e| format!("Decode provenance lock failed: {e}"))?
+        .extend(saved.decode_runs);
+    Ok(Some(DecodedChunk {
+        start_ms: saved.chunk_start_ms,
+        duration_ms,
+        body: chunk_body(saved.transcript, export_webvtt),
+        samples: Vec::new(),
+    }))
 }
 
 /// The request for [`transcript_cleanup`], with the lengths computed as before it.
@@ -2242,6 +2253,92 @@ mod tests {
         );
     }
 
+    fn selected_run() -> AsrDecodeRun {
+        AsrDecodeRun {
+            temperature: 0.0,
+            selected: true,
+            condition_on_previous_text: true,
+            isolated_clip: false,
+            suppress_nst: true,
+            vad_enabled: false,
+            vad_model: None,
+            vad_min_speech_ms: None,
+            detected_language: None,
+        }
+    }
+
+    /// Card 14: a chunk checkpoint holds the raw decode; on resume its loop is
+    /// collapsed by the cleanup and lands on the track timeline (replaces the old
+    /// test that modelled the local checkpoint with the HTTP format).
+    #[test]
+    fn resumed_raw_chunk_is_placed_on_the_track_timeline() {
+        use crate::transcript_cleanup::{LostKind, LostSpan};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = whisper_chunk_checkpoint_path(dir.path(), 1);
+        let offset = secs_to_ms(CHUNK_SECS - CHUNK_OVERLAP_SECS);
+        let chunk_ms = secs_to_ms(CHUNK_SECS);
+        let raw: Vec<TimedSegment> = (0..8u64)
+            .map(|i| TimedSegment {
+                start_ms: 100_000 + i * 5_000,
+                end_ms: 105_000 + i * 5_000,
+                text: "thank you for watching".into(),
+                speaker: None,
+            })
+            .collect();
+        write_whisper_checkpoint(
+            &path,
+            &WhisperCheckpoint {
+                transcript: TimedTranscript::from_segments(raw),
+                chunk_start_ms: offset,
+                decode_runs: vec![selected_run()],
+                plain_timed_fallback: false,
+            },
+        )
+        .unwrap();
+
+        let runs = DecodeRuns::new(Vec::new());
+        let resumed = resumed_chunk(&path, true, chunk_ms, &runs).unwrap().unwrap();
+        assert_eq!(runs.into_inner().unwrap(), vec![selected_run()]);
+        let first = DecodedChunk {
+            start_ms: 0,
+            duration_ms: chunk_ms,
+            body: ChunkBody::Timed(TimedTranscript::from_segments(vec![TimedSegment {
+                start_ms: 10_000,
+                end_ms: 14_000,
+                text: "welcome".into(),
+                speaker: None,
+            }])),
+            samples: Vec::new(),
+        };
+        let cancel = CancellationToken::new();
+        let mut notes = Vec::new();
+        let clean = clean_transcript_without_redecode(
+            cleanup_request(
+                vec![first, resumed],
+                (offset + chunk_ms) * 32,
+                (offset + chunk_ms) as f64 / 1000.0,
+                true,
+                None,
+                &cancel,
+            ),
+            &mut |note| notes.push(note.message()),
+        )
+        .unwrap();
+        let (from, to) = (offset + 100_000, offset + 140_000);
+        assert_eq!(
+            clean.lost(),
+            vec![LostSpan {
+                from_ms: from,
+                to_ms: to,
+                cue_from_ms: from + 5_000,
+                cue_to_ms: to,
+                kind: LostKind::Collapsed,
+            }]
+        );
+        assert_eq!(notes, vec!["Collapsed 1 ASR loop(s) (~0.7 min marked lost)"]);
+    }
+
     #[test]
     fn card10_checkpoint_preserves_decode_runs() {
         let dir = tempfile::tempdir().unwrap();
@@ -2416,6 +2513,29 @@ mod tests {
             assert_eq!(actual_samples, vec![sample.clone()]);
             assert!(!selected_retry);
         }
+    }
+
+    /// Card 14 (L1): the decoder never writes markers, so a retry whose speech
+    /// reads like one is speech and may replace the looped first pass.
+    #[tokio::test]
+    async fn retry_with_speech_that_reads_like_a_marker_is_accepted() {
+        let sink: SinkHandle = Arc::new(TestSink);
+        let cancel = CancellationToken::new();
+        let original = card57_loop();
+        let mut retry = original.clone();
+        retry.segments.splice(1..9, [TimedSegment {
+            start_ms: 1_000,
+            end_ms: 9_000,
+            text: crate::timed_transcript::lost_loop_marker(1_000, 9_000),
+            speaker: None,
+        }]);
+        let retry = TimedTranscript::from_segments(retry.segments);
+        let (actual, _, selected_retry) = finish_whisper_decode(
+            original, vec![], true, &cancel, &sink, "test",
+            || async { Ok(Some((retry.clone(), vec![]))) },
+        ).await.unwrap();
+        assert!(selected_retry);
+        assert_eq!(actual, retry);
     }
 
     #[tokio::test]

@@ -73,10 +73,15 @@ async fn recover(
     cancel: &CancellationToken,
     notes: &mut Vec<String>,
 ) -> Result<(TimedTranscript, AsrLoopQuality), CleanupError> {
-    recover_lost_spans(looped(), MEDIA_END_MS, cancel, decoder, &mut |note| {
-        notes.push(note.message())
-    })
-    .await
+    let (cues, quality) = recover_lost_spans(
+        speech_cues(looped().segments),
+        MEDIA_END_MS,
+        cancel,
+        decoder,
+        &mut |note| notes.push(note.message()),
+    )
+    .await?;
+    Ok((TimedTranscript::from_segments(render_cues(&cues)), quality))
 }
 
 fn request(attempt: u32) -> ClipRequest {
@@ -205,6 +210,124 @@ async fn clip_is_collapsed_whole_before_it_is_cut_to_its_target() {
             "ASR loop recovery: 1 span(s) — re-decoding ±60s clips…",
             "Span 1 retry 1/2: 00:00:01–00:00:09 (±margin)",
             "Collapsed 1 ASR loop(s) (~0.1 min marked lost)",
+        ]
+    );
+}
+
+/// L1: the decoder never writes markers. Speech in the exact marker wording is
+/// speech: it is not re-decoded and counts as speech in the report.
+#[tokio::test]
+async fn speech_that_reads_like_a_marker_is_not_a_target() {
+    let cancel = CancellationToken::new();
+    let marker_like = crate::timed_transcript::lost_loop_marker(2_000, 6_000);
+    let unrecoverable_like = crate::timed_transcript::unrecoverable_loop_marker(7_000, 9_000);
+    let segments = vec![
+        seg(0, 1_000, "hello"),
+        seg(2_000, 6_000, &marker_like),
+        seg(7_000, 9_000, &unrecoverable_like),
+    ];
+    let request = one_timed_chunk(MEDIA_END_MS, segments.clone(), &cancel);
+    let mut decoder = FakeRangeDecoder::new(&cancel, Vec::new());
+    let mut notes = Vec::new();
+    let clean = clean_transcript(request, &mut decoder, &mut |note| notes.push(note.message()))
+        .await
+        .unwrap();
+    assert!(decoder.requests.is_empty());
+    assert!(notes.is_empty());
+    assert_eq!(clean.render().segments, segments);
+    assert_eq!(clean.report().loops, AsrLoopQuality::default());
+    assert_eq!(clean.report().cue_quality.cues_with_metrics, 3);
+    assert_eq!(clean.report().vad.speech_minutes, 0.117);
+}
+
+/// L5/L7: a target whose clip window is 500 ms or less is not re-decoded. It
+/// stays a collapsed loss, counts as found and adds no minutes.
+#[tokio::test]
+async fn target_with_a_tiny_clip_window_is_skipped() {
+    let cancel = CancellationToken::new();
+    let mut request = one_timed_chunk(
+        1_000,
+        vec![seg(0, 900, "la la la la la la la la la")],
+        &cancel,
+    );
+    request.media_end_ms = 100;
+    let mut decoder = FakeRangeDecoder::new(&cancel, Vec::new());
+    let mut notes = Vec::new();
+    let clean = clean_transcript(request, &mut decoder, &mut |note| notes.push(note.message()))
+        .await
+        .unwrap();
+    assert!(decoder.requests.is_empty());
+    assert_eq!(
+        clean.report().loops,
+        AsrLoopQuality {
+            loop_spans_found: 1,
+            ..Default::default()
+        }
+    );
+    assert_eq!(
+        clean.lost(),
+        vec![LostSpan {
+            from_ms: 0,
+            to_ms: 900,
+            cue_from_ms: 0,
+            cue_to_ms: 900,
+            kind: LostKind::Collapsed,
+        }]
+    );
+    assert_eq!(
+        notes,
+        vec![
+            "Collapsed 1 ASR loop(s) (~0.0 min marked lost)",
+            "ASR loop recovery: 1 span(s) — re-decoding ±60s clips…",
+        ]
+    );
+}
+
+#[test]
+fn replace_range_splices_the_replacement_in_cue_order() {
+    let cues = speech_cues(vec![
+        seg(0, 1_000, "a"),
+        seg(10_000, 20_000, "bad1"),
+        seg(20_000, 30_000, "bad2"),
+        seg(40_000, 41_000, "z"),
+    ]);
+    let out = replace_range(cues, 10_000, 30_000, speech_cues(vec![seg(12_000, 28_000, "recovered")]));
+    let texts: Vec<String> = render_cues(&out).into_iter().map(|s| s.text).collect();
+    assert_eq!(texts, vec!["a", "recovered", "z"]);
+}
+
+/// Targets come from data, exact to the millisecond: a lost span and a raw loop
+/// left in the track, joined when they lie within 1 s.
+#[test]
+fn recovery_targets_are_lost_spans_and_raw_loops_from_data() {
+    let mut cues = vec![
+        Cue::Speech(seg(0, 1_000, "hello")),
+        Cue::Lost(LostSpan {
+            from_ms: 1_250,
+            to_ms: 3_750,
+            cue_from_ms: 2_000,
+            cue_to_ms: 3_750,
+            kind: LostKind::Collapsed,
+        }),
+    ];
+    cues.extend(speech_cues(
+        (0..8).map(|i| seg(4_500 + i * 500, 5_000 + i * 500, "again")).collect(),
+    ));
+    cues.push(Cue::Lost(LostSpan::unrecoverable(LoopSpan {
+        from_ms: 20_300,
+        to_ms: 21_700,
+    })));
+    assert_eq!(
+        recovery_targets(&cues),
+        vec![
+            LoopSpan {
+                from_ms: 1_250,
+                to_ms: 8_500,
+            },
+            LoopSpan {
+                from_ms: 20_300,
+                to_ms: 21_700,
+            },
         ]
     );
 }

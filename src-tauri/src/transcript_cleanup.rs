@@ -1,32 +1,31 @@
 //! Transcript cleanup (card 14): local whisper chunks in, final transcript and
 //! quality report out.
 //!
-//! [`clean_transcript`] puts the chunks on the track timeline, merges them,
-//! collapses loops across chunk boundaries, re-decodes lost spans and reports
-//! quality. [`clean_transcript_without_redecode`] is the same without the
-//! re-decode (plain text, no WebVTT). Decoding a range is a seam
-//! ([`RangeDecoder`]); the whisper adapter cuts the clip with ffmpeg and runs
-//! whisper-cli on it.
+//! [`clean_transcript`] collapses loops in each raw chunk, cuts it to its
+//! length, puts the chunks on the track timeline, merges them, collapses loops
+//! across chunk boundaries, re-decodes lost spans and reports quality.
+//! [`clean_transcript_without_redecode`] is the same without the re-decode
+//! (plain text, no WebVTT). Decoding a range is a seam ([`RangeDecoder`]); the
+//! whisper adapter cuts the clip with ffmpeg and runs whisper-cli on it.
 //!
-//! The decoder hands back raw results: the module collapses each chunk and each
-//! re-decoded clip, and cuts each timed chunk to its length. Lost spans are
-//! still marker text until step M3.
+//! Lost spans are data ([`LostSpan`]), kept apart from speech. Only
+//! [`CleanTranscript::render`] writes marker text, and nothing here reads it:
+//! speech that reads like a marker is speech.
 
 use tokio_util::sync::CancellationToken;
 
 use crate::pipeline::JOB_CANCELLED_MSG;
 use crate::timed_transcript::{
-    clip_segments_to_range, collapse_hallucination_loops, collect_loop_recovery_targets,
-    compute_asr_vad_quality, format_hms_secs, has_hallucination_loops,
-    merge_overlapping_chunk_transcripts, plain_text_from_segments, replace_time_range,
-    require_timed_segments_for_export, secs_to_ms, shift_segments_by_ms, summarize_cue_quality,
-    unrecoverable_span_segments, validate_segments_against_media_duration, AsrCueQuality,
-    AsrLoopQuality,
-    AsrVadQuality, LoopSpan, SegmentQualitySample, TimedSegment, TimedTranscript,
-    CHUNK_OVERLAP_SECS, LOOP_RETRY_MARGIN_MS, LOOP_SPAN_MAX_RETRIES,
+    collapse_hallucination_loops, collapse_loops_in, compute_asr_vad_quality_in,
+    find_loop_spans_in, format_hms_secs, lost_loop_marker, merge_overlapping_spans,
+    near_duplicate_segment, normalize_cue_text, require_timed_segments_for_export,
+    summarize_cue_quality_in, unrecoverable_loop_marker, validate_segments,
+    validate_segments_against_media_duration, AsrCueQuality, AsrLoopQuality, AsrVadQuality,
+    LoopCollapseStats, LoopCue, LoopSpan, SegmentQualitySample, TimedSegment, TimedTranscript,
+    LOOP_RETRY_MARGIN_MS, LOOP_SPAN_MAX_RETRIES, OVERLAP_NEAR_DUP_START_MS,
 };
 
-/// One piece of a track as the local decoder returned it.
+/// One piece of a track as the local decoder returned it: raw, chunk-relative.
 pub(crate) struct DecodedChunk {
     /// Actual ffmpeg `-ss` of the piece on the track timeline.
     pub start_ms: u64,
@@ -56,6 +55,208 @@ pub(crate) struct CleanupRequest<'a> {
     pub cancel: &'a CancellationToken,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LostKind {
+    /// A loop was collapsed here.
+    Collapsed,
+    /// The span stayed a loop after range re-decode.
+    Unrecoverable,
+}
+
+/// A range of the track whose speech was not recognised. All times are on the
+/// track timeline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct LostSpan {
+    /// The span itself; the marker text shows these times.
+    pub from_ms: u64,
+    pub to_ms: u64,
+    /// Where the marker cue sits. The cue can be cut (to its chunk or to a
+    /// re-decode target) while the span keeps its own times.
+    pub cue_from_ms: u64,
+    pub cue_to_ms: u64,
+    pub kind: LostKind,
+}
+
+impl LostSpan {
+    fn marker_text(&self) -> String {
+        match self.kind {
+            LostKind::Collapsed => lost_loop_marker(self.from_ms, self.to_ms),
+            LostKind::Unrecoverable => unrecoverable_loop_marker(self.from_ms, self.to_ms),
+        }
+    }
+
+    /// The range to re-decode for this span.
+    fn target(&self) -> LoopSpan {
+        LoopSpan {
+            from_ms: self.from_ms,
+            to_ms: self.to_ms.max(self.from_ms.saturating_add(1)),
+        }
+    }
+
+    fn unrecoverable(target: LoopSpan) -> Self {
+        let to_ms = target.to_ms.max(target.from_ms.saturating_add(1));
+        LostSpan {
+            from_ms: target.from_ms,
+            to_ms,
+            cue_from_ms: target.from_ms,
+            cue_to_ms: to_ms,
+            kind: LostKind::Unrecoverable,
+        }
+    }
+
+    /// Moves the span by `offset_ms`. The span end never passes the end of its
+    /// cue: a cue cut to a chunk must not claim audio past it.
+    fn shifted(self, offset_ms: u64) -> Self {
+        LostSpan {
+            from_ms: self.from_ms.saturating_add(offset_ms),
+            to_ms: self
+                .to_ms
+                .min(self.cue_to_ms)
+                .max(self.from_ms)
+                .saturating_add(offset_ms),
+            ..self
+        }
+    }
+}
+
+/// One cue of the cleaned track.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Cue {
+    Speech(TimedSegment),
+    Lost(LostSpan),
+}
+
+impl Cue {
+    fn render(&self) -> TimedSegment {
+        match self {
+            Cue::Speech(segment) => segment.clone(),
+            Cue::Lost(span) => TimedSegment {
+                start_ms: span.cue_from_ms,
+                end_ms: span.cue_to_ms,
+                text: span.marker_text(),
+                speaker: None,
+            },
+        }
+    }
+
+    fn with_times(self, start_ms: u64, end_ms: u64) -> Self {
+        match self {
+            Cue::Speech(segment) => Cue::Speech(TimedSegment {
+                start_ms,
+                end_ms,
+                ..segment
+            }),
+            Cue::Lost(span) => Cue::Lost(LostSpan {
+                cue_from_ms: start_ms,
+                cue_to_ms: end_ms,
+                ..span
+            }),
+        }
+    }
+
+    /// Clip-relative → track timeline (saturating, as the clip window is bounded).
+    fn shifted(self, offset_ms: u64) -> Self {
+        let start_ms = self.start_ms().saturating_add(offset_ms);
+        let end_ms = self.end_ms().saturating_add(offset_ms).max(start_ms);
+        match self {
+            Cue::Speech(_) => self.with_times(start_ms, end_ms),
+            Cue::Lost(span) => Cue::Lost(span.shifted(offset_ms)).with_times(start_ms, end_ms),
+        }
+    }
+
+    /// Chunk-relative → track timeline, with the overflow errors of the merge.
+    fn placed(self, offset_ms: u64, index: usize) -> Result<Self, String> {
+        let start_ms = self.start_ms().checked_add(offset_ms).ok_or_else(|| {
+            format!("Timed segment {index} start millisecond offset overflow")
+        })?;
+        let end_ms = self
+            .end_ms()
+            .checked_add(offset_ms)
+            .ok_or_else(|| format!("Timed segment {index} end millisecond offset overflow"))?;
+        Ok(match self {
+            Cue::Speech(_) => self.with_times(start_ms, end_ms),
+            Cue::Lost(span) => Cue::Lost(span.shifted(offset_ms)).with_times(start_ms, end_ms),
+        })
+    }
+
+    /// The same cue seen by two overlapping chunks.
+    fn duplicates(&self, later: &Cue) -> bool {
+        match (self, later) {
+            (Cue::Speech(a), Cue::Speech(b)) => {
+                near_duplicate_segment(a, b, OVERLAP_NEAR_DUP_START_MS)
+            }
+            (Cue::Lost(a), Cue::Lost(b)) => {
+                a.cue_from_ms.abs_diff(b.cue_from_ms) < OVERLAP_NEAR_DUP_START_MS
+                    && a.marker_text() == b.marker_text()
+            }
+            _ => false,
+        }
+    }
+}
+
+impl LoopCue for Cue {
+    fn start_ms(&self) -> u64 {
+        match self {
+            Cue::Speech(segment) => segment.start_ms,
+            Cue::Lost(span) => span.cue_from_ms,
+        }
+    }
+
+    fn end_ms(&self) -> u64 {
+        match self {
+            Cue::Speech(segment) => segment.end_ms,
+            Cue::Lost(span) => span.cue_to_ms,
+        }
+    }
+
+    fn speech(&self) -> Option<&str> {
+        match self {
+            Cue::Speech(segment) => Some(segment.text.as_str()),
+            Cue::Lost(_) => None,
+        }
+    }
+
+    fn collapsed(from_ms: u64, to_ms: u64, cue_from_ms: u64, cue_to_ms: u64) -> Self {
+        Cue::Lost(LostSpan {
+            from_ms,
+            to_ms,
+            cue_from_ms,
+            cue_to_ms,
+            kind: LostKind::Collapsed,
+        })
+    }
+}
+
+fn speech_cues(segments: Vec<TimedSegment>) -> Vec<Cue> {
+    segments.into_iter().map(Cue::Speech).collect()
+}
+
+fn render_cues(cues: &[Cue]) -> Vec<TimedSegment> {
+    cues.iter().map(Cue::render).collect()
+}
+
+/// Loops in raw decoder output, all of it read as speech (the decoder never
+/// writes markers).
+pub(crate) fn raw_loop_spans(segments: &[TimedSegment]) -> Vec<LoopSpan> {
+    find_loop_spans_in(&speech_cues(segments.to_vec()))
+}
+
+/// The track: cues, or text only (no WebVTT, or no usable times).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Track {
+    Cues(Vec<Cue>),
+    Text(String),
+}
+
+impl Track {
+    fn text(&self) -> String {
+        match self {
+            Track::Cues(cues) => TimedTranscript::from_segments(render_cues(cues)).text,
+            Track::Text(text) => text.clone(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct QualityReport {
     pub loops: AsrLoopQuality,
@@ -66,13 +267,34 @@ pub(crate) struct QualityReport {
 /// The cleaned transcript and its quality report.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct CleanTranscript {
-    transcript: TimedTranscript,
+    track: Track,
     report: QualityReport,
 }
 
 impl CleanTranscript {
+    /// The transcript with a marker cue for each lost span. On the local path
+    /// this is the only writer of marker text.
     pub(crate) fn render(&self) -> TimedTranscript {
-        self.transcript.clone()
+        match &self.track {
+            Track::Cues(cues) => TimedTranscript::from_segments(render_cues(cues)),
+            Track::Text(text) => TimedTranscript::plain_text_only(text.clone()),
+        }
+    }
+
+    /// Lost spans in track order (none on the text-only path). Read by tests
+    /// until card 89 stores them with the result.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn lost(&self) -> Vec<LostSpan> {
+        match &self.track {
+            Track::Cues(cues) => cues
+                .iter()
+                .filter_map(|cue| match cue {
+                    Cue::Lost(span) => Some(*span),
+                    Cue::Speech(_) => None,
+                })
+                .collect(),
+            Track::Text(_) => Vec::new(),
+        }
     }
 
     pub(crate) fn report(&self) -> &QualityReport {
@@ -95,7 +317,7 @@ pub(crate) struct ClipRequest {
 /// What one attempt produced.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum RangeDecode {
-    /// Cues with times relative to `ClipRequest::from_ms`.
+    /// Raw cues with times relative to `ClipRequest::from_ms`.
     Segments(Vec<TimedSegment>),
     /// This attempt is used up; the next one may run.
     Failed,
@@ -175,24 +397,32 @@ impl CleanupNote {
     }
 }
 
-fn is_marker_text(text: &str) -> bool {
-    let text = text.trim_start();
-    text.starts_with("[lost ") || text.starts_with("[unrecoverable ")
-}
+type NoteSink<'n> = &'n mut (dyn FnMut(CleanupNote) + Send);
 
 /// Chunks in, final transcript and report out, with lost spans re-decoded
 /// through `decoder` (WebVTT export).
 pub(crate) async fn clean_transcript<D: RangeDecoder>(
     request: CleanupRequest<'_>,
     decoder: &mut D,
-    note: &mut (dyn FnMut(CleanupNote) + Send),
+    note: NoteSink<'_>,
 ) -> Result<CleanTranscript, CleanupError> {
-    let (transcript, samples) = assemble(request.chunks, note)?;
-    let (transcript, loops) =
-        recover_lost_spans(transcript, request.media_end_ms, request.cancel, decoder, note)
-            .await?;
+    let (track, samples) = assemble(request.chunks, note)?;
+    let (track, loops) = match track {
+        Track::Cues(cues) => {
+            let (cues, loops) =
+                recover_lost_spans(cues, request.media_end_ms, request.cancel, decoder, note)
+                    .await?;
+            (Track::Cues(cues), loops)
+        }
+        Track::Text(text) => {
+            if request.cancel.is_cancelled() {
+                return Err(CleanupError::Cancelled);
+            }
+            (Track::Text(text), AsrLoopQuality::default())
+        }
+    };
     report(
-        transcript,
+        track,
         loops,
         &samples,
         request.total_ms,
@@ -205,11 +435,11 @@ pub(crate) async fn clean_transcript<D: RangeDecoder>(
 /// [`clean_transcript`] without range re-decode (plain text, no WebVTT export).
 pub(crate) fn clean_transcript_without_redecode(
     request: CleanupRequest<'_>,
-    note: &mut (dyn FnMut(CleanupNote) + Send),
+    note: NoteSink<'_>,
 ) -> Result<CleanTranscript, CleanupError> {
-    let (transcript, samples) = assemble(request.chunks, note)?;
+    let (track, samples) = assemble(request.chunks, note)?;
     report(
-        transcript,
+        track,
         AsrLoopQuality::default(),
         &samples,
         request.total_ms,
@@ -235,76 +465,83 @@ fn shift_quality_samples(
         .collect()
 }
 
-/// Whisper pads the last cue past the audio it was given: drop cues that start
-/// after the chunk, cut the ends of the others. Cue texts are left alone.
-fn constrain_to_duration(
-    mut transcript: TimedTranscript,
-    duration_ms: u64,
-) -> Result<TimedTranscript, String> {
-    let original_segment_count = transcript.segments.len();
-    let mut segments = Vec::with_capacity(original_segment_count);
-
-    for mut segment in transcript.segments {
-        if segment.start_ms >= duration_ms {
-            continue;
-        }
-        segment.end_ms = segment.end_ms.min(duration_ms);
-        if segment.end_ms > segment.start_ms {
-            segments.push(segment);
-        }
-    }
-
-    if segments.len() != original_segment_count {
-        transcript.text = plain_text_from_segments(&segments);
-    }
-    transcript.segments = segments;
-
-    require_timed_segments_for_export(&transcript, true, "Local Whisper")?;
-    validate_segments_against_media_duration(&transcript.segments, duration_ms, 0)?;
-    Ok(transcript)
-}
-
-/// The chunk's transcript: loops collapsed, then timed cues cut to the chunk
-/// length (collapse first: a loop cut by the chunk end would fall under the
-/// detector's threshold).
-fn chunk_transcript(
-    chunk: DecodedChunk,
-    note: &mut (dyn FnMut(CleanupNote) + Send),
-) -> Result<TimedTranscript, CleanupError> {
-    let (timed, transcript) = match chunk.body {
-        ChunkBody::Timed(transcript) => (true, transcript),
-        ChunkBody::Plain(text) => (false, TimedTranscript::plain_text_only(text)),
-    };
-    let transcript = collapse_with_note(transcript, note);
-    if timed {
-        constrain_to_duration(transcript, chunk.duration_ms).map_err(CleanupError::Invalid)
-    } else {
-        Ok(transcript)
-    }
-}
-
-/// First collapse of one decode (a chunk or a re-decoded clip), told as
-/// [`CleanupNote::ChunkCollapsed`].
-fn collapse_with_note(
-    transcript: TimedTranscript,
-    note: &mut (dyn FnMut(CleanupNote) + Send),
-) -> TimedTranscript {
-    let (transcript, stats) = collapse_hallucination_loops(transcript);
+/// Collapses loops in `cues`, telling the user through `note` when any were found.
+fn collapse_cues(
+    cues: Vec<Cue>,
+    note: NoteSink<'_>,
+    tell: fn(LoopCollapseStats) -> CleanupNote,
+) -> Vec<Cue> {
+    let (cues, stats) = collapse_loops_in(cues);
     if stats.had_loops() {
-        note(CleanupNote::ChunkCollapsed {
-            runs: stats.collapsed_runs,
-            lost_ms: stats.lost_ms,
-        });
+        note(tell(stats));
     }
-    transcript
+    cues
+}
+
+fn collapse_text(text: String, note: NoteSink<'_>, tell: fn(LoopCollapseStats) -> CleanupNote) -> String {
+    let (transcript, stats) = collapse_hallucination_loops(TimedTranscript::plain_text_only(text));
+    if stats.had_loops() {
+        note(tell(stats));
+    }
+    transcript.text
+}
+
+fn chunk_collapsed(stats: LoopCollapseStats) -> CleanupNote {
+    CleanupNote::ChunkCollapsed {
+        runs: stats.collapsed_runs,
+        lost_ms: stats.lost_ms,
+    }
+}
+
+fn merged_collapsed(stats: LoopCollapseStats) -> CleanupNote {
+    CleanupNote::MergedCollapsed {
+        runs: stats.collapsed_runs,
+        lost_ms: stats.lost_ms,
+    }
+}
+
+/// Whisper pads the last cue past the audio it was given: drop cues that start
+/// after the chunk, cut the ends of the others. Lost spans keep their own times.
+fn constrain_to_duration(cues: Vec<Cue>, duration_ms: u64) -> Result<Vec<Cue>, String> {
+    let cues: Vec<Cue> = cues
+        .into_iter()
+        .filter_map(|cue| {
+            let start_ms = cue.start_ms();
+            if start_ms >= duration_ms {
+                return None;
+            }
+            let end_ms = cue.end_ms().min(duration_ms);
+            (end_ms > start_ms).then(|| cue.with_times(start_ms, end_ms))
+        })
+        .collect();
+    let rendered = TimedTranscript::from_segments(render_cues(&cues));
+    require_timed_segments_for_export(&rendered, true, "Local Whisper")?;
+    validate_segments_against_media_duration(&rendered.segments, duration_ms, 0)?;
+    Ok(cues)
+}
+
+/// The chunk's track: loops collapsed, then timed cues cut to the chunk length
+/// (collapse first: a loop cut by the chunk end could fall under the threshold).
+fn chunk_track(chunk: DecodedChunk, note: NoteSink<'_>) -> Result<Track, CleanupError> {
+    let transcript = match chunk.body {
+        ChunkBody::Timed(transcript) => transcript,
+        ChunkBody::Plain(text) => TimedTranscript::plain_text_only(text),
+    };
+    if transcript.segments.is_empty() {
+        return Ok(Track::Text(collapse_text(transcript.text, note, chunk_collapsed)));
+    }
+    let cues = collapse_cues(speech_cues(transcript.segments), note, chunk_collapsed);
+    constrain_to_duration(cues, chunk.duration_ms)
+        .map(Track::Cues)
+        .map_err(CleanupError::Invalid)
 }
 
 /// Puts the chunks on the track timeline: one chunk is taken as it is; several
 /// are merged and collapsed again across their boundaries.
 fn assemble(
     mut chunks: Vec<DecodedChunk>,
-    note: &mut (dyn FnMut(CleanupNote) + Send),
-) -> Result<(TimedTranscript, Vec<SegmentQualitySample>), CleanupError> {
+    note: NoteSink<'_>,
+) -> Result<(Track, Vec<SegmentQualitySample>), CleanupError> {
     chunks.sort_by_key(|chunk| chunk.start_ms);
     let samples: Vec<SegmentQualitySample> = chunks
         .iter()
@@ -313,7 +550,7 @@ fn assemble(
 
     if chunks.len() == 1 {
         let chunk = chunks.pop().expect("one chunk");
-        return Ok((chunk_transcript(chunk, note)?, samples));
+        return Ok((chunk_track(chunk, note)?, samples));
     }
 
     let all_plain = chunks
@@ -322,33 +559,77 @@ fn assemble(
     let mut placed = Vec::with_capacity(chunks.len());
     for chunk in chunks {
         let start_ms = chunk.start_ms;
-        placed.push((start_ms, chunk_transcript(chunk, note)?));
+        placed.push((start_ms, chunk_track(chunk, note)?));
     }
+    let text_only = placed
+        .iter()
+        .any(|(_, track)| matches!(track, Track::Text(text) if !text.trim().is_empty()));
     let merged = if all_plain {
-        TimedTranscript::plain_text_only(
+        Track::Text(
             placed
-                .into_iter()
-                .map(|(_, transcript)| transcript.text)
+                .iter()
+                .map(|(_, track)| track.text())
+                .collect::<Vec<_>>()
+                .join("\n\n"),
+        )
+    } else if text_only {
+        // A chunk without usable times makes the whole track text only.
+        Track::Text(
+            placed
+                .iter()
+                .map(|(_, track)| track.text())
+                .filter(|text| !text.trim().is_empty())
                 .collect::<Vec<_>>()
                 .join("\n\n"),
         )
     } else {
-        merge_overlapping_chunk_transcripts(placed, secs_to_ms(CHUNK_OVERLAP_SECS))
-            .map_err(CleanupError::Invalid)?
+        Track::Cues(merge_chunks(placed).map_err(CleanupError::Invalid)?)
     };
     // Loops can span the merge.
-    let (transcript, stats) = collapse_hallucination_loops(merged);
-    if stats.had_loops() {
-        note(CleanupNote::MergedCollapsed {
-            runs: stats.collapsed_runs,
-            lost_ms: stats.lost_ms,
-        });
+    Ok(match merged {
+        Track::Cues(cues) => (Track::Cues(collapse_cues(cues, note, merged_collapsed)), samples),
+        Track::Text(text) => (Track::Text(collapse_text(text, note, merged_collapsed)), samples),
+    })
+}
+
+/// Chunks on the track timeline in cue order. A cue that an earlier chunk
+/// already gave (same text, start within 1.5 s) is dropped; for lost spans the
+/// same marker counts as the same cue.
+fn merge_chunks(placed: Vec<(u64, Track)>) -> Result<Vec<Cue>, String> {
+    let mut merged: Vec<Cue> = Vec::new();
+    for (offset_ms, track) in placed {
+        let Track::Cues(cues) = track else {
+            continue;
+        };
+        validate_segments(&render_cues(&cues))?;
+        let mut shifted = cues
+            .into_iter()
+            .enumerate()
+            .map(|(index, cue)| cue.placed(offset_ms, index))
+            .collect::<Result<Vec<_>, _>>()?;
+        if !merged.is_empty() {
+            shifted.retain(|cue| !merged.iter().any(|earlier| earlier.duplicates(cue)));
+        }
+        merged.extend(shifted);
     }
-    Ok((transcript, samples))
+    merged.sort_by_key(|cue| (cue.start_ms(), cue.end_ms()));
+    let merged: Vec<Cue> = merged
+        .into_iter()
+        .map(|cue| {
+            let (start_ms, end_ms) = (cue.start_ms(), cue.end_ms());
+            if end_ms <= start_ms {
+                cue.with_times(start_ms, start_ms.saturating_add(1))
+            } else {
+                cue
+            }
+        })
+        .collect();
+    validate_segments(&render_cues(&merged))?;
+    Ok(merged)
 }
 
 fn report(
-    transcript: TimedTranscript,
+    track: Track,
     loops: AsrLoopQuality,
     samples: &[SegmentQualitySample],
     total_ms: u64,
@@ -356,13 +637,17 @@ fn report(
     vad_model_file: Option<String>,
     cancel: &CancellationToken,
 ) -> Result<CleanTranscript, CleanupError> {
-    let vad = compute_asr_vad_quality(&transcript, total_ms, vad_enabled, vad_model_file);
-    let cue_quality = summarize_cue_quality(&transcript, samples);
+    let cues: &[Cue] = match &track {
+        Track::Cues(cues) => cues,
+        Track::Text(_) => &[],
+    };
+    let vad = compute_asr_vad_quality_in(cues, total_ms, vad_enabled, vad_model_file);
+    let cue_quality = summarize_cue_quality_in(cues, samples);
     if cancel.is_cancelled() {
         return Err(CleanupError::Cancelled);
     }
     Ok(CleanTranscript {
-        transcript,
+        track,
         report: QualityReport {
             loops,
             vad,
@@ -371,23 +656,66 @@ fn report(
     })
 }
 
-/// For each loop or lost span: decode the span ±[`LOOP_RETRY_MARGIN_MS`] on its
-/// own, up to [`LOOP_SPAN_MAX_RETRIES`] times, and splice an accepted clip in;
-/// otherwise mark the span unrecoverable. Ends with a collapse pass so no raw
-/// loop is left. `media_end_ms` bounds the clip windows.
+/// Ranges to re-decode: lost spans and raw loops left in the track, joined
+/// when they overlap or lie within 1 s. Exact to the millisecond.
+fn recovery_targets(cues: &[Cue]) -> Vec<LoopSpan> {
+    let mut spans = find_loop_spans_in(cues);
+    spans.extend(cues.iter().filter_map(|cue| match cue {
+        Cue::Lost(span) => Some(span.target()),
+        Cue::Speech(_) => None,
+    }));
+    merge_overlapping_spans(spans)
+}
+
+/// Drops every cue that overlaps `[from_ms, to_ms)` and puts `replacement` in.
+fn replace_range(cues: Vec<Cue>, from_ms: u64, to_ms: u64, replacement: Vec<Cue>) -> Vec<Cue> {
+    let to_ms = to_ms.max(from_ms.saturating_add(1));
+    let mut out: Vec<Cue> = cues
+        .into_iter()
+        .filter(|cue| cue.end_ms() <= from_ms || cue.start_ms() >= to_ms)
+        .collect();
+    out.extend(replacement);
+    out.sort_by_key(|cue| (cue.start_ms(), cue.end_ms()));
+    out
+}
+
+/// Cues overlapping `[from_ms, to_ms)`, cut to it. Lost spans keep their own times.
+fn clip_to_range(cues: Vec<Cue>, from_ms: u64, to_ms: u64) -> Vec<Cue> {
+    let to_ms = to_ms.max(from_ms.saturating_add(1));
+    cues.into_iter()
+        .filter_map(|cue| {
+            if cue.end_ms() <= from_ms || cue.start_ms() >= to_ms {
+                return None;
+            }
+            if let Cue::Speech(segment) = &cue {
+                if normalize_cue_text(&segment.text).is_empty() {
+                    return None;
+                }
+            }
+            let start_ms = cue.start_ms().max(from_ms);
+            let end_ms = cue.end_ms().min(to_ms).max(start_ms.saturating_add(1));
+            Some(cue.with_times(start_ms, end_ms))
+        })
+        .collect()
+}
+
+/// For each lost span or raw loop: decode the span ±[`LOOP_RETRY_MARGIN_MS`] on
+/// its own, up to [`LOOP_SPAN_MAX_RETRIES`] times, and splice an accepted clip
+/// in; otherwise mark the span unrecoverable. Ends with a collapse pass so no
+/// raw loop is left. `media_end_ms` bounds the clip windows.
 async fn recover_lost_spans<D: RangeDecoder>(
-    mut transcript: TimedTranscript,
+    mut cues: Vec<Cue>,
     media_end_ms: u64,
     cancel: &CancellationToken,
     decoder: &mut D,
-    note: &mut (dyn FnMut(CleanupNote) + Send),
-) -> Result<(TimedTranscript, AsrLoopQuality), CleanupError> {
+    note: NoteSink<'_>,
+) -> Result<(Vec<Cue>, AsrLoopQuality), CleanupError> {
     if cancel.is_cancelled() {
         return Err(CleanupError::Cancelled);
     }
-    let targets = collect_loop_recovery_targets(&transcript);
+    let targets = recovery_targets(&cues);
     if targets.is_empty() {
-        return Ok((transcript, AsrLoopQuality::default()));
+        return Ok((cues, AsrLoopQuality::default()));
     }
 
     let mut quality = AsrLoopQuality {
@@ -412,7 +740,7 @@ async fn recover_lost_spans<D: RangeDecoder>(
         }
         quality.minutes_retried += clip_to.saturating_sub(clip_from) as f64 / 60_000.0;
 
-        let mut recovered: Option<Vec<TimedSegment>> = None;
+        let mut recovered: Option<Vec<Cue>> = None;
         for attempt in 1..=LOOP_SPAN_MAX_RETRIES {
             if cancel.is_cancelled() {
                 return Err(CleanupError::Cancelled);
@@ -431,7 +759,7 @@ async fn recover_lost_spans<D: RangeDecoder>(
                     attempt,
                 })
                 .await;
-            let segments = match answer {
+            let clip = match answer {
                 Err(RangeAbort::Cancelled) => return Err(CleanupError::Cancelled),
                 Err(RangeAbort::Fatal(message)) => return Err(CleanupError::Fatal(message)),
                 // A stop that came while the clip was decoded wins over its result.
@@ -440,10 +768,10 @@ async fn recover_lost_spans<D: RangeDecoder>(
                 // The whole clip, before it is cut to the target: a loop that only
                 // partly falls in the target would stay under the threshold.
                 Ok(RangeDecode::Segments(segments)) => {
-                    collapse_with_note(TimedTranscript::from_segments(segments), note).segments
+                    collapse_cues(speech_cues(segments), note, chunk_collapsed)
                 }
             };
-            if let Some(accepted) = accept_clip(segments, clip_from, span) {
+            if let Some(accepted) = accept_clip(clip, clip_from, span) {
                 recovered = Some(accepted);
                 break;
             }
@@ -454,20 +782,20 @@ async fn recover_lost_spans<D: RangeDecoder>(
         }
         let span_min = span.duration_ms() as f64 / 60_000.0;
         let replacement = match recovered {
-            Some(segments) => {
+            Some(accepted) => {
                 quality.minutes_recovered += span_min;
-                segments
+                accepted
             }
             None => {
                 quality.minutes_unrecoverable += span_min;
-                unrecoverable_span_segments(span.from_ms, span.to_ms)
+                vec![Cue::Lost(LostSpan::unrecoverable(span))]
             }
         };
-        transcript = replace_time_range(transcript, span.from_ms, span.to_ms, replacement);
+        cues = replace_range(cues, span.from_ms, span.to_ms, replacement);
     }
 
     // Final honesty pass: never leave raw loops in the artefact.
-    let (transcript, final_stats) = collapse_hallucination_loops(transcript);
+    let (cues, final_stats) = collapse_loops_in(cues);
     if final_stats.had_loops() {
         note(CleanupNote::PostRecoveryCollapsed {
             runs: final_stats.collapsed_runs,
@@ -476,42 +804,37 @@ async fn recover_lost_spans<D: RangeDecoder>(
     if cancel.is_cancelled() {
         return Err(CleanupError::Cancelled);
     }
-    Ok((transcript, quality))
+    Ok((cues, quality))
 }
 
-/// The cues a clip gives for `span` on the track timeline, or `None` when the
-/// clip is no better than the loop it should replace.
-fn accept_clip(
-    segments: Vec<TimedSegment>,
-    clip_from: u64,
-    span: LoopSpan,
-) -> Option<Vec<TimedSegment>> {
-    let shifted = shift_segments_by_ms(segments, clip_from);
-    let clipped = clip_segments_to_range(shifted, span.from_ms, span.to_ms);
+/// The cues a collapsed clip gives for `span` on the track timeline, or `None`
+/// when the clip is no better than the loop it should replace.
+fn accept_clip(clip: Vec<Cue>, clip_from: u64, span: LoopSpan) -> Option<Vec<Cue>> {
+    let shifted = clip.into_iter().map(|cue| cue.shifted(clip_from)).collect();
+    let clipped = clip_to_range(shifted, span.from_ms, span.to_ms);
     if clipped.is_empty() {
         return None;
     }
-    let marker_ms: u64 = clipped
+    let lost_ms: u64 = clipped
         .iter()
-        .filter(|s| is_marker_text(&s.text))
-        .map(|s| s.end_ms.saturating_sub(s.start_ms))
+        .filter(|cue| matches!(cue, Cue::Lost(_)))
+        .map(|cue| cue.end_ms().saturating_sub(cue.start_ms()))
         .sum();
-    if marker_ms >= span.duration_ms() / 2 {
+    if lost_ms >= span.duration_ms() / 2 {
         return None;
     }
-    let candidate = TimedTranscript::from_segments(clipped.clone());
-    if has_hallucination_loops(&candidate) {
+    if !find_loop_spans_in(&clipped).is_empty() {
         return None;
     }
-    let (collapsed, stats) = collapse_hallucination_loops(candidate);
+    let (collapsed, stats) = collapse_loops_in(clipped.clone());
     if stats.had_loops() && stats.lost_ms >= span.duration_ms() / 2 {
         return None;
     }
-    let accepted: Vec<TimedSegment> = if stats.had_loops() {
+    let accepted: Vec<Cue> = if stats.had_loops() {
+        // Until step M4a the lost spans of such a clip are dropped, as before.
         collapsed
-            .segments
             .into_iter()
-            .filter(|s| !is_marker_text(&s.text))
+            .filter(|cue| matches!(cue, Cue::Speech(_)))
             .collect()
     } else {
         clipped

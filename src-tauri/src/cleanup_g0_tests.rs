@@ -433,13 +433,13 @@ we move to hiring
 00:05:15.000 --> 00:05:19.000
 second part begins
 
-00:05:55.000 --> 00:05:58.000
+00:05:55.400 --> 00:05:58.400
 lead in words
 
-00:05:58.000 --> 00:06:10.000
+00:05:58.400 --> 00:06:10.400
 recovered first half
 
-00:06:10.000 --> 00:06:34.000
+00:06:10.400 --> 00:06:34.400
 recovered second half
 
 00:07:35.000 --> 00:07:39.000
@@ -463,7 +463,7 @@ second part ends
 === asrVad ===
 {"enabled":true,"modelFile":"ggml-silero-v5.1.2.bin","speechMinutes":0.983,"totalMinutes":8.333,"speechRatio":0.118}
 === clips (decoder calls: 1) ===
-v2t-whisper-g0-loop-0-a1.wav -ss 295.000 -t 160.000
+v2t-whisper-g0-loop-0-a1.wav -ss 295.400 -t 160.000
 === log ===
 [whisper] ASR loop detected — retrying chunk with temperature + VAD…
 [whisper] ASR retry produced no readable result; keeping the first result
@@ -566,13 +566,13 @@ WEBVTT
 
 [00:10:30] closing words
 === asrLoopQuality ===
-{"loopSpansFound":2,"minutesRetried":5.166666666666666,"minutesUnrecoverable":0.0,"minutesRecovered":1.1666666666666665}
+{"loopSpansFound":2,"minutesRetried":5.175,"minutesUnrecoverable":0.0,"minutesRecovered":1.175}
 === asrCueQuality ===
 {"cuesTotal":7,"cuesWithMetrics":7,"lowQualityCues":0,"compressionRatioMean":0.638,"logprobThreshold":-1.0,"compressionRatioThreshold":2.4,"noSpeechThreshold":0.6}
 === asrVad ===
 {"enabled":true,"modelFile":"ggml-silero-v5.1.2.bin","speechMinutes":1.433,"totalMinutes":11.667,"speechRatio":0.123}
 === clips (decoder calls: 3) ===
-v2t-whisper-g0-loop-0-a1.wav -ss 205.000 -t 158.000
+v2t-whisper-g0-loop-0-a1.wav -ss 205.000 -t 158.500
 v2t-whisper-g0-loop-1-a1.wav -ss 500.000 -t 152.000
 v2t-whisper-g0-loop-1-a2.wav -ss 500.000 -t 152.000
 === log ===
@@ -755,7 +755,7 @@ WEBVTT
 00:00:15.000 --> 00:00:19.000
 hello everyone
 
-00:02:00.000 --> 00:02:32.000
+00:02:00.250 --> 00:02:32.250
 [unrecoverable 00:02:00–00:02:32 — ASR loop persisted after retry]
 
 00:03:20.000 --> 00:03:24.000
@@ -778,8 +778,8 @@ second chunk speech
 === asrVad ===
 {"enabled":true,"modelFile":"ggml-silero-v5.1.2.bin","speechMinutes":0.2,"totalMinutes":8.333,"speechRatio":0.024}
 === clips (decoder calls: 1) ===
-v2t-whisper-g0-loop-0-a1.wav -ss 60.000 -t 152.000
-v2t-whisper-g0-loop-0-a2.wav -ss 60.000 -t 152.000
+v2t-whisper-g0-loop-0-a1.wav -ss 60.250 -t 152.000
+v2t-whisper-g0-loop-0-a2.wav -ss 60.250 -t 152.000
 === log ===
 [whisper] ASR loop detected — retrying chunk with temperature + VAD…
 [whisper] ASR retry produced no readable result; keeping the first result
@@ -1098,8 +1098,10 @@ v2t-whisper-g0-loop-0-a1.wav -ss 0.000 -t 84.000
 
 #[tokio::test]
 async fn g0_11_target_with_a_clip_window_under_half_a_second() {
-    // Speech that reads exactly like a marker past the end of the recording: today
-    // it is a target, and its clip window is empty, so it is skipped.
+    // Speech that reads exactly like a marker past the end of the recording.
+    // Before card 14 step M3 it was a target with an empty clip window (skipped).
+    // Since M3 (L1) it is speech: not a target, and counted as speech. The skip of
+    // a tiny clip window is covered by `target_with_a_tiny_clip_window_is_skipped`.
     let mut cues = vec![seg(2_000, 6_000, "start")];
     cues.extend(repeat(20_000, 8, 3_000, "we will be right back"));
     cues.push(seg(
@@ -1138,18 +1140,18 @@ we are back with the news
 
 [00:00:45] [lost 00:50:00–00:51:00 — ASR loop collapsed]
 === asrLoopQuality ===
-{"loopSpansFound":2,"minutesRetried":1.7333333333333334,"minutesUnrecoverable":0.0,"minutesRecovered":0.4}
+{"loopSpansFound":1,"minutesRetried":1.7333333333333334,"minutesUnrecoverable":0.0,"minutesRecovered":0.4}
 === asrCueQuality ===
-{"cuesTotal":3,"cuesWithMetrics":2,"lowQualityCues":0,"compressionRatioMean":0.572,"logprobThreshold":-1.0,"compressionRatioThreshold":2.4,"noSpeechThreshold":0.6}
+{"cuesTotal":3,"cuesWithMetrics":3,"lowQualityCues":0,"compressionRatioMean":0.653,"logprobThreshold":-1.0,"compressionRatioThreshold":2.4,"noSpeechThreshold":0.6}
 === asrVad ===
-{"enabled":true,"modelFile":"ggml-silero-v5.1.2.bin","speechMinutes":0.45,"totalMinutes":2.0,"speechRatio":0.225}
+{"enabled":true,"modelFile":"ggml-silero-v5.1.2.bin","speechMinutes":0.517,"totalMinutes":2.0,"speechRatio":0.258}
 === clips (decoder calls: 1) ===
 v2t-whisper-g0-loop-0-a1.wav -ss 0.000 -t 104.000
 === log ===
 [whisper] ASR loop detected — retrying chunk with temperature + VAD…
 [whisper] ASR retry produced no readable result; keeping the first result
 [whisper] Collapsed 1 ASR loop(s) (~0.4 min marked lost)
-[whisper] ASR loop recovery: 2 span(s) — re-decoding ±60s clips…
+[whisper] ASR loop recovery: 1 span(s) — re-decoding ±60s clips…
 [whisper] Span 1 retry 1/2: 00:00:20–00:00:44 (±margin)
 "##,
     );
