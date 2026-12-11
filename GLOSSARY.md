@@ -52,6 +52,19 @@ Design: `docs/adr/0007-lost-spans-are-data.md` (proposed).
 - **Cleanup** — local whisper chunks in, final transcript and quality report out. The HTTP engine
   does not collapse loops (owner decision, card 14).
 
+## Recognition engines
+
+- **Decode plan** — how one track is decoded by the HTTP or local whisper engine: engine, model,
+  language sent to the decoder, speaker labels (tinydiarize), VAD model, WebVTT. The checkpoint key,
+  every decoder launch and the provenance in `.info.json` are read from it, never from settings
+  directly. The in-app (browser) engine has no plan.
+- **Engine adapter** — decodes one WAV chunk and returns the raw result (HTTP provider or whisper-cli).
+  It knows nothing about chunks, resume or cleanup. The temperature retry of a looping chunk is part
+  of the whisper-cli adapter.
+- **Chunk checkpoint** — the saved raw result of one chunk, so a retried job does not decode (or pay
+  for) it again. Its file format and resume rules belong to the engine; the whole set is versioned by
+  its key. Only the job removes checkpoints, after the transcript is written.
+
 ## Queue item states
 
 | State | Acquire | Transcribe | Holding |
