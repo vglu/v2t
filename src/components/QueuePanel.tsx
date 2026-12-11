@@ -917,6 +917,13 @@ export function QueuePanel({
 
   async function clearAll() {
     setConfirmingClear(false);
+    // A running queue is stopped first: the button works at once, not only after Stop all.
+    if (queue.getSnapshot().running) {
+      queue.stop("all");
+      for (let waited = 0; queue.getSnapshot().running && waited < 20000; waited += 100) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    }
     const outcome = await queue.clearAll({ confirmed: true });
     if (!outcome.ok) {
       appendLog(t("msg.clear_all_refused", { reason: refusalText(outcome.reason) }));
@@ -1370,7 +1377,7 @@ export function QueuePanel({
           onConfirm={() => void clearAll()}
           onCancel={() => setConfirmingClear(false)}
         >
-          <p>{tShell("clear.body")}</p>
+          <p>{tShell(queueRunning ? "clear.bodyRunning" : "clear.body")}</p>
         </Modal>
       ) : null}
       {closeAsked > 0 ? (

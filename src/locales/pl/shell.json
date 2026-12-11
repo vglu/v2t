@@ -508,6 +508,7 @@
   "clear": {
     "title": "Usunąć wszystkie nagrania?",
     "body": "Lista i pliki tymczasowe niedokończonych nagrań zostaną usunięte. Zapisane teksty zostają na dysku.",
+    "bodyRunning": "Kolejka działa. Najpierw zostanie zatrzymana, potem usunięte zostaną lista i pliki tymczasowe nieukończonych nagrań. Zapisane teksty zostają na dysku.",
     "confirm": "Usuń wszystko",
     "cancel": "Anuluj"
   },

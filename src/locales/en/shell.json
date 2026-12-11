@@ -508,6 +508,7 @@
   "clear": {
     "title": "Remove all records?",
     "body": "The list and the temporary files of unfinished records are removed. Saved texts stay on disk.",
+    "bodyRunning": "The queue is running. It is stopped first, then the list and the temporary files of unfinished records are removed. Saved texts stay on disk.",
     "confirm": "Remove all",
     "cancel": "Cancel"
   },

@@ -508,6 +508,7 @@
   "clear": {
     "title": "Remover todas as gravações?",
     "body": "A lista e os arquivos temporários das gravações inacabadas são removidos. Os textos salvos ficam no disco.",
+    "bodyRunning": "A fila está em execução. Primeiro é parada; depois a lista e os arquivos temporários dos registros inacabados são removidos. Os textos salvos continuam no disco.",
     "confirm": "Remover tudo",
     "cancel": "Cancelar"
   },

@@ -508,6 +508,7 @@
   "clear": {
     "title": "¿Quitar todas las grabaciones?",
     "body": "Se quitan la lista y los archivos temporales de las grabaciones sin terminar. Los textos guardados se quedan en el disco.",
+    "bodyRunning": "La cola está en marcha. Primero se detiene; después se quitan la lista y los archivos temporales de los registros sin terminar. Los textos guardados siguen en el disco.",
     "confirm": "Quitar todo",
     "cancel": "Cancelar"
   },
