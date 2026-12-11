@@ -6,7 +6,7 @@
  */
 import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "../i18n";
 import { defaultAppSettings } from "../types/settings";
 import type { QueueItem } from "../types/queue";
@@ -20,6 +20,12 @@ const LOAD_ERROR =
 
 /** Longer than the 400 ms save debounce. */
 const AFTER_DEBOUNCE_MS = 600;
+
+// The real panel saves after a real 400 ms debounce, and a test waits for it up
+// to three times: about 2.5 s on an idle machine, over the default 5 s when the
+// machine is busy and every render in between is slower. Only the limit is
+// raised; what each test waits for and checks is the same.
+vi.setConfig({ testTimeout: 30_000 });
 
 type Handler = (args: Record<string, unknown>) => unknown;
 
