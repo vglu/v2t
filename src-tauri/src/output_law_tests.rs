@@ -22,7 +22,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Barrier, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const DATE: &str = "2026-11-26";
+pub(super) const DATE: &str = "2026-11-26";
 
 #[test]
 fn card62_invalid_utf8_old_transcript_does_not_abort_planning() {
@@ -51,7 +51,7 @@ fn card62_empty_owned_transcript_resumes_without_webvtt() {
     assert!(again.skip, "finished empty transcript was not resumed");
 }
 
-struct Recorder(Mutex<Vec<String>>);
+pub(super) struct Recorder(pub(super) Mutex<Vec<String>>);
 
 impl ProgressSink for Recorder {
     fn emit(&self, event: JobEvent) {
@@ -59,13 +59,13 @@ impl ProgressSink for Recorder {
     }
 }
 
-fn recorder() -> (Arc<Recorder>, SinkHandle) {
+pub(super) fn recorder() -> (Arc<Recorder>, SinkHandle) {
     let rec = Arc::new(Recorder(Mutex::new(Vec::new())));
     let sink: SinkHandle = rec.clone();
     (rec, sink)
 }
 
-fn quiet() -> SinkHandle {
+pub(super) fn quiet() -> SinkHandle {
     recorder().1
 }
 
@@ -127,16 +127,16 @@ fn browser_playlist_resumes_the_original_track_after_a_gap() {
     );
 }
 
-struct Env {
-    root: PathBuf,
-    out: PathBuf,
+pub(super) struct Env {
+    pub(super) root: PathBuf,
+    pub(super) out: PathBuf,
     registry: PathBuf,
     /// Names held by running jobs of this "process"; `restart` starts a new one.
     reserved: Mutex<Reservations>,
 }
 
 impl Env {
-    fn new(name: &str) -> Self {
+    pub(super) fn new(name: &str) -> Self {
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .expect("clock")
@@ -154,7 +154,7 @@ impl Env {
         }
     }
 
-    fn window(&self) -> OutputLaw {
+    pub(super) fn window(&self) -> OutputLaw {
         OutputLaw::with_reservations(
             Some(self.registry.clone()),
             self.reserved.lock().unwrap().clone(),
@@ -162,15 +162,15 @@ impl Env {
     }
 
     /// The app is closed and opened again: only what is on disk is left.
-    fn restart(&self) {
+    pub(super) fn restart(&self) {
         *self.reserved.lock().unwrap() = Reservations::new();
     }
 
-    fn registry_text(&self) -> String {
+    pub(super) fn registry_text(&self) -> String {
         fs::read_to_string(&self.registry).unwrap_or_default()
     }
 
-    fn settings(&self, template: &str) -> AppSettings {
+    pub(super) fn settings(&self, template: &str) -> AppSettings {
         AppSettings {
             output_dir: Some(self.out.to_string_lossy().into_owned()),
             filename_template: template.to_string(),
@@ -179,7 +179,7 @@ impl Env {
     }
 
     /// A local media file that stands for a queue source.
-    fn local_source(&self, name: &str) -> String {
+    pub(super) fn local_source(&self, name: &str) -> String {
         let dir = self.root.join("media");
         fs::create_dir_all(&dir).unwrap();
         let p = dir.join(name);
@@ -187,11 +187,11 @@ impl Env {
         p.to_string_lossy().into_owned()
     }
 
-    fn out_file(&self, name: &str) -> PathBuf {
+    pub(super) fn out_file(&self, name: &str) -> PathBuf {
         self.out.join(name)
     }
 
-    fn out_names(&self) -> Vec<String> {
+    pub(super) fn out_names(&self) -> Vec<String> {
         let mut names: Vec<String> = fs::read_dir(&self.out)
             .unwrap()
             .flatten()
@@ -208,7 +208,7 @@ impl Drop for Env {
     }
 }
 
-fn timed(text: &str) -> TimedTranscript {
+pub(super) fn timed(text: &str) -> TimedTranscript {
     TimedTranscript {
         text: text.to_string(),
         segments: vec![TimedSegment {
@@ -220,12 +220,12 @@ fn timed(text: &str) -> TimedTranscript {
     }
 }
 
-fn read(p: &Path) -> String {
+pub(super) fn read(p: &Path) -> String {
     fs::read_to_string(p).unwrap_or_else(|e| panic!("read {}: {e}", p.display()))
 }
 
 /// Name and text of every file in the output folder.
-fn snapshot(env: &Env) -> Vec<(String, String)> {
+pub(super) fn snapshot(env: &Env) -> Vec<(String, String)> {
     env.out_names()
         .into_iter()
         .map(|n| {
@@ -358,7 +358,7 @@ fn ocr(env: &Env, law: &OutputLaw, settings: &AppSettings, label: &str, source: 
     }
 }
 
-fn subs_probe(label: &str) -> subs::SubsProbe {
+pub(super) fn subs_probe(label: &str) -> subs::SubsProbe {
     subs::SubsProbe {
         id: Some("abc".to_string()),
         title: Some(label.to_string()),

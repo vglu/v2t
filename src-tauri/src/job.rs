@@ -2567,6 +2567,10 @@ mod output_law_tests;
 mod rest_names_tests;
 
 #[cfg(test)]
+#[path = "publish_contract_tests.rs"]
+mod publish_contract_tests;
+
+#[cfg(test)]
 #[path = "compose_tests.rs"]
 mod compose_tests;
 
