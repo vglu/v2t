@@ -473,7 +473,15 @@ fn cue_from_words(words: &[TimedWord]) -> TimedSegment {
 }
 
 fn escape_cue_payload(text: &str) -> String {
-    let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+    // A blank line ends a WebVTT cue, so whitespace-only lines are dropped;
+    // single line breaks inside the text stay.
+    let normalized = text
+        .replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .split('\n')
+        .filter(|line| !line.trim().is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
     let mut output = String::with_capacity(normalized.len());
     let mut remainder = normalized.as_str();
 
@@ -2537,6 +2545,27 @@ mod tests {
         );
         assert!(!output.contains("&amp;"));
         assert_eq!(output.matches("&gt;").count(), 1);
+    }
+
+    #[test]
+    fn blank_line_inside_cue_text_does_not_end_the_cue() {
+        // A blank line ends a WebVTT cue: the rest of the text would be lost or
+        // read as a broken cue. Lines made only of whitespace are dropped; single
+        // line breaks stay.
+        for (text, payload) in [
+            ("a\n\nb", "a\nb"),
+            ("a\r\n\r\nb", "a\nb"),
+            ("\nlead", "lead"),
+            ("trail\n\n", "trail"),
+            ("a\n \nb", "a\nb"),
+        ] {
+            let output = format_webvtt(&[segment(0, 1_000, text)]).unwrap();
+            assert_eq!(
+                output,
+                format!("WEBVTT\n\n00:00:00.000 --> 00:00:01.000\n{payload}\n"),
+                "cue text {text:?}"
+            );
+        }
     }
 
     #[test]
