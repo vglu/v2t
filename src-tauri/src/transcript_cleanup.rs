@@ -501,11 +501,25 @@ fn merged_collapsed(stats: LoopCollapseStats) -> CleanupNote {
 }
 
 /// Whisper pads the last cue past the audio it was given: drop cues that start
-/// after the chunk, cut the ends of the others. Lost spans keep their own times.
+/// after the chunk, cut the ends of the others. A lost span that starts inside
+/// the chunk is cut to its end, never dropped; its marker cue moves back inside.
 fn constrain_to_duration(cues: Vec<Cue>, duration_ms: u64) -> Result<Vec<Cue>, String> {
     let cues: Vec<Cue> = cues
         .into_iter()
         .filter_map(|cue| {
+            if let Cue::Lost(span) = cue {
+                if span.from_ms >= duration_ms {
+                    return None;
+                }
+                let to_ms = span.to_ms.min(duration_ms);
+                let cue_to_ms = span.cue_to_ms.min(to_ms).max(span.from_ms.saturating_add(1));
+                return Some(Cue::Lost(LostSpan {
+                    to_ms,
+                    cue_from_ms: span.cue_from_ms.min(cue_to_ms.saturating_sub(1)),
+                    cue_to_ms,
+                    ..span
+                }));
+            }
             let start_ms = cue.start_ms();
             if start_ms >= duration_ms {
                 return None;

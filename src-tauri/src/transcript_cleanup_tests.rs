@@ -134,6 +134,36 @@ fn chunk_cues_are_cut_to_the_chunk_length() {
     );
 }
 
+/// Remainder of card 03: a loop that reaches the end of a chunk is a loss up to
+/// that end; its marker cue does not vanish with the cut.
+#[test]
+fn loop_reaching_chunk_end_is_kept_as_lost_up_to_the_end() {
+    let cancel = CancellationToken::new();
+    let mut segments = vec![seg(0, 1_000, "hello")];
+    segments.extend((0..8).map(|i| seg(9_500 + i * 1_000, 10_500 + i * 1_000, "loop phrase")));
+    let clean =
+        clean_transcript_without_redecode(one_timed_chunk(10_000, segments, &cancel), &mut |_| {})
+            .unwrap();
+    assert_eq!(
+        clean.lost(),
+        vec![LostSpan {
+            from_ms: 9_500,
+            to_ms: 10_000,
+            cue_from_ms: 9_999,
+            cue_to_ms: 10_000,
+            kind: LostKind::Collapsed,
+        }]
+    );
+    assert_eq!(
+        clean.render().segments,
+        vec![
+            seg(0, 1_000, "hello"),
+            seg(9_500, 10_000, "loop phrase"),
+            seg(9_999, 10_000, &crate::timed_transcript::lost_loop_marker(9_500, 10_000)),
+        ]
+    );
+}
+
 #[test]
 fn constrain_error_keeps_its_text() {
     let cancel = CancellationToken::new();
