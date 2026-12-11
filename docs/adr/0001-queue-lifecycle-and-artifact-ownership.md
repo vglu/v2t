@@ -49,3 +49,6 @@ loops, the Rust restore code and the Tauri commands. Fixing one event kept break
 - Paused items keep disk space until Clear all or a successful run.
 - The in-app (browser) transcription stays isolated in one adapter file, because it is going to be
   removed. It is the only reader of the "stopped" callback; other stages are cancelled by token.
+- The HTTP engine does not collapse ASR loops (owner decision, card 14, 2026-12-11): "zero loops in
+  the final text" applies to local whisper only, so HTTP and REST transcripts keep loops as the
+  provider returned them.
