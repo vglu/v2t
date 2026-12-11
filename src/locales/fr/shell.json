@@ -508,6 +508,7 @@
   "clear": {
     "title": "Retirer tous les enregistrements ?",
     "body": "La liste et les fichiers temporaires des enregistrements inachevés sont retirés. Les textes enregistrés restent sur le disque.",
+    "bodyRunning": "La file est en cours. Elle est d'abord arrêtée, puis la liste et les fichiers temporaires des enregistrements inachevés sont supprimés. Les textes enregistrés restent sur le disque.",
     "confirm": "Tout retirer",
     "cancel": "Annuler"
   },

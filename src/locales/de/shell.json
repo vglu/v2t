@@ -508,6 +508,7 @@
   "clear": {
     "title": "Alle Aufnahmen entfernen?",
     "body": "Die Liste und die temporären Dateien unfertiger Aufnahmen werden entfernt. Gespeicherte Texte bleiben auf dem Datenträger.",
+    "bodyRunning": "Die Warteschlange läuft. Sie wird zuerst angehalten, dann werden die Liste und die temporären Dateien unfertiger Einträge entfernt. Gespeicherte Texte bleiben auf der Festplatte.",
     "confirm": "Alle entfernen",
     "cancel": "Abbrechen"
   },
