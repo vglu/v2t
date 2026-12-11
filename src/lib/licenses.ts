@@ -30,6 +30,8 @@ const TITLES: Record<string, string> = {
   "yt-dlp": "yt-dlp",
   deno: "Deno",
   ffmpeg: "ffmpeg, ffprobe",
+  "whisper-cli": "whisper-cli",
+  "whisper-cli-vulkan": "whisper-cli (Vulkan)",
 };
 
 type Raw = {
@@ -55,7 +57,10 @@ const entry = (raw: Raw): LicenseEntry => {
 };
 
 export function licenseEntries(): LicenseEntry[] {
-  return [...(manifest.components as Raw[]), ...(notices.notices as Raw[])].map(entry);
+  // A component may have one build per platform (ADR 0006): one row by name, the first entry.
+  const seen = new Set<string>();
+  const all = [...(manifest.components as Raw[]), ...(notices.notices as Raw[])];
+  return all.filter((raw) => !seen.has(raw.name) && seen.add(raw.name)).map(entry);
 }
 
 /** Only an https address is handed to the system browser. */

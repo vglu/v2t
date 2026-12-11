@@ -158,6 +158,40 @@ pub struct ComponentEntry {
     pub license_file: Option<String>,
     #[serde(default)]
     pub source_url: Option<String>,
+    /// ADR 0006: the one platform this build is for (one of `PLATFORMS`); none = every platform.
+    /// A name may appear once per platform.
+    #[serde(default)]
+    pub platform: Option<String>,
+    /// `false`: not put into the Standard installer, downloaded on request (the Vulkan build).
+    #[serde(default)]
+    pub bundle: Option<bool>,
+}
+
+impl ComponentEntry {
+    /// The Standard installer carries it (`scripts/prepare-bundle.mjs` reads the same field).
+    pub fn in_standard(&self) -> bool {
+        self.bundle != Some(false)
+    }
+
+    fn runs_on(&self, platform: Option<&str>) -> bool {
+        self.platform.is_none() || self.platform.as_deref() == platform
+    }
+}
+
+/// The platforms an entry of the manifest may name.
+pub const PLATFORMS: [&str; 3] = ["windows-x64", "macos-arm64", "macos-x64"];
+
+/// The platform of this build of the app; `None` where the manifest has no builds of its own.
+pub fn current_platform() -> Option<&'static str> {
+    if cfg!(all(windows, target_arch = "x86_64")) {
+        Some("windows-x64")
+    } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        Some("macos-arm64")
+    } else if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
+        Some("macos-x64")
+    } else {
+        None
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -248,6 +282,9 @@ fn validate_entry(e: &ComponentEntry) -> Result<(), ComponentError> {
     if e.files.is_empty() || !e.files.iter().any(|f| f == &e.entry) {
         return Err(bad(format!("{n}: `entry` must be one of `files`")));
     }
+    if e.platform.as_deref().is_some_and(|p| !PLATFORMS.contains(&p)) {
+        return Err(bad(format!("{n}: unknown platform {:?}", e.platform)));
+    }
     if e.archive == ArchiveKind::File && e.files.len() != 1 {
         return Err(bad(format!("{n}: a single file has exactly one name in `files`")));
     }
@@ -266,23 +303,37 @@ impl Manifest {
         if f.schema_version != 1 {
             return Err(bad(format!("unsupported schema_version {}", f.schema_version)));
         }
-        let mut seen = HashSet::new();
         for e in &f.components {
             validate_entry(e)?;
             if !e.url.starts_with("https://") {
                 return Err(bad(format!("{}: the URL must be https", e.name)));
             }
-            if !seen.insert(e.name.clone()) {
-                return Err(bad(format!("{}: listed twice", e.name)));
+        }
+        // A name once per platform (an entry for every platform counts on each of them).
+        for p in PLATFORMS.iter().map(|p| Some(*p)).chain([None]) {
+            let mut seen = HashSet::new();
+            for e in f.components.iter().filter(|e| e.runs_on(p)) {
+                if !seen.insert(e.name.clone()) {
+                    return Err(bad(format!("{}: listed twice for {}", e.name, p.unwrap_or("every platform"))));
+                }
             }
         }
         Ok(Manifest { components: f.components })
     }
 
-    /// The manifest of the app, from `components.manifest.json`.
+    /// Only the entries `platform` runs: those for it and those for every platform.
+    pub fn for_platform(&self, platform: Option<&str>) -> Manifest {
+        Manifest { components: self.components.iter().filter(|e| e.runs_on(platform)).cloned().collect() }
+    }
+
+    /// The manifest of the app, from `components.manifest.json`, for the platform of this build.
     pub fn embedded() -> &'static Manifest {
         static M: OnceLock<Manifest> = OnceLock::new();
-        M.get_or_init(|| Manifest::parse(MANIFEST_STR).expect("components.manifest.json is invalid"))
+        M.get_or_init(|| {
+            Manifest::parse(MANIFEST_STR)
+                .expect("components.manifest.json is invalid")
+                .for_platform(current_platform())
+        })
     }
 
     pub fn get(&self, name: &str) -> Option<&ComponentEntry> {
@@ -369,6 +420,8 @@ pub struct ComponentStatus {
     pub path: Option<String>,
     /// The host the download comes from.
     pub source_host: String,
+    /// The entry is a build for this platform (ADR 0006), not a Windows program offered everywhere.
+    pub platform_build: bool,
 }
 
 /// Bytes of the regular files under `dir`; links are not followed.
@@ -480,6 +533,11 @@ pub(crate) fn hints_for(
     let Some(file) = Path::new(&e.entry).file_name() else {
         return SourceHints { manual, ..Default::default() };
     };
+    // Not in the installer: a file of that name beside the program belongs to another component
+    // (whisper-cli.exe there is the processor build, never the Vulkan one).
+    if !e.in_standard() {
+        return SourceHints { manual, ..Default::default() };
+    }
     let beside = exe_dir.map(|d| d.join(file));
     let bundled = beside
         .clone()
@@ -550,6 +608,29 @@ pub(crate) fn tool_in(
 
 pub fn pipeline_tool(stem: &str) -> Option<PathBuf> {
     tool_in(store_dir().as_deref(), &manifest_in_use(), stem, exe_dir().as_deref())
+}
+
+/// The component of the Vulkan build of whisper-cli (Windows, ADR 0006).
+pub const WHISPER_VULKAN: &str = "whisper-cli-vulkan";
+
+/// Which whisper-cli build of the component manager runs for this acceleration setting, when no
+/// manual path decides. Vulkan and auto take the Vulkan build when it is installed (a failed run
+/// is repeated on the processor, `whisper_accel.rs`); every setting falls back to the processor
+/// build. CUDA builds are not in the manifest: they come with a path of one's own.
+pub(crate) fn whisper_cli_in(
+    store: Option<&Path>,
+    manifest: &Manifest,
+    acceleration: crate::settings::WhisperAcceleration,
+    exe_dir: Option<&Path>,
+) -> Option<PathBuf> {
+    use crate::settings::WhisperAcceleration::{Auto, Vulkan};
+    let gpu_first = matches!(acceleration, Auto | Vulkan);
+    let order: &[&str] = if gpu_first { &[WHISPER_VULKAN, "whisper-cli"] } else { &["whisper-cli"] };
+    order.iter().find_map(|name| tool_in(store, manifest, name, exe_dir))
+}
+
+pub fn pipeline_whisper_cli(acceleration: crate::settings::WhisperAcceleration) -> Option<PathBuf> {
+    whisper_cli_in(store_dir().as_deref(), &manifest_in_use(), acceleration, exe_dir().as_deref())
 }
 
 /// The copy a job ran, seen from "would a download replace it?" (card 116).
@@ -1232,6 +1313,7 @@ impl Core {
             disk_bytes: folder_bytes(&self.store().join(&e.name)),
             path: resolved.filter(|_| !manual_set).map(|r| r.path.display().to_string()),
             source_host: url_host(&e.url).unwrap_or_default(),
+            platform_build: e.platform.is_some(),
         }
     }
 
@@ -1718,3 +1800,7 @@ mod lite_tests;
 #[cfg(test)]
 #[path = "components_portable_tests.rs"]
 mod portable_tests;
+
+#[cfg(test)]
+#[path = "components_whisper_tests.rs"]
+mod whisper_tests;

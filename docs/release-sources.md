@@ -24,8 +24,9 @@ An engineering note, not legal advice. Based on research/28 §3 and ADR 0004/000
 
 ## Why the bundled programs get links and sums, not our own archive
 
-yt-dlp, ffmpeg and whisper.cpp are taken as released by their projects, pinned by URL, size and
-sha256 in `src-tauri/components.manifest.json` (ADR 0004). We do not change or rebuild yt-dlp and
+yt-dlp and ffmpeg are taken as released by their projects, whisper-cli is our own unchanged build of
+whisper.cpp (release `whisper-cli-v1.9.6` of this repository, ADR 0006); all are pinned by URL, size
+and sha256 in `src-tauri/components.manifest.json` (ADR 0004). We do not change or rebuild yt-dlp and
 ffmpeg, so the sources of exactly that version are where the project publishes them:
 
 | Program | License (bundled form) | Sources of the bundled version |
@@ -33,7 +34,7 @@ ffmpeg, so the sources of exactly that version are where the project publishes t
 | yt-dlp.exe | GPL-3.0-or-later (PyInstaller build; the code is Unlicense) | `source_url` of the manifest (release tag) |
 | ffmpeg, ffprobe | LGPL-2.1-or-later (lgpl build; exact version **not verified**) | `source_url` of the manifest (build page); FFmpeg revision from the archive |
 | Deno | MIT | `source_url` of the manifest |
-| whisper-cli | MIT (own build, ADR 0006) | tag `v1.9.6` of ggml-org/whisper.cpp + the build workflow of this repository |
+| whisper-cli (CPU; Vulkan downloaded on request) | MIT; Vulkan build `MIT AND (Apache-2.0 OR MIT)` (own build, ADR 0006) | commit `96ec4d98…` (tag `v1.9.6`) of ggml-org/whisper.cpp = `source_url` of the manifest, + the build workflow of this repository |
 
 GPLv3 §6 asks that the sources be available together with the object code. A link to a third-party
 page can disappear, so before a release (card 124) the safer way is: download the source archive of

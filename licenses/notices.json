@@ -3,11 +3,11 @@
   "notices": [
     {
       "name": "whisper.cpp",
-      "title": "whisper.cpp (whisper-cli)",
+      "title": "whisper.cpp",
       "version": "v1.9.6",
       "license": "MIT",
       "license_file": "licenses/whisper.cpp-MIT.txt",
-      "source_url": "https://github.com/ggml-org/whisper.cpp/releases/tag/v1.9.6"
+      "source_url": "https://github.com/ggml-org/whisper.cpp/tree/96ec4d9823e9d0211944172da35f9f29134af990"
     },
     {
       "name": "whisper-models",

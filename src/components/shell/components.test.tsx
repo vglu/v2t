@@ -142,6 +142,7 @@ function mockBackend() {
           world.components = world.components.map((c) => (c.name === args.name ? done : c));
           if (args.name === "ffmpeg") world.deps = { ...world.deps, ffmpegFound: true };
           if (args.name === "yt-dlp") world.deps = { ...world.deps, ytDlpFound: true };
+          if (String(args.name).startsWith("whisper-cli")) world.deps = { ...world.deps, whisperCliFound: true };
           return done;
         }
         case "components_check":
@@ -617,6 +618,70 @@ describe("the first download", () => {
     await click(screen.getByTestId("settings-back"));
     await settle();
     expect(called("acquire_media_item")).toEqual([]);
+  });
+});
+
+// ADR 0006: whisper-cli is a component of the manifest (CPU, Vulkan on Windows; macOS builds).
+describe("whisper-cli from the manifest", () => {
+  const withWhisper = () => {
+    world.components = [
+      absent("yt-dlp", 20),
+      absent("deno", 40),
+      absent("ffmpeg", 170),
+      absent("whisper-cli", 2),
+      absent("whisper-cli-vulkan", 13),
+    ];
+    world.models = [model("large-v3-turbo", { sizeBytes: 1000 * MB }), model("silero-vad")];
+    world.deps = { ...allFound, ffmpegFound: false, ytDlpFound: false, whisperCliFound: false, whisperModelReady: false };
+  };
+  const needed = (size: number) =>
+    within(section()).queryByRole("button", { name: say(words.download_needed, { size }) });
+
+  it("installs whisper-cli with one press, and the row says it is ready", async () => {
+    withWhisper();
+    await openSection();
+    expect(row("whisper-cli")).toHaveTextContent(words.state.missing);
+    expect(row("whisper-cli")).toHaveTextContent(words.name["whisper-cli"]);
+    await click(button("whisper-cli", "download"));
+    await settle();
+    expect(called("components_update").map((a) => a.name)).toEqual(["whisper-cli"]);
+    expect(row("whisper-cli")).toHaveTextContent(words.state.ready);
+  });
+
+  it("offers the Vulkan build as a download of its own", async () => {
+    withWhisper();
+    await openSection();
+    expect(row("whisper-cli-vulkan")).toHaveTextContent(words.name["whisper-cli-vulkan"]);
+    await click(button("whisper-cli-vulkan", "download"));
+    await settle();
+    expect(called("components_update").map((a) => a.name)).toEqual(["whisper-cli-vulkan"]);
+  });
+
+  it("counts whisper-cli in the first download, and the Vulkan build only when Vulkan is chosen", async () => {
+    withWhisper();
+    await openSection();
+    expect(needed(20 + 40 + 170 + 2 + 1000)).toBeInTheDocument();
+    cleanup();
+    world.settings = { ...world.settings, whisperAcceleration: "vulkan" };
+    await openSection();
+    expect(needed(20 + 40 + 170 + 2 + 13 + 1000)).toBeInTheDocument();
+  });
+
+  it("does not count the program for speech when the text comes from an online service", async () => {
+    withWhisper();
+    world.settings = { ...world.settings, transcriptionMode: "httpApi" as AppSettings["transcriptionMode"] };
+    await openSection();
+    expect(needed(20 + 40 + 170)).toBeInTheDocument();
+  });
+
+  it("on macOS offers the build for the Mac, and the Windows programs stay unavailable", async () => {
+    vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0)");
+    withWhisper();
+    world.components = [absent("ffmpeg", 170), { ...absent("whisper-cli", 2), platformBuild: true }];
+    await openSection();
+    expect(row("whisper-cli")).toHaveTextContent(words.state.missing);
+    expect(button("whisper-cli", "download")).toBeInTheDocument();
+    expect(row("ffmpeg")).toHaveTextContent(words.state.unavailable);
   });
 });
 

@@ -131,6 +131,8 @@ fn entry(version: &str, url: String, bytes: &[u8]) -> ComponentEntry {
         license: None,
         license_file: None,
         source_url: None,
+        platform: None,
+        bundle: None,
     }
 }
 

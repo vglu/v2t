@@ -50,6 +50,21 @@ test("the licenses of the manifest are the ones of research/28 §3", () => {
   assert.equal(by["yt-dlp"], "GPL-3.0-or-later");
   assert.equal(by.deno, "MIT");
   assert.equal(by.ffmpeg, "LGPL-2.1-or-later");
+  assert.equal(by["whisper-cli"], "MIT");
+  assert.equal(by["whisper-cli-vulkan"], "MIT AND (Apache-2.0 OR MIT)");
+});
+
+test("whisper.cpp carries the real MIT text of the build (LICENSES.txt of the archives), not a placeholder", () => {
+  for (const file of ["licenses/whisper.cpp-MIT.txt", "licenses/whisper-cli-vulkan-LICENSES.txt"]) {
+    const text = readFileSync(join(root, file), "utf8");
+    assert.match(text, /Copyright \(c\) 2023-2026 The ggml authors/, file);
+    assert.match(text, /Permission is hereby granted, free of charge/, file);
+    assert.match(text, /96ec4d9823e9d0211944172da35f9f29134af990/, file);
+    assert.doesNotMatch(text, /placeholder|TO BE ADDED/i, file);
+  }
+  const notice = notices.notices.find((n) => n.name === "whisper.cpp");
+  assert.equal(notice.license_file, "licenses/whisper.cpp-MIT.txt");
+  assert.match(notice.source_url, /96ec4d9823e9d0211944172da35f9f29134af990/);
 });
 
 test("what is bundled but not in the manifest (whisper.cpp, models, VAD, fonts) has the same fields", () => {

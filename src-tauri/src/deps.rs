@@ -123,8 +123,18 @@ pub(crate) fn macos_search_whisper_cli_in_path() -> Option<PathBuf> {
     macos_which("main")
 }
 
-/// whisper.cpp builds ship `whisper-cli`; older builds used `main`.
+/// whisper.cpp builds ship `whisper-cli`; older builds used `main`. Readiness asks with `Auto`:
+/// any build of the component manager counts.
 pub fn resolve_whisper_cli_path(override_path: Option<&str>) -> Option<PathBuf> {
+    resolve_whisper_cli_path_for(override_path, crate::settings::WhisperAcceleration::Auto)
+}
+
+/// A path of one's own > the build of the component manager for `acceleration` (ADR 0006) > a
+/// file beside the program > (macOS) PATH and Homebrew.
+pub fn resolve_whisper_cli_path_for(
+    override_path: Option<&str>,
+    acceleration: crate::settings::WhisperAcceleration,
+) -> Option<PathBuf> {
     if let Some(p) = override_path {
         let trimmed = p.trim();
         if !trimmed.is_empty() {
@@ -133,6 +143,9 @@ pub fn resolve_whisper_cli_path(override_path: Option<&str>) -> Option<PathBuf> 
                 return Some(pb);
             }
         }
+    }
+    if let Some(p) = crate::components::pipeline_whisper_cli(acceleration) {
+        return Some(p);
     }
     for stem in ["whisper-cli", "main"] {
         let name = exe_file_name(stem);

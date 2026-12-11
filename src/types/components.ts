@@ -21,6 +21,8 @@ export interface ComponentStatus {
   path?: string | null;
   /** The host the download comes from. */
   sourceHost?: string;
+  /** A build for this platform (ADR 0006), not a Windows program offered everywhere. */
+  platformBuild?: boolean;
 }
 
 export interface ComponentErrorView {

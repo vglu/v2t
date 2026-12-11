@@ -45,6 +45,67 @@
       "license": "LGPL-2.1-or-later",
       "license_file": "licenses/ffmpeg-LGPL-2.1-or-later.txt",
       "source_url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/tag/autobuild-2026-12-05-12-43"
+    },
+    {
+      "name": "whisper-cli",
+      "platform": "windows-x64",
+      "version": "1.9.6",
+      "url": "https://github.com/vglu/v2t/releases/download/whisper-cli-v1.9.6/whisper-cli-v1.9.6-windows-x64-cpu.zip",
+      "size": 1121350,
+      "sha256": "3e3a3b8fc28f41bc7e7f4d4b1244709dd16ef1329f85e352c0a4a33a6639addc",
+      "archive": "zip",
+      "files": ["whisper-cli.exe"],
+      "entry": "whisper-cli.exe",
+      "probe_args": ["--help"],
+      "license": "MIT",
+      "license_file": "licenses/whisper.cpp-MIT.txt",
+      "source_url": "https://github.com/ggml-org/whisper.cpp/tree/96ec4d9823e9d0211944172da35f9f29134af990"
+    },
+    {
+      "name": "whisper-cli-vulkan",
+      "platform": "windows-x64",
+      "bundle": false,
+      "version": "1.9.6",
+      "url": "https://github.com/vglu/v2t/releases/download/whisper-cli-v1.9.6/whisper-cli-v1.9.6-windows-x64-vulkan.zip",
+      "size": 13587348,
+      "sha256": "45637b3399fb41a7b2fe1e31fbebf4165ffde788e865ca5d14a0d869aad5ab21",
+      "archive": "zip",
+      "files": ["whisper-cli.exe"],
+      "entry": "whisper-cli.exe",
+      "probe_args": ["--help"],
+      "license": "MIT AND (Apache-2.0 OR MIT)",
+      "license_file": "licenses/whisper-cli-vulkan-LICENSES.txt",
+      "source_url": "https://github.com/ggml-org/whisper.cpp/tree/96ec4d9823e9d0211944172da35f9f29134af990"
+    },
+    {
+      "name": "whisper-cli",
+      "platform": "macos-arm64",
+      "version": "1.9.6",
+      "url": "https://github.com/vglu/v2t/releases/download/whisper-cli-v1.9.6/whisper-cli-v1.9.6-macos-arm64.zip",
+      "size": 2133499,
+      "sha256": "d1d1c21cc50a55e544775ea70dc940f10a91fc54d784bdfa0c98a1504f80c8ef",
+      "archive": "zip",
+      "files": ["whisper-cli"],
+      "entry": "whisper-cli",
+      "probe_args": ["--help"],
+      "license": "MIT",
+      "license_file": "licenses/whisper.cpp-MIT.txt",
+      "source_url": "https://github.com/ggml-org/whisper.cpp/tree/96ec4d9823e9d0211944172da35f9f29134af990"
+    },
+    {
+      "name": "whisper-cli",
+      "platform": "macos-x64",
+      "version": "1.9.6",
+      "url": "https://github.com/vglu/v2t/releases/download/whisper-cli-v1.9.6/whisper-cli-v1.9.6-macos-x64.zip",
+      "size": 2320145,
+      "sha256": "ecd4167ed61ef516374590b2e9b2992fdaf85b107a8d9a86ed5c115851c73f92",
+      "archive": "zip",
+      "files": ["whisper-cli"],
+      "entry": "whisper-cli",
+      "probe_args": ["--help"],
+      "license": "MIT",
+      "license_file": "licenses/whisper.cpp-MIT.txt",
+      "source_url": "https://github.com/ggml-org/whisper.cpp/tree/96ec4d9823e9d0211944172da35f9f29134af990"
     }
   ]
 }

@@ -296,8 +296,14 @@ pub fn recover_interrupted_installs(base: &Path) {
     }
 }
 
-/// `Some(path)` if a previously-installed CPU variant is present (for L3 fallback).
+/// `Some(path)` if a previously-installed CPU variant is present (for L3 fallback). On Windows the
+/// processor build of the component manager comes first (ADR 0006).
 pub fn locate_installed_cpu_whisper_cli(app: &AppHandle) -> Option<PathBuf> {
+    if cfg!(windows) {
+        if let Some(p) = crate::components::pipeline_tool("whisper-cli") {
+            return Some(p);
+        }
+    }
     let base = managed_bin_dir(app).ok()?;
     let exe_name = if cfg!(windows) { "whisper-cli.exe" } else { "whisper-cli" };
     let candidates = [
