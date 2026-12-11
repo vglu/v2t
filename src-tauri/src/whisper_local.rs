@@ -17,14 +17,16 @@ use crate::whisper_accel::{
     launch_with_cpu_fallback, run_accelerator, Acceleration, TIMED_OUT_PREFIX,
 };
 use crate::timed_transcript::{
-    build_cues_from_words, clip_segments_to_range, collapse_hallucination_loops,
-    collect_loop_recovery_targets, compute_asr_vad_quality, find_loop_spans, has_hallucination_loops,
-    merge_overlapping_chunk_transcripts, plain_text_from_segments, replace_time_range,
-    require_timed_segments_for_export, secs_to_ms, shift_segments_by_ms, summarize_cue_quality,
-    text_compression_ratio, unrecoverable_span_segments, validate_segments,
-    validate_segments_against_media_duration, AsrDecodeRun, AsrLoopQuality, SegmentQualitySample,
-    TimedSegment, TimedTranscript, TimedWord, CHUNK_OVERLAP_SECS, LOOP_RETRY_MARGIN_MS,
-    LOOP_SPAN_MAX_RETRIES,
+    build_cues_from_words, collapse_hallucination_loops, collect_loop_recovery_targets,
+    compute_asr_vad_quality, find_loop_spans, has_hallucination_loops,
+    merge_overlapping_chunk_transcripts, plain_text_from_segments,
+    require_timed_segments_for_export, secs_to_ms, summarize_cue_quality, text_compression_ratio,
+    validate_segments, validate_segments_against_media_duration, AsrDecodeRun, AsrLoopQuality,
+    SegmentQualitySample, TimedSegment, TimedTranscript, TimedWord, CHUNK_OVERLAP_SECS,
+};
+use crate::transcript_cleanup::{
+    recover_lost_spans, CleanupError, CleanupNote, ClipRequest, RangeAbort, RangeDecode,
+    RangeDecoder,
 };
 use crate::transcribe::{
     pcm_payload_bytes, TimedTranscribeOutcome, CHUNK_SECS, FFMPEG_CHUNK_TIMEOUT, MAX_UPLOAD_BYTES,
@@ -763,18 +765,14 @@ where
 
     let (transcript, loop_stats) = collapse_hallucination_loops(transcript);
     if loop_stats.had_loops() {
-        sink.emit(JobEvent::QueueJobProgress(QueueJobProgressEvent {
-            job_id: job_id.to_string(),
-            phase: "whisper".to_string(),
-            message: format!(
-                "Collapsed {} ASR loop(s) (~{:.1} min marked lost)",
-                loop_stats.collapsed_runs,
-                loop_stats.lost_ms as f64 / 60_000.0
-            ),
-            subtask_index: None,
-            subtask_total: None,
-            subtask_percent: None,
-        }));
+        emit_cleanup_note(
+            sink,
+            job_id,
+            CleanupNote::ChunkCollapsed {
+                runs: loop_stats.collapsed_runs,
+                lost_ms: loop_stats.lost_ms,
+            },
+        );
     }
 
     if cancel.is_cancelled() {
@@ -1821,18 +1819,14 @@ pub async fn transcribe_wav_maybe_split_whisper(
     // Final pass across chunk boundaries (loops can span the merge).
     let (transcript, loop_stats) = collapse_hallucination_loops(transcript);
     if loop_stats.had_loops() {
-        sink.emit(JobEvent::QueueJobProgress(QueueJobProgressEvent {
-            job_id: job_id.to_string(),
-            phase: "whisper".to_string(),
-            message: format!(
-                "Collapsed {} ASR loop(s) after merge (~{:.1} min marked lost)",
-                loop_stats.collapsed_runs,
-                loop_stats.lost_ms as f64 / 60_000.0
-            ),
-            subtask_index: None,
-            subtask_total: None,
-            subtask_percent: None,
-        }));
+        emit_cleanup_note(
+            sink,
+            job_id,
+            CleanupNote::MergedCollapsed {
+                runs: loop_stats.collapsed_runs,
+                lost_ms: loop_stats.lost_ms,
+            },
+        );
     }
 
     let (transcript, asr_loop_quality) = if export_webvtt {
@@ -1926,17 +1920,115 @@ async fn recover_loop_spans_with_clip_retry(
     ).await
 }
 
+/// Sends a cleanup note to the job log, as the whisper phase.
+fn emit_cleanup_note(sink: &SinkHandle, job_id: &str, note: CleanupNote) {
+    sink.emit(JobEvent::QueueJobProgress(QueueJobProgressEvent {
+        job_id: job_id.to_string(),
+        phase: "whisper".to_string(),
+        message: note.message(),
+        subtask_index: None,
+        subtask_total: None,
+        subtask_percent: None,
+    }));
+}
+
+/// Production [`RangeDecoder`]: cuts the range into a WAV with ffmpeg (`clip`)
+/// and decodes it in isolation (`decode`). The clip file is removed in every
+/// branch.
+struct WhisperRangeDecoder<'a, C, D> {
+    wav_path: &'a Path,
+    work_dir: &'a Path,
+    token: &'a str,
+    cancel: &'a CancellationToken,
+    clip: C,
+    decode: D,
+}
+
+impl<C, CFut, D, DFut> RangeDecoder for WhisperRangeDecoder<'_, C, D>
+where
+    C: FnMut(Vec<String>) -> CFut,
+    CFut: std::future::Future<Output = Result<bool, String>>,
+    D: FnMut(PathBuf, PathBuf) -> DFut,
+    DFut: std::future::Future<Output = Result<(TimedTranscript, Vec<SegmentQualitySample>), String>>,
+{
+    async fn decode_range(&mut self, request: ClipRequest) -> Result<RangeDecode, RangeAbort> {
+        let ClipRequest {
+            from_ms,
+            to_ms,
+            span_index,
+            attempt,
+        } = request;
+        let token = self.token;
+        let clip_path = self
+            .work_dir
+            .join(format!("v2t-whisper-{token}-loop-{span_index}-a{attempt}.wav"));
+        let ss = from_ms as f64 / 1000.0;
+        let dur = to_ms.saturating_sub(from_ms) as f64 / 1000.0;
+        let args = vec![
+            "-y".into(),
+            "-ss".into(),
+            format!("{ss:.3}"),
+            "-i".into(),
+            self.wav_path.to_string_lossy().into_owned(),
+            "-t".into(),
+            format!("{dur:.3}"),
+            "-ac".into(),
+            "1".into(),
+            "-ar".into(),
+            "16000".into(),
+            "-c:a".into(),
+            "pcm_s16le".into(),
+            "-f".into(),
+            "wav".into(),
+            clip_path.to_string_lossy().into_owned(),
+        ];
+        let clip_result = (self.clip)(args).await;
+        if self.cancel.is_cancelled() {
+            let _ = std::fs::remove_file(&clip_path);
+            return Err(RangeAbort::Cancelled);
+        }
+        match clip_result {
+            Ok(true) => {}
+            Ok(false) => {
+                let _ = std::fs::remove_file(&clip_path);
+                return Ok(RangeDecode::Failed);
+            }
+            Err(e) => {
+                let _ = std::fs::remove_file(&clip_path);
+                return Err(RangeAbort::Fatal(e));
+            }
+        }
+
+        let out_base = self.work_dir.join(format!(
+            "v2t-whisper-{token}-loop-{span_index}-a{attempt}-out"
+        ));
+        // Isolated clip WAV ⇒ whisper has no previous-text context from the
+        // rest of the file (H2: conditioning off across the surgical window).
+        // No VAD on short clips (production hang on noisy/silent loop windows).
+        let decode_result = (self.decode)(clip_path.clone(), out_base).await;
+        let _ = std::fs::remove_file(&clip_path);
+        if self.cancel.is_cancelled() {
+            return Err(RangeAbort::Cancelled);
+        }
+        match decode_result {
+            Ok((piece, _)) => Ok(RangeDecode::Segments(piece.segments)),
+            Err(e) if e == JOB_CANCELLED_MSG => Err(RangeAbort::Cancelled),
+            Err(_) => Ok(RangeDecode::Failed),
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn recover_loop_spans_with<C, CFut, D, DFut>(
-    mut transcript: TimedTranscript,
+    transcript: TimedTranscript,
     wav_path: &Path,
     work_dir: &Path,
     cancel: &CancellationToken,
     sink: &SinkHandle,
     job_id: &str,
     token: &str,
-    mut clip: C,
-    mut decode: D,
+    clip: C,
+    decode: D,
 ) -> Result<(TimedTranscript, AsrLoopQuality), String>
 where
     C: FnMut(Vec<String>) -> CFut,
@@ -1947,203 +2039,28 @@ where
     if cancel.is_cancelled() {
         return Err(JOB_CANCELLED_MSG.to_string());
     }
-    let targets = collect_loop_recovery_targets(&transcript);
-    if targets.is_empty() {
+    if collect_loop_recovery_targets(&transcript).is_empty() {
         return Ok((transcript, AsrLoopQuality::default()));
     }
-
     let payload = pcm_payload_bytes(wav_path)?;
     let media_end_ms = secs_to_ms((payload as f64 / PCM_BYTES_PER_SEC as f64).max(0.001));
-
-    let mut quality = AsrLoopQuality {
-        loop_spans_found: targets.len() as u32,
-        ..Default::default()
+    let mut decoder = WhisperRangeDecoder {
+        wav_path,
+        work_dir,
+        token,
+        cancel,
+        clip,
+        decode,
     };
-
-    sink.emit(JobEvent::QueueJobProgress(QueueJobProgressEvent {
-        job_id: job_id.to_string(),
-        phase: "whisper".to_string(),
-        message: format!(
-            "ASR loop recovery: {} span(s) — re-decoding ±{}s clips…",
-            targets.len(),
-            LOOP_RETRY_MARGIN_MS / 1000
-        ),
-        subtask_index: None,
-        subtask_total: None,
-        subtask_percent: None,
-    }));
-
-    for (span_i, span) in targets.into_iter().enumerate() {
-        if cancel.is_cancelled() {
-            return Err(JOB_CANCELLED_MSG.to_string());
-        }
-        let clip_from = span.from_ms.saturating_sub(LOOP_RETRY_MARGIN_MS);
-        let clip_to = (span.to_ms.saturating_add(LOOP_RETRY_MARGIN_MS)).min(media_end_ms);
-        if clip_to <= clip_from + 500 {
-            continue;
-        }
-        let clip_dur_ms = clip_to.saturating_sub(clip_from);
-        quality.minutes_retried += clip_dur_ms as f64 / 60_000.0;
-
-        let mut recovered: Option<Vec<TimedSegment>> = None;
-        for attempt in 1..=LOOP_SPAN_MAX_RETRIES {
-            if cancel.is_cancelled() {
-                return Err(JOB_CANCELLED_MSG.to_string());
-            }
-            sink.emit(JobEvent::QueueJobProgress(QueueJobProgressEvent {
-                job_id: job_id.to_string(),
-                phase: "whisper".to_string(),
-                message: format!(
-                    "Span {} retry {}/{}: {}–{} (±margin)",
-                    span_i + 1,
-                    attempt,
-                    LOOP_SPAN_MAX_RETRIES,
-                    crate::timed_transcript::format_hms_secs(span.from_ms),
-                    crate::timed_transcript::format_hms_secs(span.to_ms),
-                ),
-                subtask_index: None,
-                subtask_total: None,
-                subtask_percent: None,
-            }));
-
-            let clip_path = work_dir.join(format!(
-                "v2t-whisper-{token}-loop-{span_i}-a{attempt}.wav"
-            ));
-            let ss = clip_from as f64 / 1000.0;
-            let dur = clip_dur_ms as f64 / 1000.0;
-            let args = vec![
-                "-y".into(),
-                "-ss".into(),
-                format!("{ss:.3}"),
-                "-i".into(),
-                wav_path.to_string_lossy().into_owned(),
-                "-t".into(),
-                format!("{dur:.3}"),
-                "-ac".into(),
-                "1".into(),
-                "-ar".into(),
-                "16000".into(),
-                "-c:a".into(),
-                "pcm_s16le".into(),
-                "-f".into(),
-                "wav".into(),
-                clip_path.to_string_lossy().into_owned(),
-            ];
-            let clip_result = clip(args).await;
-            if cancel.is_cancelled() {
-                let _ = std::fs::remove_file(&clip_path);
-                return Err(JOB_CANCELLED_MSG.to_string());
-            }
-            if !clip_result? {
-                let _ = std::fs::remove_file(&clip_path);
-                continue;
-            }
-
-            let out_base = work_dir.join(format!(
-                "v2t-whisper-{token}-loop-{span_i}-a{attempt}-out"
-            ));
-            // Isolated clip WAV ⇒ whisper has no previous-text context from the
-            // rest of the file (H2: conditioning off across the surgical window).
-            // No VAD on short clips (production hang on noisy/silent loop windows).
-            let decode_result = decode(clip_path.clone(), out_base).await;
-            if cancel.is_cancelled() {
-                let _ = std::fs::remove_file(&clip_path);
-                return Err(JOB_CANCELLED_MSG.to_string());
-            }
-            let piece = match decode_result {
-                Ok((t, _)) => t,
-                Err(e) if e == JOB_CANCELLED_MSG => {
-                    let _ = std::fs::remove_file(&clip_path);
-                    return Err(e);
-                }
-                Err(_) => {
-                    let _ = std::fs::remove_file(&clip_path);
-                    continue;
-                }
-            };
-            let _ = std::fs::remove_file(&clip_path);
-
-            let shifted = shift_segments_by_ms(piece.segments, clip_from);
-            let clipped = clip_segments_to_range(shifted, span.from_ms, span.to_ms);
-            if clipped.is_empty() {
-                continue;
-            }
-            let marker_ms: u64 = clipped
-                .iter()
-                .filter(|s| {
-                    let t = s.text.trim_start();
-                    t.starts_with("[lost ") || t.starts_with("[unrecoverable ")
-                })
-                .map(|s| s.end_ms.saturating_sub(s.start_ms))
-                .sum();
-            if marker_ms >= span.duration_ms() / 2 {
-                continue;
-            }
-            let candidate = TimedTranscript::from_segments(clipped.clone());
-            if has_hallucination_loops(&candidate) {
-                continue;
-            }
-            let (collapsed, stats) = collapse_hallucination_loops(candidate);
-            if stats.had_loops() && stats.lost_ms >= span.duration_ms() / 2 {
-                continue;
-            }
-            let final_segs: Vec<TimedSegment> = if stats.had_loops() {
-                collapsed
-                    .segments
-                    .into_iter()
-                    .filter(|s| {
-                        let t = s.text.trim_start();
-                        !t.starts_with("[lost ") && !t.starts_with("[unrecoverable ")
-                    })
-                    .collect()
-            } else {
-                clipped
-            };
-            if final_segs.is_empty() {
-                continue;
-            }
-            recovered = Some(final_segs);
-            break;
-        }
-
-        if cancel.is_cancelled() {
-            return Err(JOB_CANCELLED_MSG.to_string());
-        }
-        let span_min = span.duration_ms() as f64 / 60_000.0;
-        if let Some(segs) = recovered {
-            quality.minutes_recovered += span_min;
-            transcript = replace_time_range(transcript, span.from_ms, span.to_ms, segs);
-        } else {
-            quality.minutes_unrecoverable += span_min;
-            transcript = replace_time_range(
-                transcript,
-                span.from_ms,
-                span.to_ms,
-                unrecoverable_span_segments(span.from_ms, span.to_ms),
-            );
-        }
-    }
-
-    // Final honesty pass: never leave raw loops in the artefact.
-    let (transcript, final_stats) = collapse_hallucination_loops(transcript);
-    if final_stats.had_loops() {
-        sink.emit(JobEvent::QueueJobProgress(QueueJobProgressEvent {
-            job_id: job_id.to_string(),
-            phase: "whisper".to_string(),
-            message: format!(
-                "Post-recovery collapse: {} remaining loop(s) marked lost",
-                final_stats.collapsed_runs
-            ),
-            subtask_index: None,
-            subtask_total: None,
-            subtask_percent: None,
-        }));
-    }
-
-    if cancel.is_cancelled() {
-        return Err(JOB_CANCELLED_MSG.to_string());
-    }
-    Ok((transcript, quality))
+    recover_lost_spans(
+        transcript,
+        media_end_ms,
+        cancel,
+        &mut decoder,
+        &mut |note| emit_cleanup_note(sink, job_id, note),
+    )
+    .await
+    .map_err(CleanupError::into_message)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -2213,6 +2130,7 @@ mod cleanup_g0_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::timed_transcript::LOOP_SPAN_MAX_RETRIES;
 
     /// Card 131, C (card 135): the recording language the user chose goes to whisper-cli as
     /// `-l`; "auto" only when none is chosen. Subtitles with speaker labels (tinydiarize) force `en`.
@@ -2568,8 +2486,10 @@ mod tests {
         assert_eq!(result.unwrap_err(), JOB_CANCELLED_MSG);
     }
 
+    /// Adapter half of the card 57 case (the policy half is in `transcript_cleanup`):
+    /// whisper-cli reporting a stop on the last clip is a stop, not a failed attempt.
     #[tokio::test]
-    async fn card57_last_clip_decode_cancel_is_not_unrecoverable() {
+    async fn card57_adapter_maps_a_stopped_clip_decode_to_cancelled() {
         let dir = tempfile::tempdir().unwrap();
         let wav = dir.path().join("input.wav");
         std::fs::write(&wav, vec![0u8; 320_100]).unwrap();
