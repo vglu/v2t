@@ -8,7 +8,8 @@
       "bundle-staging/yt-dlp/yt-dlp.exe": "yt-dlp.exe",
       "bundle-staging/deno/deno.exe": "deno.exe",
       "bundle-staging/ffmpeg/ffmpeg.exe": "ffmpeg.exe",
-      "bundle-staging/ffmpeg/ffprobe.exe": "ffprobe.exe"
+      "bundle-staging/ffmpeg/ffprobe.exe": "ffprobe.exe",
+      "bundle-staging/whisper-cli/whisper-cli.exe": "whisper-cli.exe"
     },
     "windows": {
       "webviewInstallMode": { "type": "downloadBootstrapper", "silent": true },

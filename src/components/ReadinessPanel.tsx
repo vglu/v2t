@@ -235,7 +235,9 @@ export function ReadinessPanel({
       const [kind, id] = key.split(":");
       return kind === "model"
         ? tSettings("catalog.whisperModel.label")
-        : tSettings(`components.name.${id as "yt-dlp" | "deno" | "ffmpeg"}`);
+        : tSettings(
+            `components.name.${id as "yt-dlp" | "deno" | "ffmpeg" | "whisper-cli" | "whisper-cli-vulkan"}`,
+          );
     });
   const failed = Object.values(manager?.problems ?? {});
   const state =

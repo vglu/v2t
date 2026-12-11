@@ -36,6 +36,17 @@ describe("licenseEntries", () => {
     expect(fonts.text).toMatch(/SIL OPEN FONT LICENSE/i);
     for (const e of list) expect(e.text, e.name).toBeTruthy();
   });
+
+  it("names whisper-cli once though the manifest has a build per platform, and the Vulkan build apart", () => {
+    const list = licenseEntries();
+    expect(list.filter((e) => e.name === "whisper-cli")).toHaveLength(1);
+    const cli = list.find((e) => e.name === "whisper-cli")!;
+    expect(cli.license).toBe("MIT");
+    expect(cli.text).toMatch(/Permission is hereby granted, free of charge/);
+    const vulkan = list.find((e) => e.name === "whisper-cli-vulkan")!;
+    expect(vulkan.title).toMatch(/Vulkan/);
+    expect(vulkan.text).toMatch(/Vulkan-Headers/);
+  });
 });
 
 describe("LicensesSection", () => {

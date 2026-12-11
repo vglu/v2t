@@ -28,6 +28,8 @@ fn entry(name: &str, files: &[&str]) -> ComponentEntry {
         license: None,
         license_file: None,
         source_url: None,
+        platform: None,
+        bundle: None,
     }
 }
 

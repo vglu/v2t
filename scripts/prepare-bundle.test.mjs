@@ -15,6 +15,7 @@ import {
   expectedList,
   overlayResources,
   prepareBundle,
+  standardComponents,
 } from "./prepare-bundle.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -105,14 +106,14 @@ test("safeRelPath refuses every escape the Rust check refuses", () => {
   assert.equal(safeRelPath("deno.exe"), "deno.exe");
 });
 
-test("--list prints the expected files of the real manifest and the pending whisper-cli, without files on disk", () => {
+test("--list prints the expected files of the real manifest with whisper-cli, without files on disk", () => {
   const r = spawnSync(process.execPath, [join(root, "scripts/prepare-bundle.mjs"), "--list"], { encoding: "utf8" });
   assert.equal(r.status, 0, r.stderr);
-  for (const f of ["yt-dlp/yt-dlp.exe", "deno/deno.exe", "ffmpeg/ffmpeg.exe", "ffmpeg/ffprobe.exe"]) {
+  for (const f of ["yt-dlp/yt-dlp.exe", "deno/deno.exe", "ffmpeg/ffmpeg.exe", "ffmpeg/ffprobe.exe", "whisper-cli/whisper-cli.exe"]) {
     assert.match(r.stdout, new RegExp(`^${f.replace(/[.]/g, "\\.")}$`, "m"), f);
   }
-  assert.ok((r.stdout + r.stderr).includes(WHISPER_PENDING));
-  assert.equal(WHISPER_PENDING, "whisper-cli: not in the manifest yet (card 114/owner decision)");
+  assert.ok(!(r.stdout + r.stderr).includes(WHISPER_PENDING), "whisper-cli is in the manifest now");
+  assert.ok(!r.stdout.includes("vulkan"), "the Vulkan build is downloaded on request");
 });
 
 test("expectedList names one staged file per manifest file, by component", () => {
@@ -121,8 +122,39 @@ test("expectedList names one staged file per manifest file, by component", () =>
     "deno/deno.exe",
     "ffmpeg/ffmpeg.exe",
     "ffmpeg/ffprobe.exe",
+    "whisper-cli/whisper-cli.exe",
   ]);
-  assert.deepEqual(expectedList(realManifest).pending, ["whisper-cli"]);
+  assert.deepEqual(expectedList(realManifest).pending, []);
+});
+
+test("the Standard installer takes Windows x64 entries only, and none marked bundle: false", () => {
+  const exe = Buffer.from("cpu");
+  const entries = [
+    entry("whisper-cli", "file", exe, ["whisper-cli.exe"], { platform: "windows-x64" }),
+    entry("whisper-cli-vulkan", "file", Buffer.from("vk"), ["whisper-cli.exe"], { platform: "windows-x64", bundle: false }),
+    entry("whisper-cli", "file", Buffer.from("mac"), ["whisper-cli"], { platform: "macos-arm64" }),
+    entry("tool", "file", Buffer.from("t"), ["tool.exe"]),
+  ];
+  const s = setup(entries, { "whisper-cli.exe": exe, "tool.exe": Buffer.from("t") });
+  assert.deepEqual(standardComponents(s.manifest).map((e) => e.name), ["whisper-cli", "tool"]);
+  const written = prepareBundle({ manifest: s.manifest, from: s.from, out: s.out, log: () => {} });
+  assert.deepEqual(written, ["whisper-cli/whisper-cli.exe", "tool/tool.exe"]);
+  assert.equal(readFileSync(join(s.out, "whisper-cli/whisper-cli.exe"), "utf8"), "cpu");
+  assert.deepEqual(JSON.parse(readFileSync(join(s.out, "PENDING.json"), "utf8")), { pending: [] });
+});
+
+test("the real Standard installer holds the processor whisper-cli of the release, pinned", () => {
+  const w = standardComponents(realManifest).find((e) => e.name === "whisper-cli");
+  assert.equal(w.platform, "windows-x64");
+  assert.equal(w.url, "https://github.com/vglu/v2t/releases/download/whisper-cli-v1.9.6/whisper-cli-v1.9.6-windows-x64-cpu.zip");
+  assert.equal(w.sha256, "3e3a3b8fc28f41bc7e7f4d4b1244709dd16ef1329f85e352c0a4a33a6639addc");
+  assert.equal(w.size, 1121350);
+  assert.ok(!standardComponents(realManifest).some((e) => e.name === "whisper-cli-vulkan"));
+  for (const e of realManifest.components) {
+    assert.equal(new URL(e.url).protocol, "https:", e.name);
+    assert.equal(new URL(e.url).host, "github.com", e.name);
+    assert.match(e.sha256, /^[0-9a-f]{64}$/, e.name);
+  }
 });
 
 test("the installer overlay takes exactly the staged files and puts them beside the program", () => {

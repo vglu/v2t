@@ -262,3 +262,19 @@ fn card114_which_runs_are_accelerated() {
     assert_eq!(run_accelerator(Cpu, own, "CUDA error 100", none), Some(Cuda));
     assert_eq!(run_accelerator(Auto, own, "vk_error_initialization_failed", none), Some(Vulkan));
 }
+
+/// ADR 0006: the builds of the component manager lie in `components/<name>/<version>/`. The
+/// Vulkan component is a Vulkan run whatever the setting; the Windows processor build is not
+/// accelerated (on macOS the same name is the Metal build, so the setting decides there).
+#[test]
+fn a_component_build_says_what_it_is_by_its_component_folder() {
+    use WhisperAcceleration::{Auto, Cpu, Cuda, Vulkan};
+    let none = || (GpuKind::None, false);
+    let at = |name: &str| PathBuf::from("components").join(name).join("1.9.6").join("whisper-cli.exe");
+    assert_eq!(run_accelerator(Cpu, &at("whisper-cli-vulkan"), "", none), Some(Vulkan));
+    assert_eq!(run_accelerator(Auto, &at("whisper-cli-vulkan"), "", none), Some(Vulkan));
+    if cfg!(windows) {
+        assert_eq!(run_accelerator(Cuda, &at("whisper-cli"), "", none), None);
+        assert_eq!(run_accelerator(Auto, &at("whisper-cli"), "", || (GpuKind::Amd, true)), None);
+    }
+}

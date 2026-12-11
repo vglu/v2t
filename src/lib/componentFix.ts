@@ -75,7 +75,11 @@ export function componentFix(
     // A download of the same version would leave the bundled copy in use.
     const bundledStays = status.source === "bundled" && !status.updateAvailable;
     const again = (label: "redownload" | "reinstall"): Fix =>
-      bundledStays ? { kind: "bundled" } : windows ? download(label, true) : { kind: "unavailable" };
+      bundledStays
+        ? { kind: "bundled" }
+        : windows || status.platformBuild
+          ? download(label, true)
+          : { kind: "unavailable" };
     const state = componentState(status, windows);
     if (state === "busy") return { kind: "busy" };
     if (state === "unavailable") return { kind: "unavailable" };

@@ -25,6 +25,7 @@ export const DEFAULT_FROM = join(ROOT, "src-tauri", "bundle-cache");
 export const DEFAULT_OUT = join(ROOT, "src-tauri", "bundle-staging");
 /** Folder name of the staged files as the Tauri overlay sees it (relative to src-tauri). */
 export const STAGING_REL = "bundle-staging";
+/** Said only for a manifest without whisper-cli (the real one has it since ADR 0006, "First run"). */
 export const WHISPER_PENDING = "whisper-cli: not in the manifest yet (card 114/owner decision)";
 
 const DEVICES = new Set(["con", "prn", "aux", "nul", "conin$", "conout$"]);
@@ -58,11 +59,25 @@ export function safeRelPath(raw) {
 
 const baseName = (rel) => rel.slice(rel.lastIndexOf("/") + 1);
 
+/** The platform of the Standard installer (ADR 0006: entries may name one platform). */
+export const STANDARD_PLATFORM = "windows-x64";
+
+/**
+ * The entries the Standard installer carries: those for every platform or for Windows x64, minus
+ * `"bundle": false` (the Vulkan build of whisper-cli is downloaded on request). The same rule as
+ * `ComponentEntry::in_standard` in components.rs.
+ */
+export function standardComponents(manifest) {
+  return (manifest.components ?? []).filter(
+    (e) => (e.platform === undefined || e.platform === STANDARD_PLATFORM) && e.bundle !== false,
+  );
+}
+
 /** What the installer holds by manifest: staged files per component, and what is still pending. */
 export function plan(manifest) {
   const components = [];
   const seen = new Map();
-  for (const e of manifest.components ?? []) {
+  for (const e of standardComponents(manifest)) {
     if (!safeRelPath(e.name) || e.name.includes("/")) throw new Error(`${e.name}: unsafe component name`);
     const files = e.files.map((f) => {
       const rel = safeRelPath(f);
@@ -224,7 +239,7 @@ export async function downloadComponents({ manifest, to, fetchImpl = globalThis.
   const p = plan(manifest);
   const written = [];
   for (const c of p.components) {
-    const url = manifest.components.find((e) => e.name === c.name).url;
+    const url = standardComponents(manifest).find((e) => e.name === c.name).url;
     if (new URL(url).protocol !== "https:") throw new Error(`${c.name}: only https URLs are downloaded: ${url}`);
     const res = await fetchImpl(url, { redirect: "follow" });
     if (!res.ok) throw new Error(`${c.name}: HTTP ${res.status} for ${url}`);

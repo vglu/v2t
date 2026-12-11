@@ -39,7 +39,7 @@ fn from_a_folder_with_spaces_and_cyrillic_every_component_is_found() {
     unpacked(&exe_dir);
     assert!(crate::portable::is_portable(&exe_dir));
     let manifest = Manifest::embedded().clone();
-    for e in &manifest.components {
+    for e in manifest.components.iter().filter(|e| e.in_standard()) {
         for f in &e.files {
             let name = Path::new(f).file_name().unwrap().to_string_lossy().to_string();
             let stem = name.strip_suffix(".exe").unwrap_or(&name).to_string();

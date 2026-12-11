@@ -52,6 +52,20 @@ pub(crate) fn run_accelerator(
         .and_then(Path::file_name)
         .and_then(|n| n.to_str())
         .unwrap_or_default();
+    // A build of the component manager: `components/<name>/<version>/` (ADR 0006).
+    fn name_of(p: Option<&Path>) -> &str {
+        p.and_then(Path::file_name).and_then(|n| n.to_str()).unwrap_or_default()
+    }
+    let component_dir = cli.parent().and_then(Path::parent);
+    let in_store = name_of(component_dir.and_then(Path::parent)) == "components";
+    let component = if in_store { name_of(component_dir) } else { "" };
+    if component == crate::components::WHISPER_VULKAN {
+        return Some(Vulkan);
+    }
+    // The Windows processor build; on macOS the same name is the Metal build.
+    if cfg!(windows) && component == "whisper-cli" {
+        return None;
+    }
     // An installed variant is what its folder says.
     for variant in [Cpu, Cuda, Vulkan] {
         if folder == crate::tool_download::whisper_variant_subdir(variant) {

@@ -1381,7 +1381,10 @@ pub async fn run_transcribe_stage(
                             ));
                         }
                         let cli =
-                            deps::resolve_whisper_cli_path(settings.whisper_cli_path.as_deref())
+                            deps::resolve_whisper_cli_path_for(
+                                settings.whisper_cli_path.as_deref(),
+                                settings.whisper_acceleration,
+                            )
                                 .ok_or_else(|| {
                                     crate::component_fault::missing("whisper-cli", "whisper-cli not found. Build whisper.cpp, set path in Settings, or place whisper-cli (or main) next to the app.")
                                 })?;

@@ -50,9 +50,11 @@ store on disk; it never fetches. With an empty data folder every manifest compon
 no source and its manifest `size`; the screen (`neededDownloads` in `src/lib/componentsView.ts`)
 adds them up for "what to download". Test:
 `with_an_empty_data_folder_and_no_network_every_component_is_named_with_its_size` (all components,
-sizes equal to the manifest, total equal to the manifest sum, nothing written, no panic). Today that
-total is 245 064 702 B ≈ 233.7 MiB (yt-dlp, Deno, ffmpeg+ffprobe), plus the chosen speech model when
-local whisper is selected.
+sizes equal to the manifest, total equal to the manifest sum, nothing written, no panic). On Windows
+x64 the manifest lists 259 773 400 B ≈ 247.7 MiB (yt-dlp, Deno, ffmpeg+ffprobe, whisper-cli CPU
+1 121 350 B, whisper-cli Vulkan 13 587 348 B). "Download what is needed" counts yt-dlp, Deno and
+ffmpeg always, whisper-cli CPU and the chosen speech model when local whisper is selected, and the
+Vulkan build only when the acceleration setting is Vulkan (ADR 0006).
 
 ## Lite → Standard (scenario for card 124)
 

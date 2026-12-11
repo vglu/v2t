@@ -451,6 +451,7 @@
       "deno": "Pomocnik dla YouTube",
       "ffmpeg": "Praca z dźwiękiem i obrazem",
       "whisper-cli": "Zamiana na tekst na tym komputerze",
+      "whisper-cli-vulkan": "Zamiana na tekst na tym komputerze, na karcie graficznej (Vulkan)",
       "silero-vad": "Szukanie mowy w nagraniu"
     },
     "state": {

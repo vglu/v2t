@@ -5,6 +5,9 @@ import type { AppSettings } from "../types/settings";
 
 export const VAD_ID = "silero-vad";
 export const RECOMMENDED_MODEL = "large-v3-turbo";
+/** The components of whisper-cli (ADR 0006): the processor build and the Vulkan build (Windows). */
+export const WHISPER_CLI = "whisper-cli";
+export const WHISPER_VULKAN = "whisper-cli-vulkan";
 
 export type ComponentState =
   | "ready"
@@ -20,8 +23,8 @@ export function componentState(c: ComponentStatus, windows: boolean): ComponentS
   if (c.busy) return "busy";
   if (c.source === "manual") return "manual";
   if (c.error) return "damaged";
-  // The manifest offers Windows programs only.
-  if (!windows) return c.source ? "ready" : "unavailable";
+  // Elsewhere the manifest offers only the entries built for that platform (whisper-cli on macOS).
+  if (!windows && !c.platformBuild) return c.source ? "ready" : "unavailable";
   if (!c.source) return c.compatible ? "missing" : "incompatible";
   if (c.updateAvailable) return c.compatible ? "update" : "incompatible";
   return "ready";
@@ -35,13 +38,19 @@ export type Needed = { kind: "component" | "model"; id: string; bytes: number; r
 export function neededDownloads(
   components: ComponentStatus[],
   models: ModelStatus[],
-  settings: Pick<AppSettings, "transcriptionMode" | "whisperModel">,
+  settings: Pick<AppSettings, "transcriptionMode" | "whisperModel" | "whisperAcceleration">,
   windows: boolean,
   /** While a record is worked on nothing in use is replaced: a damaged model waits. */
   jobRunning = false,
 ): Needed[] {
+  const local = settings.transcriptionMode === "localWhisper";
+  // whisper-cli only for a transcription on this computer; its Vulkan build only when chosen.
+  const used = (name: string) =>
+    name === WHISPER_VULKAN
+      ? local && settings.whisperAcceleration === "vulkan"
+      : name !== WHISPER_CLI || local;
   const list: Needed[] = components
-    .filter((c) => componentState(c, windows) === "missing")
+    .filter((c) => used(c.name) && componentState(c, windows) === "missing")
     .map((c) => ({ kind: "component", id: c.name, bytes: c.sizeBytes, redownload: false }));
   if (settings.transcriptionMode !== "localWhisper") return list;
   const model = models.find((m) => m.id === settings.whisperModel);

@@ -10,9 +10,11 @@ the list without any file on disk:
 | yt-dlp | 2026.12.06 | `yt-dlp.exe` | 23 634 477 B |
 | Deno | 2.9.8 | `deno.exe` | 42 917 472 B (zip) |
 | ffmpeg LGPL | n9.1-10-g918444b930 | `ffmpeg.exe`, `ffprobe.exe` | 178 512 753 B (zip) |
-| **Total** | | 4 files | **245 064 702 B ≈ 233.7 MiB** |
+| whisper-cli (CPU) | 1.9.6 | `whisper-cli.exe` | 1 121 350 B (zip) |
+| **Total** | | 5 files | **246 186 052 B ≈ 234.8 MiB** |
 
-Not counted: the program itself, whisper-cli, the VAD model and the speech model.
+Not counted: the program itself, the VAD model and the speech model. Only entries for every
+platform or for `windows-x64` are taken, and none with `"bundle": false` (ADR 0006).
 
 **On disk:** the manifest gives only the archive sizes. The unpacked size is printed by
 `npm run bundle:prepare` (`staged 4 files …: N bytes on disk`); it was not measured for this card
@@ -20,10 +22,10 @@ Not counted: the program itself, whisper-cli, the VAD model and the speech model
 
 ### Pending
 
-- **whisper-cli (CPU + Vulkan):** not in the manifest yet (card 114, the owner decides where the
-  artifacts are published). The script says `whisper-cli: not in the manifest yet (card 114/owner
-  decision)` and writes `bundle-staging/PENDING.json`; it does not fail. Zip sizes from ADR 0006
-  "First run": CPU 1 121 350 B, Vulkan 13 587 348 B (≈ 14.0 MiB together).
+- **whisper-cli Vulkan** (`whisper-cli-vulkan`, 13 587 348 B zip) is in the manifest with
+  `"bundle": false`: not in the installer, downloaded from the "Components" screen (its own row, and
+  in "download what is needed" when the acceleration setting is Vulkan). Nothing detects an AMD or
+  Intel card and downloads it by itself. `bundle-staging/PENDING.json` is now `{"pending":[]}`.
 - **VAD and one speech model** (`large-v3-turbo-q8_0`, card 113): they live in the model catalog, not
   in the components manifest; joining them to the installer is left for after the whisper decision.
 
@@ -42,8 +44,9 @@ program by hand. Not done here.
 
 ## Build it locally
 
-1. Put the three downloads (the last part of each manifest URL: `yt-dlp.exe`,
-   `deno-x86_64-pc-windows-msvc.zip`, `ffmpeg-n9.1-10-g918444b930-win64-lgpl-9.1.zip`) into
+1. Put the four downloads (the last part of each manifest URL: `yt-dlp.exe`,
+   `deno-x86_64-pc-windows-msvc.zip`, `ffmpeg-n9.1-10-g918444b930-win64-lgpl-9.1.zip`,
+   `whisper-cli-v1.9.6-windows-x64-cpu.zip`) into
    `src-tauri/bundle-cache/`, or pass another folder with `--from`. The script never downloads.
 2. `npm run bundle:prepare` (or `node scripts/prepare-bundle.mjs --from <folder>`). Size and SHA-256
    are checked against the manifest before anything is unpacked; a mismatch stops with the component

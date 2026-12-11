@@ -12,6 +12,8 @@ import {
   RECOMMENDED_MODEL,
   toMb,
   VAD_ID,
+  WHISPER_CLI,
+  WHISPER_VULKAN,
   type ComponentState,
 } from "../../lib/componentsView";
 import { isProbablyWindows } from "../../lib/platform";
@@ -44,13 +46,17 @@ const TECHNICAL = {
   deno: "Deno",
   ffmpeg: "ffmpeg, ffprobe",
   "whisper-cli": "whisper-cli",
+  [WHISPER_VULKAN]: "whisper-cli (Vulkan)",
   [VAD_ID]: "Silero VAD",
 } as const;
-type Named = "yt-dlp" | "deno" | "ffmpeg" | "whisper-cli" | "silero-vad";
-const PATH_FIELD: Partial<Record<string, "ytDlpPath" | "ffmpegPath">> = {
+type Named = "yt-dlp" | "deno" | "ffmpeg" | "whisper-cli" | "whisper-cli-vulkan" | "silero-vad";
+const PATH_FIELD: Partial<Record<string, "ytDlpPath" | "ffmpegPath" | "whisperCliPath">> = {
   "yt-dlp": "ytDlpPath",
   ffmpeg: "ffmpegPath",
+  [WHISPER_CLI]: "whisperCliPath",
 };
+/** ADR 0006: the builds of whisper-cli in the manifest, shown in the group of speech. */
+const SPEECH = [WHISPER_CLI, WHISPER_VULKAN];
 const GROUPS: Array<["download" | "sound", string[]]> = [
   ["download", ["yt-dlp", "deno"]],
   ["sound", ["ffmpeg"]],
@@ -139,7 +145,7 @@ export function ComponentsSection({
 
   useEffect(() => {
     void refresh();
-  }, [refresh, settings.whisperModelsDir, settings.ffmpegPath, settings.ytDlpPath]);
+  }, [refresh, settings.whisperModelsDir, settings.ffmpegPath, settings.ytDlpPath, settings.whisperCliPath]);
 
   useEffect(() => {
     const press = follow.current;
@@ -434,6 +440,8 @@ export function ComponentsSection({
     );
   };
 
+  /** whisper-cli of the manifest; without it (a platform with no build) the row below says why. */
+  const speechBuilds = SPEECH.flatMap((name) => components.filter((c) => c.name === name));
   const cliState = !deps?.whisperCliFound ? "unavailable" : settings.whisperCliPath ? "manual" : "ready";
   const cliName = t("components.name.whisper-cli");
 
@@ -677,7 +685,9 @@ export function ComponentsSection({
         return own.length > 0 ? <div key={name}>{group(name, own.map(componentRow))}</div> : null;
       })}
 
-      {group(
+      {speechBuilds.length > 0 ? (
+        group("speech", speechBuilds.map(componentRow))
+      ) : group(
         "speech",
         <Row
           id="whisper-cli"
