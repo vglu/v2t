@@ -1,15 +1,17 @@
 //! Card 14, step G0: golden snapshots of the local whisper cleanup chain as it
 //! behaves before card 14 (release 3.0.0).
 //!
-//! The harness feeds raw chunks through today's functions in the order of
+//! The harness feeds raw chunks through the chain of
 //! `transcribe_wav_maybe_split_whisper` (split) or `single_whisper_pass`
-//! (single): `finish_whisper_decode` -> `constrain_whisper_transcript_to_duration`
-//! -> `shift_quality_samples` -> `merge_overlapping_chunk_transcripts` ->
-//! `collapse_hallucination_loops` -> `recover_loop_spans_with` -> quality. The
-//! anti-loop temperature retry answers "no readable result". Range clips are
-//! answered by a script instead of ffmpeg + whisper-cli; each scripted clip goes
-//! through `finish_whisper_decode`, as `transcribe_one_wav_opts` does. The
-//! recording length comes from the size of a temporary WAV (`File::set_len`).
+//! (single): per chunk `finish_whisper_decode` ->
+//! `constrain_whisper_transcript_to_duration`, then `transcript_cleanup` through
+//! the adapter `clean_with` (merge, second collapse, range re-decode, quality).
+//! Before card 14 the same chain was spelled out here with the functions the
+//! module now calls. The anti-loop temperature retry answers "no readable
+//! result". Range clips are answered by a script instead of ffmpeg +
+//! whisper-cli; each scripted clip goes through `finish_whisper_decode`, as
+//! `transcribe_one_wav_opts` does. The recording length comes from the size of a
+//! temporary WAV (`File::set_len`).
 //!
 //! Expectations were taken by running this code on the commit before card 14.
 //! They may change only as listed in table 5.3 of `research/design-14.md`.
@@ -17,7 +19,7 @@
 use super::*;
 use crate::timed_transcript::{
     format_webvtt, lost_loop_marker, plain_text_from_segments_with_stamps, AsrCueQuality,
-    AsrVadQuality, TXT_PARAGRAPH_STAMP_MS,
+    AsrLoopQuality, AsrVadQuality, TXT_PARAGRAPH_STAMP_MS,
 };
 use std::cell::{Cell, RefCell};
 
@@ -206,80 +208,49 @@ async fn run_local_chain(case: &Case) -> String {
         }
     };
 
-    let (transcript, quality_samples) = match case.chain {
-        Chain::Single => {
-            assert_eq!(case.chunks.len(), 1, "single pass has one chunk");
-            let chunk = &case.chunks[0];
-            let (transcript, samples) =
-                decode_like_whisper(raw(chunk), chunk.samples.clone(), vtt, &cancel, &sink)
-                    .await
-                    .unwrap();
-            let transcript = if vtt {
-                constrain_whisper_transcript_to_duration(transcript, secs_to_ms(duration_sec))
-                    .unwrap()
-            } else {
-                transcript
+    if let Chain::Single = case.chain {
+        assert_eq!(case.chunks.len(), 1, "single pass has one chunk");
+    }
+    // What the adapter does per chunk before cleanup (until step M2b-2).
+    let mut chunks = Vec::new();
+    for chunk in &case.chunks {
+        let (piece, samples) =
+            decode_like_whisper(raw(chunk), chunk.samples.clone(), vtt, &cancel, &sink)
+                .await
+                .unwrap();
+        let body = if vtt {
+            let length_ms = match case.chain {
+                Chain::Single => secs_to_ms(duration_sec),
+                Chain::Split => chunk.duration_ms,
             };
-            (transcript, samples)
-        }
-        Chain::Split => {
-            let mut chunks: Vec<(u64, TimedTranscript)> = Vec::new();
-            let mut quality_samples = Vec::new();
-            for chunk in &case.chunks {
-                let (piece, piece_samples) =
-                    decode_like_whisper(raw(chunk), chunk.samples.clone(), vtt, &cancel, &sink)
-                        .await
-                        .unwrap();
-                let piece = if vtt {
-                    constrain_whisper_transcript_to_duration(piece, chunk.duration_ms).unwrap()
-                } else {
-                    piece
-                };
-                quality_samples.extend(shift_quality_samples(&piece_samples, chunk.start_ms));
-                chunks.push((chunk.start_ms, piece));
-            }
-            let transcript = if vtt {
-                merge_overlapping_chunk_transcripts(chunks, secs_to_ms(CHUNK_OVERLAP_SECS))
-                    .unwrap()
-            } else {
-                TimedTranscript::plain_text_only(
-                    chunks
-                        .into_iter()
-                        .map(|(_, t)| t.text)
-                        .collect::<Vec<_>>()
-                        .join("\n\n"),
-                )
-            };
-            let (transcript, loop_stats) = collapse_hallucination_loops(transcript);
-            if loop_stats.had_loops() {
-                // Same wording as `transcribe_wav_maybe_split_whisper`.
-                sink.emit(JobEvent::QueueJobProgress(QueueJobProgressEvent {
-                    job_id: JOB.to_string(),
-                    phase: "whisper".to_string(),
-                    message: format!(
-                        "Collapsed {} ASR loop(s) after merge (~{:.1} min marked lost)",
-                        loop_stats.collapsed_runs,
-                        loop_stats.lost_ms as f64 / 60_000.0
-                    ),
-                    subtask_index: None,
-                    subtask_total: None,
-                    subtask_percent: None,
-                }));
-            }
-            (transcript, quality_samples)
-        }
-    };
+            ChunkBody::Timed(constrain_whisper_transcript_to_duration(piece, length_ms).unwrap())
+        } else {
+            ChunkBody::Plain(piece.text)
+        };
+        chunks.push(DecodedChunk {
+            start_ms: chunk.start_ms,
+            body,
+            samples,
+        });
+    }
+    let request = cleanup_request(
+        chunks,
+        payload,
+        duration_sec,
+        vtt,
+        Some(Path::new(VAD_FILE)),
+        &cancel,
+    );
 
     let clips = RefCell::new(Vec::<String>::new());
     let decodes = Cell::new(0u32);
     let sink_ref = &sink;
     let cancel_ref = &cancel;
-    let (transcript, loop_quality) = if vtt {
-        recover_loop_spans_with(
-            transcript,
+    let clean = if vtt {
+        clean_with(
+            request,
             &wav,
             dir.path(),
-            &cancel,
             &sink,
             JOB,
             TOKEN,
@@ -319,19 +290,14 @@ async fn run_local_chain(case: &Case) -> String {
         .await
         .unwrap()
     } else {
-        (transcript, AsrLoopQuality::default())
+        clean_without_redecode(request, &sink, JOB).unwrap()
     };
 
-    let asr_vad = Some(compute_asr_vad_quality(
-        &transcript,
-        secs_to_ms(duration_sec),
-        vtt,
-        Some(VAD_FILE.to_string()),
-    ))
-    .filter(|q| !q.is_empty());
-    let asr_cue_quality =
-        Some(summarize_cue_quality(&transcript, &quality_samples)).filter(|q| !q.is_empty());
-    let asr_loop_quality = Some(loop_quality).filter(|q| !q.is_empty());
+    let transcript = clean.render();
+    let report = clean.report();
+    let asr_vad = Some(report.vad.clone()).filter(|q| !q.is_empty());
+    let asr_cue_quality = Some(report.cue_quality.clone()).filter(|q| !q.is_empty());
+    let asr_loop_quality = Some(report.loops.clone()).filter(|q| !q.is_empty());
 
     let log_lines = log.lines.lock().unwrap().clone();
     snapshot(

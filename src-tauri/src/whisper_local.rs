@@ -17,16 +17,16 @@ use crate::whisper_accel::{
     launch_with_cpu_fallback, run_accelerator, Acceleration, TIMED_OUT_PREFIX,
 };
 use crate::timed_transcript::{
-    build_cues_from_words, collapse_hallucination_loops, collect_loop_recovery_targets,
-    compute_asr_vad_quality, find_loop_spans, has_hallucination_loops,
-    merge_overlapping_chunk_transcripts, plain_text_from_segments,
-    require_timed_segments_for_export, secs_to_ms, summarize_cue_quality, text_compression_ratio,
-    validate_segments, validate_segments_against_media_duration, AsrDecodeRun, AsrLoopQuality,
-    SegmentQualitySample, TimedSegment, TimedTranscript, TimedWord, CHUNK_OVERLAP_SECS,
+    build_cues_from_words, collapse_hallucination_loops, find_loop_spans,
+    has_hallucination_loops, plain_text_from_segments, require_timed_segments_for_export,
+    secs_to_ms, text_compression_ratio, validate_segments,
+    validate_segments_against_media_duration, AsrDecodeRun, SegmentQualitySample, TimedSegment,
+    TimedTranscript, TimedWord, CHUNK_OVERLAP_SECS,
 };
 use crate::transcript_cleanup::{
-    recover_lost_spans, CleanupError, CleanupNote, ClipRequest, RangeAbort, RangeDecode,
-    RangeDecoder,
+    clean_transcript, clean_transcript_without_redecode, ChunkBody, CleanTranscript,
+    CleanupError, CleanupNote, CleanupRequest, ClipRequest, DecodedChunk, RangeAbort,
+    RangeDecode, RangeDecoder,
 };
 use crate::transcribe::{
     pcm_payload_bytes, TimedTranscribeOutcome, CHUNK_SECS, FFMPEG_CHUNK_TIMEOUT, MAX_UPLOAD_BYTES,
@@ -1140,19 +1140,6 @@ fn avg_logprob_from_token_probs(tokens: &[WhisperJsonToken]) -> Option<f64> {
     }
 }
 
-fn shift_quality_samples(samples: &[SegmentQualitySample], offset_ms: u64) -> Vec<SegmentQualitySample> {
-    samples
-        .iter()
-        .map(|s| SegmentQualitySample {
-            start_ms: s.start_ms.saturating_add(offset_ms),
-            end_ms: s.end_ms.saturating_add(offset_ms),
-            avg_logprob: s.avg_logprob,
-            compression_ratio: s.compression_ratio,
-            no_speech_prob: s.no_speech_prob,
-        })
-        .collect()
-}
-
 fn strip_speaker_turn_markers(text: &str) -> String {
     let mut cleaned = text
         .replace("[SPEAKER_TURN]", "")
@@ -1627,14 +1614,29 @@ pub async fn transcribe_wav_maybe_split_whisper(
                 acceleration,
             )
             .await?;
-            let transcript = if export_webvtt {
-                constrain_whisper_transcript_to_duration(transcript, secs_to_ms(duration_sec))?
-            } else {
-                transcript
-            };
-            let (transcript, asr_loop_quality) = if export_webvtt {
-                recover_loop_spans_with_clip_retry(
+            let body = if export_webvtt {
+                ChunkBody::Timed(constrain_whisper_transcript_to_duration(
                     transcript,
+                    secs_to_ms(duration_sec),
+                )?)
+            } else {
+                ChunkBody::Plain(transcript.text)
+            };
+            let request = cleanup_request(
+                vec![DecodedChunk {
+                    start_ms: 0,
+                    body,
+                    samples: quality_samples,
+                }],
+                payload,
+                duration_sec,
+                export_webvtt,
+                vad_model,
+                cancel,
+            );
+            let clean = if export_webvtt {
+                clean_with_clip_retry(
+                    request,
                     wav_path,
                     cli,
                     model_path,
@@ -1643,7 +1645,6 @@ pub async fn transcribe_wav_maybe_split_whisper(
                     work_dir,
                     language,
                     label_speakers,
-                    cancel,
                     sink,
                     app,
                     job_id,
@@ -1653,34 +1654,9 @@ pub async fn transcribe_wav_maybe_split_whisper(
                 )
                 .await?
             } else {
-                (transcript, AsrLoopQuality::default())
+                clean_without_redecode(request, sink, job_id)?
             };
-            let vad_enabled = export_webvtt && vad_model.is_some();
-            let vad_file = vad_model
-                .as_ref()
-                .and_then(|p| p.file_name().and_then(|n| n.to_str()).map(str::to_string));
-            let asr_vad = Some(compute_asr_vad_quality(
-                &transcript,
-                secs_to_ms(duration_sec),
-                vad_enabled,
-                vad_file,
-            ))
-            .filter(|q| !q.is_empty());
-            let asr_cue_quality = Some(summarize_cue_quality(&transcript, &quality_samples))
-                .filter(|q| !q.is_empty());
-            if cancel.is_cancelled() {
-                return Err(JOB_CANCELLED_MSG.to_string());
-            }
-            Ok(TimedTranscribeOutcome {
-                transcript,
-                chunk_checkpoint_dir: None,
-                asr_loop_quality: Some(asr_loop_quality).filter(|q| !q.is_empty()),
-                asr_vad,
-                asr_cue_quality,
-                asr_decode_runs: runs
-                    .into_inner()
-                    .map_err(|e| format!("Decode provenance lock failed: {e}"))?,
-            })
+            outcome_from(clean, None, runs)
         })
         .await;
     }
@@ -1688,8 +1664,14 @@ pub async fn transcribe_wav_maybe_split_whisper(
     std::fs::create_dir_all(checkpoint_dir).map_err(|e| format!("create checkpoint dir: {e}"))?;
     let mut start = 0.0f64;
     let mut i = 0u32;
-    let mut chunks: Vec<(u64, TimedTranscript)> = Vec::new();
-    let mut quality_samples: Vec<SegmentQualitySample> = Vec::new();
+    let mut chunks: Vec<DecodedChunk> = Vec::new();
+    let body_of = |transcript: TimedTranscript| {
+        if export_webvtt {
+            ChunkBody::Timed(transcript)
+        } else {
+            ChunkBody::Plain(transcript.text)
+        }
+    };
     let chunk_step = if export_webvtt {
         CHUNK_SECS - CHUNK_OVERLAP_SECS
     } else {
@@ -1718,7 +1700,11 @@ pub async fn transcribe_wav_maybe_split_whisper(
                 .lock()
                 .map_err(|e| format!("Decode provenance lock failed: {e}"))?
                 .extend(saved.decode_runs);
-            chunks.push((saved.chunk_start_ms, transcript));
+            chunks.push(DecodedChunk {
+                start_ms: saved.chunk_start_ms,
+                body: body_of(transcript),
+                samples: Vec::new(),
+            });
             start += chunk_step;
             i += 1;
             continue;
@@ -1779,7 +1765,6 @@ pub async fn transcribe_wav_maybe_split_whisper(
         } else {
             piece
         };
-        quality_samples.extend(shift_quality_samples(&piece_samples, chunk_start_ms));
 
         if cancel.is_cancelled() {
             return Err(JOB_CANCELLED_MSG.to_string());
@@ -1798,40 +1783,20 @@ pub async fn transcribe_wav_maybe_split_whisper(
                     && piece.segments.is_empty(),
             },
         )?;
-        chunks.push((chunk_start_ms, piece));
+        chunks.push(DecodedChunk {
+            start_ms: chunk_start_ms,
+            body: body_of(piece),
+            samples: piece_samples,
+        });
         let _ = std::fs::remove_file(&chunk_path);
         start += chunk_step;
         i += 1;
     }
 
-    let transcript = if export_webvtt {
-        let overlap_ms = secs_to_ms(CHUNK_OVERLAP_SECS);
-        merge_overlapping_chunk_transcripts(chunks, overlap_ms)?
-    } else {
-        TimedTranscript::plain_text_only(
-            chunks
-                .into_iter()
-                .map(|(_, t)| t.text)
-                .collect::<Vec<_>>()
-                .join("\n\n"),
-        )
-    };
-    // Final pass across chunk boundaries (loops can span the merge).
-    let (transcript, loop_stats) = collapse_hallucination_loops(transcript);
-    if loop_stats.had_loops() {
-        emit_cleanup_note(
-            sink,
-            job_id,
-            CleanupNote::MergedCollapsed {
-                runs: loop_stats.collapsed_runs,
-                lost_ms: loop_stats.lost_ms,
-            },
-        );
-    }
-
-    let (transcript, asr_loop_quality) = if export_webvtt {
-        recover_loop_spans_with_clip_retry(
-            transcript,
+    let request = cleanup_request(chunks, payload, duration_sec, export_webvtt, vad_model, cancel);
+    let clean = if export_webvtt {
+        clean_with_clip_retry(
+            request,
             wav_path,
             cli,
             model_path,
@@ -1840,7 +1805,6 @@ pub async fn transcribe_wav_maybe_split_whisper(
             work_dir,
             language,
             label_speakers,
-            cancel,
             sink,
             app,
             job_id,
@@ -1850,44 +1814,63 @@ pub async fn transcribe_wav_maybe_split_whisper(
         )
         .await?
     } else {
-        (transcript, AsrLoopQuality::default())
+        clean_without_redecode(request, sink, job_id)?
     };
+    outcome_from(clean, Some(checkpoint_dir.to_path_buf()), runs)
+}
 
-    let vad_enabled = export_webvtt && vad_model.is_some();
-    let vad_file = vad_model
-        .as_ref()
-        .and_then(|p| p.file_name().and_then(|n| n.to_str()).map(str::to_string));
-    let asr_vad = Some(compute_asr_vad_quality(
-        &transcript,
-        secs_to_ms(duration_sec),
-        vad_enabled,
-        vad_file,
-    ))
-    .filter(|q| !q.is_empty());
-    let asr_cue_quality = Some(summarize_cue_quality(&transcript, &quality_samples))
-        .filter(|q| !q.is_empty());
-
-    if cancel.is_cancelled() {
-        return Err(JOB_CANCELLED_MSG.to_string());
+/// The request for [`transcript_cleanup`], with the lengths computed as before it.
+fn cleanup_request<'a>(
+    chunks: Vec<DecodedChunk>,
+    payload: u64,
+    duration_sec: f64,
+    export_webvtt: bool,
+    vad_model: Option<&Path>,
+    cancel: &'a CancellationToken,
+) -> CleanupRequest<'a> {
+    CleanupRequest {
+        chunks,
+        media_end_ms: secs_to_ms((payload as f64 / PCM_BYTES_PER_SEC as f64).max(0.001)),
+        total_ms: secs_to_ms(duration_sec),
+        vad_enabled: export_webvtt && vad_model.is_some(),
+        vad_model_file: vad_model
+            .and_then(|p| p.file_name().and_then(|n| n.to_str()).map(str::to_string)),
+        cancel,
     }
+}
+
+fn outcome_from(
+    clean: CleanTranscript,
+    chunk_checkpoint_dir: Option<PathBuf>,
+    runs: DecodeRuns,
+) -> Result<TimedTranscribeOutcome, String> {
+    let report = clean.report();
     Ok(TimedTranscribeOutcome {
-        transcript,
-        chunk_checkpoint_dir: Some(checkpoint_dir.to_path_buf()),
-        asr_loop_quality: Some(asr_loop_quality).filter(|q| !q.is_empty()),
-        asr_vad,
-        asr_cue_quality,
+        transcript: clean.render(),
+        chunk_checkpoint_dir,
+        asr_loop_quality: Some(report.loops.clone()).filter(|q| !q.is_empty()),
+        asr_vad: Some(report.vad.clone()).filter(|q| !q.is_empty()),
+        asr_cue_quality: Some(report.cue_quality.clone()).filter(|q| !q.is_empty()),
         asr_decode_runs: runs
             .into_inner()
             .map_err(|e| format!("Decode provenance lock failed: {e}"))?,
     })
 }
 
-/// After the file (or merge) finishes: for each loop / `[lost]` span, clip
-/// `[from−60s, to+60s]`, re-ASR on an isolated WAV (no previous-text carry),
-/// splice by timestamp. Cap [`LOOP_SPAN_MAX_RETRIES`]; then mark unrecoverable.
+fn clean_without_redecode(
+    request: CleanupRequest<'_>,
+    sink: &SinkHandle,
+    job_id: &str,
+) -> Result<CleanTranscript, String> {
+    clean_transcript_without_redecode(request, &mut |note| emit_cleanup_note(sink, job_id, note))
+        .map_err(CleanupError::into_message)
+}
+
+/// Cleans the chunks; each lost span is re-decoded from an ffmpeg clip of the
+/// track by whisper-cli on its own (no previous-text carry, no VAD).
 #[allow(clippy::too_many_arguments)]
-async fn recover_loop_spans_with_clip_retry(
-    transcript: TimedTranscript,
+async fn clean_with_clip_retry(
+    request: CleanupRequest<'_>,
     wav_path: &Path,
     cli: &Path,
     model_path: &Path,
@@ -1896,16 +1879,16 @@ async fn recover_loop_spans_with_clip_retry(
     work_dir: &Path,
     language: Option<&str>,
     label_speakers: bool,
-    cancel: &CancellationToken,
     sink: &SinkHandle,
     app: &tauri::AppHandle,
     job_id: &str,
     token: &str,
     runs: &DecodeRuns,
     acceleration: &Acceleration,
-) -> Result<(TimedTranscript, AsrLoopQuality), String> {
-    recover_loop_spans_with(
-        transcript, wav_path, work_dir, cancel, sink, job_id, token,
+) -> Result<CleanTranscript, String> {
+    let cancel = request.cancel;
+    clean_with(
+        request, wav_path, work_dir, sink, job_id, token,
         |args| async move {
             pipeline::run_cmd(ffmpeg, &args, FFMPEG_CHUNK_TIMEOUT, cancel)
                 .await
@@ -2018,47 +2001,36 @@ where
     }
 }
 
+/// [`clean_transcript`] with a [`WhisperRangeDecoder`] built from `clip` (ffmpeg)
+/// and `decode` (whisper-cli); notes go to the job log.
 #[allow(clippy::too_many_arguments)]
-async fn recover_loop_spans_with<C, CFut, D, DFut>(
-    transcript: TimedTranscript,
+async fn clean_with<C, CFut, D, DFut>(
+    request: CleanupRequest<'_>,
     wav_path: &Path,
     work_dir: &Path,
-    cancel: &CancellationToken,
     sink: &SinkHandle,
     job_id: &str,
     token: &str,
     clip: C,
     decode: D,
-) -> Result<(TimedTranscript, AsrLoopQuality), String>
+) -> Result<CleanTranscript, String>
 where
     C: FnMut(Vec<String>) -> CFut,
     CFut: std::future::Future<Output = Result<bool, String>>,
     D: FnMut(PathBuf, PathBuf) -> DFut,
     DFut: std::future::Future<Output = Result<(TimedTranscript, Vec<SegmentQualitySample>), String>>,
 {
-    if cancel.is_cancelled() {
-        return Err(JOB_CANCELLED_MSG.to_string());
-    }
-    if collect_loop_recovery_targets(&transcript).is_empty() {
-        return Ok((transcript, AsrLoopQuality::default()));
-    }
-    let payload = pcm_payload_bytes(wav_path)?;
-    let media_end_ms = secs_to_ms((payload as f64 / PCM_BYTES_PER_SEC as f64).max(0.001));
     let mut decoder = WhisperRangeDecoder {
         wav_path,
         work_dir,
         token,
-        cancel,
+        cancel: request.cancel,
         clip,
         decode,
     };
-    recover_lost_spans(
-        transcript,
-        media_end_ms,
-        cancel,
-        &mut decoder,
-        &mut |note| emit_cleanup_note(sink, job_id, note),
-    )
+    clean_transcript(request, &mut decoder, &mut |note| {
+        emit_cleanup_note(sink, job_id, note)
+    })
     .await
     .map_err(CleanupError::into_message)
 }
@@ -2130,7 +2102,7 @@ mod cleanup_g0_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::timed_transcript::LOOP_SPAN_MAX_RETRIES;
+    use crate::timed_transcript::{AsrLoopQuality, LOOP_SPAN_MAX_RETRIES};
 
     /// Card 131, C (card 135): the recording language the user chose goes to whisper-cli as
     /// `-l`; "auto" only when none is chosen. Subtitles with speaker labels (tinydiarize) force `en`.
@@ -2398,6 +2370,24 @@ mod tests {
         TimedTranscript::from_segments(segments)
     }
 
+    /// One WebVTT chunk holding [`card57_loop`], over the length of `wav`.
+    fn card57_request<'a>(wav: &Path, cancel: &'a CancellationToken) -> CleanupRequest<'a> {
+        let payload = pcm_payload_bytes(wav).unwrap();
+        let duration_sec = (payload as f64 / PCM_BYTES_PER_SEC as f64).max(1.0);
+        cleanup_request(
+            vec![DecodedChunk {
+                start_ms: 0,
+                body: ChunkBody::Timed(card57_loop()),
+                samples: Vec::new(),
+            }],
+            payload,
+            duration_sec,
+            true,
+            None,
+            cancel,
+        )
+    }
+
     #[tokio::test]
     async fn card57_retry_cancel_is_not_success() {
         let sink: SinkHandle = Arc::new(TestSink);
@@ -2496,8 +2486,8 @@ mod tests {
         let cancel = CancellationToken::new();
         let sink: SinkHandle = Arc::new(TestSink);
         let mut attempts = 0;
-        let result = recover_loop_spans_with(
-            card57_loop(), &wav, dir.path(), &cancel, &sink, "test", "test",
+        let result = clean_with(
+            card57_request(&wav, &cancel), &wav, dir.path(), &sink, "test", "test",
             |_| async { Ok(true) },
             |_, _| {
                 attempts += 1;
@@ -2524,8 +2514,8 @@ mod tests {
         std::fs::write(&checkpoint, b"existing checkpoint").unwrap();
         let cancel = CancellationToken::new();
         let sink: SinkHandle = Arc::new(TestSink);
-        let result = recover_loop_spans_with(
-            card57_loop(), &wav, dir.path(), &cancel, &sink, "test", "test",
+        let result = clean_with(
+            card57_request(&wav, &cancel), &wav, dir.path(), &sink, "test", "test",
             |_| async { Ok(true) },
             |_, _| async {
                 cancel.cancel();

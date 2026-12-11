@@ -1,20 +1,79 @@
 //! Transcript cleanup (card 14): local whisper chunks in, final transcript and
 //! quality report out.
 //!
-//! Step M1 holds the range re-decode policy: which spans are re-decoded, the
-//! clip window around each, the attempts, when a clip is accepted, and how the
-//! track is spliced. Decoding a range is a seam ([`RangeDecoder`]); the whisper
-//! adapter cuts the clip with ffmpeg and runs whisper-cli on it.
+//! [`clean_transcript`] puts the chunks on the track timeline, merges them,
+//! collapses loops across chunk boundaries, re-decodes lost spans and reports
+//! quality. [`clean_transcript_without_redecode`] is the same without the
+//! re-decode (plain text, no WebVTT). Decoding a range is a seam
+//! ([`RangeDecoder`]); the whisper adapter cuts the clip with ffmpeg and runs
+//! whisper-cli on it.
+//!
+//! Until step M2b-2 the chunks arrive already collapsed and cut to their length
+//! by the adapter, and lost spans are still marker text.
 
 use tokio_util::sync::CancellationToken;
 
 use crate::pipeline::JOB_CANCELLED_MSG;
 use crate::timed_transcript::{
     clip_segments_to_range, collapse_hallucination_loops, collect_loop_recovery_targets,
-    format_hms_secs, has_hallucination_loops, replace_time_range, shift_segments_by_ms,
-    unrecoverable_span_segments, AsrLoopQuality, LoopSpan, TimedSegment, TimedTranscript,
-    LOOP_RETRY_MARGIN_MS, LOOP_SPAN_MAX_RETRIES,
+    compute_asr_vad_quality, format_hms_secs, has_hallucination_loops,
+    merge_overlapping_chunk_transcripts, replace_time_range, secs_to_ms, shift_segments_by_ms,
+    summarize_cue_quality, unrecoverable_span_segments, AsrCueQuality, AsrLoopQuality,
+    AsrVadQuality, LoopSpan, SegmentQualitySample, TimedSegment, TimedTranscript,
+    CHUNK_OVERLAP_SECS, LOOP_RETRY_MARGIN_MS, LOOP_SPAN_MAX_RETRIES,
 };
+
+/// One piece of a track as the local decoder returned it.
+pub(crate) struct DecodedChunk {
+    /// Actual ffmpeg `-ss` of the piece on the track timeline.
+    pub start_ms: u64,
+    pub body: ChunkBody,
+    /// Chunk-relative decoder metrics; empty for a chunk resumed from a checkpoint.
+    pub samples: Vec<SegmentQualitySample>,
+}
+
+pub(crate) enum ChunkBody {
+    /// WebVTT export: timed cues (or text only, when the decoder gave no usable times).
+    Timed(TimedTranscript),
+    /// No WebVTT export: text only, collapsed line by line.
+    Plain(String),
+}
+
+pub(crate) struct CleanupRequest<'a> {
+    /// In track order. A single chunk is a single pass: no merge and no second collapse.
+    pub chunks: Vec<DecodedChunk>,
+    /// End of the recording, bounds the re-decode windows (`max(0.001 s)`).
+    pub media_end_ms: u64,
+    /// Length used for `asrVad` total minutes (`max(1.0 s)`).
+    pub total_ms: u64,
+    pub vad_enabled: bool,
+    pub vad_model_file: Option<String>,
+    pub cancel: &'a CancellationToken,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct QualityReport {
+    pub loops: AsrLoopQuality,
+    pub vad: AsrVadQuality,
+    pub cue_quality: AsrCueQuality,
+}
+
+/// The cleaned transcript and its quality report.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct CleanTranscript {
+    transcript: TimedTranscript,
+    report: QualityReport,
+}
+
+impl CleanTranscript {
+    pub(crate) fn render(&self) -> TimedTranscript {
+        self.transcript.clone()
+    }
+
+    pub(crate) fn report(&self) -> &QualityReport {
+        &self.report
+    }
+}
 
 /// A clip window shorter than this (or empty) is not re-decoded.
 const MIN_CLIP_WINDOW_MS: u64 = 500;
@@ -53,6 +112,8 @@ pub(crate) trait RangeDecoder {
 pub(crate) enum CleanupError {
     Cancelled,
     Fatal(String),
+    /// The chunks cannot be put together (same text as before this module).
+    Invalid(String),
 }
 
 impl CleanupError {
@@ -60,7 +121,7 @@ impl CleanupError {
     pub(crate) fn into_message(self) -> String {
         match self {
             CleanupError::Cancelled => JOB_CANCELLED_MSG.to_string(),
-            CleanupError::Fatal(message) => message,
+            CleanupError::Fatal(message) | CleanupError::Invalid(message) => message,
         }
     }
 }
@@ -114,11 +175,146 @@ fn is_marker_text(text: &str) -> bool {
     text.starts_with("[lost ") || text.starts_with("[unrecoverable ")
 }
 
+/// Chunks in, final transcript and report out, with lost spans re-decoded
+/// through `decoder` (WebVTT export).
+pub(crate) async fn clean_transcript<D: RangeDecoder>(
+    request: CleanupRequest<'_>,
+    decoder: &mut D,
+    note: &mut (dyn FnMut(CleanupNote) + Send),
+) -> Result<CleanTranscript, CleanupError> {
+    let (transcript, samples) = assemble(request.chunks, note)?;
+    let (transcript, loops) =
+        recover_lost_spans(transcript, request.media_end_ms, request.cancel, decoder, note)
+            .await?;
+    report(
+        transcript,
+        loops,
+        &samples,
+        request.total_ms,
+        request.vad_enabled,
+        request.vad_model_file,
+        request.cancel,
+    )
+}
+
+/// [`clean_transcript`] without range re-decode (plain text, no WebVTT export).
+pub(crate) fn clean_transcript_without_redecode(
+    request: CleanupRequest<'_>,
+    note: &mut (dyn FnMut(CleanupNote) + Send),
+) -> Result<CleanTranscript, CleanupError> {
+    let (transcript, samples) = assemble(request.chunks, note)?;
+    report(
+        transcript,
+        AsrLoopQuality::default(),
+        &samples,
+        request.total_ms,
+        request.vad_enabled,
+        request.vad_model_file,
+        request.cancel,
+    )
+}
+
+fn shift_quality_samples(
+    samples: &[SegmentQualitySample],
+    offset_ms: u64,
+) -> Vec<SegmentQualitySample> {
+    samples
+        .iter()
+        .map(|s| SegmentQualitySample {
+            start_ms: s.start_ms.saturating_add(offset_ms),
+            end_ms: s.end_ms.saturating_add(offset_ms),
+            avg_logprob: s.avg_logprob,
+            compression_ratio: s.compression_ratio,
+            no_speech_prob: s.no_speech_prob,
+        })
+        .collect()
+}
+
+fn body_into_transcript(body: ChunkBody) -> TimedTranscript {
+    match body {
+        ChunkBody::Timed(transcript) => transcript,
+        ChunkBody::Plain(text) => TimedTranscript::plain_text_only(text),
+    }
+}
+
+/// Puts the chunks on the track timeline: one chunk is taken as it is; several
+/// are merged and collapsed again across their boundaries.
+fn assemble(
+    mut chunks: Vec<DecodedChunk>,
+    note: &mut (dyn FnMut(CleanupNote) + Send),
+) -> Result<(TimedTranscript, Vec<SegmentQualitySample>), CleanupError> {
+    chunks.sort_by_key(|chunk| chunk.start_ms);
+    let samples: Vec<SegmentQualitySample> = chunks
+        .iter()
+        .flat_map(|chunk| shift_quality_samples(&chunk.samples, chunk.start_ms))
+        .collect();
+
+    if chunks.len() == 1 {
+        let chunk = chunks.pop().expect("one chunk");
+        return Ok((body_into_transcript(chunk.body), samples));
+    }
+
+    let all_plain = chunks
+        .iter()
+        .all(|chunk| matches!(chunk.body, ChunkBody::Plain(_)));
+    let merged = if all_plain {
+        TimedTranscript::plain_text_only(
+            chunks
+                .into_iter()
+                .map(|chunk| body_into_transcript(chunk.body).text)
+                .collect::<Vec<_>>()
+                .join("\n\n"),
+        )
+    } else {
+        merge_overlapping_chunk_transcripts(
+            chunks
+                .into_iter()
+                .map(|chunk| (chunk.start_ms, body_into_transcript(chunk.body)))
+                .collect(),
+            secs_to_ms(CHUNK_OVERLAP_SECS),
+        )
+        .map_err(CleanupError::Invalid)?
+    };
+    // Loops can span the merge.
+    let (transcript, stats) = collapse_hallucination_loops(merged);
+    if stats.had_loops() {
+        note(CleanupNote::MergedCollapsed {
+            runs: stats.collapsed_runs,
+            lost_ms: stats.lost_ms,
+        });
+    }
+    Ok((transcript, samples))
+}
+
+fn report(
+    transcript: TimedTranscript,
+    loops: AsrLoopQuality,
+    samples: &[SegmentQualitySample],
+    total_ms: u64,
+    vad_enabled: bool,
+    vad_model_file: Option<String>,
+    cancel: &CancellationToken,
+) -> Result<CleanTranscript, CleanupError> {
+    let vad = compute_asr_vad_quality(&transcript, total_ms, vad_enabled, vad_model_file);
+    let cue_quality = summarize_cue_quality(&transcript, samples);
+    if cancel.is_cancelled() {
+        return Err(CleanupError::Cancelled);
+    }
+    Ok(CleanTranscript {
+        transcript,
+        report: QualityReport {
+            loops,
+            vad,
+            cue_quality,
+        },
+    })
+}
+
 /// For each loop or lost span: decode the span ±[`LOOP_RETRY_MARGIN_MS`] on its
 /// own, up to [`LOOP_SPAN_MAX_RETRIES`] times, and splice an accepted clip in;
 /// otherwise mark the span unrecoverable. Ends with a collapse pass so no raw
 /// loop is left. `media_end_ms` bounds the clip windows.
-pub(crate) async fn recover_lost_spans<D: RangeDecoder>(
+async fn recover_lost_spans<D: RangeDecoder>(
     mut transcript: TimedTranscript,
     media_end_ms: u64,
     cancel: &CancellationToken,
