@@ -183,6 +183,24 @@ describe("stopping", () => {
     expect(spies.onStop).toHaveBeenCalledOnce();
   });
 
+  it.each([
+    ["pending", "pending"],
+    ["waiting", "pending"],
+    ["done", "waiting"],
+  ] as const)("a record that has not started yet (%s/%s) does not warn it will start over", (a, t) => {
+    view(item(a, t, { kind: "file", source: "C:/media/talk.mp4" }), { inRun: true });
+    expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent("will start from the beginning");
+    expect(document.body).not.toHaveTextContent("You can continue at any time");
+  });
+
+  it("a recording being worked on warns it will start over", () => {
+    view(item("running", "pending", { kind: "file", source: "C:/media/talk.mp4" }), {
+      inRun: true,
+    });
+    expect(document.body).toHaveTextContent("this recording will start from the beginning");
+  });
+
   it("says a transcription can be continued", () => {
     view(item("done", "running", { artifact: { workDir: "x", bytesOnDisk: 1 } as never }), {
       inRun: true,
