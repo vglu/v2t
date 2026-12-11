@@ -271,6 +271,34 @@ async fn speech_that_reads_like_a_marker_is_not_a_target() {
     assert_eq!(clean.report().vad.speech_minutes, 0.117);
 }
 
+/// Remainder of card 03 (L3): a recording under one second is decoded as one
+/// piece of one second; a loss in it still ends at the end of the recording.
+#[test]
+fn single_piece_loss_ends_at_media_end() {
+    let cancel = CancellationToken::new();
+    let mut request = one_timed_chunk(
+        1_000,
+        vec![seg(0, 900, "la la la la la la la la la")],
+        &cancel,
+    );
+    request.media_end_ms = 400;
+    let clean = clean_transcript_without_redecode(request, &mut |_| {}).unwrap();
+    assert_eq!(
+        clean.lost(),
+        vec![LostSpan {
+            from_ms: 0,
+            to_ms: 400,
+            cue_from_ms: 0,
+            cue_to_ms: 400,
+            kind: LostKind::Collapsed,
+        }]
+    );
+    assert_eq!(
+        clean.render().segments,
+        vec![seg(0, 400, &crate::timed_transcript::lost_loop_marker(0, 400))]
+    );
+}
+
 /// L5/L7: a target whose clip window is 500 ms or less is not re-decoded. It
 /// stays a collapsed loss, counts as found and adds no minutes.
 #[tokio::test]
@@ -297,11 +325,12 @@ async fn target_with_a_tiny_clip_window_is_skipped() {
     );
     assert_eq!(
         clean.lost(),
+        // Cut to the end of the recording since step M4c (L3).
         vec![LostSpan {
             from_ms: 0,
-            to_ms: 900,
+            to_ms: 100,
             cue_from_ms: 0,
-            cue_to_ms: 900,
+            cue_to_ms: 100,
             kind: LostKind::Collapsed,
         }]
     );

@@ -285,6 +285,42 @@ async fn loss_inside_an_accepted_clip_is_on_the_track_timeline() {
     );
 }
 
+/// Table 4 case with the clip loop running past the target: the marker cue is
+/// cut to the target and, since step M4a, so are the times in its text.
+#[tokio::test]
+async fn loss_of_a_clip_loop_past_the_target_is_cut_to_it() {
+    let clip_from = 600_000;
+    let mut track = vec![segment(10_000, 14_000, "intro")];
+    track.extend((0..8u64).map(|i| {
+        let start = 660_000 + i * 18_000;
+        segment(start, start + 18_000, "on and on")
+    }));
+    // The target is 660-804 s; the clip loop runs 790-830 s.
+    let mut clip = vec![segment(60_000, 64_000, "recovered speech")];
+    clip.extend(loop_cues(190_000));
+
+    let mut decoder = ScriptedDecoder::new(RangeDecode::Segments(clip));
+    let clean = with_redecode(
+        vec![DecodedChunk {
+            start_ms: 0,
+            duration_ms: 1_000_000,
+            body: ChunkBody::Timed(TimedTranscript::from_segments(track)),
+            samples: Vec::new(),
+        }],
+        1_000_000,
+        &mut decoder,
+    )
+    .await;
+
+    let (from, to) = (clip_from + 190_000, 804_000);
+    assert_eq!(clean.lost(), vec![collapsed(from, to, from + 5_000, to)]);
+    let rendered = clean.render();
+    assert_eq!(
+        rendered.segments.last(),
+        Some(&segment(from + 5_000, to, &lost_loop_marker(from, to)))
+    );
+}
+
 #[tokio::test]
 async fn first_chunk_and_speech_that_looks_like_a_marker_are_unchanged() {
     let mut first = early_speech();

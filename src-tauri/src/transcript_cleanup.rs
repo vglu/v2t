@@ -70,8 +70,8 @@ pub(crate) struct LostSpan {
     /// The span itself; the marker text shows these times.
     pub from_ms: u64,
     pub to_ms: u64,
-    /// Where the marker cue sits. The cue can be cut (to its chunk or to a
-    /// re-decode target) while the span keeps its own times.
+    /// Where the marker cue sits: inside the span, and it can start later than
+    /// the span (a run of identical cues keeps its first cue as speech).
     pub cue_from_ms: u64,
     pub cue_to_ms: u64,
     pub kind: LostKind,
@@ -407,6 +407,7 @@ pub(crate) async fn clean_transcript<D: RangeDecoder>(
     note: NoteSink<'_>,
 ) -> Result<CleanTranscript, CleanupError> {
     let (track, samples) = assemble(request.chunks, note)?;
+    let track = losses_within(track, request.media_end_ms);
     let (track, loops) = match track {
         Track::Cues(cues) => {
             let (cues, loops) =
@@ -438,6 +439,7 @@ pub(crate) fn clean_transcript_without_redecode(
     note: NoteSink<'_>,
 ) -> Result<CleanTranscript, CleanupError> {
     let (track, samples) = assemble(request.chunks, note)?;
+    let track = losses_within(track, request.media_end_ms);
     report(
         track,
         AsrLoopQuality::default(),
@@ -604,6 +606,32 @@ fn assemble(
         Track::Cues(cues) => (Track::Cues(collapse_cues(cues, note, merged_collapsed)), samples),
         Track::Text(text) => (Track::Text(collapse_text(text, note, merged_collapsed)), samples),
     })
+}
+
+/// L3: every lost span lies inside the recording. A piece is never shorter
+/// than one second, so a loss in a shorter recording can reach past its end:
+/// it is cut there, and a loss wholly past the end (decoder padding) is dropped.
+fn losses_within(track: Track, media_end_ms: u64) -> Track {
+    let Track::Cues(cues) = track else {
+        return track;
+    };
+    Track::Cues(
+        cues.into_iter()
+            .filter_map(|cue| match cue {
+                Cue::Lost(span) if span.from_ms >= media_end_ms => None,
+                Cue::Lost(span) if span.to_ms > media_end_ms => {
+                    let cue_to_ms = span.cue_to_ms.min(media_end_ms).max(span.from_ms.saturating_add(1));
+                    Some(Cue::Lost(LostSpan {
+                        to_ms: media_end_ms,
+                        cue_from_ms: span.cue_from_ms.min(cue_to_ms.saturating_sub(1)),
+                        cue_to_ms,
+                        ..span
+                    }))
+                }
+                other => Some(other),
+            })
+            .collect(),
+    )
 }
 
 /// Chunks on the track timeline in cue order. A cue that an earlier chunk
