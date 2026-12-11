@@ -60,6 +60,47 @@ fn g0_k_an_empty_saved_language_is_the_same_key_as_none() {
     assert_eq!(key_of(&case("a")), key_of(&case("a2")));
 }
 
+/// Card 15 (P1): the language of the record reads the plan, and gives what the
+/// settings-based rule gave: only an auto-language local decode keeps it.
+#[test]
+fn the_record_language_by_plan_equals_the_rule_by_settings() {
+    use crate::timed_transcript::AsrDecodeRun;
+    let runs = vec![AsrDecodeRun {
+        detected_language: Some("ru".into()),
+        ..run(0.0, false)
+    }];
+    for case in cases() {
+        let settings = &case.settings;
+        let auto = settings
+            .language
+            .as_deref()
+            .is_none_or(|l| l.trim().is_empty());
+        let by_settings = if auto && settings.transcription_mode == TranscriptionMode::LocalWhisper
+        {
+            whisper_local::record_detected_language(&runs)
+        } else {
+            None
+        };
+        let plan = decode_plan_for_track(settings, None).unwrap();
+        assert_eq!(
+            detected_language_for_record(plan.as_ref(), settings, &runs),
+            by_settings,
+            "case {}",
+            case.name
+        );
+    }
+}
+
+/// The in-app engine has no plan: the stage answers it with its own error.
+#[test]
+fn the_browser_engine_gets_no_plan_from_the_job() {
+    let settings = AppSettings {
+        transcription_mode: TranscriptionMode::BrowserWhisper,
+        ..AppSettings::default()
+    };
+    assert!(decode_plan_for_track(&settings, None).unwrap().is_none());
+}
+
 fn run(temperature: f64, vad: bool) -> crate::timed_transcript::AsrDecodeRun {
     crate::timed_transcript::AsrDecodeRun {
         temperature,
@@ -79,12 +120,8 @@ fn g0_p_provenance_and_the_record_language() {
     let mut actual = String::new();
     for name in ["a", "d", "f", "g"] {
         let case = case(name);
-        let provenance = build_asr_provenance(
-            &case.settings,
-            case.settings.language.as_deref(),
-            &[run(0.0, false), run(0.2, true)],
-        )
-        .unwrap();
+        let provenance =
+            build_asr_provenance(&case.settings, &[run(0.0, false), run(0.2, true)]).unwrap();
         actual.push_str(&format!(
             "{name} {}\n",
             serde_json::to_string(&provenance).unwrap()

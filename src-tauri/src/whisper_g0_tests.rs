@@ -7,28 +7,17 @@
 
 use super::*;
 use crate::decode_matrix_tests::{case, Case};
-use crate::effective_settings::{effective_settings, SourceKind};
 
-/// The arguments `job.rs` feeds `build_whisper_args` for `case`.
+/// The arguments of `build_whisper_args` for `case`, from the decode plan.
+/// (Before card 15 the inputs were assembled here the way `job.rs` did it;
+/// the snapshot did not change.)
 fn job_args(case: &Case, force_no_vad: bool) -> Vec<String> {
-    let label_speakers = effective_settings(&case.settings, SourceKind::File).label_speakers;
-    let entry = if label_speakers {
-        crate::whisper_catalog::catalog_entry("small.en-tdrz").unwrap()
-    } else {
-        crate::whisper_catalog::catalog_entry(&case.settings.whisper_model).unwrap()
-    };
-    let model_path = Path::new("models").join(entry.file_name);
     let vad = Path::new("vad.bin");
-    build_whisper_args(
-        Path::new("in.wav"),
-        &model_path,
-        case.vad.then_some(vad),
-        case.settings.language.as_deref(),
-        Path::new("out"),
-        case.settings.export_webvtt,
-        label_speakers,
-        force_no_vad,
-    )
+    let plan =
+        crate::decode_plan::DecodePlan::from_settings(&case.settings, case.vad.then_some(vad))
+            .unwrap();
+    let launch = plan.whisper_launch(Path::new("models")).unwrap();
+    build_whisper_args(Path::new("in.wav"), Path::new("out"), &launch, force_no_vad)
 }
 
 fn check(name: &str, actual: String, expected: &str) {

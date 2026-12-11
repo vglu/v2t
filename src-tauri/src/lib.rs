@@ -48,6 +48,7 @@ mod component_fault;
 mod component_fault_tests;
 #[cfg(test)]
 mod decode_matrix_tests;
+mod decode_plan;
 pub mod deps;
 mod diarize;
 mod doc_extract;

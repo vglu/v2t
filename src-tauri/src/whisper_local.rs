@@ -8,6 +8,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::Command as TokioCommand;
 use tokio_util::sync::CancellationToken;
 
+use crate::decode_plan::WhisperLaunch;
 use crate::effective_settings::{Reason, ReasonCode};
 use crate::pipeline::{self, JOB_CANCELLED_MSG};
 use crate::process_kill;
@@ -468,19 +469,14 @@ pub(crate) fn locate_vad_model(app: &tauri::AppHandle) -> Option<PathBuf> {
 /// When `export_webvtt` is true, requests full JSON (`-ojf`) and parses factual
 /// word/segment offsets. When false, keeps the legacy `-otxt` path.
 ///
-/// When `label_speakers` is true (with WebVTT), adds `-tdrz` and forces `-l en`.
-/// Callers must pass speakers only when [`crate::settings::label_speakers_effective`]
-/// is true — otherwise Russian (and other) jobs are destroyed by English decode.
+/// The model, language, speaker labels (`-tdrz`) and VAD come from `launch`,
+/// the one place the decode plan hands them out.
 #[allow(clippy::too_many_arguments)]
 async fn transcribe_one_wav(
     wav_path: &Path,
     cli: &Path,
-    model_path: &Path,
-    vad_model: Option<&Path>,
-    language: Option<&str>,
+    launch: &WhisperLaunch,
     out_base: &Path,
-    export_webvtt: bool,
-    label_speakers: bool,
     cancel: &CancellationToken,
     sink: &SinkHandle,
     app: &tauri::AppHandle,
@@ -491,12 +487,8 @@ async fn transcribe_one_wav(
     transcribe_one_wav_opts(
         wav_path,
         cli,
-        model_path,
-        vad_model,
-        language,
+        launch,
         out_base,
-        export_webvtt,
-        label_speakers,
         false,
         cancel,
         sink,
@@ -508,26 +500,16 @@ async fn transcribe_one_wav(
     .await
 }
 
-#[allow(clippy::too_many_arguments)]
-fn build_whisper_args(
+/// The whisper-cli arguments of one run; `launch` decides the model, `-l`,
+/// `-tdrz` and VAD, `force_no_vad` switches VAD off for a clip.
+pub(crate) fn build_whisper_args(
     wav_path: &Path,
-    model_path: &Path,
-    vad_model: Option<&Path>,
-    language: Option<&str>,
     out_base: &Path,
-    export_webvtt: bool,
-    label_speakers: bool,
+    launch: &WhisperLaunch,
     force_no_vad: bool,
 ) -> Vec<String> {
-    let use_tdrz = export_webvtt && label_speakers;
-    let lang = if use_tdrz {
-        "en".to_string()
-    } else {
-        match language {
-            Some(l) if !l.trim().is_empty() => l.trim().to_string(),
-            _ => "auto".to_string(),
-        }
-    };
+    let model_path = launch.model_path.as_path();
+    let export_webvtt = launch.export_webvtt;
 
     let mut args: Vec<String> = vec![
         "-m".into(),
@@ -538,9 +520,9 @@ fn build_whisper_args(
         out_base.to_string_lossy().into_owned(),
         "-nt".into(),
         "-l".into(),
-        lang,
+        launch.language.clone(),
     ];
-    if use_tdrz {
+    if launch.tdrz {
         args.push("-tdrz".into());
     }
     if export_webvtt {
@@ -555,7 +537,7 @@ fn build_whisper_args(
             args.push(preset.into());
         }
         if !force_no_vad {
-            if let Some(vad_model) = vad_model {
+            if let Some(vad_model) = launch.vad_model.as_deref() {
                 args.push("--vad".into());
                 args.push("--vad-model".into());
                 args.push(vad_model.to_string_lossy().into_owned());
@@ -575,12 +557,8 @@ fn build_whisper_args(
 async fn transcribe_one_wav_opts(
     wav_path: &Path,
     cli: &Path,
-    model_path: &Path,
-    vad_model: Option<&Path>,
-    language: Option<&str>,
+    launch: &WhisperLaunch,
     out_base: &Path,
-    export_webvtt: bool,
-    label_speakers: bool,
     force_no_vad: bool,
     cancel: &CancellationToken,
     sink: &SinkHandle,
@@ -589,16 +567,8 @@ async fn transcribe_one_wav_opts(
     runs: &DecodeRuns,
     acceleration: &Acceleration,
 ) -> Result<(TimedTranscript, Vec<SegmentQualitySample>), String> {
-    let args = build_whisper_args(
-        wav_path,
-        model_path,
-        vad_model,
-        language,
-        out_base,
-        export_webvtt,
-        label_speakers,
-        force_no_vad,
-    );
+    let export_webvtt = launch.export_webvtt;
+    let args = build_whisper_args(wav_path, out_base, launch, force_no_vad);
     let mut primary_run = record_decode_run(runs, &args, force_no_vad)?;
     let mut fell_back = false;
     let out = run_whisper_cli_accelerated(
@@ -626,7 +596,7 @@ async fn transcribe_one_wav_opts(
     note_detected_language(runs, primary_run, &args, &out.stderr);
 
     let (transcript, quality_samples) =
-        read_whisper_transcript(out_base, export_webvtt, label_speakers)?;
+        read_whisper_transcript(out_base, export_webvtt, launch.tdrz)?;
 
     let retry_run = Mutex::new(None);
     let (transcript, quality_samples, retried) = finish_whisper_decode(
@@ -645,7 +615,7 @@ async fn transcribe_one_wav_opts(
                     .unwrap_or("v2t-whisper")
             ));
             let retry_args = build_retry_args(&args, &retry_base, force_no_vad, || {
-                vad_model.map(Path::to_path_buf)
+                launch.vad_model.clone()
             });
             let index = record_decode_run(runs, &retry_args, force_no_vad)?;
             *retry_run
@@ -665,7 +635,7 @@ async fn transcribe_one_wav_opts(
             {
                 Ok(retry_out) if retry_out.status.success() => {
                     note_detected_language(runs, index, &retry_args, &retry_out.stderr);
-                    read_whisper_transcript(&retry_base, export_webvtt, label_speakers).map(Some)
+                    read_whisper_transcript(&retry_base, export_webvtt, launch.tdrz).map(Some)
                 }
                 Ok(retry_out) => Err(format!(
                     "whisper-cli failed (exit {}): {}",
@@ -824,7 +794,7 @@ fn retry_preserves_first(first: &TimedTranscript, retry: &TimedTranscript) -> bo
     true
 }
 
-fn build_retry_args(
+pub(crate) fn build_retry_args(
     args: &[String],
     retry_base: &Path,
     force_no_vad: bool,
@@ -856,7 +826,7 @@ fn build_retry_args(
 fn read_whisper_transcript(
     out_base: &Path,
     export_webvtt: bool,
-    label_speakers: bool,
+    tdrz: bool,
 ) -> Result<(TimedTranscript, Vec<SegmentQualitySample>), String> {
     if export_webvtt {
         let json_path = out_base.with_extension("json");
@@ -870,7 +840,7 @@ fn read_whisper_transcript(
             }
             Err(e) => return Err(format!("read whisper json: {e}")),
         };
-        let (transcript, samples) = parse_whisper_json_with_quality(&json, label_speakers)?;
+        let (transcript, samples) = parse_whisper_json_with_quality(&json, tdrz)?;
         let _ = std::fs::remove_file(&json_path);
         Ok((transcript, samples))
     } else {
@@ -1526,14 +1496,10 @@ where
 pub async fn transcribe_wav_maybe_split_whisper(
     wav_path: &Path,
     cli: &Path,
-    model_path: &Path,
-    vad_model: Option<&Path>,
+    launch: &WhisperLaunch,
     ffmpeg: &Path,
     work_dir: &Path,
     checkpoint_dir: &Path,
-    language: Option<&str>,
-    export_webvtt: bool,
-    label_speakers: bool,
     cancel: &CancellationToken,
     sink: &SinkHandle,
     app: &tauri::AppHandle,
@@ -1543,6 +1509,8 @@ pub async fn transcribe_wav_maybe_split_whisper(
     if cancel.is_cancelled() {
         return Err(JOB_CANCELLED_MSG.to_string());
     }
+    let export_webvtt = launch.export_webvtt;
+    let vad_model = launch.vad_model.as_deref();
     let runs = DecodeRuns::new(Vec::new());
     let token = safe_job_token(job_id);
     let payload = pcm_payload_bytes(wav_path)?;
@@ -1558,12 +1526,8 @@ pub async fn transcribe_wav_maybe_split_whisper(
             let (transcript, quality_samples) = transcribe_one_wav(
                 wav_path,
                 cli,
-                model_path,
-                vad_model,
-                language,
+                launch,
                 &out_base,
-                export_webvtt,
-                label_speakers,
                 cancel,
                 sink,
                 app,
@@ -1595,12 +1559,9 @@ pub async fn transcribe_wav_maybe_split_whisper(
                     request,
                     wav_path,
                     cli,
-                    model_path,
-                    vad_model,
+                    launch,
                     ffmpeg,
                     work_dir,
-                    language,
-                    label_speakers,
                     sink,
                     app,
                     job_id,
@@ -1684,12 +1645,8 @@ pub async fn transcribe_wav_maybe_split_whisper(
         let (piece, piece_samples) = transcribe_one_wav(
             &chunk_path,
             cli,
-            model_path,
-            vad_model,
-            language,
+            launch,
             &out_base,
-            export_webvtt,
-            label_speakers,
             cancel,
             sink,
             app,
@@ -1733,12 +1690,9 @@ pub async fn transcribe_wav_maybe_split_whisper(
             request,
             wav_path,
             cli,
-            model_path,
-            vad_model,
+            launch,
             ffmpeg,
             work_dir,
-            language,
-            label_speakers,
             sink,
             app,
             job_id,
@@ -1837,12 +1791,9 @@ async fn clean_with_clip_retry(
     request: CleanupRequest<'_>,
     wav_path: &Path,
     cli: &Path,
-    model_path: &Path,
-    vad_model: Option<&Path>,
+    launch: &WhisperLaunch,
     ffmpeg: &Path,
     work_dir: &Path,
-    language: Option<&str>,
-    label_speakers: bool,
     sink: &SinkHandle,
     app: &tauri::AppHandle,
     job_id: &str,
@@ -1860,8 +1811,8 @@ async fn clean_with_clip_retry(
         },
         |clip_path, out_base| async move {
             transcribe_one_wav_opts(
-                &clip_path, cli, model_path, vad_model, language, &out_base, true, label_speakers,
-                true, cancel, sink, app, job_id, runs, acceleration,
+                &clip_path, cli, launch, &out_base, true, cancel, sink, app, job_id, runs,
+                acceleration,
             ).await
         },
     ).await
@@ -2072,21 +2023,41 @@ mod tests {
     use super::*;
     use crate::timed_transcript::{AsrLoopQuality, LOOP_SPAN_MAX_RETRIES};
 
+    /// A launch with the given language, as the decode plan hands it out.
+    fn launch_of(language: &str, vad: Option<&str>, webvtt: bool) -> WhisperLaunch {
+        WhisperLaunch {
+            model: crate::whisper_catalog::catalog_entry("base").unwrap(),
+            model_path: PathBuf::from("model.bin"),
+            language: language.to_string(),
+            tdrz: false,
+            vad_model: vad.map(PathBuf::from),
+            export_webvtt: webvtt,
+        }
+    }
+
+    /// The launch the decode plan builds from the saved language and flags.
+    fn planned_launch(language: Option<&str>, webvtt: bool, speakers: bool) -> WhisperLaunch {
+        let settings = crate::settings::AppSettings {
+            transcription_mode: crate::settings::TranscriptionMode::LocalWhisper,
+            language: language.map(str::to_string),
+            export_webvtt: webvtt,
+            label_speakers: speakers,
+            whisper_model: "base".into(),
+            ..Default::default()
+        };
+        crate::decode_plan::DecodePlan::from_settings(&settings, None)
+            .unwrap()
+            .whisper_launch(Path::new("models"))
+            .unwrap()
+    }
+
     /// Card 131, C (card 135): the recording language the user chose goes to whisper-cli as
     /// `-l`; "auto" only when none is chosen. Subtitles with speaker labels (tinydiarize) force `en`.
     #[test]
     fn the_chosen_recording_language_is_passed_as_l() {
         let lang_of = |language: Option<&str>, webvtt: bool, speakers: bool| {
-            let args = build_whisper_args(
-                Path::new("a.wav"),
-                Path::new("ggml-small.bin"),
-                None,
-                language,
-                Path::new("out"),
-                webvtt,
-                speakers,
-                false,
-            );
+            let launch = planned_launch(language, webvtt, speakers);
+            let args = build_whisper_args(Path::new("a.wav"), Path::new("out"), &launch, false);
             let at = args.iter().position(|a| a == "-l").expect("-l");
             args[at + 1].clone()
         };
@@ -2096,7 +2067,11 @@ mod tests {
             assert_eq!(lang_of(None, webvtt, false), "auto");
             assert_eq!(lang_of(Some(""), webvtt, false), "auto");
         }
-        assert_eq!(lang_of(Some("uk"), true, true), "en");
+        // Speaker labels need English: the saved "en" stays, whatever its spelling.
+        assert_eq!(lang_of(Some("en"), true, true), "en");
+        assert_eq!(lang_of(Some(" EN "), true, true), "en");
+        // Not English: no speaker labels, the chosen language is kept.
+        assert_eq!(lang_of(Some("uk"), true, true), "uk");
     }
 
     /// Card 135: with `-l auto`, whisper-cli names the language it chose in its output.
@@ -2122,12 +2097,8 @@ mod tests {
         let args = |language: Option<&str>| {
             build_whisper_args(
                 Path::new("a.wav"),
-                Path::new("ggml-small.bin"),
-                None,
-                language,
                 Path::new("out"),
-                false,
-                false,
+                &planned_launch(language, false, false),
                 false,
             )
         };
@@ -2203,12 +2174,8 @@ mod tests {
         let runs = DecodeRuns::new(Vec::new());
         let args = build_whisper_args(
             Path::new("audio.wav"),
-            Path::new("model.bin"),
-            Some(Path::new("vad.bin")),
-            Some("en"),
             Path::new("out"),
-            false,
-            false,
+            &launch_of("en", Some("vad.bin"), false),
             false,
         );
         record_decode_run(&runs, &args, false).unwrap();
@@ -2225,12 +2192,8 @@ mod tests {
         assert_eq!(runs[1].vad_min_speech_ms, Some(400));
         let clip_args = build_whisper_args(
             Path::new("audio.wav"),
-            Path::new("model.bin"),
-            Some(Path::new("vad.bin")),
-            Some("en"),
             Path::new("clip"),
-            true,
-            false,
+            &launch_of("en", Some("vad.bin"), true),
             true,
         );
         let clip_runs = DecodeRuns::new(Vec::new());
@@ -2240,12 +2203,8 @@ mod tests {
         assert!(!clip_runs[0].vad_enabled);
         let with_vad = build_whisper_args(
             Path::new("audio.wav"),
-            Path::new("model.bin"),
-            Some(Path::new("vad.bin")),
-            Some("en"),
             Path::new("out"),
-            true,
-            false,
+            &launch_of("en", Some("vad.bin"), true),
             false,
         );
         let retained = build_retry_args(&with_vad, Path::new("retry"), false, || None);
