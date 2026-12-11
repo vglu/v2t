@@ -1036,7 +1036,7 @@ describe("a refused intent is said, not passed over", () => {
     expect(logText()).toContain("Queue idle");
   });
 
-  it("Clear all during a run logs why nothing was cleared", async () => {
+  it("Clear all during a run stops the queue first, then clears", async () => {
     const acquire = deferred<unknown>();
     mockBackend({ load_ui_queue: () => [storedItem("a")], acquire_media_item: () => acquire.promise });
     await renderPanel();
@@ -1044,10 +1044,16 @@ describe("a refused intent is said, not passed over", () => {
 
     clearAll(); await settle();
 
-    expect(logText()).toContain("Queue not cleared: Queue is already running");
-    expect(logText()).not.toContain("Cleared queue");
+    // Nothing is removed while the job still runs; it is asked to stop.
+    expect(calls).toContain("cancel_queue_job");
     expect(rows()).toHaveLength(1);
-    await act(async () => acquire.resolve(completed));
+    expect(logText()).not.toContain("Cleared queue");
+
+    await act(async () => acquire.reject("Job cancelled"));
+    // Clear all looks at the queue every 100 ms of real time.
+    await waitFor(() => expect(rows()).toHaveLength(0), { timeout: 5000 });
+    expect(logText()).toContain("Cleared queue");
+    expect(logText()).not.toContain("Queue not cleared");
   });
 });
 
