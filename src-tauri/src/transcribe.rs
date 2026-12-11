@@ -787,6 +787,10 @@ pub async fn transcribe_wav_maybe_split(
 }
 
 #[cfg(test)]
+#[path = "http_g0_tests.rs"]
+mod http_g0_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::timed_transcript::{merge_chunk_transcripts, write_timed_checkpoint};

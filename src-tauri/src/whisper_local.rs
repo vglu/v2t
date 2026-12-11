@@ -2165,6 +2165,10 @@ pub fn cleanup_whisper_chunk_checkpoints(checkpoint_dir: &Path) {
 mod report_tests;
 
 #[cfg(test)]
+#[path = "cleanup_g0_tests.rs"]
+mod cleanup_g0_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
