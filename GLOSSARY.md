@@ -34,6 +34,24 @@ Domain terms of the queue. Design: `docs/adr/0001-queue-lifecycle-and-artifact-o
   uk «Не вдалося використати відеокарту. Розшифровка триває на процесорі й буде повільнішою.»;
   en "The video card could not be used. Transcribing continues on the processor and will be slower."
 
+## Transcript cleanup
+
+Design: `docs/adr/0007-lost-spans-are-data.md` (proposed).
+
+- **Track timeline** — time from the start of one track's audio. Every stored time is on it.
+- **Chunk** — a piece of a track decoded on its own: start on the track timeline and length.
+- **Loop** (повтор распознавания) — the same cue or phrase repeated 8+ times in a row by the decoder,
+  or one word repeated 8+ times inside one cue.
+- **Lost span** — a range of the track whose speech was not recognised: a collapsed loop, or a span
+  that stayed a loop after range re-decode (unrecoverable). It is data and is never read back from
+  text on the local whisper path. It lies inside its chunk and inside the recording; two lost spans
+  of one kind that overlap (or lie within 1 s) are one.
+- **Marker** — the `[lost …]` / `[unrecoverable …]` text written for a lost span in `.txt` and `.vtt`.
+  Written at output only; `.info.json` does not use it.
+- **Range re-decode** — decoding a lost span ±60 s of the track in isolation to replace it.
+- **Cleanup** — local whisper chunks in, final transcript and quality report out. The HTTP engine
+  does not collapse loops (owner decision, card 14).
+
 ## Queue item states
 
 | State | Acquire | Transcribe | Holding |

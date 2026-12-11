@@ -99,6 +99,7 @@ mod tool_install;
 #[cfg(any(windows, target_os = "macos"))]
 mod tool_manifest;
 mod transcribe;
+mod transcript_cleanup;
 pub mod utf8_zip;
 mod vision;
 mod webhook;

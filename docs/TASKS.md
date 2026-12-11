@@ -31,7 +31,9 @@
 
 #### Сделано
 
-1. `collect_loop_recovery_targets` = raw n-gram×8 + `[lost]` markers.
+1. Recovery targets = raw n-gram×8 loops + lost spans. Since card 14 the lost spans are data
+   (`recovery_targets` in `transcript_cleanup.rs`); the old `collect_loop_recovery_targets` that
+   parsed `[lost]` markers back from text is gone (ADR 0007).
 2. Clip `[from−60s, to+60s]`, whisper on isolated WAV (no previous-text carry, no VAD), max 2 retries.
 3. Splice by timestamp; else `[unrecoverable from–to — …]`.
 4. `.info.json` → `asrLoopQuality`: loopSpansFound, minutesRetried, minutesUnrecoverable, minutesRecovered.
@@ -83,14 +85,24 @@
 ### TASK-ASR-L7 — Acceptance checks ✅
 
 **Статус:** ✅ done (2026-11-25)  
-**Файлы:** `timed_transcript.rs` (helpers), `asr_acceptance.rs` (corpus tests)
+**Файлы:** `asr_acceptance.rs` (corpus tests through `transcript_cleanup.rs`)
 
 #### Сделано
 
-1. Loop corpus: identical-cue + n-gram-across-cues fixtures → collapse → 0 loops + `[lost]`/`[unrecoverable]` markers.
-2. Determinism: `token_jaccard_similarity` ≥ 0.99 + stable `contentHash` for same text.
-3. RTF: `estimate_retry_wall_fraction` for ~4% loops / ±60s × 2 attempts stays < 10%.
-4. Round-trip: `locate_sentence_in_segments` within ±2 s; stamped `.txt` bucket ≤ 45 s.
+Card 14 (M5) moved these checks onto the cleanup module with a scripted range decoder; the helpers
+`token_jaccard_similarity` and `estimate_retry_wall_fraction` were removed.
+
+1. Loop corpus: identical-cue + n-gram-across-cues fixtures → `clean_transcript_without_redecode` → 0 loops in `render`, `lost()` not empty, no invented cues.
+2. Determinism of cleanup: two runs and a run with the chunks in another order give the same `render`, report and clip requests (`cleanup_is_deterministic`).
+3. RTF: the clip windows the fake decoder records for ~4% loops on a two-hour file stay < 10% when the first attempt is accepted, ≤ 2× with two.
+4. Round-trip: a sentence is found in the cues within ±2 s (helper local to the test); stamped `.txt` bucket ≤ 45 s.
+5. Loop minutes: two targets, one accepted, one unrecoverable → exact `minutesRetried`, `minutesRecovered`, `minutesUnrecoverable`.
+
+#### Живая проверка (не автоматическая)
+
+Determinism of the **decoder** (same model and parameters → token overlap ≥ 0.99) cannot be checked
+without whisper. Check it by hand: transcribe one 10-minute recording with loops twice with the same
+settings and compare the two `.txt` files. Not checked so far.
 
 ---
 

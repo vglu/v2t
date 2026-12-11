@@ -1,16 +1,22 @@
-//! Regression tests for B6: a `[lost …]` / `[unrecoverable …]` marker that is
-//! moved from a chunk (or retry clip) onto the track timeline must keep pointing
-//! at the same audio, both in its cue times and in the times written in its text.
+//! Regression tests for B6, through `transcript_cleanup`: a lost span from a
+//! chunk (or a re-decode clip) must sit on the track timeline, both as data and
+//! in the marker the transcript shows.
+//!
+//! Card 14 rewrote these tests: lost spans are data now, so they are checked
+//! through `lost()` and `render()` of the cleanup module, with a scripted range
+//! decoder instead of ffmpeg and whisper-cli.
 
 use crate::timed_transcript::{
-    clip_segments_to_range, collapse_hallucination_loops, collect_loop_recovery_targets,
-    lost_loop_marker, merge_overlapping_chunk_transcripts, plain_text_from_segments,
-    read_timed_checkpoint, replace_time_range, secs_to_ms, shift_segments_by_ms,
-    unrecoverable_loop_marker, unrecoverable_span_segments, write_timed_checkpoint, LoopSpan,
-    TimedSegment, TimedTranscript, CHUNK_OVERLAP_SECS,
+    collapse_hallucination_loops, lost_loop_marker, secs_to_ms, unrecoverable_loop_marker,
+    AsrLoopQuality, TimedSegment, TimedTranscript, CHUNK_OVERLAP_SECS, LOOP_SPAN_MAX_RETRIES,
 };
 use crate::transcribe::CHUNK_SECS;
-use std::path::PathBuf;
+use crate::transcript_cleanup::{
+    clean_transcript, clean_transcript_without_redecode, ChunkBody, CleanTranscript,
+    CleanupRequest, ClipRequest, DecodedChunk, LostKind, LostSpan, RangeAbort, RangeDecode,
+    RangeDecoder,
+};
+use tokio_util::sync::CancellationToken;
 
 const LOOP_PHRASE: &str = "thank you for watching";
 
@@ -41,56 +47,6 @@ fn loop_cues(from_ms: u64) -> Vec<TimedSegment> {
         .collect()
 }
 
-/// Mirrors the private `whisper_local::constrain_whisper_transcript_to_duration`
-/// (without its error checks): drop cues past the chunk, clamp cue ends, leave
-/// cue texts alone.
-fn constrain(mut transcript: TimedTranscript, duration_ms: u64) -> TimedTranscript {
-    let original_count = transcript.segments.len();
-    transcript.segments.retain_mut(|s| {
-        if s.start_ms >= duration_ms {
-            return false;
-        }
-        s.end_ms = s.end_ms.min(duration_ms);
-        s.end_ms > s.start_ms
-    });
-    if transcript.segments.len() != original_count {
-        transcript.text = plain_text_from_segments(&transcript.segments);
-    }
-    transcript
-}
-
-fn checkpoint_path(label: &str) -> PathBuf {
-    let nonce = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .expect("system clock must be after Unix epoch")
-        .as_nanos();
-    std::env::temp_dir().join(format!(
-        "v2t-lost-marker-{}-{nonce}-{label}.json",
-        std::process::id()
-    ))
-}
-
-/// Per-chunk part of the app chain: collapse, constrain, checkpoint write/read,
-/// constrain again (the resume path).
-fn through_chunk(raw: Vec<TimedSegment>, chunk_start_ms: u64, label: &str) -> (u64, TimedTranscript) {
-    let (collapsed, _) = collapse_hallucination_loops(TimedTranscript::from_segments(raw));
-    let piece = constrain(collapsed, chunk_len_ms());
-    let path = checkpoint_path(label);
-    write_timed_checkpoint(&path, &piece, chunk_start_ms).expect("write checkpoint");
-    let (stored_start, saved) = read_timed_checkpoint(&path)
-        .expect("read checkpoint")
-        .expect("checkpoint must be usable");
-    std::fs::remove_file(&path).expect("remove checkpoint");
-    (stored_start, constrain(saved, chunk_len_ms()))
-}
-
-/// Whole-file part of the app chain: merge, then the second collapse.
-fn merge_and_collapse(chunks: Vec<(u64, TimedTranscript)>) -> TimedTranscript {
-    let merged = merge_overlapping_chunk_transcripts(chunks, secs_to_ms(CHUNK_OVERLAP_SECS))
-        .expect("merge chunks");
-    collapse_hallucination_loops(merged).0
-}
-
 fn early_speech() -> Vec<TimedSegment> {
     vec![
         segment(10_000, 14_000, "welcome to the meeting"),
@@ -100,174 +56,290 @@ fn early_speech() -> Vec<TimedSegment> {
     ]
 }
 
-fn marker_texts(transcript: &TimedTranscript) -> Vec<&str> {
-    transcript
-        .segments
-        .iter()
-        .map(|s| s.text.as_str())
-        .filter(|t| t.starts_with("[lost ") || t.starts_with("[unrecoverable "))
-        .collect()
+/// A raw WebVTT chunk of the usual length.
+fn chunk(start_ms: u64, segments: Vec<TimedSegment>) -> DecodedChunk {
+    DecodedChunk {
+        start_ms,
+        duration_ms: chunk_len_ms(),
+        body: ChunkBody::Timed(TimedTranscript::from_segments(segments)),
+        samples: Vec::new(),
+    }
 }
 
-#[test]
-fn loop_in_second_chunk_is_targeted_and_published_on_the_track_timeline() {
+fn request(
+    chunks: Vec<DecodedChunk>,
+    media_end_ms: u64,
+    cancel: &CancellationToken,
+) -> CleanupRequest<'_> {
+    CleanupRequest {
+        chunks,
+        media_end_ms,
+        total_ms: media_end_ms,
+        vad_enabled: false,
+        vad_model_file: None,
+        cancel,
+    }
+}
+
+/// Answers every clip with the same result and records the windows asked for.
+struct ScriptedDecoder {
+    answer: RangeDecode,
+    requests: Vec<ClipRequest>,
+}
+
+impl ScriptedDecoder {
+    fn new(answer: RangeDecode) -> Self {
+        Self {
+            answer,
+            requests: Vec::new(),
+        }
+    }
+}
+
+impl RangeDecoder for ScriptedDecoder {
+    async fn decode_range(&mut self, clip: ClipRequest) -> Result<RangeDecode, RangeAbort> {
+        self.requests.push(clip);
+        Ok(self.answer.clone())
+    }
+}
+
+fn without_redecode(chunks: Vec<DecodedChunk>, media_end_ms: u64) -> CleanTranscript {
+    let cancel = CancellationToken::new();
+    clean_transcript_without_redecode(request(chunks, media_end_ms, &cancel), &mut |_| {})
+        .expect("cleanup")
+}
+
+async fn with_redecode(
+    chunks: Vec<DecodedChunk>,
+    media_end_ms: u64,
+    decoder: &mut ScriptedDecoder,
+) -> CleanTranscript {
+    let cancel = CancellationToken::new();
+    clean_transcript(request(chunks, media_end_ms, &cancel), decoder, &mut |_| {})
+        .await
+        .expect("cleanup")
+}
+
+fn texts(transcript: &TimedTranscript) -> Vec<&str> {
+    transcript.segments.iter().map(|s| s.text.as_str()).collect()
+}
+
+fn collapsed(from_ms: u64, to_ms: u64, cue_from_ms: u64, cue_to_ms: u64) -> LostSpan {
+    LostSpan {
+        from_ms,
+        to_ms,
+        cue_from_ms,
+        cue_to_ms,
+        kind: LostKind::Collapsed,
+    }
+}
+
+#[tokio::test]
+async fn late_loop_is_lost_and_redecoded_on_the_track_timeline() {
     let offset = second_chunk_start_ms();
     let mut late = vec![segment(60_000, 64_000, "second part begins")];
     late.extend(loop_cues(100_000));
     late.push(segment(200_000, 204_000, "second part ends"));
-
-    let transcript = merge_and_collapse(vec![
-        through_chunk(early_speech(), 0, "late-c0"),
-        through_chunk(late, offset, "late-c1"),
-    ]);
+    let chunks = || vec![chunk(0, early_speech()), chunk(offset, late.clone())];
+    let media_end_ms = offset + chunk_len_ms();
 
     let (from, to) = (offset + 100_000, offset + 140_000);
-    let targets = collect_loop_recovery_targets(&transcript);
-    assert_eq!(targets, vec![LoopSpan { from_ms: from, to_ms: to }]);
-    assert_eq!(marker_texts(&transcript), vec![lost_loop_marker(from, to)]);
+    let found = without_redecode(chunks(), media_end_ms);
+    assert_eq!(found.lost(), vec![collapsed(from, to, from + 5_000, to)]);
+    assert!(texts(&found.render()).contains(&lost_loop_marker(from, to).as_str()));
 
-    // Splicing the targets, as recovery does, must leave the early speech alone.
-    let mut spliced = transcript;
-    for span in targets {
-        spliced = replace_time_range(
-            spliced,
-            span.from_ms,
-            span.to_ms,
-            unrecoverable_span_segments(span.from_ms, span.to_ms),
-        );
-    }
+    let mut decoder = ScriptedDecoder::new(RangeDecode::Failed);
+    let clean = with_redecode(chunks(), media_end_ms, &mut decoder).await;
+    let window = ClipRequest {
+        from_ms: from - 60_000,
+        to_ms: to + 60_000,
+        span_index: 0,
+        attempt: 1,
+    };
+    assert_eq!(
+        decoder.requests,
+        vec![window, ClipRequest { attempt: 2, ..window }]
+    );
+    let rendered = clean.render();
     for early in early_speech() {
-        assert!(spliced.segments.contains(&early), "lost early cue: {early:?}");
+        assert!(rendered.segments.contains(&early), "lost early cue: {early:?}");
     }
 }
 
 #[test]
-fn third_chunk_marker_is_shifted_by_its_own_offset_and_keeps_speaker() {
+fn third_chunk_loss_uses_its_own_offset_and_keeps_speaker() {
     let offset = 2 * second_chunk_start_ms();
     let mut raw = loop_cues(100_000);
     for cue in &mut raw {
         cue.speaker = Some("Person 1".to_string());
     }
-    let transcript = merge_and_collapse(vec![
-        through_chunk(early_speech(), 0, "third-c0"),
-        through_chunk(raw, offset, "third-c2"),
-    ]);
+    let clean = without_redecode(
+        vec![chunk(0, early_speech()), chunk(offset, raw)],
+        offset + chunk_len_ms(),
+    );
 
     let (from, to) = (offset + 100_000, offset + 140_000);
-    assert_eq!(marker_texts(&transcript), vec![lost_loop_marker(from, to)]);
-    assert_eq!(
-        collect_loop_recovery_targets(&transcript),
-        vec![LoopSpan { from_ms: from, to_ms: to }]
-    );
-    assert!(transcript
+    assert_eq!(clean.lost(), vec![collapsed(from, to, from + 5_000, to)]);
+    let rendered = clean.render();
+    assert!(texts(&rendered).contains(&lost_loop_marker(from, to).as_str()));
+    assert!(rendered
         .segments
         .iter()
         .any(|s| s.text == LOOP_PHRASE && s.speaker.as_deref() == Some("Person 1")));
 }
 
 #[test]
-fn marker_cut_by_chunk_duration_does_not_reach_past_the_chunk() {
+fn loss_cut_by_chunk_duration_does_not_reach_past_the_chunk() {
     let offset = second_chunk_start_ms();
     // The loop runs 20 s past the end of the chunk audio.
     let raw = loop_cues(chunk_len_ms() - 20_000);
-    let transcript = merge_and_collapse(vec![
-        through_chunk(early_speech(), 0, "cut-c0"),
-        through_chunk(raw, offset, "cut-c1"),
-    ]);
+    let clean = without_redecode(
+        vec![chunk(0, early_speech()), chunk(offset, raw)],
+        offset + chunk_len_ms(),
+    );
 
     let (from, to) = (offset + chunk_len_ms() - 20_000, offset + chunk_len_ms());
-    assert_eq!(marker_texts(&transcript), vec![lost_loop_marker(from, to)]);
-    assert_eq!(
-        collect_loop_recovery_targets(&transcript),
-        vec![LoopSpan { from_ms: from, to_ms: to }]
-    );
+    assert_eq!(clean.lost(), vec![collapsed(from, to, from + 5_000, to)]);
+    assert!(texts(&clean.render()).contains(&lost_loop_marker(from, to).as_str()));
 }
 
-#[test]
-fn checkpoint_written_by_an_older_build_resumes_on_the_track_timeline() {
+#[tokio::test]
+async fn failed_redecode_gives_unrecoverable_on_the_track_timeline() {
     let offset = second_chunk_start_ms();
-    // Literal on-disk shape: chunk-relative cue times and marker text.
-    let path = checkpoint_path("legacy");
-    let json = format!(
-        concat!(
-            r#"{{"text":"x","segments":["#,
-            r#"{{"startMs":100000,"endMs":105000,"text":"thank you for watching"}},"#,
-            r#"{{"startMs":105000,"endMs":140000,"text":"[lost 00:01:40–00:02:20 — ASR loop collapsed]"}}"#,
-            r#"],"chunk_start_ms":{}}}"#
-        ),
-        offset
-    );
-    std::fs::write(&path, json).expect("write legacy checkpoint");
-    let (stored_start, saved) = read_timed_checkpoint(&path)
-        .expect("read checkpoint")
-        .expect("legacy checkpoint must be usable");
-    std::fs::remove_file(&path).expect("remove checkpoint");
+    let mut decoder = ScriptedDecoder::new(RangeDecode::Failed);
+    let clean = with_redecode(
+        vec![chunk(0, early_speech()), chunk(offset, loop_cues(10_000))],
+        offset + chunk_len_ms(),
+        &mut decoder,
+    )
+    .await;
 
-    let transcript = merge_and_collapse(vec![
-        through_chunk(early_speech(), 0, "legacy-c0"),
-        (stored_start, constrain(saved, chunk_len_ms())),
-    ]);
-
-    let (from, to) = (offset + 100_000, offset + 140_000);
-    assert_eq!(marker_texts(&transcript), vec![lost_loop_marker(from, to)]);
+    let (from, to) = (offset + 10_000, offset + 50_000);
+    assert_eq!(decoder.requests.len(), LOOP_SPAN_MAX_RETRIES as usize);
     assert_eq!(
-        collect_loop_recovery_targets(&transcript),
-        vec![LoopSpan { from_ms: from, to_ms: to }]
+        clean.lost(),
+        vec![LostSpan {
+            from_ms: from,
+            to_ms: to,
+            cue_from_ms: from,
+            cue_to_ms: to,
+            kind: LostKind::Unrecoverable,
+        }]
     );
+    let rendered = clean.render();
+    assert!(rendered
+        .segments
+        .contains(&segment(from, to, &unrecoverable_loop_marker(from, to))));
+    assert!(!rendered.segments.iter().any(|s| s.text == LOOP_PHRASE));
 }
 
-#[test]
-fn unrecoverable_marker_is_shifted_and_keeps_its_wording() {
-    let offset = second_chunk_start_ms();
-    let transcript = merge_and_collapse(vec![(
-        offset,
-        TimedTranscript::from_segments(unrecoverable_span_segments(10_000, 50_000)),
-    )]);
-
-    assert_eq!(
-        marker_texts(&transcript),
-        vec![unrecoverable_loop_marker(offset + 10_000, offset + 50_000)]
-    );
-}
-
-#[test]
-fn marker_from_a_retry_clip_is_published_on_the_track_timeline() {
+#[tokio::test]
+async fn loss_inside_an_accepted_clip_is_on_the_track_timeline() {
+    // A loop at 660–804 s: the clip window starts at 600 s.
     let clip_from = 600_000;
-    // A short loop inside an otherwise good retry clip.
-    let mut raw = vec![segment(60_000, 64_000, "recovered speech")];
-    raw.extend(loop_cues(70_000));
-    raw.push(segment(200_000, 204_000, "more recovered speech"));
-    let (piece, _) = collapse_hallucination_loops(TimedTranscript::from_segments(raw));
+    let mut track = vec![segment(10_000, 14_000, "intro")];
+    track.extend((0..8u64).map(|i| {
+        let start = 660_000 + i * 18_000;
+        segment(start, start + 18_000, "on and on")
+    }));
+    // A short loop inside an otherwise good clip (clip-relative times).
+    let mut clip = vec![segment(60_000, 64_000, "recovered speech")];
+    clip.extend(loop_cues(70_000));
+    clip.push(segment(200_000, 204_000, "more recovered speech"));
 
-    let shifted = shift_segments_by_ms(piece.segments, clip_from);
-    let clipped = TimedTranscript::from_segments(clip_segments_to_range(
-        shifted,
-        clip_from + 60_000,
-        clip_from + 204_000,
-    ));
+    let mut decoder = ScriptedDecoder::new(RangeDecode::Segments(clip));
+    let clean = with_redecode(
+        vec![DecodedChunk {
+            start_ms: 0,
+            duration_ms: 1_000_000,
+            body: ChunkBody::Timed(TimedTranscript::from_segments(track)),
+            samples: Vec::new(),
+        }],
+        1_000_000,
+        &mut decoder,
+    )
+    .await;
 
+    assert_eq!(decoder.requests[0].from_ms, clip_from);
     assert_eq!(
-        marker_texts(&clipped),
-        vec![lost_loop_marker(clip_from + 70_000, clip_from + 110_000)]
+        clean.report().loops,
+        AsrLoopQuality {
+            loop_spans_found: 1,
+            minutes_retried: 264_000.0 / 60_000.0,
+            minutes_unrecoverable: 0.0,
+            minutes_recovered: 144_000.0 / 60_000.0,
+        }
+    );
+    // The clip loop lies inside the target, so its times are kept as they are.
+    let (from, to) = (clip_from + 70_000, clip_from + 110_000);
+    assert_eq!(clean.lost(), vec![collapsed(from, to, from + 5_000, to)]);
+    assert_eq!(
+        texts(&clean.render()),
+        vec![
+            "intro",
+            "recovered speech",
+            LOOP_PHRASE,
+            &lost_loop_marker(from, to),
+            "more recovered speech",
+        ]
     );
 }
 
-#[test]
-fn first_chunk_and_ordinary_cues_are_unchanged() {
+/// Table 4 case with the clip loop running past the target: the marker cue is
+/// cut to the target and, since step M4a, so are the times in its text.
+#[tokio::test]
+async fn loss_of_a_clip_loop_past_the_target_is_cut_to_it() {
+    let clip_from = 600_000;
+    let mut track = vec![segment(10_000, 14_000, "intro")];
+    track.extend((0..8u64).map(|i| {
+        let start = 660_000 + i * 18_000;
+        segment(start, start + 18_000, "on and on")
+    }));
+    // The target is 660-804 s; the clip loop runs 790-830 s.
+    let mut clip = vec![segment(60_000, 64_000, "recovered speech")];
+    clip.extend(loop_cues(190_000));
+
+    let mut decoder = ScriptedDecoder::new(RangeDecode::Segments(clip));
+    let clean = with_redecode(
+        vec![DecodedChunk {
+            start_ms: 0,
+            duration_ms: 1_000_000,
+            body: ChunkBody::Timed(TimedTranscript::from_segments(track)),
+            samples: Vec::new(),
+        }],
+        1_000_000,
+        &mut decoder,
+    )
+    .await;
+
+    let (from, to) = (clip_from + 190_000, 804_000);
+    assert_eq!(clean.lost(), vec![collapsed(from, to, from + 5_000, to)]);
+    let rendered = clean.render();
+    assert_eq!(
+        rendered.segments.last(),
+        Some(&segment(from + 5_000, to, &lost_loop_marker(from, to)))
+    );
+}
+
+#[tokio::test]
+async fn first_chunk_and_speech_that_looks_like_a_marker_are_unchanged() {
     let mut first = early_speech();
     first.extend(loop_cues(220_000));
-    let (collapsed, _) = collapse_hallucination_loops(TimedTranscript::from_segments(first));
-    let alone = merge_and_collapse(vec![(0, collapsed.clone())]);
-    assert_eq!(alone, collapsed);
+    let alone = without_redecode(vec![chunk(0, first.clone())], chunk_len_ms());
+    let (expected, _) = collapse_hallucination_loops(TimedTranscript::from_segments(first));
+    assert_eq!(alone.render(), expected);
 
-    // Speech that only resembles a marker is not one the app wrote.
+    // The decoder never writes markers: speech that reads like one, even in the
+    // exact wording, is speech. It is not re-decoded.
     let offset = second_chunk_start_ms();
+    let exact = lost_loop_marker(10_000, 20_000);
     let speech = [
         "we lost 00:00:10–00:00:20 of the tape",
         "[lost 00:00:10–00:00:20 — my own note]",
         "[lost — ASR loop collapsed, 7 duplicate lines removed]",
+        exact.as_str(),
     ];
-    let raw = speech
+    let raw: Vec<TimedSegment> = speech
         .iter()
         .enumerate()
         .map(|(i, text)| {
@@ -275,7 +347,14 @@ fn first_chunk_and_ordinary_cues_are_unchanged() {
             segment(start, start + 2_000, text)
         })
         .collect();
-    let merged = merge_and_collapse(vec![(offset, TimedTranscript::from_segments(raw))]);
-    let texts: Vec<&str> = merged.segments.iter().map(|s| s.text.as_str()).collect();
-    assert_eq!(texts, speech);
+    let mut decoder = ScriptedDecoder::new(RangeDecode::Failed);
+    let clean = with_redecode(
+        vec![chunk(0, Vec::new()), chunk(offset, raw)],
+        offset + chunk_len_ms(),
+        &mut decoder,
+    )
+    .await;
+    assert!(decoder.requests.is_empty());
+    assert!(clean.lost().is_empty());
+    assert_eq!(texts(&clean.render()), speech);
 }

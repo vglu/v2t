@@ -1,0 +1,592 @@
+//! Range re-decode policy through the [`RangeDecoder`] seam, with a scripted fake.
+
+use super::*;
+
+enum Answer {
+    Give(RangeDecode),
+    Abort(RangeAbort),
+    /// The job is stopped while this clip decodes; the clip still comes back.
+    StopThenGive(RangeDecode),
+}
+
+struct FakeRangeDecoder<'a> {
+    script: Vec<((usize, u32), Answer)>,
+    requests: Vec<ClipRequest>,
+    cancel: &'a CancellationToken,
+}
+
+impl<'a> FakeRangeDecoder<'a> {
+    fn new(cancel: &'a CancellationToken, script: Vec<((usize, u32), Answer)>) -> Self {
+        Self {
+            script,
+            requests: Vec::new(),
+            cancel,
+        }
+    }
+}
+
+impl RangeDecoder for FakeRangeDecoder<'_> {
+    async fn decode_range(&mut self, clip: ClipRequest) -> Result<RangeDecode, RangeAbort> {
+        self.requests.push(clip);
+        let key = (clip.span_index, clip.attempt);
+        let Some(index) = self.script.iter().position(|(k, _)| *k == key) else {
+            return Ok(RangeDecode::Failed);
+        };
+        match self.script.remove(index).1 {
+            Answer::Give(answer) => Ok(answer),
+            Answer::Abort(abort) => Err(abort),
+            Answer::StopThenGive(answer) => {
+                self.cancel.cancel();
+                Ok(answer)
+            }
+        }
+    }
+}
+
+fn seg(start_ms: u64, end_ms: u64, text: &str) -> TimedSegment {
+    TimedSegment {
+        start_ms,
+        end_ms,
+        text: text.to_string(),
+        speaker: None,
+    }
+}
+
+/// Intro, eight identical cues at 1–9 s, conclusion; the recording is 10 s.
+fn looped() -> TimedTranscript {
+    let mut segments = vec![seg(0, 1_000, "important introduction")];
+    for i in 0..8 {
+        segments.push(seg(1_000 + i * 1_000, 2_000 + i * 1_000, "loop phrase"));
+    }
+    segments.push(seg(9_000, 10_000, "important conclusion"));
+    TimedTranscript::from_segments(segments)
+}
+
+const MEDIA_END_MS: u64 = 10_000;
+
+fn good_clip() -> RangeDecode {
+    RangeDecode::Segments(vec![seg(1_000, 9_000, "recovered speech")])
+}
+
+async fn recover(
+    decoder: &mut FakeRangeDecoder<'_>,
+    cancel: &CancellationToken,
+    notes: &mut Vec<String>,
+) -> Result<(TimedTranscript, AsrLoopQuality), CleanupError> {
+    let (cues, quality) = recover_lost_spans(
+        speech_cues(looped().segments),
+        MEDIA_END_MS,
+        cancel,
+        decoder,
+        &mut |note| notes.push(note.message()),
+    )
+    .await?;
+    Ok((TimedTranscript::from_segments(render_cues(&cues)), quality))
+}
+
+fn request(attempt: u32) -> ClipRequest {
+    ClipRequest {
+        from_ms: 0,
+        to_ms: MEDIA_END_MS,
+        span_index: 0,
+        attempt,
+    }
+}
+
+fn one_timed_chunk<'a>(
+    duration_ms: u64,
+    segments: Vec<TimedSegment>,
+    cancel: &'a CancellationToken,
+) -> CleanupRequest<'a> {
+    CleanupRequest {
+        chunks: vec![DecodedChunk {
+            start_ms: 0,
+            duration_ms,
+            body: ChunkBody::Timed(TimedTranscript::from_segments(segments)),
+            samples: Vec::new(),
+        }],
+        media_end_ms: duration_ms,
+        total_ms: duration_ms,
+        vad_enabled: false,
+        vad_model_file: None,
+        cancel,
+    }
+}
+
+#[test]
+fn chunk_cues_are_cut_to_the_chunk_length() {
+    let cancel = CancellationToken::new();
+    let request = one_timed_chunk(
+        1_500,
+        vec![
+            seg(0, 1_000, "kept"),
+            seg(1_000, 30_000, "clipped"),
+            seg(30_000, 60_000, "dropped"),
+        ],
+        &cancel,
+    );
+    let clean = clean_transcript_without_redecode(request, &mut |_| {}).unwrap();
+    let transcript = clean.render();
+    assert_eq!(transcript.text, "kept clipped");
+    assert_eq!(
+        transcript.segments,
+        vec![seg(0, 1_000, "kept"), seg(1_000, 1_500, "clipped")]
+    );
+}
+
+/// Remainder of card 03: a loop that reaches the end of a chunk is a loss up to
+/// that end; its marker cue does not vanish with the cut.
+#[test]
+fn loop_reaching_chunk_end_is_kept_as_lost_up_to_the_end() {
+    let cancel = CancellationToken::new();
+    let mut segments = vec![seg(0, 1_000, "hello")];
+    segments.extend((0..8).map(|i| seg(9_500 + i * 1_000, 10_500 + i * 1_000, "loop phrase")));
+    let clean =
+        clean_transcript_without_redecode(one_timed_chunk(10_000, segments, &cancel), &mut |_| {})
+            .unwrap();
+    assert_eq!(
+        clean.lost(),
+        vec![LostSpan {
+            from_ms: 9_500,
+            to_ms: 10_000,
+            cue_from_ms: 9_999,
+            cue_to_ms: 10_000,
+            kind: LostKind::Collapsed,
+        }]
+    );
+    assert_eq!(
+        clean.render().segments,
+        vec![
+            seg(0, 1_000, "hello"),
+            seg(9_500, 10_000, "loop phrase"),
+            seg(9_999, 10_000, &crate::timed_transcript::lost_loop_marker(9_500, 10_000)),
+        ]
+    );
+}
+
+#[test]
+fn constrain_error_keeps_its_text() {
+    let cancel = CancellationToken::new();
+    let request = one_timed_chunk(
+        10_000,
+        vec![seg(0, 1_000, "hello"), seg(1_000, 2_000, "  ")],
+        &cancel,
+    );
+    let error = clean_transcript_without_redecode(request, &mut |_| {}).unwrap_err();
+    assert_eq!(
+        error,
+        CleanupError::Invalid(
+            "Local Whisper WebVTT export failed: Invalid timed segment 1: text must not be empty"
+                .into()
+        )
+    );
+}
+
+#[test]
+fn raw_chunk_loop_is_collapsed_by_the_module() {
+    let cancel = CancellationToken::new();
+    let request = one_timed_chunk(MEDIA_END_MS, looped().segments, &cancel);
+    let mut notes = Vec::new();
+    let clean =
+        clean_transcript_without_redecode(request, &mut |note| notes.push(note.message())).unwrap();
+    assert_eq!(notes, vec!["Collapsed 1 ASR loop(s) (~0.1 min marked lost)"]);
+    assert_eq!(
+        clean.render().segments,
+        vec![
+            seg(0, 1_000, "important introduction"),
+            seg(1_000, 2_000, "loop phrase"),
+            seg(2_000, 9_000, &crate::timed_transcript::lost_loop_marker(1_000, 9_000)),
+            seg(9_000, 10_000, "important conclusion"),
+        ]
+    );
+}
+
+/// The clip comes back raw. Its loop is collapsed over the whole clip before the
+/// clip is cut to its target: cut first, only three copies would be left and the
+/// loop would pass as speech.
+#[tokio::test]
+async fn clip_is_collapsed_whole_before_it_is_cut_to_its_target() {
+    let cancel = CancellationToken::new();
+    let mut clip = vec![
+        seg(1_000, 2_000, "recovered speech"),
+        seg(2_000, 3_000, "more speech"),
+    ];
+    for i in 0..8 {
+        clip.push(seg(6_000 + i * 1_000, 7_000 + i * 1_000, "clip echo"));
+    }
+    let mut decoder = FakeRangeDecoder::new(
+        &cancel,
+        vec![((0, 1), Answer::Give(RangeDecode::Segments(clip)))],
+    );
+    let mut notes = Vec::new();
+    let (transcript, quality) = recover(&mut decoder, &cancel, &mut notes).await.unwrap();
+
+    assert_eq!(decoder.requests, vec![request(1)]);
+    assert_eq!(
+        transcript.segments,
+        vec![
+            seg(0, 1_000, "important introduction"),
+            seg(1_000, 2_000, "recovered speech"),
+            seg(2_000, 3_000, "more speech"),
+            seg(6_000, 7_000, "clip echo"),
+            // Cut to the target since step M4a.
+            seg(7_000, 9_000, &crate::timed_transcript::lost_loop_marker(6_000, 9_000)),
+            seg(9_000, 10_000, "important conclusion"),
+        ]
+    );
+    assert_eq!(quality.minutes_recovered, 8_000.0 / 60_000.0);
+    assert_eq!(
+        notes,
+        vec![
+            "ASR loop recovery: 1 span(s) — re-decoding ±60s clips…",
+            "Span 1 retry 1/2: 00:00:01–00:00:09 (±margin)",
+            "Collapsed 1 ASR loop(s) (~0.1 min marked lost)",
+        ]
+    );
+}
+
+/// L1: the decoder never writes markers. Speech in the exact marker wording is
+/// speech: it is not re-decoded and counts as speech in the report.
+#[tokio::test]
+async fn speech_that_reads_like_a_marker_is_not_a_target() {
+    let cancel = CancellationToken::new();
+    let marker_like = crate::timed_transcript::lost_loop_marker(2_000, 6_000);
+    let unrecoverable_like = crate::timed_transcript::unrecoverable_loop_marker(7_000, 9_000);
+    let segments = vec![
+        seg(0, 1_000, "hello"),
+        seg(2_000, 6_000, &marker_like),
+        seg(7_000, 9_000, &unrecoverable_like),
+    ];
+    let request = one_timed_chunk(MEDIA_END_MS, segments.clone(), &cancel);
+    let mut decoder = FakeRangeDecoder::new(&cancel, Vec::new());
+    let mut notes = Vec::new();
+    let clean = clean_transcript(request, &mut decoder, &mut |note| notes.push(note.message()))
+        .await
+        .unwrap();
+    assert!(decoder.requests.is_empty());
+    assert!(notes.is_empty());
+    assert_eq!(clean.render().segments, segments);
+    assert_eq!(clean.report().loops, AsrLoopQuality::default());
+    assert_eq!(clean.report().cue_quality.cues_with_metrics, 3);
+    assert_eq!(clean.report().vad.speech_minutes, 0.117);
+}
+
+/// Remainder of card 03 (L4): one loop seen by two overlapping chunks gives one
+/// lost span, not two markers.
+#[test]
+fn same_loop_seen_by_two_chunks_gives_one_lost_span() {
+    let cancel = CancellationToken::new();
+    let looped = |from_ms: u64| -> Vec<TimedSegment> {
+        (0..8)
+            .map(|i| seg(from_ms + i * 5_000, from_ms + (i + 1) * 5_000, "phrase again"))
+            .collect()
+    };
+    let mut first = vec![seg(10_000, 14_000, "hello")];
+    // Track 265-305 s; this chunk ends at 300 s.
+    first.extend(looped(265_000));
+    let mut second = looped(10_000);
+    second.push(seg(100_000, 104_000, "bye"));
+    let chunk = |start_ms: u64, segments: Vec<TimedSegment>| DecodedChunk {
+        start_ms,
+        duration_ms: 300_000,
+        body: ChunkBody::Timed(TimedTranscript::from_segments(segments)),
+        samples: Vec::new(),
+    };
+    let request = CleanupRequest {
+        chunks: vec![chunk(0, first), chunk(255_000, second)],
+        media_end_ms: 555_000,
+        total_ms: 555_000,
+        vad_enabled: false,
+        vad_model_file: None,
+        cancel: &cancel,
+    };
+    let clean = clean_transcript_without_redecode(request, &mut |_| {}).unwrap();
+    assert_eq!(
+        clean.lost(),
+        vec![LostSpan {
+            from_ms: 265_000,
+            to_ms: 305_000,
+            cue_from_ms: 270_000,
+            cue_to_ms: 305_000,
+            kind: LostKind::Collapsed,
+        }]
+    );
+    let markers = clean
+        .render()
+        .segments
+        .iter()
+        .filter(|s| s.text.starts_with("[lost "))
+        .count();
+    assert_eq!(markers, 1);
+}
+
+/// Remainder of card 03 (L3): a recording under one second is decoded as one
+/// piece of one second; a loss in it still ends at the end of the recording.
+#[test]
+fn single_piece_loss_ends_at_media_end() {
+    let cancel = CancellationToken::new();
+    let mut request = one_timed_chunk(
+        1_000,
+        vec![seg(0, 900, "la la la la la la la la la")],
+        &cancel,
+    );
+    request.media_end_ms = 400;
+    let clean = clean_transcript_without_redecode(request, &mut |_| {}).unwrap();
+    assert_eq!(
+        clean.lost(),
+        vec![LostSpan {
+            from_ms: 0,
+            to_ms: 400,
+            cue_from_ms: 0,
+            cue_to_ms: 400,
+            kind: LostKind::Collapsed,
+        }]
+    );
+    assert_eq!(
+        clean.render().segments,
+        vec![seg(0, 400, &crate::timed_transcript::lost_loop_marker(0, 400))]
+    );
+}
+
+/// L5/L7: a target whose clip window is 500 ms or less is not re-decoded. It
+/// stays a collapsed loss, counts as found and adds no minutes.
+#[tokio::test]
+async fn target_with_a_tiny_clip_window_is_skipped() {
+    let cancel = CancellationToken::new();
+    let mut request = one_timed_chunk(
+        1_000,
+        vec![seg(0, 900, "la la la la la la la la la")],
+        &cancel,
+    );
+    request.media_end_ms = 100;
+    let mut decoder = FakeRangeDecoder::new(&cancel, Vec::new());
+    let mut notes = Vec::new();
+    let clean = clean_transcript(request, &mut decoder, &mut |note| notes.push(note.message()))
+        .await
+        .unwrap();
+    assert!(decoder.requests.is_empty());
+    assert_eq!(
+        clean.report().loops,
+        AsrLoopQuality {
+            loop_spans_found: 1,
+            ..Default::default()
+        }
+    );
+    assert_eq!(
+        clean.lost(),
+        // Cut to the end of the recording since step M4c (L3).
+        vec![LostSpan {
+            from_ms: 0,
+            to_ms: 100,
+            cue_from_ms: 0,
+            cue_to_ms: 100,
+            kind: LostKind::Collapsed,
+        }]
+    );
+    assert_eq!(
+        notes,
+        vec![
+            "Collapsed 1 ASR loop(s) (~0.0 min marked lost)",
+            "ASR loop recovery: 1 span(s) — re-decoding ±60s clips…",
+        ]
+    );
+}
+
+/// Remainder of card 03: a loss inside an accepted clip stays inside the target
+/// it replaces, in its data and in its marker text.
+#[tokio::test]
+async fn clip_loss_stays_inside_its_target() {
+    let cancel = CancellationToken::new();
+    let mut clip = vec![seg(1_000, 3_000, "recovered speech")];
+    // The clip loop runs from 6 s to 14 s; the target ends at 9 s.
+    clip.extend((0..8).map(|i| seg(6_000 + i * 1_000, 7_000 + i * 1_000, "clip echo")));
+    let mut decoder = FakeRangeDecoder::new(
+        &cancel,
+        vec![((0, 1), Answer::Give(RangeDecode::Segments(clip)))],
+    );
+    let (transcript, _) = recover(&mut decoder, &cancel, &mut Vec::new()).await.unwrap();
+    assert_eq!(
+        transcript.segments,
+        vec![
+            seg(0, 1_000, "important introduction"),
+            seg(1_000, 3_000, "recovered speech"),
+            seg(6_000, 7_000, "clip echo"),
+            seg(7_000, 9_000, &crate::timed_transcript::lost_loop_marker(6_000, 9_000)),
+            seg(9_000, 10_000, "important conclusion"),
+        ]
+    );
+}
+
+/// L5: a loss the second collapse finds in an accepted clip is kept (cut to the
+/// target), not dropped.
+#[test]
+fn clip_loss_found_by_the_second_collapse_is_kept() {
+    let target = LoopSpan {
+        from_ms: 10_000,
+        to_ms: 30_000,
+    };
+    // Under eight cues the loop search finds nothing; the collapse still sees
+    // one word repeated inside a cue.
+    let clip = speech_cues(vec![
+        seg(10_000, 15_000, "first answer"),
+        seg(15_000, 17_000, "no no no no no no no no no"),
+        seg(17_000, 30_000, "second answer"),
+    ]);
+    let accepted = accept_clip(clip, 0, target).expect("clip accepted");
+    assert_eq!(
+        accepted,
+        vec![
+            Cue::Speech(seg(10_000, 15_000, "first answer")),
+            Cue::Lost(LostSpan {
+                from_ms: 15_000,
+                to_ms: 17_000,
+                cue_from_ms: 15_000,
+                cue_to_ms: 17_000,
+                kind: LostKind::Collapsed,
+            }),
+            Cue::Speech(seg(17_000, 30_000, "second answer")),
+        ]
+    );
+}
+
+#[test]
+fn replace_range_splices_the_replacement_in_cue_order() {
+    let cues = speech_cues(vec![
+        seg(0, 1_000, "a"),
+        seg(10_000, 20_000, "bad1"),
+        seg(20_000, 30_000, "bad2"),
+        seg(40_000, 41_000, "z"),
+    ]);
+    let out = replace_range(cues, 10_000, 30_000, speech_cues(vec![seg(12_000, 28_000, "recovered")]));
+    let texts: Vec<String> = render_cues(&out).into_iter().map(|s| s.text).collect();
+    assert_eq!(texts, vec!["a", "recovered", "z"]);
+}
+
+/// Targets come from data, exact to the millisecond: a lost span and a raw loop
+/// left in the track, joined when they lie within 1 s.
+#[test]
+fn recovery_targets_are_lost_spans_and_raw_loops_from_data() {
+    let mut cues = vec![
+        Cue::Speech(seg(0, 1_000, "hello")),
+        Cue::Lost(LostSpan {
+            from_ms: 1_250,
+            to_ms: 3_750,
+            cue_from_ms: 2_000,
+            cue_to_ms: 3_750,
+            kind: LostKind::Collapsed,
+        }),
+    ];
+    cues.extend(speech_cues(
+        (0..8).map(|i| seg(4_500 + i * 500, 5_000 + i * 500, "again")).collect(),
+    ));
+    cues.push(Cue::Lost(LostSpan::unrecoverable(LoopSpan {
+        from_ms: 20_300,
+        to_ms: 21_700,
+    })));
+    assert_eq!(
+        recovery_targets(&cues),
+        vec![
+            LoopSpan {
+                from_ms: 1_250,
+                to_ms: 8_500,
+            },
+            LoopSpan {
+                from_ms: 20_300,
+                to_ms: 21_700,
+            },
+        ]
+    );
+}
+
+#[tokio::test]
+async fn fatal_clip_error_stops_the_job() {
+    let cancel = CancellationToken::new();
+    let mut decoder = FakeRangeDecoder::new(
+        &cancel,
+        vec![(
+            (0, 1),
+            Answer::Abort(RangeAbort::Fatal("ffmpeg could not start".into())),
+        )],
+    );
+    let result = recover(&mut decoder, &cancel, &mut Vec::new()).await;
+    assert_eq!(
+        result.unwrap_err(),
+        CleanupError::Fatal("ffmpeg could not start".into())
+    );
+    assert_eq!(decoder.requests, vec![request(1)]);
+}
+
+#[tokio::test]
+async fn failed_attempt_moves_to_the_next() {
+    let cancel = CancellationToken::new();
+    let mut decoder = FakeRangeDecoder::new(
+        &cancel,
+        vec![
+            ((0, 1), Answer::Give(RangeDecode::Failed)),
+            ((0, 2), Answer::Give(good_clip())),
+        ],
+    );
+    let mut notes = Vec::new();
+    let (transcript, quality) = recover(&mut decoder, &cancel, &mut notes).await.unwrap();
+
+    assert_eq!(decoder.requests, vec![request(1), request(2)]);
+    assert_eq!(
+        transcript.segments,
+        vec![
+            seg(0, 1_000, "important introduction"),
+            seg(1_000, 9_000, "recovered speech"),
+            seg(9_000, 10_000, "important conclusion"),
+        ]
+    );
+    assert_eq!(
+        quality,
+        AsrLoopQuality {
+            loop_spans_found: 1,
+            minutes_retried: 10_000.0 / 60_000.0,
+            minutes_unrecoverable: 0.0,
+            minutes_recovered: 8_000.0 / 60_000.0,
+        }
+    );
+    assert_eq!(
+        notes,
+        vec![
+            "ASR loop recovery: 1 span(s) — re-decoding ±60s clips…",
+            "Span 1 retry 1/2: 00:00:01–00:00:09 (±margin)",
+            "Span 1 retry 2/2: 00:00:01–00:00:09 (±margin)",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn cancel_after_a_good_clip_does_not_apply_it() {
+    let cancel = CancellationToken::new();
+    let mut decoder = FakeRangeDecoder::new(
+        &cancel,
+        vec![((0, 1), Answer::StopThenGive(good_clip()))],
+    );
+    let result = recover(&mut decoder, &cancel, &mut Vec::new()).await;
+    assert_eq!(result.unwrap_err(), CleanupError::Cancelled);
+    assert_eq!(decoder.requests, vec![request(1)]);
+}
+
+#[tokio::test]
+async fn card57_last_clip_decode_cancel_is_not_unrecoverable() {
+    let cancel = CancellationToken::new();
+    let mut decoder = FakeRangeDecoder::new(
+        &cancel,
+        vec![
+            ((0, 1), Answer::Give(RangeDecode::Failed)),
+            (
+                (0, LOOP_SPAN_MAX_RETRIES),
+                Answer::Abort(RangeAbort::Cancelled),
+            ),
+        ],
+    );
+    let result = recover(&mut decoder, &cancel, &mut Vec::new()).await;
+    assert_eq!(decoder.requests.len(), LOOP_SPAN_MAX_RETRIES as usize);
+    assert_eq!(result.unwrap_err(), CleanupError::Cancelled);
+    assert_eq!(
+        CleanupError::Cancelled.into_message(),
+        JOB_CANCELLED_MSG.to_string()
+    );
+}
