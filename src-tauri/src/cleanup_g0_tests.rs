@@ -211,7 +211,8 @@ async fn run_local_chain(case: &Case) -> String {
     if let Chain::Single = case.chain {
         assert_eq!(case.chunks.len(), 1, "single pass has one chunk");
     }
-    // What the adapter does per chunk before cleanup (collapse; until step M2b-2).
+    // What the adapter does per chunk before cleanup: the anti-loop retry only.
+    // Since step M2b-2 the chunk stays raw; cleanup collapses it.
     let mut chunks = Vec::new();
     for chunk in &case.chunks {
         let (piece, samples) =

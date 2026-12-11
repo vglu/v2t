@@ -2810,7 +2810,7 @@ mod tests {
     /// key does not change.
     #[test]
     fn local_checkpoint_key_changes_scope_but_http_key_does_not() {
-        use crate::timed_transcript::{normalize_http_provider_scope, LOCAL_WHISPER_PROVIDER_SCOPE};
+        use crate::timed_transcript::LOCAL_WHISPER_PROVIDER_SCOPE;
 
         let dir = tempfile::tempdir().unwrap();
         let wav = dir.path().join("audio.wav");
@@ -2846,16 +2846,12 @@ mod tests {
             api_model: "whisper-1".into(),
             ..AppSettings::default()
         };
-        let http_key = transcribe::build_chunk_checkpoint_key(
-            &wav,
-            "httpApi",
-            &normalize_http_provider_scope(&http.api_base_url),
-            "whisper-1",
-            Some("de"),
-            true,
-        )
-        .unwrap();
-        assert_eq!(stable_checkpoint_key(&wav, &http, None).unwrap(), http_key);
+        // The key release 3.0.0 gives this WAV and these settings: HTTP chunk
+        // checkpoints written by 3.0.0 must still be found.
+        assert_eq!(
+            stable_checkpoint_key(&wav, &http, None).unwrap(),
+            "d3b49ad99b8250151f520d0643bb483b1fa67592dab300b06b671da333aaec02"
+        );
     }
 
     /// Card 135: the record says which language was heard only when none was chosen.

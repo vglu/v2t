@@ -2339,6 +2339,120 @@ mod tests {
         assert_eq!(notes, vec!["Collapsed 1 ASR loop(s) (~0.7 min marked lost)"]);
     }
 
+    #[derive(Default)]
+    struct MessageSink {
+        messages: Mutex<Vec<String>>,
+    }
+
+    impl crate::progress::ProgressSink for MessageSink {
+        fn emit(&self, event: JobEvent) {
+            if let JobEvent::QueueJobProgress(e) = event {
+                self.messages.lock().unwrap().push(e.message);
+            }
+        }
+    }
+
+    /// Card 14: a job resumed from a raw chunk checkpoint publishes the same
+    /// `.vtt` and `.txt` as a fresh run, and tells about the collapse once.
+    #[tokio::test]
+    async fn resume_from_a_raw_checkpoint_matches_a_fresh_run() {
+        use crate::timed_transcript::{
+            format_webvtt, plain_text_from_segments_with_stamps, TXT_PARAGRAPH_STAMP_MS,
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let offset = secs_to_ms(CHUNK_SECS - CHUNK_OVERLAP_SECS);
+        let chunk_ms = secs_to_ms(CHUNK_SECS);
+        let media_ms = offset + chunk_ms;
+        let wav = dir.path().join("input.wav");
+        std::fs::File::create(&wav)
+            .unwrap()
+            .set_len(64 + media_ms * 32)
+            .unwrap();
+        let first = TimedTranscript::from_segments(vec![TimedSegment {
+            start_ms: 10_000,
+            end_ms: 14_000,
+            text: "welcome".into(),
+            speaker: None,
+        }]);
+        let mut second: Vec<TimedSegment> = (0..8u64)
+            .map(|i| TimedSegment {
+                start_ms: 100_000 + i * 5_000,
+                end_ms: 105_000 + i * 5_000,
+                text: "thank you for watching".into(),
+                speaker: None,
+            })
+            .collect();
+        second.push(TimedSegment {
+            start_ms: 200_000,
+            end_ms: 204_000,
+            text: "goodbye".into(),
+            speaker: None,
+        });
+        let second = TimedTranscript::from_segments(second);
+        let fresh_chunk = |transcript: &TimedTranscript, start_ms: u64| DecodedChunk {
+            start_ms,
+            duration_ms: chunk_ms,
+            body: ChunkBody::Timed(transcript.clone()),
+            samples: Vec::new(),
+        };
+
+        let path = whisper_chunk_checkpoint_path(dir.path(), 1);
+        write_whisper_checkpoint(
+            &path,
+            &WhisperCheckpoint {
+                transcript: second.clone(),
+                chunk_start_ms: offset,
+                decode_runs: vec![selected_run()],
+                plain_timed_fallback: false,
+            },
+        )
+        .unwrap();
+        let runs = DecodeRuns::new(Vec::new());
+        let resumed = resumed_chunk(&path, true, chunk_ms, &runs).unwrap().unwrap();
+
+        let mut outputs = Vec::new();
+        for chunks in [
+            vec![fresh_chunk(&first, 0), fresh_chunk(&second, offset)],
+            vec![fresh_chunk(&first, 0), resumed],
+        ] {
+            let log = Arc::new(MessageSink::default());
+            let sink: SinkHandle = log.clone();
+            let cancel = CancellationToken::new();
+            let payload = pcm_payload_bytes(&wav).unwrap();
+            let duration_sec = (payload as f64 / PCM_BYTES_PER_SEC as f64).max(1.0);
+            let request = cleanup_request(chunks, payload, duration_sec, true, None, &cancel);
+            let clean = clean_with(
+                request,
+                &wav,
+                dir.path(),
+                &sink,
+                "test",
+                "test",
+                |_| async { Ok(false) },
+                |_, _| async { Err("not reached".to_string()) },
+            )
+            .await
+            .unwrap();
+            let transcript = clean.render();
+            let collapsed = log
+                .messages
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|m| m.starts_with("Collapsed "))
+                .count();
+            outputs.push((
+                format_webvtt(&transcript.segments).unwrap(),
+                plain_text_from_segments_with_stamps(&transcript.segments, TXT_PARAGRAPH_STAMP_MS),
+                collapsed,
+            ));
+        }
+        assert_eq!(outputs[0], outputs[1]);
+        assert_eq!(outputs[1].2, 1);
+        assert!(outputs[1].0.contains("[unrecoverable "));
+    }
+
     #[test]
     fn card10_checkpoint_preserves_decode_runs() {
         let dir = tempfile::tempdir().unwrap();
