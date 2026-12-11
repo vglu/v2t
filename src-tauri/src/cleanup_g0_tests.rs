@@ -3,9 +3,9 @@
 //!
 //! The harness feeds raw chunks through the chain of
 //! `transcribe_wav_maybe_split_whisper` (split) or `single_whisper_pass`
-//! (single): per chunk `finish_whisper_decode` ->
-//! `constrain_whisper_transcript_to_duration`, then `transcript_cleanup` through
-//! the adapter `clean_with` (merge, second collapse, range re-decode, quality).
+//! (single): per chunk `finish_whisper_decode`, then `transcript_cleanup`
+//! through the adapter `clean_with` (cut to the chunk length, merge, second
+//! collapse, range re-decode, quality).
 //! Before card 14 the same chain was spelled out here with the functions the
 //! module now calls. The anti-loop temperature retry answers "no readable
 //! result". Range clips are answered by a script instead of ffmpeg +
@@ -211,7 +211,7 @@ async fn run_local_chain(case: &Case) -> String {
     if let Chain::Single = case.chain {
         assert_eq!(case.chunks.len(), 1, "single pass has one chunk");
     }
-    // What the adapter does per chunk before cleanup (until step M2b-2).
+    // What the adapter does per chunk before cleanup (collapse; until step M2b-2).
     let mut chunks = Vec::new();
     for chunk in &case.chunks {
         let (piece, samples) =
@@ -219,16 +219,16 @@ async fn run_local_chain(case: &Case) -> String {
                 .await
                 .unwrap();
         let body = if vtt {
-            let length_ms = match case.chain {
-                Chain::Single => secs_to_ms(duration_sec),
-                Chain::Split => chunk.duration_ms,
-            };
-            ChunkBody::Timed(constrain_whisper_transcript_to_duration(piece, length_ms).unwrap())
+            ChunkBody::Timed(piece)
         } else {
             ChunkBody::Plain(piece.text)
         };
         chunks.push(DecodedChunk {
             start_ms: chunk.start_ms,
+            duration_ms: match case.chain {
+                Chain::Single => secs_to_ms(duration_sec),
+                Chain::Split => chunk.duration_ms,
+            },
             body,
             samples,
         });

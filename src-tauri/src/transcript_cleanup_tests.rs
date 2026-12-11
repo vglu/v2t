@@ -88,6 +88,65 @@ fn request(attempt: u32) -> ClipRequest {
     }
 }
 
+fn one_timed_chunk<'a>(
+    duration_ms: u64,
+    segments: Vec<TimedSegment>,
+    cancel: &'a CancellationToken,
+) -> CleanupRequest<'a> {
+    CleanupRequest {
+        chunks: vec![DecodedChunk {
+            start_ms: 0,
+            duration_ms,
+            body: ChunkBody::Timed(TimedTranscript::from_segments(segments)),
+            samples: Vec::new(),
+        }],
+        media_end_ms: duration_ms,
+        total_ms: duration_ms,
+        vad_enabled: false,
+        vad_model_file: None,
+        cancel,
+    }
+}
+
+#[test]
+fn chunk_cues_are_cut_to_the_chunk_length() {
+    let cancel = CancellationToken::new();
+    let request = one_timed_chunk(
+        1_500,
+        vec![
+            seg(0, 1_000, "kept"),
+            seg(1_000, 30_000, "clipped"),
+            seg(30_000, 60_000, "dropped"),
+        ],
+        &cancel,
+    );
+    let clean = clean_transcript_without_redecode(request, &mut |_| {}).unwrap();
+    let transcript = clean.render();
+    assert_eq!(transcript.text, "kept clipped");
+    assert_eq!(
+        transcript.segments,
+        vec![seg(0, 1_000, "kept"), seg(1_000, 1_500, "clipped")]
+    );
+}
+
+#[test]
+fn constrain_error_keeps_its_text() {
+    let cancel = CancellationToken::new();
+    let request = one_timed_chunk(
+        10_000,
+        vec![seg(0, 1_000, "hello"), seg(1_000, 2_000, "  ")],
+        &cancel,
+    );
+    let error = clean_transcript_without_redecode(request, &mut |_| {}).unwrap_err();
+    assert_eq!(
+        error,
+        CleanupError::Invalid(
+            "Local Whisper WebVTT export failed: Invalid timed segment 1: text must not be empty"
+                .into()
+        )
+    );
+}
+
 #[tokio::test]
 async fn fatal_clip_error_stops_the_job() {
     let cancel = CancellationToken::new();

@@ -8,8 +8,8 @@
 //! ([`RangeDecoder`]); the whisper adapter cuts the clip with ffmpeg and runs
 //! whisper-cli on it.
 //!
-//! Until step M2b-2 the chunks arrive already collapsed and cut to their length
-//! by the adapter, and lost spans are still marker text.
+//! Until step M2b-2 the chunks arrive already collapsed by the adapter, and lost
+//! spans are still marker text. The module cuts each timed chunk to its length.
 
 use tokio_util::sync::CancellationToken;
 
@@ -17,8 +17,10 @@ use crate::pipeline::JOB_CANCELLED_MSG;
 use crate::timed_transcript::{
     clip_segments_to_range, collapse_hallucination_loops, collect_loop_recovery_targets,
     compute_asr_vad_quality, format_hms_secs, has_hallucination_loops,
-    merge_overlapping_chunk_transcripts, replace_time_range, secs_to_ms, shift_segments_by_ms,
-    summarize_cue_quality, unrecoverable_span_segments, AsrCueQuality, AsrLoopQuality,
+    merge_overlapping_chunk_transcripts, plain_text_from_segments, replace_time_range,
+    require_timed_segments_for_export, secs_to_ms, shift_segments_by_ms, summarize_cue_quality,
+    unrecoverable_span_segments, validate_segments_against_media_duration, AsrCueQuality,
+    AsrLoopQuality,
     AsrVadQuality, LoopSpan, SegmentQualitySample, TimedSegment, TimedTranscript,
     CHUNK_OVERLAP_SECS, LOOP_RETRY_MARGIN_MS, LOOP_SPAN_MAX_RETRIES,
 };
@@ -27,6 +29,8 @@ use crate::timed_transcript::{
 pub(crate) struct DecodedChunk {
     /// Actual ffmpeg `-ss` of the piece on the track timeline.
     pub start_ms: u64,
+    /// Audio length of the piece: timed cues are cut to it.
+    pub duration_ms: u64,
     pub body: ChunkBody,
     /// Chunk-relative decoder metrics; empty for a chunk resumed from a checkpoint.
     pub samples: Vec<SegmentQualitySample>,
@@ -230,10 +234,42 @@ fn shift_quality_samples(
         .collect()
 }
 
-fn body_into_transcript(body: ChunkBody) -> TimedTranscript {
-    match body {
-        ChunkBody::Timed(transcript) => transcript,
-        ChunkBody::Plain(text) => TimedTranscript::plain_text_only(text),
+/// Whisper pads the last cue past the audio it was given: drop cues that start
+/// after the chunk, cut the ends of the others. Cue texts are left alone.
+fn constrain_to_duration(
+    mut transcript: TimedTranscript,
+    duration_ms: u64,
+) -> Result<TimedTranscript, String> {
+    let original_segment_count = transcript.segments.len();
+    let mut segments = Vec::with_capacity(original_segment_count);
+
+    for mut segment in transcript.segments {
+        if segment.start_ms >= duration_ms {
+            continue;
+        }
+        segment.end_ms = segment.end_ms.min(duration_ms);
+        if segment.end_ms > segment.start_ms {
+            segments.push(segment);
+        }
+    }
+
+    if segments.len() != original_segment_count {
+        transcript.text = plain_text_from_segments(&segments);
+    }
+    transcript.segments = segments;
+
+    require_timed_segments_for_export(&transcript, true, "Local Whisper")?;
+    validate_segments_against_media_duration(&transcript.segments, duration_ms, 0)?;
+    Ok(transcript)
+}
+
+/// The chunk's transcript, timed cues cut to the chunk length.
+fn chunk_transcript(chunk: DecodedChunk) -> Result<TimedTranscript, CleanupError> {
+    match chunk.body {
+        ChunkBody::Timed(transcript) => {
+            constrain_to_duration(transcript, chunk.duration_ms).map_err(CleanupError::Invalid)
+        }
+        ChunkBody::Plain(text) => Ok(TimedTranscript::plain_text_only(text)),
     }
 }
 
@@ -251,29 +287,28 @@ fn assemble(
 
     if chunks.len() == 1 {
         let chunk = chunks.pop().expect("one chunk");
-        return Ok((body_into_transcript(chunk.body), samples));
+        return Ok((chunk_transcript(chunk)?, samples));
     }
 
     let all_plain = chunks
         .iter()
         .all(|chunk| matches!(chunk.body, ChunkBody::Plain(_)));
+    let mut placed = Vec::with_capacity(chunks.len());
+    for chunk in chunks {
+        let start_ms = chunk.start_ms;
+        placed.push((start_ms, chunk_transcript(chunk)?));
+    }
     let merged = if all_plain {
         TimedTranscript::plain_text_only(
-            chunks
+            placed
                 .into_iter()
-                .map(|chunk| body_into_transcript(chunk.body).text)
+                .map(|(_, transcript)| transcript.text)
                 .collect::<Vec<_>>()
                 .join("\n\n"),
         )
     } else {
-        merge_overlapping_chunk_transcripts(
-            chunks
-                .into_iter()
-                .map(|chunk| (chunk.start_ms, body_into_transcript(chunk.body)))
-                .collect(),
-            secs_to_ms(CHUNK_OVERLAP_SECS),
-        )
-        .map_err(CleanupError::Invalid)?
+        merge_overlapping_chunk_transcripts(placed, secs_to_ms(CHUNK_OVERLAP_SECS))
+            .map_err(CleanupError::Invalid)?
     };
     // Loops can span the merge.
     let (transcript, stats) = collapse_hallucination_loops(merged);

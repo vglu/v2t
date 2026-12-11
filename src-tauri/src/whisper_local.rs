@@ -19,8 +19,7 @@ use crate::whisper_accel::{
 use crate::timed_transcript::{
     build_cues_from_words, collapse_hallucination_loops, find_loop_spans,
     has_hallucination_loops, plain_text_from_segments, require_timed_segments_for_export,
-    secs_to_ms, text_compression_ratio, validate_segments,
-    validate_segments_against_media_duration, AsrDecodeRun, SegmentQualitySample, TimedSegment,
+    secs_to_ms, text_compression_ratio, validate_segments, AsrDecodeRun, SegmentQualitySample, TimedSegment,
     TimedTranscript, TimedWord, CHUNK_OVERLAP_SECS,
 };
 use crate::transcript_cleanup::{
@@ -1456,32 +1455,6 @@ fn parse_whisper_segments_fallback(
     Ok(segments)
 }
 
-fn constrain_whisper_transcript_to_duration(
-    mut transcript: TimedTranscript,
-    duration_ms: u64,
-) -> Result<TimedTranscript, String> {
-    let original_segment_count = transcript.segments.len();
-    let mut segments = Vec::with_capacity(original_segment_count);
-
-    for mut segment in transcript.segments {
-        if segment.start_ms >= duration_ms {
-            continue;
-        }
-        segment.end_ms = segment.end_ms.min(duration_ms);
-        if segment.end_ms > segment.start_ms {
-            segments.push(segment);
-        }
-    }
-
-    if segments.len() != original_segment_count {
-        transcript.text = plain_text_from_segments(&segments);
-    }
-    transcript.segments = segments;
-
-    require_timed_segments_for_export(&transcript, true, "Local Whisper")?;
-    validate_segments_against_media_duration(&transcript.segments, duration_ms, 0)?;
-    Ok(transcript)
-}
 
 fn parse_whisper_clock_to_ms(value: &str) -> Result<u64, String> {
     let normalized = value.trim().replace(',', ".");
@@ -1615,16 +1588,14 @@ pub async fn transcribe_wav_maybe_split_whisper(
             )
             .await?;
             let body = if export_webvtt {
-                ChunkBody::Timed(constrain_whisper_transcript_to_duration(
-                    transcript,
-                    secs_to_ms(duration_sec),
-                )?)
+                ChunkBody::Timed(transcript)
             } else {
                 ChunkBody::Plain(transcript.text)
             };
             let request = cleanup_request(
                 vec![DecodedChunk {
                     start_ms: 0,
+                    duration_ms: secs_to_ms(duration_sec),
                     body,
                     samples: quality_samples,
                 }],
@@ -1691,17 +1662,14 @@ pub async fn transcribe_wav_maybe_split_whisper(
         let chunk_duration_ms = secs_to_ms((duration_sec - start).min(CHUNK_SECS));
         let checkpoint = whisper_chunk_checkpoint_path(checkpoint_dir, i);
         if let Some(saved) = read_whisper_checkpoint(&checkpoint, export_webvtt)? {
-            let transcript = if export_webvtt {
-                constrain_whisper_transcript_to_duration(saved.transcript, chunk_duration_ms)?
-            } else {
-                saved.transcript
-            };
+            let transcript = saved.transcript;
             runs
                 .lock()
                 .map_err(|e| format!("Decode provenance lock failed: {e}"))?
                 .extend(saved.decode_runs);
             chunks.push(DecodedChunk {
                 start_ms: saved.chunk_start_ms,
+                duration_ms: chunk_duration_ms,
                 body: body_of(transcript),
                 samples: Vec::new(),
             });
@@ -1760,11 +1728,6 @@ pub async fn transcribe_wav_maybe_split_whisper(
             acceleration,
         )
         .await?;
-        let piece = if export_webvtt {
-            constrain_whisper_transcript_to_duration(piece, chunk_duration_ms)?
-        } else {
-            piece
-        };
 
         if cancel.is_cancelled() {
             return Err(JOB_CANCELLED_MSG.to_string());
@@ -1785,6 +1748,7 @@ pub async fn transcribe_wav_maybe_split_whisper(
         )?;
         chunks.push(DecodedChunk {
             start_ms: chunk_start_ms,
+            duration_ms: chunk_duration_ms,
             body: body_of(piece),
             samples: piece_samples,
         });
@@ -2377,6 +2341,7 @@ mod tests {
         cleanup_request(
             vec![DecodedChunk {
                 start_ms: 0,
+                duration_ms: secs_to_ms(duration_sec),
                 body: ChunkBody::Timed(card57_loop()),
                 samples: Vec::new(),
             }],
@@ -2656,38 +2621,6 @@ mod tests {
         let timed = parse_whisper_json(r#"{"text":"only text"}"#, false).unwrap();
         assert_eq!(timed.text, "only text");
         assert!(timed.segments.is_empty());
-    }
-
-    #[test]
-    fn constrains_whisper_padding_to_actual_media_duration() {
-        let transcript = TimedTranscript {
-            text: "kept clipped dropped".to_string(),
-            segments: vec![
-                TimedSegment {
-                    start_ms: 0,
-                    end_ms: 1_000,
-                    text: "kept".to_string(),
-                    speaker: None,
-                },
-                TimedSegment {
-                    start_ms: 1_000,
-                    end_ms: 30_000,
-                    text: "clipped".to_string(),
-                    speaker: None,
-                },
-                TimedSegment {
-                    start_ms: 30_000,
-                    end_ms: 60_000,
-                    text: "dropped".to_string(),
-                    speaker: None,
-                },
-            ],
-        };
-
-        let constrained = constrain_whisper_transcript_to_duration(transcript, 1_500).unwrap();
-        assert_eq!(constrained.text, "kept clipped");
-        assert_eq!(constrained.segments.len(), 2);
-        assert_eq!(constrained.segments[1].end_ms, 1_500);
     }
 
     #[test]

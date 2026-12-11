@@ -41,7 +41,7 @@ fn loop_cues(from_ms: u64) -> Vec<TimedSegment> {
         .collect()
 }
 
-/// Mirrors the private `whisper_local::constrain_whisper_transcript_to_duration`
+/// Mirrors the private `transcript_cleanup::constrain_to_duration`
 /// (without its error checks): drop cues past the chunk, clamp cue ends, leave
 /// cue texts alone.
 fn constrain(mut transcript: TimedTranscript, duration_ms: u64) -> TimedTranscript {
