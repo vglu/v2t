@@ -1167,25 +1167,83 @@ fn strip_speaker_turn_markers(text: &str) -> String {
 
 fn words_from_whisper_segments(raw_segments: &[WhisperJsonSegment]) -> Vec<TimedWord> {
     let mut token_timings: Vec<(String, u64, u64)> = Vec::new();
-    for segment in raw_segments {
-        let Some(tokens) = segment.tokens.as_ref() else {
-            continue;
-        };
-        for token in tokens {
-            let raw_text = token.text.as_deref().unwrap_or("");
-            if raw_text.is_empty() || is_whisper_special_token(raw_text) {
-                continue;
-            }
-            let Some((start_ms, end_ms)) = token_bounds_ms(token) else {
-                continue;
-            };
-            if end_ms <= start_ms {
-                continue;
-            }
-            token_timings.push((raw_text.to_string(), start_ms, end_ms));
-        }
+    for (index, segment) in raw_segments.iter().enumerate() {
+        token_timings.extend(segment_token_timings(segment, index));
     }
     merge_whisper_tokens_into_words(&token_timings)
+}
+
+/// How far (ms) token times may stray outside their segment before they are
+/// treated as being on another timeline.
+const TOKEN_OUTSIDE_SEGMENT_TOLERANCE_MS: u64 = 250;
+
+/// Timed, non-special tokens of one segment, on the segment's timeline.
+///
+/// whisper.cpp 1.9.6 with `--vad` writes segment `offsets` on the original
+/// timeline but token `offsets` on the VAD-shortened one (silence cut out), so
+/// tokens can sit minutes before their segment. When the tokens do not fit the
+/// segment span, see [`fit_token_timings_to_segment`]. Tokens that already fit
+/// (no VAD) are returned unchanged.
+fn segment_token_timings(segment: &WhisperJsonSegment, index: usize) -> Vec<(String, u64, u64)> {
+    let Some(tokens) = segment.tokens.as_ref() else {
+        return Vec::new();
+    };
+    let mut token_timings: Vec<(String, u64, u64)> = Vec::new();
+    for token in tokens {
+        let raw_text = token.text.as_deref().unwrap_or("");
+        if raw_text.is_empty() || is_whisper_special_token(raw_text) {
+            continue;
+        }
+        let Some((start_ms, end_ms)) = token_bounds_ms(token) else {
+            continue;
+        };
+        if end_ms <= start_ms {
+            continue;
+        }
+        token_timings.push((raw_text.to_string(), start_ms, end_ms));
+    }
+    if let Ok((seg_from, seg_to)) = segment_bounds_ms(segment, index) {
+        fit_token_timings_to_segment(&mut token_timings, seg_from, seg_to);
+    }
+    token_timings
+}
+
+/// Move token times onto the segment span `[seg_from, seg_to]` when they do not
+/// fit inside it (with [`TOKEN_OUTSIDE_SEGMENT_TOLERANCE_MS`]).
+///
+/// The tokens are shifted so the first one starts at `seg_from`; order, word
+/// durations and the gaps between words are kept. Only when the tokens span more
+/// than the segment are they scaled linearly onto it instead.
+fn fit_token_timings_to_segment(timings: &mut [(String, u64, u64)], seg_from: u64, seg_to: u64) {
+    if seg_to <= seg_from {
+        return;
+    }
+    let Some(tok_from) = timings.iter().map(|(_, start, _)| *start).min() else {
+        return;
+    };
+    let tok_to = timings.iter().map(|(_, _, end)| *end).max().unwrap_or(tok_from);
+    let fits = tok_from.saturating_add(TOKEN_OUTSIDE_SEGMENT_TOLERANCE_MS) >= seg_from
+        && tok_to <= seg_to.saturating_add(TOKEN_OUTSIDE_SEGMENT_TOLERANCE_MS);
+    if fits {
+        return;
+    }
+    let tok_span = tok_to.saturating_sub(tok_from);
+    let seg_span = seg_to - seg_from;
+    let map = |t: u64| -> u64 {
+        let rel = t.saturating_sub(tok_from);
+        if tok_span <= seg_span {
+            seg_from + rel
+        } else {
+            let scaled = u128::from(rel) * u128::from(seg_span) / u128::from(tok_span);
+            seg_from + scaled as u64
+        }
+    };
+    for (_, start, end) in timings.iter_mut() {
+        let new_start = map(*start);
+        let new_end = map(*end).max(new_start.saturating_add(1));
+        *start = new_start;
+        *end = new_end;
+    }
 }
 
 /// Like [`words_from_whisper_segments`], but stamps Person 1 / Person 2 from
@@ -1198,26 +1256,10 @@ fn words_from_whisper_segments_labeled(
     for (index, segment) in raw_segments.iter().enumerate() {
         let speaker = Some(format!("Person {person}"));
         let cleaned = strip_speaker_turn_markers(segment.text.as_deref().unwrap_or(""));
-        let mut from_tokens = Vec::new();
-        if let Some(tokens) = segment.tokens.as_ref() {
-            let mut token_timings: Vec<(String, u64, u64)> = Vec::new();
-            for token in tokens {
-                let raw_text = token.text.as_deref().unwrap_or("");
-                if raw_text.is_empty() || is_whisper_special_token(raw_text) {
-                    continue;
-                }
-                let Some((start_ms, end_ms)) = token_bounds_ms(token) else {
-                    continue;
-                };
-                if end_ms <= start_ms {
-                    continue;
-                }
-                token_timings.push((raw_text.to_string(), start_ms, end_ms));
-            }
-            from_tokens = merge_whisper_tokens_into_words(&token_timings);
-            for word in &mut from_tokens {
-                word.speaker = speaker.clone();
-            }
+        let mut from_tokens =
+            merge_whisper_tokens_into_words(&segment_token_timings(segment, index));
+        for word in &mut from_tokens {
+            word.speaker = speaker.clone();
         }
 
         if from_tokens.is_empty() && !cleaned.is_empty() {
