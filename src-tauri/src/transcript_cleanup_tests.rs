@@ -271,6 +271,55 @@ async fn speech_that_reads_like_a_marker_is_not_a_target() {
     assert_eq!(clean.report().vad.speech_minutes, 0.117);
 }
 
+/// Remainder of card 03 (L4): one loop seen by two overlapping chunks gives one
+/// lost span, not two markers.
+#[test]
+fn same_loop_seen_by_two_chunks_gives_one_lost_span() {
+    let cancel = CancellationToken::new();
+    let looped = |from_ms: u64| -> Vec<TimedSegment> {
+        (0..8)
+            .map(|i| seg(from_ms + i * 5_000, from_ms + (i + 1) * 5_000, "phrase again"))
+            .collect()
+    };
+    let mut first = vec![seg(10_000, 14_000, "hello")];
+    // Track 265-305 s; this chunk ends at 300 s.
+    first.extend(looped(265_000));
+    let mut second = looped(10_000);
+    second.push(seg(100_000, 104_000, "bye"));
+    let chunk = |start_ms: u64, segments: Vec<TimedSegment>| DecodedChunk {
+        start_ms,
+        duration_ms: 300_000,
+        body: ChunkBody::Timed(TimedTranscript::from_segments(segments)),
+        samples: Vec::new(),
+    };
+    let request = CleanupRequest {
+        chunks: vec![chunk(0, first), chunk(255_000, second)],
+        media_end_ms: 555_000,
+        total_ms: 555_000,
+        vad_enabled: false,
+        vad_model_file: None,
+        cancel: &cancel,
+    };
+    let clean = clean_transcript_without_redecode(request, &mut |_| {}).unwrap();
+    assert_eq!(
+        clean.lost(),
+        vec![LostSpan {
+            from_ms: 265_000,
+            to_ms: 305_000,
+            cue_from_ms: 270_000,
+            cue_to_ms: 305_000,
+            kind: LostKind::Collapsed,
+        }]
+    );
+    let markers = clean
+        .render()
+        .segments
+        .iter()
+        .filter(|s| s.text.starts_with("[lost "))
+        .count();
+    assert_eq!(markers, 1);
+}
+
 /// Remainder of card 03 (L3): a recording under one second is decoded as one
 /// piece of one second; a loss in it still ends at the end of the recording.
 #[test]

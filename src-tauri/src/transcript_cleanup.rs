@@ -423,7 +423,7 @@ pub(crate) async fn clean_transcript<D: RangeDecoder>(
         }
     };
     report(
-        track,
+        merge_losses(track),
         loops,
         &samples,
         request.total_ms,
@@ -439,7 +439,7 @@ pub(crate) fn clean_transcript_without_redecode(
     note: NoteSink<'_>,
 ) -> Result<CleanTranscript, CleanupError> {
     let (track, samples) = assemble(request.chunks, note)?;
-    let track = losses_within(track, request.media_end_ms);
+    let track = merge_losses(losses_within(track, request.media_end_ms));
     report(
         track,
         AsrLoopQuality::default(),
@@ -606,6 +606,46 @@ fn assemble(
         Track::Cues(cues) => (Track::Cues(collapse_cues(cues, note, merged_collapsed)), samples),
         Track::Text(text) => (Track::Text(collapse_text(text, note, merged_collapsed)), samples),
     })
+}
+
+/// L4: lost spans of the same kind that overlap or lie within 1 s of each
+/// other (as re-decode targets are joined) become one; its cue starts at the
+/// earliest cue start.
+fn merge_losses(track: Track) -> Track {
+    let Track::Cues(cues) = track else {
+        return track;
+    };
+    let (mut losses, mut out): (Vec<Cue>, Vec<Cue>) =
+        cues.iter().cloned().partition(|cue| matches!(cue, Cue::Lost(_)));
+    let count = losses.len();
+    losses.sort_by_key(|cue| match cue {
+        Cue::Lost(span) => (span.from_ms, span.to_ms),
+        Cue::Speech(_) => (0, 0),
+    });
+    let mut merged: Vec<LostSpan> = Vec::new();
+    for cue in losses {
+        let Cue::Lost(span) = cue else {
+            continue;
+        };
+        match merged.last_mut() {
+            Some(last)
+                if last.kind == span.kind
+                    && span.from_ms <= last.to_ms.saturating_add(1_000) =>
+            {
+                last.to_ms = last.to_ms.max(span.to_ms);
+                last.cue_from_ms = last.cue_from_ms.min(span.cue_from_ms);
+                last.cue_to_ms = last.cue_to_ms.max(span.cue_to_ms);
+            }
+            _ => merged.push(span),
+        }
+    }
+    if merged.len() == count {
+        // Nothing joined: keep the track exactly as it is.
+        return Track::Cues(cues);
+    }
+    out.extend(merged.into_iter().map(Cue::Lost));
+    out.sort_by_key(|cue| (cue.start_ms(), cue.end_ms()));
+    Track::Cues(out)
 }
 
 /// L3: every lost span lies inside the recording. A piece is never shorter
