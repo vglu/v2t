@@ -1167,25 +1167,83 @@ fn strip_speaker_turn_markers(text: &str) -> String {
 
 fn words_from_whisper_segments(raw_segments: &[WhisperJsonSegment]) -> Vec<TimedWord> {
     let mut token_timings: Vec<(String, u64, u64)> = Vec::new();
-    for segment in raw_segments {
-        let Some(tokens) = segment.tokens.as_ref() else {
-            continue;
-        };
-        for token in tokens {
-            let raw_text = token.text.as_deref().unwrap_or("");
-            if raw_text.is_empty() || is_whisper_special_token(raw_text) {
-                continue;
-            }
-            let Some((start_ms, end_ms)) = token_bounds_ms(token) else {
-                continue;
-            };
-            if end_ms <= start_ms {
-                continue;
-            }
-            token_timings.push((raw_text.to_string(), start_ms, end_ms));
-        }
+    for (index, segment) in raw_segments.iter().enumerate() {
+        token_timings.extend(segment_token_timings(segment, index));
     }
     merge_whisper_tokens_into_words(&token_timings)
+}
+
+/// How far (ms) token times may stray outside their segment before they are
+/// treated as being on another timeline.
+const TOKEN_OUTSIDE_SEGMENT_TOLERANCE_MS: u64 = 250;
+
+/// Timed, non-special tokens of one segment, on the segment's timeline.
+///
+/// whisper.cpp 1.9.6 with `--vad` writes segment `offsets` on the original
+/// timeline but token `offsets` on the VAD-shortened one (silence cut out), so
+/// tokens can sit minutes before their segment. When the tokens do not fit the
+/// segment span, see [`fit_token_timings_to_segment`]. Tokens that already fit
+/// (no VAD) are returned unchanged.
+fn segment_token_timings(segment: &WhisperJsonSegment, index: usize) -> Vec<(String, u64, u64)> {
+    let Some(tokens) = segment.tokens.as_ref() else {
+        return Vec::new();
+    };
+    let mut token_timings: Vec<(String, u64, u64)> = Vec::new();
+    for token in tokens {
+        let raw_text = token.text.as_deref().unwrap_or("");
+        if raw_text.is_empty() || is_whisper_special_token(raw_text) {
+            continue;
+        }
+        let Some((start_ms, end_ms)) = token_bounds_ms(token) else {
+            continue;
+        };
+        if end_ms <= start_ms {
+            continue;
+        }
+        token_timings.push((raw_text.to_string(), start_ms, end_ms));
+    }
+    if let Ok((seg_from, seg_to)) = segment_bounds_ms(segment, index) {
+        fit_token_timings_to_segment(&mut token_timings, seg_from, seg_to);
+    }
+    token_timings
+}
+
+/// Move token times onto the segment span `[seg_from, seg_to]` when they do not
+/// fit inside it (with [`TOKEN_OUTSIDE_SEGMENT_TOLERANCE_MS`]).
+///
+/// The tokens are shifted so the first one starts at `seg_from`; order, word
+/// durations and the gaps between words are kept. Only when the tokens span more
+/// than the segment are they scaled linearly onto it instead.
+fn fit_token_timings_to_segment(timings: &mut [(String, u64, u64)], seg_from: u64, seg_to: u64) {
+    if seg_to <= seg_from {
+        return;
+    }
+    let Some(tok_from) = timings.iter().map(|(_, start, _)| *start).min() else {
+        return;
+    };
+    let tok_to = timings.iter().map(|(_, _, end)| *end).max().unwrap_or(tok_from);
+    let fits = tok_from.saturating_add(TOKEN_OUTSIDE_SEGMENT_TOLERANCE_MS) >= seg_from
+        && tok_to <= seg_to.saturating_add(TOKEN_OUTSIDE_SEGMENT_TOLERANCE_MS);
+    if fits {
+        return;
+    }
+    let tok_span = tok_to.saturating_sub(tok_from);
+    let seg_span = seg_to - seg_from;
+    let map = |t: u64| -> u64 {
+        let rel = t.saturating_sub(tok_from);
+        if tok_span <= seg_span {
+            seg_from + rel
+        } else {
+            let scaled = u128::from(rel) * u128::from(seg_span) / u128::from(tok_span);
+            seg_from + scaled as u64
+        }
+    };
+    for (_, start, end) in timings.iter_mut() {
+        let new_start = map(*start);
+        let new_end = map(*end).max(new_start.saturating_add(1));
+        *start = new_start;
+        *end = new_end;
+    }
 }
 
 /// Like [`words_from_whisper_segments`], but stamps Person 1 / Person 2 from
@@ -1198,26 +1256,10 @@ fn words_from_whisper_segments_labeled(
     for (index, segment) in raw_segments.iter().enumerate() {
         let speaker = Some(format!("Person {person}"));
         let cleaned = strip_speaker_turn_markers(segment.text.as_deref().unwrap_or(""));
-        let mut from_tokens = Vec::new();
-        if let Some(tokens) = segment.tokens.as_ref() {
-            let mut token_timings: Vec<(String, u64, u64)> = Vec::new();
-            for token in tokens {
-                let raw_text = token.text.as_deref().unwrap_or("");
-                if raw_text.is_empty() || is_whisper_special_token(raw_text) {
-                    continue;
-                }
-                let Some((start_ms, end_ms)) = token_bounds_ms(token) else {
-                    continue;
-                };
-                if end_ms <= start_ms {
-                    continue;
-                }
-                token_timings.push((raw_text.to_string(), start_ms, end_ms));
-            }
-            from_tokens = merge_whisper_tokens_into_words(&token_timings);
-            for word in &mut from_tokens {
-                word.speaker = speaker.clone();
-            }
+        let mut from_tokens =
+            merge_whisper_tokens_into_words(&segment_token_timings(segment, index));
+        for word in &mut from_tokens {
+            word.speaker = speaker.clone();
         }
 
         if from_tokens.is_empty() && !cleaned.is_empty() {
@@ -2871,5 +2913,274 @@ mod tests {
         assert_eq!(timed.segments[2].speaker.as_deref(), Some("Person 1"));
         assert_eq!(timed.segments[2].text, "Fine");
         assert!(!timed.text.contains("SPEAKER_TURN"));
+    }
+
+    /// Card 136: whisper.cpp 1.9.6 `--vad -ojf` shape (synthetic words only).
+    /// Segment `offsets` are on the original timeline with long pauses between
+    /// segments; token `offsets` are on the VAD-shortened timeline (silence cut),
+    /// so they start up to minutes before their segment. `t_dtw` is -1.
+    /// S4 hides a cut silence inside the segment (segment span 30 s, tokens 3 s);
+    /// S5 has tokens spanning more than the segment.
+    const VAD_SHORTENED_TOKENS_JSON: &str = r#"{
+        "transcription": [
+            {
+                "offsets": {"from": 0, "to": 2000},
+                "text": " alpha beta gamma.",
+                "tokens": [
+                    {"text": "[_BEG_]", "offsets": {"from": 0, "to": 0}, "t_dtw": -1},
+                    {"text": " alpha", "offsets": {"from": 0, "to": 600}, "t_dtw": -1},
+                    {"text": " beta", "offsets": {"from": 600, "to": 1200}, "t_dtw": -1},
+                    {"text": " gamma", "offsets": {"from": 1200, "to": 1900}, "t_dtw": -1},
+                    {"text": ".", "offsets": {"from": 1900, "to": 2000}, "t_dtw": -1}
+                ]
+            },
+            {
+                "offsets": {"from": 32000, "to": 35000},
+                "text": " delta epsilon zeta eta.",
+                "speaker_turn_next": true,
+                "tokens": [
+                    {"text": " delta", "offsets": {"from": 2000, "to": 2700}, "t_dtw": -1},
+                    {"text": " epsilon", "offsets": {"from": 2700, "to": 3400}, "t_dtw": -1},
+                    {"text": " zeta", "offsets": {"from": 3500, "to": 4200}, "t_dtw": -1},
+                    {"text": " eta", "offsets": {"from": 4200, "to": 4900}, "t_dtw": -1},
+                    {"text": ".", "offsets": {"from": 4900, "to": 5000}, "t_dtw": -1}
+                ]
+            },
+            {
+                "offsets": {"from": 95000, "to": 97500},
+                "text": " theta iota kappa",
+                "tokens": [
+                    {"text": " theta", "offsets": {"from": 5000, "to": 5800}, "t_dtw": -1},
+                    {"text": " iota", "offsets": {"from": 5800, "to": 6600}, "t_dtw": -1},
+                    {"text": " kappa", "offsets": {"from": 6600, "to": 7400}, "t_dtw": -1}
+                ]
+            },
+            {
+                "offsets": {"from": 97500, "to": 99000},
+                "text": " lambda mu.",
+                "tokens": [
+                    {"text": " lambda", "offsets": {"from": 7500, "to": 8200}, "t_dtw": -1},
+                    {"text": " mu", "offsets": {"from": 8200, "to": 8900}, "t_dtw": -1},
+                    {"text": ".", "offsets": {"from": 8900, "to": 9000}, "t_dtw": -1}
+                ]
+            },
+            {
+                "offsets": {"from": 130000, "to": 160000},
+                "text": " nu xi omicron pi.",
+                "tokens": [
+                    {"text": " nu", "offsets": {"from": 9000, "to": 9600}, "t_dtw": -1},
+                    {"text": " xi", "offsets": {"from": 9600, "to": 10200}, "t_dtw": -1},
+                    {"text": " omicron", "offsets": {"from": 10200, "to": 11000}, "t_dtw": -1},
+                    {"text": " pi", "offsets": {"from": 11000, "to": 11800}, "t_dtw": -1},
+                    {"text": ".", "offsets": {"from": 11800, "to": 12000}, "t_dtw": -1}
+                ]
+            },
+            {
+                "offsets": {"from": 170000, "to": 171000},
+                "text": " rho sigma",
+                "tokens": [
+                    {"text": " rho", "offsets": {"from": 12000, "to": 12800}, "t_dtw": -1},
+                    {"text": " sigma", "offsets": {"from": 12800, "to": 13500}, "t_dtw": -1}
+                ]
+            }
+        ]
+    }"#;
+
+    fn vad_fixture_segment_spans() -> Vec<(&'static str, u64, u64)> {
+        vec![
+            ("alpha beta gamma.", 0, 2_000),
+            ("delta epsilon zeta eta.", 32_000, 35_000),
+            ("theta iota kappa", 95_000, 97_500),
+            ("lambda mu.", 97_500, 99_000),
+            ("nu xi omicron pi.", 130_000, 160_000),
+            ("rho sigma", 170_000, 171_000),
+        ]
+    }
+
+    fn words_of(json: &str, labeled: bool) -> Vec<TimedWord> {
+        let root: WhisperJsonRoot = serde_json::from_str(json).unwrap();
+        let raw = root.transcription.as_deref().unwrap();
+        if labeled {
+            words_from_whisper_segments_labeled(raw).unwrap()
+        } else {
+            words_from_whisper_segments(raw)
+        }
+    }
+
+    fn assert_words_inside_their_segments(words: &[TimedWord], label: &str) {
+        let spans = vad_fixture_segment_spans();
+        for word in words {
+            let (seg_text, from, to) = spans
+                .iter()
+                .find(|(text, _, _)| text.split_whitespace().any(|w| w == word.text))
+                .unwrap_or_else(|| panic!("{label}: no segment for word {:?}", word.text));
+            assert!(
+                word.start_ms >= *from && word.end_ms <= *to && word.end_ms > word.start_ms,
+                "{label}: word {:?} {}..{} is outside its segment {seg_text:?} {from}..{to}",
+                word.text,
+                word.start_ms,
+                word.end_ms
+            );
+        }
+    }
+
+    fn assert_cues_avoid_inter_segment_silence(segments: &[TimedSegment], label: &str) {
+        let spans = vad_fixture_segment_spans();
+        for cue in segments {
+            for pair in spans.windows(2) {
+                let (gap_from, gap_to) = (pair[0].2, pair[1].1);
+                if gap_to <= gap_from {
+                    continue;
+                }
+                assert!(
+                    cue.end_ms <= gap_from || cue.start_ms >= gap_to,
+                    "{label}: cue {:?} {}..{} covers the silence {gap_from}..{gap_to}",
+                    cue.text,
+                    cue.start_ms,
+                    cue.end_ms
+                );
+            }
+            assert!(
+                cue.end_ms - cue.start_ms <= 10_000,
+                "{label}: cue {:?} lasts {} ms",
+                cue.text,
+                cue.end_ms - cue.start_ms
+            );
+        }
+    }
+
+    fn expected_vad_fixture_words() -> Vec<(&'static str, u64, u64)> {
+        vec![
+            // S0: tokens already inside the segment -> untouched.
+            ("alpha", 0, 600),
+            ("beta", 600, 1_200),
+            ("gamma.", 1_200, 2_000),
+            // S1: shifted by +30 s; the 100 ms gap before "zeta" is kept.
+            ("delta", 32_000, 32_700),
+            ("epsilon", 32_700, 33_400),
+            ("zeta", 33_500, 34_200),
+            ("eta.", 34_200, 35_000),
+            // S2, S3: shifted by +90 s.
+            ("theta", 95_000, 95_800),
+            ("iota", 95_800, 96_600),
+            ("kappa", 96_600, 97_400),
+            ("lambda", 97_500, 98_200),
+            ("mu.", 98_200, 99_000),
+            // S4: shifted to the segment start; durations kept.
+            ("nu", 130_000, 130_600),
+            ("xi", 130_600, 131_200),
+            ("omicron", 131_200, 132_000),
+            ("pi.", 132_000, 133_000),
+            // S5: 1.5 s of tokens squeezed linearly into the 1 s segment.
+            ("rho", 170_000, 170_533),
+            ("sigma", 170_533, 171_000),
+        ]
+    }
+
+    #[test]
+    fn vad_shortened_token_times_land_inside_their_segments() {
+        for labeled in [false, true] {
+            let label = format!("labeled={labeled}");
+            let words = words_of(VAD_SHORTENED_TOKENS_JSON, labeled);
+            assert_words_inside_their_segments(&words, &label);
+            let got: Vec<(&str, u64, u64)> = words
+                .iter()
+                .map(|w| (w.text.as_str(), w.start_ms, w.end_ms))
+                .collect();
+            assert_eq!(got, expected_vad_fixture_words(), "{label}");
+            if labeled {
+                let speakers: Vec<&str> = words
+                    .iter()
+                    .map(|w| w.speaker.as_deref().unwrap_or(""))
+                    .collect();
+                let mut expected = vec!["Person 1"; 7];
+                expected.extend(vec!["Person 2"; 11]);
+                assert_eq!(speakers, expected);
+            }
+        }
+    }
+
+    #[test]
+    fn vad_shortened_token_times_give_no_cue_over_silence() {
+        for labeled in [false, true] {
+            let label = format!("labeled={labeled}");
+            let timed = parse_whisper_json(VAD_SHORTENED_TOKENS_JSON, labeled).unwrap();
+            assert!(!timed.segments.is_empty(), "{label}");
+            assert_cues_avoid_inter_segment_silence(&timed.segments, &label);
+            let cues: Vec<(&str, u64, u64)> = timed
+                .segments
+                .iter()
+                .map(|s| (s.text.as_str(), s.start_ms, s.end_ms))
+                .collect();
+            // Same cues on both paths: the speaker turn falls on a sentence end.
+            let expected = vec![
+                ("alpha beta gamma.", 0, 2_000),
+                ("delta epsilon zeta eta.", 32_000, 35_000),
+                ("theta iota kappa lambda mu.", 95_000, 99_000),
+                ("nu xi omicron pi.", 130_000, 133_000),
+                ("rho sigma", 170_000, 171_000),
+            ];
+            assert_eq!(cues, expected, "{label}");
+        }
+    }
+
+    /// Card 136 guard: without VAD the token times already sit inside their
+    /// segments; the WebVTT must stay byte-for-byte what it was before the fix.
+    const NO_VAD_TOKENS_JSON: &str = r#"{
+        "transcription": [
+            {
+                "offsets": {"from": 0, "to": 2000},
+                "text": " one two three.",
+                "speaker_turn_next": true,
+                "tokens": [
+                    {"text": "[_BEG_]", "offsets": {"from": 0, "to": 0}, "t_dtw": -1},
+                    {"text": " one", "offsets": {"from": 0, "to": 500}, "t_dtw": -1},
+                    {"text": " two", "offsets": {"from": 500, "to": 1000}, "t_dtw": -1},
+                    {"text": " three", "offsets": {"from": 1000, "to": 1800}, "t_dtw": -1},
+                    {"text": ".", "offsets": {"from": 1800, "to": 1950}, "t_dtw": -1}
+                ]
+            },
+            {
+                "offsets": {"from": 2000, "to": 6000},
+                "text": " four five six.",
+                "tokens": [
+                    {"text": " four", "offsets": {"from": 2100, "to": 2600}, "t_dtw": -1},
+                    {"text": " five", "offsets": {"from": 2600, "to": 3100}, "t_dtw": -1},
+                    {"text": " six", "offsets": {"from": 3900, "to": 4400}, "t_dtw": -1},
+                    {"text": ".", "offsets": {"from": 4400, "to": 4600}, "t_dtw": -1}
+                ]
+            },
+            {
+                "offsets": {"from": 8000, "to": 9500},
+                "text": " seven eight",
+                "tokens": [
+                    {"text": " sev", "offsets": {"from": 8000, "to": 8400}, "t_dtw": -1},
+                    {"text": "en", "offsets": {"from": 8400, "to": 8700}, "t_dtw": -1},
+                    {"text": " eight", "offsets": {"from": 8700, "to": 9500}, "t_dtw": -1}
+                ]
+            }
+        ]
+    }"#;
+
+    #[test]
+    fn token_times_inside_segments_keep_the_same_webvtt() {
+        let plain = parse_whisper_json(NO_VAD_TOKENS_JSON, false).unwrap();
+        assert_eq!(
+            crate::timed_transcript::format_webvtt(&plain.segments).unwrap(),
+            "WEBVTT\n\n\
+             00:00:00.000 --> 00:00:01.950\none two three.\n\n\
+             00:00:02.100 --> 00:00:03.100\nfour five\n\n\
+             00:00:03.900 --> 00:00:04.600\nsix.\n\n\
+             00:00:08.000 --> 00:00:09.500\nseven eight\n"
+        );
+        let labeled = parse_whisper_json(NO_VAD_TOKENS_JSON, true).unwrap();
+        assert_eq!(
+            crate::timed_transcript::format_webvtt(&labeled.segments).unwrap(),
+            "WEBVTT\n\n\
+             00:00:00.000 --> 00:00:01.950\n<v Person 1>one two three.</v>\n\n\
+             00:00:02.100 --> 00:00:03.100\n<v Person 2>four five</v>\n\n\
+             00:00:03.900 --> 00:00:04.600\n<v Person 2>six.</v>\n\n\
+             00:00:08.000 --> 00:00:09.500\n<v Person 2>seven eight</v>\n"
+        );
     }
 }
