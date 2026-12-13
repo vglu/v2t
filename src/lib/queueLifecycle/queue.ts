@@ -111,7 +111,9 @@ export function createQueue(ports: QueuePorts): Queue {
   }
 
   function setScenario(scenario: Scenario, applies: (item: QueueItem) => boolean) {
-    const changes = (it: QueueItem) => applies(it) && it.scenario !== scenario;
+    // A row of the running run keeps what was asked about when it started.
+    const changes = (it: QueueItem) =>
+      !run?.members.has(it.id) && applies(it) && it.scenario !== scenario;
     if (!items.some(changes)) return;
     items = items.map((it) => (changes(it) ? { ...it, scenario } : it));
     emit();

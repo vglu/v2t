@@ -70,7 +70,7 @@ describe("scenario of a record", () => {
 });
 
 describe("setScenarioForPending", () => {
-  it("changes only the rows no stage has started on", async () => {
+  it("changes only the rows no stage has started on and no run holds", async () => {
     const h = harness();
     const text = { scenario: "text" as const };
     await h.seed(
@@ -81,12 +81,14 @@ describe("setScenarioForPending", () => {
     );
     void h.queue.start({ ...ready, acquireConcurrency: 1, transcribeConcurrency: 0 }, options);
     await tick();
+    h.queue.add([{ kind: "file", source: "late.mp4", displayLabel: "late" }], null);
 
     h.queue.setScenarioForPending("summary");
 
-    expect(h.items().map((it) => it.scenario)).toEqual(["text", "summary", "text", "text"]);
+    // Card 138: the run was asked about as it started; its rows keep that.
+    expect(h.items().map((it) => it.scenario)).toEqual(["text", "text", "text", "text", "summary"]);
     h.queue.setScenarioForPending("text");
-    expect(h.item("pending").scenario).toBe("text");
+    expect(h.items()[4].scenario).toBe("text");
   });
 });
 

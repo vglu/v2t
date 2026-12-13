@@ -379,3 +379,181 @@ describe("7: a new add starts with detection", () => {
     ]);
   });
 });
+
+describe("QA of card 138", () => {
+  type Reply = (args: Record<string, unknown>) => unknown;
+  const failedRow = () =>
+    record("broken", { acquire: { status: "error", attempts: 1, detail: "disk" } });
+  /** The tauri mock of this file with some commands answered by the test. */
+  const answers = (replies: Record<string, Reply>) =>
+    mockIPC((cmd, args) => {
+      const a = (args ?? {}) as Record<string, unknown>;
+      invoked.push({ cmd, args: a });
+      if (cmd in replies) return replies[cmd](a);
+      if (cmd === "load_ui_queue_state") return { items: stored, disk: {} };
+      if (cmd === "pending_sends") return [];
+      return null;
+    });
+  /** A command that answers when the test says so. */
+  const held = () => {
+    const waiting: Array<(value: unknown) => void> = [];
+    return {
+      reply: () => new Promise((resolve) => waiting.push(resolve)),
+      release: async (value: unknown) => {
+        // Each answer may start the next stage.
+        for (let i = 0; i < 10 && waiting.length > 0; i += 1) {
+          waiting.splice(0).forEach((resolve) => resolve(value));
+          await settle();
+        }
+      },
+    };
+  };
+  const completed = { kind: "completed", transcriptPath: "C:\\Out\\t.txt", summary: "" };
+  const oneByOne = { ...summaryOut, acquireConcurrency: 1 };
+  const chooseSummary = async () => {
+    // The switch may stand on summaries already: only a change does anything.
+    await click(screen.getByRole("radio", { name: "Get text" }));
+    await click(screen.getByRole("radio", { name: "Summary" }));
+  };
+
+  it.each([
+    ["during a run", oneByOne],
+    ["after Texts only", { ...oneByOne, generateBrief: true }],
+  ])("switching to summaries %s sends none for the rows of the run", async (_name, settings) => {
+    const acquire = held();
+    const scenario = settings.generateBrief ? "summary" : "text";
+    stored = [record("one", { scenario }), record("two", { scenario })];
+    answers({ acquire_media_item: acquire.reply });
+    await open(settings);
+    await click(startButton());
+    if (settings.generateBrief) await answer("Texts only, summaries later");
+
+    await chooseSummary();
+    await acquire.release(completed);
+
+    expect(started()).toHaveLength(2);
+    expect(calls("run_brief_for_item")).toEqual([]);
+    expect(
+      calls("acquire_media_item").map((a) => (a.settings as AppSettings).generateBrief),
+    ).toEqual([false, false]);
+  });
+
+  it("the banner of the summary chip does not add summaries to the run", async () => {
+    const acquire = held();
+    stored = [record("one"), record("two")];
+    answers({ acquire_media_item: acquire.reply });
+    await open(oneByOne, { onPersistSettings: () => {} });
+    await click(startButton());
+
+    await click(screen.getByTestId("output-chip-brief"));
+    await press("I understand — enable");
+    await acquire.release(completed);
+
+    expect(started()).toHaveLength(2);
+    expect(calls("run_brief_for_item")).toEqual([]);
+  });
+
+  it("a switch flipped while the consent is read changes nothing", async () => {
+    const consent = held();
+    stored = [record("one", { scenario: "summary" }), record("two", { scenario: "summary" })];
+    answers({ pending_sends: consent.reply, acquire_media_item: () => new Promise(() => {}) });
+    await open({ ...summaryOut, generateBrief: true });
+    await click(startButton());
+    await answer("Texts only, summaries later");
+
+    await chooseSummary();
+    await consent.release([]);
+
+    expect(
+      calls("acquire_media_item").map((a) => (a.settings as AppSettings).generateBrief),
+    ).toEqual([false, false]);
+  });
+
+  it("takes only the counted records, not one retried while the consent is read", async () => {
+    const consent = held();
+    stored = [record("one"), record("two"), failedRow()];
+    answers({ pending_sends: consent.reply, acquire_media_item: () => new Promise(() => {}) });
+    await open(cloud);
+    await click(startButton());
+    await answer("Send 2");
+
+    openRecord("broken");
+    await press("Retry this video");
+    await consent.release([]);
+
+    expect(started()).toEqual(["D:\\media\\one.mp4", "D:\\media\\two.mp4"]);
+  });
+
+  it("shows no dead start button on a failed record during a run", async () => {
+    stored = [record("one"), record("two"), failedRow()];
+    await open();
+    await click(startButton());
+    openRecord("broken");
+    expect(screen.queryByTestId("start-queue")).toBeNull();
+  });
+
+  const channel = "https://castbox.fm/channel/id1";
+  it.each([
+    [["one", "two"], "Get texts: 2 records + channel episodes"],
+    [["one"], "Get texts: 1 record + channel episodes"],
+    [[], "Get text"],
+  ])("keeps the known number next to a channel link (%j)", async (ids, label) => {
+    stored = ids.map((id) => record(id));
+    await open();
+    type(channel);
+    expect(startButton().textContent).toBe(label);
+  });
+
+  it("asks about the sound of links that end like pictures and documents", async () => {
+    stored = [
+      record("a", { kind: "url", source: "https://example.com/a.pdf" }),
+      record("b", { kind: "url", source: "https://example.com/b.png" }),
+    ];
+    await open({ ...cloud, visionMode: "gemini" });
+    await click(startButton());
+
+    expect(dialog()).toHaveTextContent("api.example.com");
+    // A link is not read as a picture: nothing goes to the image service.
+    expect(dialog()).not.toHaveTextContent("Google");
+  });
+
+  it("cleans the error of a summary made from a file", async () => {
+    stored = [];
+    answers({
+      "plugin:dialog|open": () => "D:\\media\\talk.txt",
+      run_brief_for_item: () => {
+        throw "cannot write \\\\?\\D:\\media\\talk.pdf";
+      },
+    });
+    await open({ ...summaryOut, generateBrief: true });
+    await press(/From ready text/);
+
+    expect(screen.getByTestId("file-summary")).toHaveTextContent("D:\\media\\talk.pdf");
+    expect(document.body.innerHTML).not.toContain("\\\\?\\");
+  });
+
+  it("cleans the reason of a video of a playlist", async () => {
+    stored = [
+      record("list", {
+        kind: "url",
+        source: "https://example.com/list",
+        subtasks: [
+          {
+            id: "s1",
+            index: 1,
+            title: "first",
+            originalUrl: "https://example.com/1",
+            status: "error",
+            reason: "HTTP Error 403: \\\\?\\D:\\media\\a.mp4",
+          },
+        ],
+      }),
+    ];
+    await open();
+    openRecord("list");
+    const row = screen.getByTestId("subtask-row-1");
+    expect(row.querySelector(".subtask-reason")!.getAttribute("title")).toBe(
+      "HTTP Error 403: D:\\media\\a.mp4",
+    );
+  });
+});

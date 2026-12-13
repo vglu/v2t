@@ -615,6 +615,7 @@
     "cancel": "Cancel",
     "texts_only": "Texts only, summaries later",
     "mismatch": "The chosen language is {{language}}, but most file names are in Cyrillic.",
-    "detect": "Detect language automatically"
+    "detect": "Detect language automatically",
+    "with_channel": "{{start}} + channel episodes"
   }
 }

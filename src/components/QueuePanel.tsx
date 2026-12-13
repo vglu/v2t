@@ -709,7 +709,9 @@ export function QueuePanel({
         appendLog(queueLogLine({ kind: "briefSaved", label, path: pdf }, t));
       } catch (e) {
         const message = e instanceof Error ? e.message : String(e);
-        const text = redactSecrets(queueLogLine({ kind: "briefFailed", label, message }, t));
+        const text = plainPath(
+        redactSecrets(queueLogLine({ kind: "briefFailed", label, message }, t)),
+      );
         setFileSummary({ state: "failed", text });
         appendLog(text);
       }
@@ -842,11 +844,21 @@ export function QueuePanel({
         summary = false;
       }
     }
+    // What was asked about; the switch can still be flipped while the consent is read.
+    const ids = pending.map((it) => it.id);
+    const withSummary = summary
+      ? pending.filter((it) => it.scenario === "summary").map((it) => it.id)
+      : [];
     if (!(await consent.ensure(settings, sources, { summary, speechStays }))) return;
+    queue.setScenario(withSummary, "summary");
+    queue.setScenario(
+      ids.filter((id) => !withSummary.includes(id)),
+      "text",
+    );
     const run = queue.start(settings, {
       canDownloadUrls: ytDlpAvailable,
-      // What is added while a question is open was not counted: it is not taken.
-      only: only ? [only] : current.items.map((it) => it.id),
+      // Only what was counted: not what was added or retried while a question was open.
+      only: ids,
     });
     // A refused start never becomes running: nothing began.
     if (queue.getSnapshot().running) {
@@ -859,7 +871,7 @@ export function QueuePanel({
         ? t("msg.queue_idle")
         : t("msg.start_refused", { reason: refusalText(outcome.reason) }),
     );
-    await askForWaiting(new Set(pending.map((it) => it.id)));
+    await askForWaiting(new Set(ids));
   }
 
   /** Rows of a run whose summary was refused for want of a permission (the
@@ -1328,7 +1340,8 @@ export function QueuePanel({
     (selected?.scenario ?? scenario) === "summary" && briefServiceReady(settings);
 
   // What a press of the button takes: the waiting records and, on the add screen,
-  // the links of the field. A channel is not counted: its size is not known yet.
+  // the links of the field. A channel is not counted, its size is not known yet:
+  // the label says that it comes on top.
   const waiting = items.filter(canStart);
   const finishedSources = new Set(
     items.filter((it) => it.transcribe.status === "done").map((it) => it.source),
@@ -1341,8 +1354,8 @@ export function QueuePanel({
             playlistKind(link) === "videoInList" && !wholePlaylist ? oneVideo(link) : link,
           )
           .filter((link) => !isUnsupportedMediaUrl(link) && !finishedSources.has(link));
-  const countUnknown = draftLinks.some(isCastboxChannelUrl);
-  const startCount = waiting.length + draftLinks.length;
+  const channels = draftLinks.filter(isCastboxChannelUrl).length;
+  const startCount = waiting.length + draftLinks.length - channels;
   const startSources = [...waiting.map((it) => it.source), ...draftLinks];
   const summaryReady = briefServiceReady(settings);
   const startSummarises =
@@ -1354,12 +1367,16 @@ export function QueuePanel({
     startSources.length > 0 ? startSources : listed.map((it) => it.source),
     startSources.length > 0 ? startSummarises : summaryReady && scenario === "summary",
   );
+  const counted = () =>
+    tShell(startSummarises ? "batch.summaries" : "batch.texts", { count: startCount });
   const startLabel =
-    startCount > 1 && !countUnknown && !queueRunning
-      ? tShell(startSummarises ? "batch.summaries" : "batch.texts", { count: startCount })
-      : makesSummary
-        ? tShell("add.make_summary")
-        : t("btn.start");
+    !queueRunning && channels > 0 && startCount > 0
+      ? tShell("batch.with_channel", { start: counted() })
+      : !queueRunning && startCount > 1
+        ? counted()
+        : makesSummary
+          ? tShell("add.make_summary")
+          : t("btn.start");
 
   const mismatch = speechMismatch(listed);
   const mismatchWarning = mismatch ? (
@@ -1404,6 +1421,8 @@ export function QueuePanel({
   const barButton =
     !selected ||
     ownWayOn ||
+    // Nor on a failed one while a run goes on: its way on is "Retry", after the run.
+    (queueRunning && selectedStatus === "error") ||
     runItemIds.has(selected.id) ||
     (!notReady && (!somethingToTake || failedAlone))
       ? null

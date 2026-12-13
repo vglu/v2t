@@ -615,6 +615,7 @@
     "cancel": "Cancelar",
     "texts_only": "Solo textos, resúmenes más tarde",
     "mismatch": "El idioma elegido es {{language}}, pero la mayoría de los nombres de archivo están en cirílico.",
-    "detect": "Detectar el idioma automáticamente"
+    "detect": "Detectar el idioma automáticamente",
+    "with_channel": "{{start}} + episodios del canal"
   }
 }

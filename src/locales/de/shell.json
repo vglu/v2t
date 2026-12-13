@@ -615,6 +615,7 @@
     "cancel": "Abbrechen",
     "texts_only": "Nur Texte, Zusammenfassungen später",
     "mismatch": "Gewählte Sprache: {{language}}, aber die meisten Dateinamen sind kyrillisch.",
-    "detect": "Sprache automatisch erkennen"
+    "detect": "Sprache automatisch erkennen",
+    "with_channel": "{{start}} + Folgen des Kanals"
   }
 }

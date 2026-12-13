@@ -615,6 +615,7 @@
     "cancel": "Anuluj",
     "texts_only": "Tylko teksty, streszczenia później",
     "mismatch": "Wybrany język to {{language}}, a większość nazw plików jest zapisana cyrylicą.",
-    "detect": "Wykrywaj język automatycznie"
+    "detect": "Wykrywaj język automatycznie",
+    "with_channel": "{{start}} + odcinki kanału"
   }
 }
