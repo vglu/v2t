@@ -85,6 +85,16 @@ describe("a finished record", () => {
     expect(asked.filter((cmd) => cmd !== "save_ui_queue")).toEqual([]);
   });
 
+  it("says above the text that the result is an earlier one", async () => {
+    // The notice follows the outcome of the run: a result found on disk.
+    stored = [done({ reused: true })];
+    await open();
+
+    const again = screen.getByText(/already on disk/i);
+    const position = again.compareDocumentPosition(sheet());
+    expect(position & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it("says when the clipboard refuses", async () => {
     writeText = vi.fn(async () => {
       throw new Error("denied");

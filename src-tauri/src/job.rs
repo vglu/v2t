@@ -1223,9 +1223,12 @@ pub async fn run_transcribe_stage(
         // TASK-ASR-L5: skip when another output already covers the same source media bytes.
         let source_hash = sha256_file_hex(wav_path).ok();
         if let Some(hash) = source_hash.as_deref().filter(|_| !settings.redo_existing) {
-            if let Some(existing) =
-                media_info::find_transcript_by_source_hash(&out_dir, hash, settings.export_webvtt)?
-            {
+            if let Some(existing) = law.find_same_audio(
+                &out_dir,
+                hash,
+                settings.export_webvtt,
+                lang,
+            )? {
                 emit_progress(
                     &sink,
                     &job_id,
@@ -2242,7 +2245,7 @@ fn subs_file_names(
 }
 
 fn subs_request<'a>(
-    settings: &AppSettings,
+    settings: &'a AppSettings,
     out_dir: &'a Path,
     source: &'a str,
     filename: &'a str,
@@ -2257,6 +2260,7 @@ fn subs_request<'a>(
         purpose: TranscriptUse::Subtitles,
         export_webvtt: settings.export_webvtt,
         writes_info: settings.keep_media_info,
+        language: settings.language.as_deref(),
     }
 }
 
@@ -2428,6 +2432,7 @@ fn plan_transcript_track(
         purpose: TranscriptUse::Asr,
         export_webvtt: settings.export_webvtt,
         writes_info,
+        language: settings.language.as_deref(),
     })?;
     if let Some(line) = plan.journal_line() {
         pipeline::emit_pipeline_text(

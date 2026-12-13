@@ -279,9 +279,29 @@ fn finish_track(
     n_tracks: u32,
     text: &str,
 ) {
-    let doc = settings
-        .keep_media_info
-        .then(|| info_doc(&plan.names.txt, source, track, n_tracks, settings.export_webvtt));
+    // The fields of the sidecar that `run_transcribe_stage` fills from the run.
+    let doc = settings.keep_media_info.then(|| {
+        media_info::build_document_with_asr(
+            "title",
+            source,
+            "url",
+            DATE,
+            settings.language.as_deref(),
+            "job",
+            track,
+            n_tracks,
+            &plan.names.txt,
+            settings.export_webvtt,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some("content-hash".to_string()),
+            None,
+        )
+    });
     write_planned_track(
         &quiet(),
         "job",
@@ -2503,4 +2523,236 @@ fn subtitle_txt_has_no_markup_and_vtt_keeps_it() {
             assert!(read(&txt.with_extension("vtt")).contains("<i>Hello</i>"));
         }
     }
+}
+
+// ── A finished result is reused only for the language it was made with ───────
+
+const TALK: &str = "https://example.com/talk";
+
+fn speaking(env: &Env, language: Option<&str>) -> AppSettings {
+    let mut settings = env.settings("{title}_{date}.{ext}");
+    settings.keep_media_info = true;
+    settings.language = language.map(str::to_string);
+    settings
+}
+
+fn talk(env: &Env, settings: &AppSettings, text: &str) -> Track {
+    asr_track(env, &env.window(), settings, "Talk", TALK, 1, 1, text)
+}
+
+#[test]
+fn another_language_makes_a_new_result_and_keeps_the_old_one() {
+    let env = Env::new("lang-other");
+    let en = talk(&env, &speaking(&env, Some("en")), "english");
+    let before = snapshot(&env);
+
+    let ru = talk(&env, &speaking(&env, Some("ru")), "russian");
+
+    assert!(!ru.skip, "the English result is reported as done for Russian");
+    assert_eq!(ru.names.txt, env.out_file("Talk_2026-11-26 (2).txt"));
+    for (name, text) in before {
+        assert_eq!(read(&env.out_file(&name)), text, "{name} rewritten");
+    }
+
+    let ru_again = talk(&env, &speaking(&env, Some("ru")), "unused");
+    assert!(ru_again.skip, "the same language twice must reuse");
+    assert_eq!(ru_again.names.txt, ru.names.txt);
+    let en_again = talk(&env, &speaking(&env, Some(" EN ")), "unused");
+    assert!(en_again.skip);
+    assert_eq!(en_again.names.txt, en.names.txt);
+}
+
+#[test]
+fn automatic_does_not_reuse_a_forced_language() {
+    for automatic in [None, Some("auto")] {
+        let env = Env::new("lang-auto");
+        talk(&env, &speaking(&env, Some("en")), "english");
+
+        let auto = talk(&env, &speaking(&env, automatic), "heard");
+
+        assert!(!auto.skip, "{automatic:?}: a forced English result is reported as done");
+        let again = talk(&env, &speaking(&env, automatic), "unused");
+        assert!(again.skip, "{automatic:?}");
+        assert_eq!(again.names.txt, auto.names.txt);
+    }
+}
+
+/// The registry as an earlier version wrote it: owners, no languages.
+fn forget_languages(env: &Env) {
+    let mut registry: serde_json::Value = serde_json::from_str(&env.registry_text()).unwrap();
+    registry.as_object_mut().unwrap().remove("languages");
+    fs::write(&env.registry, registry.to_string()).unwrap();
+    env.restart();
+}
+
+#[test]
+fn a_result_without_language_information_is_reused_as_before() {
+    // An old registry, and a sidecar with no language in it.
+    let env = Env::new("lang-unrecorded");
+    let first = talk(&env, &speaking(&env, None), "heard");
+    forget_languages(&env);
+    let again = talk(&env, &speaking(&env, Some("ru")), "unused");
+    assert!(again.skip);
+    assert_eq!(again.names.txt, first.names.txt);
+
+    // An old registry and no sidecar at all.
+    let env = Env::new("lang-no-sidecar");
+    let mut settings = speaking(&env, Some("en"));
+    settings.keep_media_info = false;
+    talk(&env, &settings, "english");
+    forget_languages(&env);
+    settings.language = Some("ru".to_string());
+    assert!(talk(&env, &settings, "unused").skip);
+}
+
+#[test]
+fn the_language_is_remembered_without_a_sidecar() {
+    for (made, asked) in [
+        (Some("en"), Some("ru")),
+        (Some("en"), None),
+        (None, Some("ru")),
+    ] {
+        let env = Env::new("lang-registry");
+        let with = |language: Option<&str>| {
+            let mut settings = speaking(&env, language);
+            settings.keep_media_info = false;
+            settings
+        };
+        let first = talk(&env, &with(made), "first");
+        env.restart();
+
+        let second = talk(&env, &with(asked), "second");
+
+        assert!(!second.skip, "made with {made:?}, reported as done for {asked:?}");
+        assert_eq!(read(&first.names.txt), "first");
+        for (language, names) in [(made, &first.names), (asked, &second.names)] {
+            let again = talk(&env, &with(language), "unused");
+            assert!(again.skip, "{language:?}");
+            assert_eq!(again.names.txt, names.txt, "{language:?}");
+        }
+    }
+}
+
+/// Automatic leaves the sidecar without a language: the registry knows.
+#[test]
+fn an_automatic_result_with_a_sidecar_is_not_done_for_a_chosen_language() {
+    let env = Env::new("lang-auto-sidecar");
+    talk(&env, &speaking(&env, None), "heard");
+    assert!(!talk(&env, &speaking(&env, Some("ru")), "russian").skip);
+}
+
+/// Subtitles follow the priority list, so the speech language does not matter to
+/// them; a recognition of the same link asked in another language is not them.
+#[test]
+fn subtitles_without_a_sidecar_are_reused_by_subtitles_only() {
+    let env = Env::new("lang-subs-bare");
+    let url = "https://www.youtube.com/watch?v=mine";
+    let mut en = speaking(&env, Some("en"));
+    en.keep_media_info = false;
+    let mut ru = speaking(&env, Some("ru"));
+    ru.keep_media_info = false;
+    let first = subtitles(&env, &env.window(), &quiet(), &en, "Clip", url, "subs");
+
+    let found = subs_early_check(&env, &ru, url).expect("subtitles are reused");
+    assert_eq!(found.file_name(), first.file_name());
+
+    let recognized = asr_track(&env, &env.window(), &ru, "Clip", url, 1, 1, "russian");
+    assert!(!recognized.skip, "English subtitles reported as done for Russian speech");
+    assert_eq!(read(&first), "subs");
+}
+
+#[test]
+fn an_unrecorded_result_with_another_language_is_not_done() {
+    let env = Env::new("lang-unknown-owner");
+    let en = talk(&env, &speaking(&env, Some("en")), "english");
+    fs::remove_file(&env.registry).unwrap();
+    env.restart();
+
+    let ru = talk(&env, &speaking(&env, Some("ru")), "russian");
+
+    assert!(!ru.skip);
+    assert_ne!(ru.names.txt, en.names.txt);
+}
+
+#[test]
+fn the_newer_result_is_reused_also_without_its_own_sidecar() {
+    let env = Env::new("lang-second-bare");
+    talk(&env, &speaking(&env, Some("en")), "english");
+    let mut bare = speaking(&env, Some("ru"));
+    bare.keep_media_info = false;
+    let ru = talk(&env, &bare, "russian");
+    assert!(!ru.skip);
+
+    let again = talk(&env, &bare, "unused");
+
+    assert!(again.skip);
+    assert_eq!(again.names.txt, ru.names.txt);
+}
+
+/// The early check of the subtitle path, before any probe or download.
+fn subs_early_check(env: &Env, settings: &AppSettings, source: &str) -> Option<PathBuf> {
+    let (filename, srt) = subs_file_names(settings, "Clip", DATE, 1, source);
+    env.window()
+        .find_finished_transcript(&subs_request(
+            settings,
+            &env.out,
+            source,
+            &filename,
+            srt.as_deref(),
+        ))
+        .unwrap()
+        .map(|names| names.txt)
+}
+
+#[test]
+fn subtitles_do_not_reuse_or_replace_a_recognition_in_another_language() {
+    let env = Env::new("lang-subs");
+    let url = "https://www.youtube.com/watch?v=mine";
+    let en = speaking(&env, Some("en"));
+    let first = asr_track(&env, &env.window(), &en, "Clip", url, 1, 1, "english").names.txt;
+    let ru = speaking(&env, Some("ru"));
+
+    assert_eq!(subs_early_check(&env, &ru, url), None);
+    let subs = subtitles(&env, &env.window(), &quiet(), &ru, "Clip", url, "subs");
+
+    assert_ne!(subs.file_name(), first.file_name(), "the old result was written over");
+    assert_eq!(read(&first), "english");
+}
+
+#[test]
+fn a_subtitle_result_does_not_depend_on_the_speech_language() {
+    let env = Env::new("lang-subs-own");
+    let url = "https://www.youtube.com/watch?v=mine";
+    let ru = speaking(&env, Some("ru"));
+    // Saved from the manual "en" track: the priority list chose it, not the speech language.
+    let first = subtitles(&env, &env.window(), &quiet(), &ru, "Clip", url, "subs");
+
+    let found = subs_early_check(&env, &ru, url).expect("reused");
+
+    assert_eq!(found.file_name(), first.file_name());
+    let second = subtitles(&env, &env.window(), &quiet(), &ru, "Clip", url, "subs");
+    assert_eq!(second, first);
+}
+
+/// The same audio from another file: the plan takes a free name, then this check.
+#[test]
+fn same_audio_is_not_reused_across_languages_by_the_registry() {
+    let env = Env::new("lang-hash");
+    let auto = speaking(&env, None);
+    let first = talk(&env, &auto, "heard").names.txt;
+    let find = |language| {
+        env.window()
+            .find_same_audio(&env.out, "content-hash-of-source", false, language)
+            .unwrap()
+    };
+    let mut doc: serde_json::Value =
+        serde_json::from_str(&read(&first.with_extension("info.json"))).unwrap();
+    doc["sourceContentHash"] = "content-hash-of-source".into();
+    fs::write(first.with_extension("info.json"), doc.to_string()).unwrap();
+
+    assert_eq!(find(Some("ru")), None);
+    assert_eq!(find(None), Some(first.clone()));
+
+    forget_languages(&env);
+    assert_eq!(find(Some("ru")), Some(first.clone()));
 }

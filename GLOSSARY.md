@@ -75,12 +75,13 @@ Design: `docs/adr/0009-one-output-law-for-every-source.md` (proposed). Tests:
 `src-tauri/src/publish_contract_tests.rs`.
 
 - **Output law** — the one rule for every result name: a file of another source is never written over;
-  a finished result of the same source is reused. Speech recognition (HTTP, local, in-app), subtitles
+  a finished result of the same source and speech language is reused. Speech recognition (HTTP, local, in-app), subtitles
   and OCR all go through it (`output_names`).
 - **Same source** — the same link (tracking parameters dropped; a YouTube link is its video and list
   id) or the same local file, and the same track number. Kept as a hash in `output-owners.json`.
-- **Finished result** — a nonempty `.txt` of this source, plus its `.vtt` when WebVTT is on. Model,
-  language and engine are not part of it: a finished result is reused after they change.
+- **Finished result** — a nonempty `.txt` of this source, plus its `.vtt` when WebVTT is on. Model
+  and engine are not part of it: a finished result is reused after they change. The speech language
+  is: a recognition asked in another language is made anew (`output-owners.json` records it).
 - **Make again** (сделать заново) — the window-only setting `redoExisting`: ignore the finished result;
   the new result gets a free name and the old files stay. REST has no such request.
 - **Same audio** — another source whose audio hash matches; its finished result is reused and the job

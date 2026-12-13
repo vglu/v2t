@@ -1,4 +1,4 @@
-# 0009. One output law for every source; settings are not part of a finished result
+# 0009. One output law for every source; of the settings only the language is part of a result
 
 Status: proposed (card 16). The owner accepts it.
 
@@ -22,14 +22,20 @@ call the same `find_finished` / `plan_transcript`.
   - subtitles: only a result of their own counts; an unknown file is bypassed with a new name;
   - OCR: never "done"; a rerun writes the same name again; only `.txt` is written, a neighbouring
     `.vtt` is checked and never touched.
-- A finished result is "nonempty `.txt` (+ `.vtt` when WebVTT is on)". Model, language and engine are
-  not part of it. After they change, the finished result is reused and the job log says "using existing
+- A finished result is "nonempty `.txt` (+ `.vtt` when WebVTT is on)". Model and engine are not part
+  of it. After they change, the finished result is reused and the job log says "using existing
   transcript (resume)" or "already done"; it does not say that the settings differ (P5). To get a new
   text the user asks to make it again (window) or deletes the file (REST).
+- The speech language is part of it (owner's bug report: a text made with "en" for Russian speech was
+  reported as done for "ru"). A recognition asked in another language, automatic included, is not
+  finished: the new one takes the next name and the old files stay (P5). The owner registry records
+  the language asked for; a result without that record is judged by its `.info.json`, and without
+  either it is reused as before. Subtitles follow their own priority list, so the speech language does
+  not hold their rerun back.
 - Turning WebVTT off keeps the finished result as it is, `.txt` with time stamps and its `.vtt` (P6).
 - Turning WebVTT on makes an own result without `.vtt` unfinished: it is made again under the same
   name and replaces the `.txt`, a hand edit included (P7). Owner decision (11.12.2026): keep this.
-- The duplicate by audio hash (card 76) stays in `job.rs`, outside the law.
+- The duplicate by audio hash (card 76) is asked from `job.rs` and follows the same language rule.
 - Time stamps in the `.txt` with WebVTT on are kept for speech recognition, in-app and subtitles
   (P4); OCR has no times.
 - The speaker label on a marker line (`merge_diarize_turns`) is not changed here; card 89.

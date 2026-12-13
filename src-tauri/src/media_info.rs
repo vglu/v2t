@@ -435,11 +435,31 @@ pub fn build_document_with_asr(
     }
 }
 
+/// A language that was really chosen: automatic is no value (or `auto`, as a REST
+/// caller may send it).
+pub(crate) fn chosen_language(language: Option<&str>) -> Option<String> {
+    language
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.eq_ignore_ascii_case("auto"))
+        .map(str::to_ascii_lowercase)
+}
+
+/// Whether an `.info.json` records a chosen language other than the one asked for
+/// now. Automatic leaves no `language` field, the same as a sidecar without the
+/// information: neither says that the result is in another language.
+pub(crate) fn made_in_another_language(doc: &serde_json::Value, asked: Option<&str>) -> bool {
+    let recorded = doc.get("language").and_then(|l| l.as_str());
+    chosen_language(recorded).is_some_and(|r| chosen_language(asked) != Some(r))
+}
+
 /// Scan `out_dir` for an existing `*.info.json` with the same `sourceContentHash`.
+/// `other_language` tells whether that result (transcript, sidecar) was made with
+/// another language than asked for.
 pub fn find_transcript_by_source_hash(
     out_dir: &Path,
     source_hash: &str,
     export_webvtt: bool,
+    other_language: impl Fn(&Path, &serde_json::Value) -> bool,
 ) -> Result<Option<PathBuf>, String> {
     let want = source_hash.trim().to_ascii_lowercase();
     if want.is_empty() || !out_dir.is_dir() {
@@ -472,7 +492,9 @@ pub fn find_transcript_by_source_hash(
         if existing.trim().to_ascii_lowercase() == want {
             let stem = name.trim_end_matches(".info.json");
             let txt = out_dir.join(format!("{stem}.txt"));
-            if crate::timed_transcript::outputs_complete_for_duplicate(&txt, export_webvtt)? {
+            if !other_language(&txt, &v)
+                && crate::timed_transcript::outputs_complete_for_duplicate(&txt, export_webvtt)?
+            {
                 return Ok(Some(txt));
             }
         }
@@ -496,7 +518,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            find_transcript_by_source_hash(dir.path(), "abc", false).unwrap(),
+            find_transcript_by_source_hash(dir.path(), "abc", false, any).unwrap(),
             None
         );
     }
@@ -514,7 +536,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(
-            find_transcript_by_source_hash(dir.path(), "abc", true).unwrap(),
+            find_transcript_by_source_hash(dir.path(), "abc", true, any).unwrap(),
             None
         );
     }
@@ -530,7 +552,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            find_transcript_by_source_hash(dir.path(), "abc", true).unwrap(),
+            find_transcript_by_source_hash(dir.path(), "abc", true, any).unwrap(),
             None
         );
 
@@ -547,7 +569,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            find_transcript_by_source_hash(dir.path(), "abc", true).unwrap(),
+            find_transcript_by_source_hash(dir.path(), "abc", true, any).unwrap(),
             Some(complete)
         );
     }
@@ -605,5 +627,32 @@ mod tests {
         assert!(raw.contains("Original"));
         assert!(raw.contains("sample_2026-07-29.vtt"));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn any(_: &Path, _: &serde_json::Value) -> bool {
+        false
+    }
+
+    /// The same audio recognised in another language is not the result asked for.
+    #[test]
+    fn same_audio_is_reused_only_in_its_language() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("talk.txt"), "english").unwrap();
+        fs::write(
+            dir.path().join("talk.info.json"),
+            r#"{"sourceContentHash":"abc","language":"en"}"#,
+        )
+        .unwrap();
+        let find = |language| {
+            find_transcript_by_source_hash(dir.path(), "abc", false, |_, doc| {
+                made_in_another_language(doc, language)
+            })
+            .unwrap()
+        };
+
+        assert_eq!(find(Some("ru")), None);
+        assert_eq!(find(None), None);
+        assert_eq!(find(Some("auto")), None);
+        assert_eq!(find(Some("en")), Some(dir.path().join("talk.txt")));
     }
 }
