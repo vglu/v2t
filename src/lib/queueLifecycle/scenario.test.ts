@@ -92,6 +92,22 @@ describe("setScenarioForPending", () => {
   });
 });
 
+describe("setScenarioForPending without a run", () => {
+  it("leaves a downloaded and a finished record as they are", async () => {
+    const h = harness();
+    const text = { scenario: "text" as const };
+    await h.seed(
+      row("pending", "pending", "pending", text),
+      row("downloaded", "done", "pending", { ...text, artifact: artifact("downloaded") }),
+      row("ready", "done", "done", text),
+    );
+
+    h.queue.setScenarioForPending("summary");
+
+    expect(h.items().map((it) => it.scenario)).toEqual(["summary", "text", "text"]);
+  });
+});
+
 describe("what a record lacks, before the start", () => {
   it("is logged with its code, row by row", async () => {
     const h = harness();

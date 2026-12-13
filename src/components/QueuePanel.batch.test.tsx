@@ -438,6 +438,20 @@ describe("QA of card 138", () => {
     ).toEqual([false, false]);
   });
 
+  it.each([1, 2])("a start of %i keeps the summary asked for while no service is set up", async (count) => {
+    stored = ["one", "two"].slice(0, count).map((id) => record(id, { scenario: "summary" }));
+    await open(local);
+
+    await click(startButton());
+
+    expect(started()).toHaveLength(count);
+    await act(() => new Promise<void>((r) => setTimeout(r, 500)));
+    const saved = calls("save_ui_queue").slice(-1)[0];
+    expect(JSON.stringify(saved)).toContain('"scenario":"summary"');
+    expect(JSON.stringify(saved)).not.toContain('"scenario":"text"');
+    expect(screen.getByTestId("queue-log")).toHaveTextContent(/summary/i);
+  });
+
   it("the banner of the summary chip does not add summaries to the run", async () => {
     const acquire = held();
     stored = [record("one"), record("two")];

@@ -832,6 +832,8 @@ export function QueuePanel({
     // A model that is not set up is sent nothing: no question about it.
     let summary =
       briefServiceReady(settings) && pending.some((it) => it.scenario === "summary");
+    // Only this answer takes a summary away: a service that is not set up does not.
+    let textsChosen = false;
     const sources = pending.map((it) => it.source);
     const speechStays = recognisedHere(pending, settings);
     const lines = sendLines(settings, sources, summary);
@@ -841,14 +843,15 @@ export function QueuePanel({
       if (answer === "cancel") return;
       if (answer === "textsOnly") {
         queue.setScenario(pending.map((it) => it.id), "text");
+        textsChosen = true;
         summary = false;
       }
     }
     // What was asked about; the switch can still be flipped while the consent is read.
     const ids = pending.map((it) => it.id);
-    const withSummary = summary
-      ? pending.filter((it) => it.scenario === "summary").map((it) => it.id)
-      : [];
+    const withSummary = textsChosen
+      ? []
+      : pending.filter((it) => it.scenario === "summary").map((it) => it.id);
     if (!(await consent.ensure(settings, sources, { summary, speechStays }))) return;
     queue.setScenario(withSummary, "summary");
     queue.setScenario(
