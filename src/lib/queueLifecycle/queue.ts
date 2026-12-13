@@ -433,14 +433,18 @@ export function createQueue(ports: QueuePorts): Queue {
       }
     },
 
-    add(sources, language, scenario = "text") {
+    add(sources, language, scenario = "text", group) {
       const finished = new Map(
         items.filter((it) => it.transcribe.status === "done").map((it) => [it.source, it.id]),
       );
       const existing = [...new Set(sources.flatMap((s) => finished.get(s.source) ?? []))];
       const createdAt = Date.now();
-      const rows = sources
-        .filter((source) => !finished.has(source.source))
+      const fresh = sources.filter((source) => !finished.has(source.source));
+      const shared =
+        group && fresh.length > 1
+          ? { groupId: ports.newId(), ...(group.title && { groupTitle: group.title }) }
+          : undefined;
+      const rows = fresh
         .map((source): QueueItem => {
           const unsupported = source.kind === "url" && isUnsupportedMediaUrl(source.source);
           return {
@@ -448,7 +452,8 @@ export function createQueue(ports: QueuePorts): Queue {
             id: ports.newId(),
             createdAt,
             language,
-            scenario,
+            scenario: (shared && group?.scenario) || scenario,
+            ...shared,
             acquire: unsupported ? stage("unsupported", "Unsupported") : stage("pending"),
             transcribe: unsupported ? stage("cancelled", "Cancelled") : stage("pending"),
           };

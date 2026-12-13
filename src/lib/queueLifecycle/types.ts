@@ -119,6 +119,9 @@ export type QueuePorts = {
 
 export type NewSource = Pick<QueueItem, "kind" | "source" | "displayLabel">;
 
+/** The sources are one job, if more than one row comes of them. */
+export type NewGroup = { title?: string; scenario?: Scenario };
+
 export type BackendEvent =
   | {
       type: "playlistResolved";
@@ -179,7 +182,12 @@ export interface Queue {
   getSnapshot(): QueueSnapshot;
   load(): Promise<void>;
   /** A source a finished row already has is not added again (see `redo`). */
-  add(sources: NewSource[], language: string | null, scenario?: Scenario): AddResult;
+  add(
+    sources: NewSource[],
+    language: string | null,
+    scenario?: Scenario,
+    group?: NewGroup,
+  ): AddResult;
   setLanguage(itemId: string, language: string | null): Outcome;
   /** For the unfinished rows saved without a scenario; call once the settings are read. */
   applyDefaultScenario(scenario: Scenario): void;

@@ -32,6 +32,6 @@ export default defineConfig(async () => ({
     // Style tests read the style sheets as text; without this they arrive empty.
     css: { include: [/\?raw$/] },
     // Card 128: in unit tests the lazily loaded screens are imported statically.
-    alias: [{ find: /^\.\/lazyScreens$/, replacement: "/src/test/eagerScreens.ts" }],
+    alias: [{ find: /^\.\.?\/lazyScreens$/, replacement: "/src/test/eagerScreens.ts" }],
   },
 }));

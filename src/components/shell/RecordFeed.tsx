@@ -4,10 +4,12 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { feedEntries, subtaskTally, type Tally, tally } from "../../lib/jobs";
 import { recordTitle } from "../../lib/queueLifecycle/queue";
 import type { QueueItem } from "../../types/queue";
 import { trapTab } from "../Modal";
@@ -22,6 +24,56 @@ type ItemProps = {
   percent: number | undefined;
   onSelect: (id: string) => void;
 };
+
+/** "17 of 123 done · 1 failed", for a job and for the videos of a playlist. */
+function JobState({ total, done, failed, running }: Tally) {
+  const { t } = useTranslation("shell");
+  const untouched = done + failed + running === 0;
+  return (
+    <>
+      <span>{untouched ? t("job.not_started") : t("job.progress", { done, total })}</span>
+      {failed > 0 ? (
+        <span className="state-label state--error">{t("job.failed", { count: failed })}</span>
+      ) : null}
+    </>
+  );
+}
+
+type JobProps = Tally & {
+  id: string;
+  title: string | undefined;
+  current: boolean;
+  onSelect: (id: string) => void;
+};
+
+/** A job of several records is one row (card 139). */
+const FeedJob = memo(function FeedJob({ id, title, current, onSelect, ...state }: JobProps) {
+  const { t } = useTranslation("shell");
+  const { total, done, failed, running } = state;
+  const name = title || t("job.files", { count: total });
+  const status = running ? "running" : failed ? "error" : done === total ? "done" : "pending";
+  return (
+    <li className="feed-row" data-testid="queue-row">
+      <button
+        type="button"
+        className="feed-item"
+        data-record={id}
+        aria-current={current ? "true" : undefined}
+        title={name}
+        onClick={() => onSelect(id)}
+      >
+        <span className={`feed-glyph state--${status}`}>
+          <StatusMark status={status} />
+        </span>
+        <span className="feed-title">{name}</span>
+        <span className="feed-meta">
+          <span>{t("job.records", { count: total })}</span>
+          <JobState {...state} />
+        </span>
+      </button>
+    </li>
+  );
+});
 
 /** One row of the feed. Memoised: typing elsewhere must not redraw 500 of them. */
 const FeedItem = memo(function FeedItem({ item, current, percent, onSelect }: ItemProps) {
@@ -53,6 +105,7 @@ const FeedItem = memo(function FeedItem({ item, current, percent, onSelect }: It
             {t(`status.${status}`)}
           </span>
           {percent !== undefined ? <span>{percent}%</span> : null}
+          {item.subtasks?.length ? <JobState {...subtaskTally(item)} /> : null}
           <span className="feed-kind" data-testid="feed-kind" title={t(`feed.kind_${item.kind}`)}>
             <span aria-hidden="true">{item.kind === "url" ? "↗" : "▭"}</span>
             <span className="sr-only">{t(`feed.kind_${item.kind}`)}</span>
@@ -133,6 +186,7 @@ export function RecordFeed({
   const selectRef = useRef(onSelect);
   selectRef.current = onSelect;
   const select = useCallback((id: string) => selectRef.current(id), []);
+  const entries = useMemo(() => feedEntries(items), [items]);
 
   function onKeyDown(event: KeyboardEvent<HTMLElement>) {
     if (modal && event.key === "Escape") {
@@ -143,14 +197,14 @@ export function RecordFeed({
     if (modal && sheet.current) trapTab(event, sheet.current);
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
     const from = (event.target as HTMLElement).dataset.record;
-    const index = items.findIndex((it) => it.id === from);
+    const index = entries.findIndex((it) => it.key === from);
     if (index < 0) return;
     event.preventDefault();
-    const next = items[index + (event.key === "ArrowDown" ? 1 : -1)];
+    const next = entries[index + (event.key === "ArrowDown" ? 1 : -1)];
     if (!next) return;
-    sheet.current?.querySelector<HTMLElement>(`[data-record="${next.id}"]`)?.focus();
+    sheet.current?.querySelector<HTMLElement>(`[data-record="${next.key}"]`)?.focus();
     // In the sheet the arrows only move: choosing would close it.
-    if (!modal) onSelect(next.id);
+    if (!modal) onSelect(next.key);
   }
 
   return (
@@ -187,15 +241,26 @@ export function RecordFeed({
           </div>
         ) : (
           <ul className="feed-list">
-            {items.map((item) => (
-              <FeedItem
-                key={item.id}
-                item={item}
-                current={item.id === selectedId}
-                percent={percents[item.id]}
-                onSelect={select}
-              />
-            ))}
+            {entries.map((entry) =>
+              "job" in entry ? (
+                <FeedJob
+                  key={entry.key}
+                  id={entry.key}
+                  title={entry.job.title}
+                  {...tally(entry.job.records)}
+                  current={entry.key === selectedId}
+                  onSelect={select}
+                />
+              ) : (
+                <FeedItem
+                  key={entry.key}
+                  item={entry.item}
+                  current={entry.key === selectedId}
+                  percent={percents[entry.key]}
+                  onSelect={select}
+                />
+              ),
+            )}
           </ul>
         )}
         <p className="feed-hint">{t("feed.hint")}</p>

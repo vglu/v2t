@@ -430,7 +430,7 @@
       "choose": "Вибрати мову",
       "run": "Почати розшифровку знову"
     },
-    "details":"Подробиці",
+    "details": "Подробиці",
     "reason": {
       "forbidden": "Сайт не віддав файл. Зачекайте кілька хвилин і повторіть або увійдіть на сайт у налаштуваннях.",
       "rateLimited": "Сайт просить не поспішати. Зачекайте годину й повторіть.",
@@ -617,5 +617,21 @@
     "mismatch": "Вибрано мову «{{language}}», а назви файлів здебільшого кирилицею.",
     "detect": "Визначати мову автоматично",
     "with_channel": "{{start}} + випуски каналу"
+  },
+  "job": {
+    "records_one": "{{count}} запис",
+    "records_few": "{{count}} записи",
+    "records_many": "{{count}} записів",
+    "records_other": "{{count}} запису",
+    "files_one": "{{count}} файл",
+    "files_few": "{{count}} файли",
+    "files_many": "{{count}} файлів",
+    "files_other": "{{count}} файлу",
+    "failed_one": "{{count}} не вдалася",
+    "failed_few": "{{count}} не вдалися",
+    "failed_many": "{{count}} не вдалося",
+    "failed_other": "{{count}} не вдалося",
+    "progress": "готово {{done}} з {{total}}",
+    "not_started": "не розпочато"
   }
 }

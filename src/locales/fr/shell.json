@@ -351,7 +351,7 @@
       "choose": "Choisir la langue",
       "run": "Reconvertir en texte"
     },
-    "details":"Détails",
+    "details": "Détails",
     "reason": {
       "forbidden": "Le site a refusé de donner le fichier. Attendez quelques minutes et réessayez, ou connectez-vous au site dans les réglages.",
       "rateLimited": "Le site demande de ralentir. Attendez une heure et réessayez.",
@@ -617,5 +617,21 @@
     "mismatch": "La langue choisie est {{language}}, mais la plupart des noms de fichiers sont en cyrillique.",
     "detect": "Détecter la langue automatiquement",
     "with_channel": "{{start}} + épisodes de la chaîne"
+  },
+  "job": {
+    "records_one": "{{count}} enregistrement",
+    "records_few": "{{count}} enregistrements",
+    "records_many": "{{count}} enregistrements",
+    "records_other": "{{count}} enregistrements",
+    "files_one": "{{count}} fichier",
+    "files_few": "{{count}} fichiers",
+    "files_many": "{{count}} fichiers",
+    "files_other": "{{count}} fichiers",
+    "failed_one": "{{count}} en échec",
+    "failed_few": "{{count}} en échec",
+    "failed_many": "{{count}} en échec",
+    "failed_other": "{{count}} en échec",
+    "progress": "{{done}} sur {{total}} terminés",
+    "not_started": "pas commencé"
   }
 }

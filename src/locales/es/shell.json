@@ -351,7 +351,7 @@
       "choose": "Elegir idioma",
       "run": "Convertir a texto de nuevo"
     },
-    "details":"Detalles",
+    "details": "Detalles",
     "reason": {
       "forbidden": "El sitio se negó a entregar el archivo. Espera unos minutos y vuelve a intentarlo, o inicia sesión en el sitio en Ajustes.",
       "rateLimited": "El sitio pide ir más despacio. Espera una hora y vuelve a intentarlo.",
@@ -617,5 +617,21 @@
     "mismatch": "El idioma elegido es {{language}}, pero la mayoría de los nombres de archivo están en cirílico.",
     "detect": "Detectar el idioma automáticamente",
     "with_channel": "{{start}} + episodios del canal"
+  },
+  "job": {
+    "records_one": "{{count}} grabación",
+    "records_few": "{{count}} grabaciones",
+    "records_many": "{{count}} grabaciones",
+    "records_other": "{{count}} grabaciones",
+    "files_one": "{{count}} archivo",
+    "files_few": "{{count}} archivos",
+    "files_many": "{{count}} archivos",
+    "files_other": "{{count}} archivos",
+    "failed_one": "{{count}} con error",
+    "failed_few": "{{count}} con error",
+    "failed_many": "{{count}} con error",
+    "failed_other": "{{count}} con error",
+    "progress": "{{done}} de {{total}} listas",
+    "not_started": "sin empezar"
   }
 }

@@ -105,6 +105,10 @@ export type QueueItem = {
   /** Path or URL — passed to backend pipeline later */
   source: string;
   displayLabel: string;
+  /** The job the record was added with (card 139): the same for all added in one go. */
+  groupId?: string;
+  /** The name of that job: a folder or a channel. Without one it is told by its size. */
+  groupTitle?: string;
   /** When the record was added, epoch ms. Older saved queues have none. */
   createdAt?: number;
   /** Where the speech was recognised, as the run that wrote the text had it. */

@@ -12,6 +12,7 @@ import {
   sendLines,
 } from "../lib/addInput";
 import { GPU_FALLBACK_MARK, redactSecrets } from "../lib/errorCatalog";
+import { feedEntries, folderName, jobKey } from "../lib/jobs";
 import {
   briefFromTranscript,
   openSessionLog,
@@ -39,10 +40,11 @@ import {
 import { briefServiceReady, isLocalAddress } from "../lib/briefService";
 import { createQueue, recordTitle } from "../lib/queueLifecycle/queue";
 import { tauriStages, tauriStore } from "../lib/queueLifecycle/tauriAdapter";
-import type { NewSource, Outcome, QueueLogEntry } from "../lib/queueLifecycle/types";
+import type { NewGroup, NewSource, Outcome, QueueLogEntry } from "../lib/queueLifecycle/types";
 import type { JobProgressSnapshot, QueueItem, Scenario, SubtaskStatus } from "../types/queue";
 import { itemStatus } from "../types/queue";
 import type { AppSettings } from "../types/settings";
+import { JobScreen, LazyBoundary, ServiceSetup } from "../lazyScreens";
 import { useBatchConfirm } from "./BatchConfirm";
 import { Modal } from "./Modal";
 import { QueueLoadError } from "./QueueLoadError";
@@ -59,7 +61,6 @@ import {
   type SkipReport,
 } from "./shell/AddScreen";
 import { processingOf, waitsForConsent } from "./shell/processing";
-import { ServiceSetup } from "./ServiceSetup";
 import { RecordFeed } from "./shell/RecordFeed";
 import { type RecordPrimary, RecordView } from "./shell/RecordView";
 import type { ComponentsStore } from "../lib/useComponents";
@@ -245,7 +246,8 @@ export function QueuePanel({
   const [brokenSaved, setBrokenSaved] = useState<{ file: string; count: number | null } | null>(
     null,
   );
-  /** The chosen record, "new" for the add screen; null until the user chooses. */
+  /** The chosen record or job (`jobKey`), "new" for the add screen; null until
+   * the user chooses. */
   const [choice, setChoice] = useState<string | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [confirmingClear, setConfirmingClear] = useState(false);
@@ -266,6 +268,10 @@ export function QueuePanel({
   const [fileSummary, setFileSummary] = useState<
     { state: "running" } | { state: "done"; path: string } | { state: "failed"; text: string } | null
   >(null);
+  /** The job of the last add: what was said about that add is read on its screen. */
+  const [addedJob, setAddedJob] = useState<string | null>(null);
+  /** The scenario switch as it was pressed here; a job starts as text without that. */
+  const pickedScenario = useRef<Scenario | null>(null);
   /** A second press while the first is still being taken in adds nothing. */
   const submitting = useRef(false);
   const choiceRef = useRef<string | null>(null);
@@ -338,14 +344,25 @@ export function QueuePanel({
   }, [settings.generateBrief]);
 
   const addItems = useCallback(
-    /** `behind`: an open record stays on the screen. */
-    (incoming: NewSource[], behind = false) => {
-      const { added, existing } = queue.add(incoming, batchLanguage, scenario);
+    /** `behind`: an open record stays on the screen. `group`: several records
+     * of it are one job, and its screen is opened. */
+    (incoming: NewSource[], behind = false, group?: NewGroup) => {
+      const { added, existing } = queue.add(
+        incoming,
+        batchLanguage,
+        scenario,
+        group && { scenario: pickedScenario.current ?? "text", ...group },
+      );
       setExistingIds(existing);
-      const open = queue.getSnapshot().items.some((it) => it.id === choiceRef.current);
-      if (behind && open) setDroppedBehind((count) => count + added.length);
+      const rows = queue.getSnapshot().items;
+      const job = rows.find((it) => it.id === added[0])?.groupId;
+      setAddedJob(job ?? null);
+      const open = feedEntries(rows).some((entry) => entry.key === choiceRef.current);
+      if (job) setChoice(jobKey(job));
+      else if (behind && open) setDroppedBehind((count) => count + added.length);
       // What was just added is shown on the add screen, ready to start.
       else setChoice("new");
+      return { added, job };
     },
     [batchLanguage, queue, scenario],
   );
@@ -369,7 +386,7 @@ export function QueuePanel({
             source,
             displayLabel: fileBasenameNoExt(source),
           }));
-          addItems(incoming, true);
+          addItems(incoming, true, {});
           appendLog(t("msg.added_paths_drop", { count: incoming.length }));
           return;
         }
@@ -400,6 +417,13 @@ export function QueuePanel({
             displayLabel: fileBasenameNoExt(source),
           })),
           true,
+          // One folder dropped gives the job its name.
+          {
+            title:
+              paths.length === 1 && !expanded.files.includes(paths[0])
+                ? folderName(plainPath(paths[0]))
+                : undefined,
+          },
         );
         appendLog(t("msg.added_paths_drop", { count: expanded.files.length }));
       })();
@@ -620,26 +644,35 @@ export function QueuePanel({
     const lines = links.map((link) =>
       playlistKind(link) === "videoInList" && !wholePlaylist ? oneVideo(link) : link,
     );
-    if (lines.length === 0) return;
+    if (lines.length === 0) return [];
 
-    const toAdd: Array<{
-      kind: "url";
-      source: string;
-      displayLabel: string;
-    }> = [];
+    let toAdd: NewSource[] = [];
+    const added: string[] = [];
+    let channelJob: string | undefined;
+    const addLinks = (incoming: NewSource[], group?: NewGroup) => {
+      if (incoming.length === 0) return;
+      const taken = addItems(incoming, false, group);
+      added.push(...taken.added);
+      channelJob = taken.job ?? channelJob;
+      appendLog(t("msg.added_urls", { count: incoming.length }));
+    };
 
     for (const source of lines) {
       if (isCastboxChannelUrl(source)) {
         appendLog(t("msg.expanding_castbox", { url: shortLabel(source, 64) }));
         try {
           const ch = await resolveCastboxChannel(source);
-          for (const ep of ch.episodes) {
-            toAdd.push({
+          // A channel is a job of its own; the links before it go first.
+          addLinks(toAdd);
+          toAdd = [];
+          addLinks(
+            ch.episodes.map((ep) => ({
               kind: "url",
               source: ep.url,
               displayLabel: ep.title.trim() || shortLabel(ep.url),
-            });
-          }
+            })),
+            { title: ch.title.trim() || undefined },
+          );
           appendLog(
             t("msg.expanded_castbox", {
               title: ch.title,
@@ -659,11 +692,12 @@ export function QueuePanel({
       });
     }
 
-    if (toAdd.length === 0) return;
-    addItems(toAdd);
-    appendLog(t("msg.added_urls", { count: toAdd.length }));
+    addLinks(toAdd);
+    if (channelJob) setChoice(jobKey(channelJob));
+    if (added.length === 0) return added;
     setUrlDraft(notLinks.join("\n"));
     setWholePlaylist(false);
+    return added;
   }
 
   /** One press at a time, until the work is done or says it is under way. */
@@ -718,6 +752,7 @@ export function QueuePanel({
     });
 
   function chooseScenario(next: Scenario) {
+    pickedScenario.current = next;
     setScenario(next);
     queue.setScenarioForPending(next);
   }
@@ -752,6 +787,8 @@ export function QueuePanel({
         source,
         displayLabel: fileBasenameNoExt(source),
       })),
+      false,
+      { title: folderName(plainPath(dir.trim())) },
     );
     appendLog(t("msg.enqueued_folder", { count: files.length }));
   }
@@ -802,6 +839,8 @@ export function QueuePanel({
         source,
         displayLabel: fileBasenameNoExt(source),
       })),
+      false,
+      {},
     );
     appendLog(t("msg.added_files_picker", { count: list.length }));
   }
@@ -1257,7 +1296,12 @@ export function QueuePanel({
 
   // ── What the screen shows ──────────────────────────────────────────────────
   // The add screen until a record of the feed is chosen.
-  const selected = items.find((it) => it.id === choice);
+  const entries = feedEntries(items);
+  const chosenJob = entries.flatMap((e) => ("job" in e && e.key === choice ? [e.job] : []))[0];
+  // A job that shrank to one record is that record.
+  const selected = items.find(
+    (it) => it.id === choice || (!chosenJob && it.groupId && choice === jobKey(it.groupId)),
+  );
   const startable = items.some(canStart);
   /** Added and not started: the list of the add screen. */
   const listed = items.filter(
@@ -1422,6 +1466,7 @@ export function QueuePanel({
   // A record the run holds has "Stop" on itself: no dead Start under it. And
   // no pale Start with nothing to start; what is lacking is still said.
   const barButton =
+    chosenJob ||
     !selected ||
     ownWayOn ||
     // Nor on a failed one while a run goes on: its way on is "Retry", after the run.
@@ -1467,6 +1512,18 @@ export function QueuePanel({
     </div>
   );
 
+  const existingNotices = existing.map((it) => (
+    <div className="exists-notice" role="status" key={it.id}>
+      <p>{tShell("exists.body", { title: recordTitle(it) })}</p>
+      <button type="button" onClick={() => choose(it.id)}>
+        {tShell("exists.open")}
+      </button>
+      <button type="button" disabled={queueRunning} onClick={() => redoRecord(it.id)}>
+        {tShell("exists.redo")}
+      </button>
+    </div>
+  ));
+
   return (
     <section
       className="queue-panel shell"
@@ -1477,11 +1534,13 @@ export function QueuePanel({
       {batch.dialog}
       {consent.dialog}
       {setup ? (
-        <ServiceSetup
-          settings={settings}
-          onDone={(next) => void finishSetup(next)}
-          onClose={() => setSetup(null)}
-        />
+        <LazyBoundary>
+          <ServiceSetup
+            settings={settings}
+            onDone={(next) => void finishSetup(next)}
+            onClose={() => setSetup(null)}
+          />
+        </LazyBoundary>
       ) : null}
       {dragging ? <DropOverlay /> : null}
       {confirmingClear ? (
@@ -1526,7 +1585,7 @@ export function QueuePanel({
 
       <RecordFeed
         items={items}
-        selectedId={selected?.id ?? null}
+        selectedId={chosenJob ? jobKey(chosenJob.id) : (selected?.id ?? null)}
         percents={percents}
         onSelect={choose}
         onNew={() => choose("new")}
@@ -1565,7 +1624,7 @@ export function QueuePanel({
           </div>
         ) : null}
 
-        {selected && droppedBehind > 0 ? (
+        {(selected || chosenJob) && droppedBehind > 0 ? (
           <div className="exists-notice" role="status">
             <p>{tShell("add.dropped", { count: droppedBehind })}</p>
             <button type="button" onClick={() => choose("new")}>
@@ -1575,24 +1634,14 @@ export function QueuePanel({
         ) : null}
 
         {/* The add screen stays mounted: what was typed is not lost. */}
-        <div className="add-screen" hidden={selected !== undefined}>
+        <div className="add-screen" hidden={selected !== undefined || chosenJob !== undefined}>
           <header className="queue-intro">
             {items.length === 0 ? <Wave /> : null}
             <h2>{title}</h2>
             <p>{tShell("add.tagline")}</p>
           </header>
 
-          {existing.map((it) => (
-            <div className="exists-notice" role="status" key={it.id}>
-              <p>{tShell("exists.body", { title: recordTitle(it) })}</p>
-              <button type="button" onClick={() => choose(it.id)}>
-                {tShell("exists.open")}
-              </button>
-              <button type="button" disabled={queueRunning} onClick={() => redoRecord(it.id)}>
-                {tShell("exists.redo")}
-              </button>
-            </div>
-          ))}
+          {existingNotices}
 
           <ScenarioSwitch
             value={scenario}
@@ -1796,6 +1845,24 @@ export function QueuePanel({
           {notReady ? null : actionsRow}
         </div>
 
+        {chosenJob ? (
+          <LazyBoundary>
+              <JobScreen
+                key={chosenJob.id}
+                job={chosenJob}
+                onOpen={choose}
+                notices={
+                  addedJob === chosenJob.id ? (
+                    <>
+                      {existingNotices}
+                      {skipped ? <SkippedNotice report={skipped} /> : null}
+                    </>
+                  ) : null
+                }
+              />
+          </LazyBoundary>
+        ) : null}
+
         {selected ? (
           <RecordView
             key={selected.id}
@@ -1847,7 +1914,10 @@ export function QueuePanel({
         ) : null}
 
         {failedUrlCount > 0 ? (
-          <details className="broken-links-save" hidden={selected !== undefined}>
+          <details
+            className="broken-links-save"
+            hidden={selected !== undefined || chosenJob !== undefined}
+          >
             <summary>{tShell("add.advanced")}</summary>
             <p className="hint">{t("broken_links.where")}</p>
             <button
@@ -1886,7 +1956,8 @@ export function QueuePanel({
               ? "queue-run-row batch-bar batch-bar--pinned"
               : "queue-run-row batch-bar"
           }
-          hidden={!queueRunning && !barButton}
+          // A job has its own start and stop on its screen.
+          hidden={chosenJob !== undefined || (!queueRunning && !barButton)}
         >
           {/* What leaves this computer is read with the button, right above it. */}
           {barButton && !notReady ? (
