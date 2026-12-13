@@ -13,6 +13,7 @@ import type { QueueItem } from "../../types/queue";
 import { trapTab } from "../Modal";
 import { shownStatus } from "./processing";
 import { StatusMark, Wave } from "./StatusMark";
+import { plainPath } from "../../lib/plainPath";
 
 type ItemProps = {
   item: QueueItem;
@@ -34,7 +35,7 @@ const FeedItem = memo(function FeedItem({ item, current, percent, onSelect }: It
         className="feed-item"
         data-record={item.id}
         aria-current={current ? "true" : undefined}
-        title={`${title}\n${item.source}`}
+        title={`${title}\n${plainPath(item.source)}`}
         onClick={() => onSelect(item.id)}
       >
         <span className={`feed-glyph state--${status}`}>

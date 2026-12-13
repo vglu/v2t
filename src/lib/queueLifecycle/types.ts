@@ -185,6 +185,8 @@ export interface Queue {
   applyDefaultScenario(scenario: Scenario): void;
   /** For the rows no stage has started on. */
   setScenarioForPending(scenario: Scenario): void;
+  /** What these rows are to get; a finished text keeps what it has. */
+  setScenario(ids: readonly string[], scenario: Scenario): void;
   /** `only` limits the run to these rows. */
   start(
     settings: AppSettings,

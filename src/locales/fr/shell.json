@@ -590,5 +590,31 @@
       "setup": "Ouvrir les réglages",
       "summary": "Choisir un service"
     }
+  },
+  "batch": {
+    "texts_one": "Obtenir les textes : {{count}} élément",
+    "texts_few": "Obtenir les textes : {{count}} éléments",
+    "texts_many": "Obtenir les textes : {{count}} éléments",
+    "texts_other": "Obtenir les textes : {{count}} éléments",
+    "summaries_one": "Textes et résumés : {{count}} élément",
+    "summaries_few": "Textes et résumés : {{count}} éléments",
+    "summaries_many": "Textes et résumés : {{count}} éléments",
+    "summaries_other": "Textes et résumés : {{count}} éléments",
+    "title_one": "Lancer {{count}} élément ?",
+    "title_few": "Lancer {{count}} éléments ?",
+    "title_many": "Lancer {{count}} éléments ?",
+    "title_other": "Lancer {{count}} éléments ?",
+    "send_one": "Envoyer {{count}}",
+    "send_few": "Envoyer {{count}}",
+    "send_many": "Envoyer {{count}}",
+    "send_other": "Envoyer {{count}}",
+    "language_all_one": "Utiliser cette langue pour {{count}} élément",
+    "language_all_few": "Utiliser cette langue pour les {{count}} éléments",
+    "language_all_many": "Utiliser cette langue pour les {{count}} éléments",
+    "language_all_other": "Utiliser cette langue pour les {{count}} éléments",
+    "cancel": "Annuler",
+    "texts_only": "Les textes seuls, résumés plus tard",
+    "mismatch": "La langue choisie est {{language}}, mais la plupart des noms de fichiers sont en cyrillique.",
+    "detect": "Détecter la langue automatiquement"
   }
 }

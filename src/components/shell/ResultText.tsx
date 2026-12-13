@@ -16,6 +16,7 @@ import {
 } from "../../lib/transcriptText";
 import type { QueueItem } from "../../types/queue";
 import type { AppSettings } from "../../types/settings";
+import { plainPath } from "../../lib/plainPath";
 
 /** Paragraphs added to the page at a time, so a long text does not hold it up. */
 const BATCH = 60;
@@ -174,7 +175,7 @@ export function ResultText({
   ) : null;
 
   if (gone) {
-    const { name, folder } = nameAndFolder(path);
+    const { name, folder } = nameAndFolder(plainPath(path));
     return (
       <div className="result">
         {problemNote}
@@ -297,7 +298,7 @@ export function ResultText({
         <p className="record-note">{t("result.loading")}</p>
       )}
       <p className="record-note">
-        {t("record.saved_as")} <span className="record-path">{path}</span>
+        {t("record.saved_as")} <span className="record-path">{plainPath(path)}</span>
       </p>
     </div>
   );

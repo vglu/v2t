@@ -47,7 +47,12 @@ import {
 import { defaultAppSettings } from "../types/settings";
 import type { QueueItem } from "../types/queue";
 
-const settings = { ...defaultAppSettings, outputDir: "C:\\out" };
+// Several records are started here: a service on this computer, so nothing asks first (card 138).
+const settings = {
+  ...defaultAppSettings,
+  outputDir: "C:\\out",
+  apiBaseUrl: "http://127.0.0.1:1/v1",
+};
 
 const row = (id: string, extra: Partial<QueueItem> = {}): QueueItem => ({
   id,

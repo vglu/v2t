@@ -471,6 +471,10 @@ export function createQueue(ports: QueuePorts): Queue {
       );
     },
 
+    setScenario(ids, scenario) {
+      setScenario(scenario, (it) => ids.includes(it.id) && it.transcribe.status !== "done");
+    },
+
     setLanguage(itemId, language) {
       const item = find(itemId);
       if (

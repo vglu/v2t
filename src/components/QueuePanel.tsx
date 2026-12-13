@@ -8,6 +8,7 @@ import {
   oneVideo,
   playlistKind,
   readLinks,
+  type SendLine,
   sendLines,
 } from "../lib/addInput";
 import { GPU_FALLBACK_MARK, redactSecrets } from "../lib/errorCatalog";
@@ -23,10 +24,13 @@ import {
 import {
   fileBasenameNoExt,
   isCastboxChannelUrl,
+  isUnsupportedMediaUrl,
   newJobId,
   shortLabel,
 } from "../lib/queueUtils";
+import { plainPath } from "../lib/plainPath";
 import { SPEECH_LANGUAGE_OPTIONS } from "../lib/speechLanguages";
+import { speechMismatch } from "../lib/speechMismatch";
 import {
   confirmBriefPrivacy,
   quickToggleBrief,
@@ -39,6 +43,7 @@ import type { NewSource, Outcome, QueueLogEntry } from "../lib/queueLifecycle/ty
 import type { JobProgressSnapshot, QueueItem, Scenario, SubtaskStatus } from "../types/queue";
 import { itemStatus } from "../types/queue";
 import type { AppSettings } from "../types/settings";
+import { useBatchConfirm } from "./BatchConfirm";
 import { Modal } from "./Modal";
 import { QueueLoadError } from "./QueueLoadError";
 import { useSendConsent } from "./SendConsent";
@@ -160,6 +165,9 @@ function joinPaths(a: string, b: string): string {
   return `${left}\\${right}`;
 }
 
+/** Whether pressing Start would send anything off this computer. */
+const sendsOut = (lines: readonly SendLine[]) => lines.some((line) => "to" in line);
+
 /** Leftover snapshots of the download phase, not of the transcription. */
 const DOWNLOAD_PHASES = new Set(["yt-dlp", "yt-dlp-video", "ffmpeg", "audio-save", "prepare"]);
 
@@ -210,6 +218,7 @@ export function QueuePanel({
   const { t } = useTranslation("queue");
   const { t: tShell } = useTranslation("shell");
   const consent = useSendConsent(onOpenEngineSettings);
+  const batch = useBatchConfirm();
   /** The window that chooses the summary service; the record it was asked from. */
   const [setup, setSetup] = useState<{ itemId?: string } | null>(null);
   /** The settings as they are now, for work that ends long after it began. */
@@ -289,7 +298,7 @@ export function QueuePanel({
 
   const appendLog = useCallback((words: string) => {
     // The log is a detail too: keys and tokens stay out of it and of its file.
-    const line = redactSecrets(words);
+    const line = plainPath(redactSecrets(words));
     const ts = new Date().toISOString().slice(11, 19);
     const formatted = `[${ts}] ${line}`;
     setLogLines((prev) => {
@@ -717,6 +726,12 @@ export function QueuePanel({
     for (const item of listed) queue.setLanguage(item.id, next);
   }
 
+  /** Card 138: the language heard by detection, for the records it looks wrong for. */
+  function detectFor(records: readonly QueueItem[]) {
+    if (records.some((it) => it.language === batchLanguage)) setBatchLanguage(null);
+    for (const item of records) queue.setLanguage(item.id, null);
+  }
+
   async function addFolder() {
     const dir = await open({ directory: true, multiple: false });
     if (typeof dir !== "string" || !dir.trim()) return;
@@ -813,14 +828,25 @@ export function QueuePanel({
       return;
     }
     // A model that is not set up is sent nothing: no question about it.
-    const summary =
+    let summary =
       briefServiceReady(settings) && pending.some((it) => it.scenario === "summary");
     const sources = pending.map((it) => it.source);
     const speechStays = recognisedHere(pending, settings);
+    const lines = sendLines(settings, sources, summary);
+    if (pending.length > 1 && sendsOut(lines)) {
+      const textsOnly = lines.every((line) => !("to" in line) || line.key === "summaryGoes");
+      const answer = await batch.ask(pending.length, lines, textsOnly);
+      if (answer === "cancel") return;
+      if (answer === "textsOnly") {
+        queue.setScenario(pending.map((it) => it.id), "text");
+        summary = false;
+      }
+    }
     if (!(await consent.ensure(settings, sources, { summary, speechStays }))) return;
     const run = queue.start(settings, {
       canDownloadUrls: ytDlpAvailable,
-      only: only ? [only] : undefined,
+      // What is added while a question is open was not counted: it is not taken.
+      only: only ? [only] : current.items.map((it) => it.id),
     });
     // A refused start never becomes running: nothing began.
     if (queue.getSnapshot().running) {
@@ -844,6 +870,11 @@ export function QueuePanel({
     if (waiting.length === 0 || !briefServiceReady(now)) return;
     const sources = waiting.map((it) => it.source);
     const speechStays = waiting.every((it) => it.madeBy === "local");
+    // The text is there: only the summaries of these rows can go.
+    const lines = sendLines(now, sources, true).filter((line) => line.key === "summaryGoes");
+    if (waiting.length > 1 && lines.length > 0) {
+      if ((await batch.ask(waiting.length, lines, false)) !== "send") return;
+    }
     const ask = { summary: true, only: "summary" as const, speechStays, refusal: "text" as const };
     if (!(await consent.ensure(now, sources, ask))) return;
     for (const item of waiting) await queue.makeSummary(item.id, now);
@@ -1296,6 +1327,64 @@ export function QueuePanel({
   const makesSummary =
     (selected?.scenario ?? scenario) === "summary" && briefServiceReady(settings);
 
+  // What a press of the button takes: the waiting records and, on the add screen,
+  // the links of the field. A channel is not counted: its size is not known yet.
+  const waiting = items.filter(canStart);
+  const finishedSources = new Set(
+    items.filter((it) => it.transcribe.status === "done").map((it) => it.source),
+  );
+  const draftLinks =
+    selected || !ytDlpAvailable
+      ? []
+      : draft.links
+          .map((link) =>
+            playlistKind(link) === "videoInList" && !wholePlaylist ? oneVideo(link) : link,
+          )
+          .filter((link) => !isUnsupportedMediaUrl(link) && !finishedSources.has(link));
+  const countUnknown = draftLinks.some(isCastboxChannelUrl);
+  const startCount = waiting.length + draftLinks.length;
+  const startSources = [...waiting.map((it) => it.source), ...draftLinks];
+  const summaryReady = briefServiceReady(settings);
+  const startSummarises =
+    summaryReady &&
+    (waiting.some((it) => it.scenario === "summary") ||
+      (draftLinks.length > 0 && scenario === "summary"));
+  const startLines = sendLines(
+    settings,
+    startSources.length > 0 ? startSources : listed.map((it) => it.source),
+    startSources.length > 0 ? startSummarises : summaryReady && scenario === "summary",
+  );
+  const startLabel =
+    startCount > 1 && !countUnknown && !queueRunning
+      ? tShell(startSummarises ? "batch.summaries" : "batch.texts", { count: startCount })
+      : makesSummary
+        ? tShell("add.make_summary")
+        : t("btn.start");
+
+  const mismatch = speechMismatch(listed);
+  const mismatchWarning = mismatch ? (
+    <div className="language-mismatch" role="status" data-testid="language-mismatch">
+      <p>
+        {tShell("batch.mismatch", {
+          language: t(`language.options.${mismatch.language}`, {
+            defaultValue: mismatch.language,
+          }),
+        })}
+      </p>
+      <button type="button" onClick={() => detectFor(mismatch.records)}>
+        {tShell("batch.detect")}
+      </button>
+    </div>
+  ) : null;
+
+  // The record screen: its language for every record that waits.
+  const languageForAll =
+    selected &&
+    listed.some((it) => it.id === selected.id) &&
+    listed.some((it) => it.language !== selected.language)
+      ? { count: listed.length, apply: () => chooseLanguage(selected.language) }
+      : undefined;
+
   const mainButton = notReady ? (
     <NotReady what={notReady} onFix={onFix} />
   ) : (
@@ -1306,7 +1395,7 @@ export function QueuePanel({
       disabled={startDisabled}
       onClick={() => void getText()}
     >
-      {makesSummary ? tShell("add.make_summary") : t("btn.start")}
+      {startLabel}
     </button>
   );
 
@@ -1341,13 +1430,8 @@ export function QueuePanel({
   // What goes where stays with the button: pinned or not, they are read together.
   const actionsRow = (
     <div className={notReady ? "source-composer-actions" : "source-composer-actions is-pinned"}>
-      <SendLines
-        lines={sendLines(
-          settings,
-          listed.map((it) => it.source),
-          scenario === "summary" && briefServiceReady(settings),
-        )}
-      />
+      {selected ? null : mismatchWarning}
+      <SendLines lines={startLines} />
       {!selected && !notReady && !somethingToTake && !queueRunning ? (
         <p className="add-hint">{tShell("add.nothing_yet")}</p>
       ) : null}
@@ -1368,6 +1452,7 @@ export function QueuePanel({
       data-testid="queue-panel"
       data-queue-running={queueRunning ? "true" : "false"}
     >
+      {batch.dialog}
       {consent.dialog}
       {setup ? (
         <ServiceSetup
@@ -1601,7 +1686,7 @@ export function QueuePanel({
                       <>
                         <p>
                           {tShell("add.summary_saved")}{" "}
-                          <span className="record-path">{fileSummary.path}</span>
+                          <span className="record-path">{plainPath(fileSummary.path)}</span>
                         </p>
                         <button type="button" onClick={() => void openTranscriptFile(fileSummary.path)}>
                           {t("actions.open_file")}
@@ -1725,6 +1810,7 @@ export function QueuePanel({
               onPersistSettings || onFix ? () => setUpSummary(selected.id) : undefined
             }
             onLanguageChange={changeItemLanguage}
+            languageForAll={languageForAll}
             onRedoInLanguage={(language) => redoRecordIn(selected.id, language)}
             onOpenSubtaskLink={openSubtaskLink}
             gpuFallback={gpuFellBack.has(selected.id)}
@@ -1780,6 +1866,13 @@ export function QueuePanel({
           }
           hidden={!queueRunning && !barButton}
         >
+          {/* What leaves this computer is read with the button, right above it. */}
+          {barButton && !notReady ? (
+            <>
+              {mismatchWarning}
+              <SendLines lines={startLines} />
+            </>
+          ) : null}
           {barButton}
 
           {queueRunning ? (

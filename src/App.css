@@ -2275,6 +2275,18 @@ button.feed-item:focus-visible {
   width: min(240px, 100%);
 }
 
+.record-language-row select.queue-language-select {
+  width: 240px;
+  max-width: 100%;
+}
+
+.record-language-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
 /* Work in progress: the voice turning into a page, the stage in words, a bar. */
 .processing {
   display: flex;
@@ -2792,6 +2804,37 @@ button.summary-time {
   margin: 0;
   font-size: 13px;
   color: var(--muted);
+}
+
+/* The record screen: the warning and what is sent stand on rows above the button. */
+.batch-bar > .send-line,
+.batch-bar > .language-mismatch {
+  flex: 1 1 100%;
+  margin: 0;
+}
+
+.language-mismatch {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--warn);
+  border-radius: var(--r-m);
+  background: var(--warn-bg);
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.language-mismatch p {
+  flex: 1 1 200px;
+  margin: 0;
+}
+
+/* The pinned row is taller with these words: what is brought into view stops higher. */
+.shell-main:has(> .batch-bar--pinned:not([hidden]) > .send-line) {
+  scroll-padding-bottom: 200px;
 }
 
 .broken-links-save[hidden] {
@@ -4376,5 +4419,27 @@ summary,
   button,
   summary {
     min-width: 44px;
+  }
+}
+
+/* Card 138: the warning makes the pinned row of the add screen taller. */
+.shell-main:has(> .add-screen:not([hidden]) > .is-pinned .language-mismatch) {
+  scroll-padding-bottom: 220px;
+}
+
+@media (max-width: 759px) {
+  .app-root:has(.add-screen:not([hidden]) .is-pinned .language-mismatch) {
+    padding-bottom: 270px;
+  }
+
+  :root:has(.add-screen:not([hidden]) .is-pinned .language-mismatch) {
+    scroll-padding-bottom: 270px;
+  }
+}
+
+/* A low window (150% scale): a bar of this height would leave no record to read. */
+@media (max-height: 480px) {
+  .batch-bar--pinned:has(> .send-line) {
+    position: static;
   }
 }

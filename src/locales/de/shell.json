@@ -590,5 +590,31 @@
       "setup": "Einstellungen öffnen",
       "summary": "Dienst wählen"
     }
+  },
+  "batch": {
+    "texts_one": "Texte holen: {{count}} Eintrag",
+    "texts_few": "Texte holen: {{count}} Einträge",
+    "texts_many": "Texte holen: {{count}} Einträge",
+    "texts_other": "Texte holen: {{count}} Einträge",
+    "summaries_one": "Texte und Zusammenfassungen: {{count}} Eintrag",
+    "summaries_few": "Texte und Zusammenfassungen: {{count}} Einträge",
+    "summaries_many": "Texte und Zusammenfassungen: {{count}} Einträge",
+    "summaries_other": "Texte und Zusammenfassungen: {{count}} Einträge",
+    "title_one": "{{count}} Eintrag starten?",
+    "title_few": "{{count}} Einträge starten?",
+    "title_many": "{{count}} Einträge starten?",
+    "title_other": "{{count}} Einträge starten?",
+    "send_one": "{{count}} senden",
+    "send_few": "{{count}} senden",
+    "send_many": "{{count}} senden",
+    "send_other": "{{count}} senden",
+    "language_all_one": "Diese Sprache für {{count}} Eintrag verwenden",
+    "language_all_few": "Diese Sprache für alle {{count}} Einträge verwenden",
+    "language_all_many": "Diese Sprache für alle {{count}} Einträge verwenden",
+    "language_all_other": "Diese Sprache für alle {{count}} Einträge verwenden",
+    "cancel": "Abbrechen",
+    "texts_only": "Nur Texte, Zusammenfassungen später",
+    "mismatch": "Gewählte Sprache: {{language}}, aber die meisten Dateinamen sind kyrillisch.",
+    "detect": "Sprache automatisch erkennen"
   }
 }

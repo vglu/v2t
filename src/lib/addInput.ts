@@ -88,10 +88,12 @@ export function sendLines(
   summary: boolean,
 ): SendLine[] {
   const lines: SendLine[] = [];
-  if (settings.transcriptionMode === "httpApi" && !isLocalAddress(settings.apiBaseUrl)) {
-    lines.push({ key: "audioGoes", to: serviceLabel(settings.apiBaseUrl) });
-  } else {
+  // Pictures and documents have no sound to send.
+  const heard = sources.length === 0 || sources.some((s) => !isImageOrDocument(s));
+  if (settings.transcriptionMode !== "httpApi" || isLocalAddress(settings.apiBaseUrl)) {
     lines.push({ key: "audioStays" });
+  } else if (heard) {
+    lines.push({ key: "audioGoes", to: serviceLabel(settings.apiBaseUrl) });
   }
   if (settings.visionMode === "gemini" && sources.some((s) => PICTURES.test(s))) {
     lines.push({ key: "imagesGo", to: serviceLabel(GEMINI) });
