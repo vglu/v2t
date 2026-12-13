@@ -98,7 +98,6 @@ mod temp_cleanup;
 mod temp_cleanup_queue_tests;
 pub mod timed_transcript;
 mod tool_download;
-#[cfg(any(windows, target_os = "macos"))]
 mod tool_install;
 #[cfg(any(windows, target_os = "macos"))]
 mod tool_manifest;
