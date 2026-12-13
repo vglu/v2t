@@ -1066,7 +1066,8 @@ const rawScreens: Record<string, Screen> = {
         {
           "plugin:dialog|open": "D:\\Folder",
           expand_media_paths: {
-            files: picked,
+            // One file: several would be a job with its own screen (card 139).
+            files: picked.slice(0, 1),
             emptyFolders: [],
             skippedNonMedia: [],
             skippedInFolders: 5,
@@ -1085,7 +1086,7 @@ const rawScreens: Record<string, Screen> = {
       backend(s, {
         "plugin:dialog|open": "D:\\Folder",
         expand_media_paths: {
-          files: picked,
+          files: picked.slice(0, 1),
           emptyFolders: [],
           skippedNonMedia: [],
           skippedInFolders: 5,

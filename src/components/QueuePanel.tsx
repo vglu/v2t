@@ -1740,7 +1740,7 @@ export function QueuePanel({
             <p>{tShell("add.tagline")}</p>
           </header>
 
-          {existingNotices}
+          {chosenJob ? null : existingNotices}
 
           <ScenarioSwitch
             value={scenario}
@@ -1831,7 +1831,7 @@ export function QueuePanel({
               </div>
             </div>
 
-            {skipped ? <SkippedNotice report={skipped} /> : null}
+            {skipped && !chosenJob ? <SkippedNotice report={skipped} /> : null}
 
             <AddedList items={listed} onRemove={(item) => void removeRecord(item)} />
 
@@ -1946,7 +1946,8 @@ export function QueuePanel({
 
         {selected && scopeJob ? (
           <button
-            key={selected.id}
+            // Not the key of the record view beside it.
+            key={`back:${selected.id}`}
             type="button"
             className="job-back"
             autoFocus={jobFocus?.to === "record" && jobFocus.id === selected.id}

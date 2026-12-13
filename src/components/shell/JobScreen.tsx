@@ -136,7 +136,7 @@ export function JobScreen({
     </button>
   );
   const progress = (
-    <p className="job-progress" role="status" data-testid="job-state">
+    <p className="job-tally" role="status" data-testid="job-state">
       <span>{tShell("job.progress", { done: state.done, total: state.total })}</span>
       {state.failed > 0 ? (
         <span className="state-label state--error">
@@ -161,6 +161,19 @@ export function JobScreen({
     }
   });
 
+  // The pressed button goes away with its panel: the focus moves to its counterpart.
+  const section = useRef<HTMLElement>(null);
+  const focusNext = useRef<"job-start" | "job-stop" | null>(null);
+  useEffect(() => {
+    if (!focusNext.current) return;
+    const next = section.current?.querySelector<HTMLButtonElement>(
+      `[data-testid="${focusNext.current}"]`,
+    );
+    if (!next || next.disabled) return;
+    next.focus();
+    focusNext.current = null;
+  });
+
   // The latest callbacks behind stable ones, so that rows stay memoised.
   const calls = useRef({ onTick, onOpen });
   calls.current = { onTick, onOpen };
@@ -174,7 +187,12 @@ export function JobScreen({
   }, []);
 
   return (
-    <section className="job-screen" data-testid="job-screen" aria-labelledby="job-title">
+    <section
+      ref={section}
+      className="job-screen"
+      data-testid="job-screen"
+      aria-labelledby="job-title"
+    >
       <header className="job-head">
         <h2 id="job-title" title={title}>
           {title}
@@ -204,7 +222,11 @@ export function JobScreen({
             <button
               type="button"
               className="primary"
-              onClick={() => onStop(records.map((it) => it.id))}
+              data-testid="job-stop"
+              onClick={() => {
+                focusNext.current = "job-start";
+                onStop(records.map((it) => it.id));
+              }}
             >
               {t("stop")}
             </button>
@@ -290,7 +312,10 @@ export function JobScreen({
               className="primary job-start motion-button--start"
               data-testid="job-start"
               disabled={busy || taken.length === 0}
-              onClick={() => onStart(taken.map((it) => it.id))}
+              onClick={() => {
+                focusNext.current = "job-stop";
+                onStart(taken.map((it) => it.id));
+              }}
             >
               {startLabel}
             </button>
@@ -328,7 +353,7 @@ export function JobScreen({
                 ref={headCheck}
                 aria-label={t("select_all")}
                 checked={shownOpen.length > 0 && shownTicked === shownOpen.length}
-                disabled={shownOpen.length === 0}
+                disabled={running || shownOpen.length === 0}
                 onChange={(e) => onTick(shownOpen.map((it) => it.id), e.target.checked)}
               />
             </th>
@@ -363,7 +388,7 @@ export function JobScreen({
               key={item.id}
               item={item}
               ticked={takeable(item, ytDlpAvailable) && !unticked.has(item.id)}
-              disabled={!takeable(item, ytDlpAvailable)}
+              disabled={running || !takeable(item, ytDlpAvailable)}
               onTick={tick}
               onOpen={openRow}
             />

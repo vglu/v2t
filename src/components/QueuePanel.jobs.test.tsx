@@ -502,6 +502,7 @@ describe("B6: a row opens the record and there is a way back", () => {
     expect(back).toHaveFocus();
     await click(back);
 
+    expect(screen.queryByRole("button", { name: "Back to Stars" })).toBeNull();
     expect(onJob().getByRole("checkbox", { name: "Take b" })).not.toBeChecked();
     expect(onJob().getByRole("button", { name: "c" })).toHaveFocus();
   });
@@ -563,6 +564,22 @@ describe("C8: while the job runs", () => {
     expect(calls("cancel_queue_job")).toHaveLength(1);
     expect(onJob().queryByTestId("job-run")).toBeNull();
     expect(jobStart()).toHaveTextContent("Get texts: 4 records");
+  });
+});
+
+describe("C8: the keyboard is not left behind", () => {
+  it("moves the focus to Stop after the start and back after the stop", async () => {
+    stored = four();
+    const answer_ = held();
+    await open(oneAtATime);
+    await openFeed("Stars");
+    await click(jobStart());
+    expect(onJob().getByRole("button", { name: "Stop" })).toHaveFocus();
+    expect(onJob().getByRole("checkbox", { name: "Take b" })).toBeDisabled();
+
+    await click(onJob().getByRole("button", { name: "Stop" }));
+    await answer_({ kind: "cancelled" });
+    expect(jobStart()).toHaveFocus();
   });
 });
 
