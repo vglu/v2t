@@ -358,6 +358,7 @@ pub(crate) fn publish_ocr_text(
         purpose: TranscriptUse::Ocr,
         export_webvtt: false,
         writes_info: false,
+        language: None,
     })?;
     if let Some(line) = plan.journal_line() {
         crate::pipeline::emit_pipeline_text(sink, job_id, "names", &line);

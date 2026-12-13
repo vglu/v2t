@@ -24,6 +24,9 @@
 //! - Files without a record are never written over. For an ASR track, a complete old
 //!   result without a record still counts as done (as before), unless its `.info.json`
 //!   names another source. OCR and subtitles never take an unknown file as done.
+//! - A result whose `.info.json` records another chosen language is neither done nor
+//!   written over: the new one takes the next name. For subtitles only a sidecar of a
+//!   recognition counts, their own language follows the subtitle priority list.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -117,6 +120,8 @@ pub struct TranscriptRequest<'a> {
     pub export_webvtt: bool,
     /// The `.info.json` sidecar will be written.
     pub writes_info: bool,
+    /// Speech language asked for; `None` is automatic. Not used for OCR.
+    pub language: Option<&'a str>,
 }
 
 pub struct MediaRequest<'a> {
@@ -433,6 +438,25 @@ fn info_names_this_source(info: &Path, source: &str, track: u32) -> Option<bool>
         .and_then(|t| t.as_u64())
         .is_some_and(|t| t != u64::from(track));
     Some(!other_track)
+}
+
+/// Whether the result next to `info` was made with another language than asked for.
+fn in_another_language(info: &Path, req: &TranscriptRequest<'_>) -> bool {
+    if req.purpose == TranscriptUse::Ocr
+        // A sidecar of another source says nothing about this result.
+        || info_names_this_source(info, req.source, req.track) == Some(false)
+    {
+        return false;
+    }
+    let Some(doc) = fs::read_to_string(info)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+    else {
+        return false;
+    };
+    let recognized = doc.get("asrProvenance").is_some() || doc.get("contentHash").is_some();
+    (req.purpose == TranscriptUse::Asr || recognized)
+        && media_info::made_in_another_language(&doc, req.language)
 }
 
 // ── Registry ────────────────────────────────────────────────────────────────
@@ -894,7 +918,7 @@ impl OutputLaw {
                     }
                     _ => false,
                 };
-                if !accepted {
+                if !accepted || in_another_language(&names.info, req) {
                     continue;
                 }
                 // Nothing is written on a skip, so only files on disk matter here.
@@ -948,14 +972,15 @@ impl OutputLaw {
         }
         for k in 1..=MAX_CANDIDATES {
             let names = transcript_candidate(req, k);
-            let taken = checked_files(&names, req).iter().any(|p| {
-                match holder(p, &me, &owners, &reserved) {
-                    Holder::Other | Holder::Unknown => true,
-                    // The earlier result may have been edited: keep it.
-                    Holder::Mine => self.redo && p.exists(),
-                    Holder::Free => false,
-                }
-            });
+            let taken = in_another_language(&names.info, req)
+                || checked_files(&names, req).iter().any(|p| {
+                    match holder(p, &me, &owners, &reserved) {
+                        Holder::Other | Holder::Unknown => true,
+                        // The earlier result may have been edited: keep it.
+                        Holder::Mine => self.redo && p.exists(),
+                        Holder::Free => false,
+                    }
+                });
             if taken {
                 continue;
             }
@@ -1030,6 +1055,7 @@ mod tests {
             purpose: TranscriptUse::Asr,
             export_webvtt: false,
             writes_info: false,
+            language: None,
         };
         let first = law.plan_transcript(&request).unwrap();
         fs::write(&first.names.txt, "edited by the user").unwrap();

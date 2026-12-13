@@ -550,6 +550,17 @@ export function RecordView({
             {subtasks.some((s) => s.status === "done") ? ` ${t("processing.saved_stay")}` : ""}
           </p>
         ) : null}
+        {/* Above the text too: on a long one nobody sees what is under it. */}
+        {item.reused && transcribe.status === "done" ? (
+          <div className="record-reused">
+            <p>
+              {t("record.reused")} {t("record.redo_hint")}
+            </p>
+            <button type="button" disabled={retryDisabled} onClick={onRedo}>
+              {t("record.redo")}
+            </button>
+          </div>
+        ) : null}
         {/* Above the text: a wrong language spoils all of it (card 135). */}
         {ready && onRedoInLanguage ? (
           <DetectedLanguage item={item} disabled={retryDisabled} onRedoIn={onRedoInLanguage} />
@@ -596,16 +607,6 @@ export function RecordView({
               <li key={line}>{line}</li>
             ))}
           </ul>
-        ) : null}
-        {item.reused && transcribe.status === "done" ? (
-          <div className="record-reused">
-            <p>
-              {t("record.reused")} {t("record.redo_hint")}
-            </p>
-            <button type="button" disabled={retryDisabled} onClick={onRedo}>
-              {t("record.redo")}
-            </button>
-          </div>
         ) : null}
 
         {subtasks.length > 0 ? (
