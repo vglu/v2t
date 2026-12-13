@@ -1,0 +1,18 @@
+{
+  "what": "Was erstellt wird",
+  "what_text": "Nur Text",
+  "what_summary": "Text und Zusammenfassungen",
+  "language": "Sprache der Aufnahme",
+  "language_mixed": "Je nach Datei verschieden",
+  "column_name": "Name",
+  "column_state": "Status",
+  "filter_of": "{{column}}: filtern",
+  "filter_name": "Spalte „{{column}}“: enthält",
+  "filter_state": "Spalte „{{column}}“: ist gleich",
+  "any": "Beliebig",
+  "apply": "Anwenden",
+  "reset": "Zurücksetzen",
+  "select_all": "Alle angezeigten Dateien nehmen",
+  "take": "{{name}} nehmen",
+  "no_match": "Keine Datei passt zu den Spaltenfiltern."
+}

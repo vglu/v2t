@@ -1,0 +1,18 @@
+{
+  "what": "Co zrobić",
+  "what_text": "Tylko tekst",
+  "what_summary": "Tekst i streszczenia",
+  "language": "Język mowy",
+  "language_mixed": "Różny w różnych plikach",
+  "column_name": "Nazwa",
+  "column_state": "Stan",
+  "filter_of": "{{column}}: filtr",
+  "filter_name": "Kolumna „{{column}}”: zawiera",
+  "filter_state": "Kolumna „{{column}}”: równa się",
+  "any": "Dowolny",
+  "apply": "Zastosuj",
+  "reset": "Wyczyść",
+  "select_all": "Weź wszystkie pokazane pliki",
+  "take": "Weź {{name}}",
+  "no_match": "Żaden plik nie pasuje do filtrów kolumn."
+}

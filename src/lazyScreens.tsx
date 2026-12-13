@@ -83,11 +83,15 @@ export const HelpSheet = preloadable(() =>
 );
 
 export const JobScreen = preloadable(() =>
-  import("./components/shell/JobScreen").then((m) => m.JobScreen),
+  withLazyNamespaces(import("./components/shell/JobScreen")).then((m) => m.JobScreen),
 );
 
 export const ServiceSetup = preloadable(() =>
   import("./components/ServiceSetup").then((m) => m.ServiceSetup),
+);
+
+export const SummaryView = preloadable(() =>
+  import("./components/shell/SummaryView").then((m) => m.SummaryView),
 );
 
 /** Load the chunks after the first paint, so opening them does not wait. */
@@ -97,6 +101,7 @@ export function preloadScreens() {
     HelpSheet.preload(),
     JobScreen.preload(),
     ServiceSetup.preload(),
+    SummaryView.preload(),
   ]);
 }
 

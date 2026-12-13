@@ -632,6 +632,7 @@
     "failed_many": "{{count}} не вдалося",
     "failed_other": "{{count}} не вдалося",
     "progress": "готово {{done}} з {{total}}",
-    "not_started": "не розпочато"
+    "not_started": "не розпочато",
+    "back": "Назад: {{title}}"
   }
 }

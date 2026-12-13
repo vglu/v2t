@@ -632,6 +632,7 @@
     "failed_many": "{{count}} con error",
     "failed_other": "{{count}} con error",
     "progress": "{{done}} de {{total}} listas",
-    "not_started": "sin empezar"
+    "not_started": "sin empezar",
+    "back": "Volver a {{title}}"
   }
 }

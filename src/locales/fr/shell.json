@@ -632,6 +632,7 @@
     "failed_many": "{{count}} en échec",
     "failed_other": "{{count}} en échec",
     "progress": "{{done}} sur {{total}} terminés",
-    "not_started": "pas commencé"
+    "not_started": "pas commencé",
+    "back": "Retour à {{title}}"
   }
 }

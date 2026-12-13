@@ -30,6 +30,7 @@ export const I18N_NAMESPACES = [
   "settings",
   "queue",
   "readiness",
+  "jobs",
   "help",
   "shell",
 ] as const;

@@ -241,3 +241,280 @@ describe("A2: adding a folder or several files opens the job screen", () => {
     expect(within(jobScreen()!).getByTestId("skipped-notice")).toBeInTheDocument();
   });
 });
+
+const cloud: AppSettings = {
+  ...local,
+  transcriptionMode: "httpApi",
+  apiBaseUrl: "https://api.example.com/v1",
+};
+/** Speech is recognised here; only the summary goes out. */
+const summaryOut: AppSettings = { ...local, geminiApiKey: "key", briefProvider: "gemini" };
+
+const onJob = () => within(jobScreen()!);
+const jobStart = () => screen.getByTestId("job-start");
+const dialog = () => screen.queryByRole("dialog");
+const answer = (name: string | RegExp) => click(within(dialog()!).getByRole("button", { name }));
+const tick = (name: string) => click(onJob().getByRole("checkbox", { name: `Take ${name}` }));
+const started = () => calls("acquire_media_item").map((a) => a.source);
+const media = (id: string) => `D:\\media\\${id}.mp4`;
+const openFeed = (text: string) =>
+  click(within(rows().find((r) => r.textContent?.includes(text))!).getByRole("button"));
+const tableRows = () => onJob().getAllByRole("row").slice(1);
+
+/** Two jobs and a record of its own. */
+const twoJobs = () => [
+  member("a"),
+  member("b"),
+  member("c"),
+  member("x", { groupId: "g2", groupTitle: "Moon" }),
+  member("y", { groupId: "g2", groupTitle: "Moon" }),
+  record("alone"),
+];
+
+describe("B3: what will be done stands above the files", () => {
+  it("has the choice, the language, what leaves and the button with the count", async () => {
+    stored = twoJobs();
+    await open(cloud);
+    await openFeed("Stars");
+
+    expect(onJob().getByRole("radio", { name: "Text only" })).toBeChecked();
+    expect(onJob().getByRole("radio", { name: "Text and summaries" })).not.toBeChecked();
+    expect(onJob().getByRole("combobox", { name: "Speech language" })).toHaveValue("");
+    expect(onJob().getByTestId("send-line")).toHaveTextContent("api.example.com");
+    expect(jobStart()).toHaveTextContent("Get texts: 3 records");
+    const table = onJob().getByRole("table");
+    expect(jobStart().compareDocumentPosition(table)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it("asks before sending more than one record, and Cancel starts nothing", async () => {
+    stored = twoJobs();
+    await open(cloud);
+    await openFeed("Stars");
+    await click(jobStart());
+
+    expect(dialog()).toHaveTextContent("3 records");
+    await answer("Cancel");
+    expect(started()).toEqual([]);
+  });
+
+  it("gives one language to the files of the job and to no others", async () => {
+    stored = twoJobs();
+    await open();
+    await openFeed("Stars");
+    fireEvent.change(onJob().getByRole("combobox", { name: "Speech language" }), {
+      target: { value: "de" },
+    });
+    await click(jobStart());
+
+    const languages = calls("acquire_media_item").map((a) => (a.settings as AppSettings).language);
+    expect(languages).toEqual(["de", "de", "de"]);
+    await saveWait();
+    const saved = calls("save_ui_queue").slice(-1)[0].items as QueueItem[];
+    expect(saved.filter((it) => it.language === "de").map((it) => it.id)).toEqual(["a", "b", "c"]);
+  });
+
+  it("starts a new job as text even with summaries switched on in the settings", async () => {
+    await open({ ...summaryOut, generateBrief: true });
+    await addFolder("D:\\media\\Stars", names("D:\\media\\Stars", 2));
+    expect(onJob().getByRole("radio", { name: "Text only" })).toBeChecked();
+    expect(jobStart()).toHaveTextContent("Get texts: 2 records");
+  });
+
+  it("starts it with summaries when that was pressed on the add screen", async () => {
+    await open(summaryOut);
+    await click(screen.getByRole("radio", { name: "Summary" }));
+    await addFolder("D:\\media\\Stars", names("D:\\media\\Stars", 2));
+    expect(jobStart()).toHaveTextContent("Texts and summaries: 2 records");
+  });
+
+  it("keeps the summaries asked for while no service is set up", async () => {
+    stored = twoJobs();
+    await open();
+    await openFeed("Moon");
+    await click(onJob().getByRole("radio", { name: "Text and summaries" }));
+    expect(onJob().getByTestId("not-ready")).toBeInTheDocument();
+    await click(jobStart());
+
+    expect(started()).toHaveLength(2);
+    await saveWait();
+    const saved = calls("save_ui_queue").slice(-1)[0].items as QueueItem[];
+    expect(saved.filter((it) => it.scenario === "summary").map((it) => it.id)).toEqual(["x", "y"]);
+  });
+});
+
+describe("B4: the start takes exactly the ticked files of this job", () => {
+  it("changes the count by unticking and starts only what is ticked", async () => {
+    stored = twoJobs();
+    await open();
+    await openFeed("Stars");
+    await tick("b");
+    expect(jobStart()).toHaveTextContent("Get texts: 2 records");
+
+    await click(jobStart());
+
+    expect(started()).toEqual([media("a"), media("c")]);
+  });
+
+  it("can untick and tick all", async () => {
+    stored = twoJobs();
+    await open();
+    await openFeed("Stars");
+    await click(onJob().getByRole("checkbox", { name: "Take all shown files" }));
+    expect(jobStart()).toBeDisabled();
+    await click(onJob().getByRole("checkbox", { name: "Take all shown files" }));
+    expect(jobStart()).toHaveTextContent("Get texts: 3 records");
+  });
+
+  it("offers no tick for a finished file and does not take it", async () => {
+    stored = [member("a", done), member("b"), member("c")];
+    await open();
+    await openFeed("Stars");
+    expect(onJob().getByRole("checkbox", { name: "Take a" })).toBeDisabled();
+    expect(jobStart()).toHaveTextContent("Get texts: 2 records");
+    await click(jobStart());
+    expect(started()).toEqual([media("b"), media("c")]);
+  });
+
+  it("takes stopped files again", async () => {
+    stored = [
+      member("a", { acquire: { status: "cancelled", attempts: 1 } }),
+      member("b"),
+    ];
+    await open();
+    await openFeed("Stars");
+    expect(jobStart()).toHaveTextContent("Get texts: 2 records");
+    await click(jobStart());
+    expect(started()).toEqual([media("a"), media("b")]);
+  });
+
+  it("adds nothing that was ticked while the question was open", async () => {
+    stored = twoJobs();
+    await open(cloud);
+    await openFeed("Stars");
+    await tick("c");
+    await click(jobStart());
+    await tick("c");
+    await answer("Send 2");
+    expect(started()).toEqual([media("a"), media("b")]);
+  });
+
+  it("leaves the files of jobs out of the start of the add screen", async () => {
+    stored = twoJobs();
+    await open();
+    const add = screen.getByRole("list", { name: "Added" });
+    expect(within(add).getAllByRole("listitem")).toHaveLength(1);
+    expect(screen.getByTestId("start-queue")).toHaveTextContent(/^Get text$/);
+    await click(screen.getByTestId("start-queue"));
+    expect(started()).toEqual([media("alone")]);
+  });
+
+  it("takes the ticked files of its job from the screen of one of them", async () => {
+    stored = twoJobs();
+    await open();
+    await openFeed("Stars");
+    await tick("b");
+    await click(onJob().getByRole("button", { name: "a" }));
+    expect(screen.getByTestId("start-queue")).toHaveTextContent("Get texts: 2 records");
+    await click(screen.getByTestId("start-queue"));
+    expect(started()).toEqual([media("a"), media("c")]);
+  });
+
+  it("starts the episodes of a channel typed together with a link of its own", async () => {
+    replies.resolve_castbox_channel = () => ({
+      title: "Night radio",
+      episodes: [
+        { url: "https://castbox.fm/episode/1", title: "one" },
+        { url: "https://castbox.fm/episode/2", title: "two" },
+      ],
+    });
+    stored = twoJobs();
+    await open();
+    fireEvent.change(screen.getByTestId("url-input"), {
+      target: { value: "https://castbox.fm/channel/id1\nhttps://example.com/x" },
+    });
+    await click(screen.getByTestId("start-queue"));
+
+    expect([...started()].sort()).toEqual(
+      [
+        media("alone"),
+        "https://castbox.fm/episode/1",
+        "https://castbox.fm/episode/2",
+        "https://example.com/x",
+      ].sort(),
+    );
+  });
+});
+
+describe("B5: filtering only in the column headers", () => {
+  const filterBy = async (column: "Name" | "State", value: string) => {
+    await click(onJob().getByRole("button", { name: `${column}: filter` }));
+    const field = onJob().getByLabelText(`Column “${column}”: ${column === "Name" ? "contains" : "equals"}`);
+    fireEvent.change(field, { target: { value } });
+    await click(onJob().getByRole("button", { name: "Apply" }));
+  };
+
+  it("filters the names that contain and the states that equal", async () => {
+    stored = [member("moon", done), member("Moonrise"), member("sun", failed)];
+    await open();
+    await openFeed("Stars");
+    expect(onJob().queryByRole("textbox")).toBeNull();
+    expect(onJob().queryByRole("searchbox")).toBeNull();
+
+    await filterBy("Name", "moon");
+    expect(tableRows()).toHaveLength(2);
+    await filterBy("State", "done");
+    expect(tableRows()).toHaveLength(1);
+    // What is hidden stays ticked and is still counted.
+    expect(jobStart()).toHaveTextContent("Get text");
+
+    await click(onJob().getByRole("button", { name: "Name: filter" }));
+    await click(onJob().getByRole("button", { name: "Reset" }));
+    await click(onJob().getByRole("button", { name: "State: filter" }));
+    await click(onJob().getByRole("button", { name: "Reset" }));
+    expect(tableRows()).toHaveLength(3);
+  });
+
+  it("closes with Escape and gives the focus back", async () => {
+    stored = twoJobs();
+    await open();
+    await openFeed("Stars");
+    const head = onJob().getByRole("button", { name: "Name: filter" });
+    await click(head);
+    const field = onJob().getByLabelText("Column “Name”: contains");
+    expect(field).toHaveFocus();
+    fireEvent.keyDown(field, { key: "Escape" });
+    expect(onJob().queryByLabelText("Column “Name”: contains")).toBeNull();
+    expect(head).toHaveFocus();
+  });
+});
+
+describe("B6: a row opens the record and there is a way back", () => {
+  it("returns to the job with its ticks and filter, on the row that was opened", async () => {
+    stored = twoJobs();
+    await open();
+    await openFeed("Stars");
+    await tick("b");
+    await click(onJob().getByRole("button", { name: "c" }));
+
+    expect(jobScreen()).toBeNull();
+    expect(screen.getByTestId("record-title")).toHaveTextContent("c");
+    const back = screen.getByRole("button", { name: "Back to Stars" });
+    expect(back).toHaveFocus();
+    await click(back);
+
+    expect(onJob().getByRole("checkbox", { name: "Take b" })).not.toBeChecked();
+    expect(onJob().getByRole("button", { name: "c" })).toHaveFocus();
+  });
+});
+
+describe("B7: 123 files", () => {
+  it("lists them all with the count on the button", async () => {
+    stored = Array.from({ length: 123 }, (_, i) => member(`part ${i + 1}`));
+    await open();
+    await openFeed("Stars");
+    expect(tableRows()).toHaveLength(123);
+    expect(jobStart()).toHaveTextContent("Get texts: 123 records");
+    await click(jobStart());
+    expect(started()).toHaveLength(8);
+  });
+});

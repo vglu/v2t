@@ -1,0 +1,18 @@
+{
+  "what": "Que produire",
+  "what_text": "Texte seul",
+  "what_summary": "Texte et résumés",
+  "language": "Langue parlée",
+  "language_mixed": "Différente selon les fichiers",
+  "column_name": "Nom",
+  "column_state": "État",
+  "filter_of": "{{column}} : filtrer",
+  "filter_name": "Colonne « {{column}} » : contient",
+  "filter_state": "Colonne « {{column}} » : égal à",
+  "any": "Tous",
+  "apply": "Appliquer",
+  "reset": "Réinitialiser",
+  "select_all": "Prendre tous les fichiers affichés",
+  "take": "Prendre {{name}}",
+  "no_match": "Aucun fichier ne correspond aux filtres de colonne."
+}

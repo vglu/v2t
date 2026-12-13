@@ -17,6 +17,7 @@ import type queueEn from "../locales/en/queue.json";
 import type readinessEn from "../locales/en/readiness.json";
 import type helpEn from "../locales/en/help.json";
 import type shellEn from "../locales/en/shell.json";
+import type jobsEn from "../locales/en/jobs.json";
 
 declare module "i18next" {
   interface CustomTypeOptions {
@@ -28,6 +29,7 @@ declare module "i18next" {
       readiness: typeof readinessEn;
       help: typeof helpEn;
       shell: typeof shellEn;
+      jobs: typeof jobsEn;
     };
   }
 }

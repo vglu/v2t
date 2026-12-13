@@ -1,0 +1,18 @@
+{
+  "what": "What to make",
+  "what_text": "Text only",
+  "what_summary": "Text and summaries",
+  "language": "Speech language",
+  "language_mixed": "Different in different files",
+  "column_name": "Name",
+  "column_state": "State",
+  "filter_of": "{{column}}: filter",
+  "filter_name": "Column “{{column}}”: contains",
+  "filter_state": "Column “{{column}}”: equals",
+  "any": "Any",
+  "apply": "Apply",
+  "reset": "Reset",
+  "select_all": "Take all shown files",
+  "take": "Take {{name}}",
+  "no_match": "No file matches the column filters."
+}

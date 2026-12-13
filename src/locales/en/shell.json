@@ -632,6 +632,7 @@
     "failed_many": "{{count}} failed",
     "failed_other": "{{count}} failed",
     "progress": "{{done}} of {{total}} done",
-    "not_started": "not started"
+    "not_started": "not started",
+    "back": "Back to {{title}}"
   }
 }

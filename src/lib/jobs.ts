@@ -43,5 +43,24 @@ function count(statuses: readonly string[]): Tally {
   return { total: statuses.length, done: of("done"), failed: of("error"), running: of("running") };
 }
 
+/** A stage is still to be run, and nothing has stopped the record. */
+export const hasPendingWork = (item: QueueItem) =>
+  item.acquire.status === "pending" ||
+  item.acquire.status === "waiting" ||
+  (item.acquire.status === "done" && item.transcribe.status === "pending");
+
+/** Whether the start of a job takes this record when it is ticked: a waiting one
+ * or a stopped one. A link nothing can download is not taken. */
+export function takeable(item: QueueItem, canDownload: boolean): boolean {
+  if (item.kind === "url" && !canDownload && item.acquire.status !== "done") return false;
+  return hasPendingWork(item) || itemStatus(item) === "cancelled";
+}
+
+/** The ids of the records that belong to a job of several. */
+export const inJobs = (items: readonly QueueItem[]) =>
+  new Set(
+    feedEntries(items).flatMap((e) => ("job" in e ? e.job.records.map((it) => it.id) : [])),
+  );
+
 export const folderName = (path: string) =>
   path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || undefined;

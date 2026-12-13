@@ -7,6 +7,7 @@
 export { HelpSheet } from "../components/HelpSheet";
 export { JobScreen } from "../components/shell/JobScreen";
 export { ServiceSetup } from "../components/ServiceSetup";
+export { SummaryView } from "../components/shell/SummaryView";
 export { SettingsScreen } from "../components/shell/SettingsScreen";
 export { LazyBoundary, ScreenLoading, preloadable } from "../lazyScreens.tsx";
 

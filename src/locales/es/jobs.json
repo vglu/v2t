@@ -1,0 +1,18 @@
+{
+  "what": "Qué hacer",
+  "what_text": "Solo texto",
+  "what_summary": "Texto y resúmenes",
+  "language": "Idioma del audio",
+  "language_mixed": "Distinto según el archivo",
+  "column_name": "Nombre",
+  "column_state": "Estado",
+  "filter_of": "{{column}}: filtrar",
+  "filter_name": "Columna «{{column}}»: contiene",
+  "filter_state": "Columna «{{column}}»: es igual a",
+  "any": "Cualquiera",
+  "apply": "Aplicar",
+  "reset": "Restablecer",
+  "select_all": "Tomar todos los archivos mostrados",
+  "take": "Tomar {{name}}",
+  "no_match": "Ningún archivo cumple los filtros de columna."
+}
