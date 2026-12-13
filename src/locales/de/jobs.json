@@ -14,5 +14,22 @@
   "reset": "Zurücksetzen",
   "select_all": "Alle angezeigten Dateien nehmen",
   "take": "{{name}} nehmen",
-  "no_match": "Keine Datei passt zu den Spaltenfiltern."
+  "no_match": "Keine Datei passt zu den Spaltenfiltern.",
+  "now": "Jetzt: {{names}}",
+  "stop": "Anhalten",
+  "open_folder": "Ordner mit den Ergebnissen öffnen",
+  "retry_failed": "Fehlgeschlagene wiederholen: {{count}}",
+  "show_failed": "Fehlgeschlagene zeigen",
+  "remove": "Aus der Liste entfernen",
+  "cancel": "Abbrechen",
+  "progress_label": "Fortschritt",
+  "remove_confirm_one": "{{count}} Aufnahme entfernen",
+  "remove_confirm_few": "{{count}} Aufnahmen entfernen",
+  "remove_confirm_many": "{{count}} Aufnahmen entfernen",
+  "remove_confirm_other": "{{count}} Aufnahmen entfernen",
+  "remove_body_one": "{{count}} Aufnahme verschwindet aus der Liste. Gespeicherte Texte bleiben auf der Festplatte.",
+  "remove_body_few": "{{count}} Aufnahmen verschwinden aus der Liste. Gespeicherte Texte bleiben auf der Festplatte.",
+  "remove_body_many": "{{count}} Aufnahmen verschwinden aus der Liste. Gespeicherte Texte bleiben auf der Festplatte.",
+  "remove_body_other": "{{count}} Aufnahmen verschwinden aus der Liste. Gespeicherte Texte bleiben auf der Festplatte.",
+  "remove_title": "Den ganzen Auftrag entfernen?"
 }

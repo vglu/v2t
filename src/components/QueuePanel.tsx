@@ -737,6 +737,31 @@ export function QueuePanel({
 
   const startJob = (ids: string[]) => oncePressed((release) => startQueue(ids, release));
 
+  /** The failed files of a job again, under the same rules as a start. */
+  const retryFailed = (ids: string[]) =>
+    oncePressed(async (release) => {
+      setRetryError(null);
+      const again: string[] = [];
+      for (const id of ids) {
+        const item = queue.getSnapshot().items.find((it) => it.id === id);
+        if (!item) continue;
+        const stage = item.acquire.status === "done" ? "transcribe" : "acquire";
+        const outcome = await queue.retry(id, stage);
+        if (outcome.ok) again.push(id);
+        else if (outcome.reason === "releaseFailed") setRetryError(item);
+      }
+      if (again.length > 0) await startQueue(again, release);
+    });
+
+  async function removeJob(groupId: string, ids: string[]) {
+    setRetryError(null);
+    const kept = await queue.removeMany(ids);
+    forgetProgress(ids.filter((id) => !kept.includes(id)));
+    const stays = queue.getSnapshot().items.find((it) => kept.includes(it.id));
+    if (stays) setRetryError(stays);
+    else setChoice((current) => (current === jobKey(groupId) ? "new" : current));
+  }
+
   const addToList = () => oncePressed(addUrlsFromDraft);
 
   /** A summary of a transcript that already exists; nothing is recognised. */
@@ -1951,6 +1976,17 @@ export function QueuePanel({
               onScenario={(ids, next) => queue.setScenario(ids, next)}
               onLanguage={setLanguages}
               onStart={(ids) => void startJob(ids)}
+              running={chosenJob.records.some(
+                (it) => runItemIds.has(it.id) || briefRetries.has(it.id),
+              )}
+              percents={percents}
+              onStop={(ids) => {
+                queue.stopItems(ids);
+                appendLog(t("msg.stop_requested"));
+              }}
+              onRetryFailed={(ids) => void retryFailed(ids)}
+              onReveal={(path) => void revealTranscriptInFolder(path)}
+              onRemove={(ids) => void removeJob(chosenJob.id, ids)}
               busy={queueRunning || queueLoad.status === "loading" || busyItemIds.size > 0}
               blocker={notReady}
               onFix={fix}

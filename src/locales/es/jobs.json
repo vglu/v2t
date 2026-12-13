@@ -14,5 +14,22 @@
   "reset": "Restablecer",
   "select_all": "Tomar todos los archivos mostrados",
   "take": "Tomar {{name}}",
-  "no_match": "Ningún archivo cumple los filtros de columna."
+  "no_match": "Ningún archivo cumple los filtros de columna.",
+  "now": "Ahora: {{names}}",
+  "stop": "Detener",
+  "open_folder": "Abrir la carpeta de resultados",
+  "retry_failed": "Repetir las fallidas: {{count}}",
+  "show_failed": "Mostrar las fallidas",
+  "remove": "Quitar de la lista",
+  "cancel": "Cancelar",
+  "progress_label": "Avance del trabajo",
+  "remove_confirm_one": "Quitar {{count}} grabación",
+  "remove_confirm_few": "Quitar {{count}} grabaciones",
+  "remove_confirm_many": "Quitar {{count}} grabaciones",
+  "remove_confirm_other": "Quitar {{count}} grabaciones",
+  "remove_body_one": "{{count}} grabación saldrá de la lista. Los textos guardados siguen en el disco.",
+  "remove_body_few": "{{count}} grabaciones saldrán de la lista. Los textos guardados siguen en el disco.",
+  "remove_body_many": "{{count}} grabaciones saldrán de la lista. Los textos guardados siguen en el disco.",
+  "remove_body_other": "{{count}} grabaciones saldrán de la lista. Los textos guardados siguen en el disco.",
+  "remove_title": "¿Quitar todo el trabajo?"
 }

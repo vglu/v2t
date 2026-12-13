@@ -518,3 +518,148 @@ describe("B7: 123 files", () => {
     expect(started()).toHaveLength(8);
   });
 });
+
+const completed = { kind: "completed", transcriptPath: "C:\\Out\\t.txt", summary: "" };
+/** Each download waits for the test to answer it. */
+function held() {
+  const waiting: Array<{ args: Record<string, unknown>; answer: (value: unknown) => void }> = [];
+  replies.acquire_media_item = (args) =>
+    new Promise((answer) => waiting.push({ args, answer }));
+  return async (value: unknown = completed) => {
+    waiting.shift()!.answer(value);
+    await settle();
+  };
+}
+const oneAtATime = { ...local, acquireConcurrency: 1 };
+const four = () => [member("a"), member("b"), member("c"), member("d"), record("alone")];
+
+describe("C8: while the job runs", () => {
+  it("tells the progress and the current file and can open the results", async () => {
+    stored = four();
+    const answer = held();
+    await open(oneAtATime);
+    await openFeed("Stars");
+    await click(jobStart());
+    await answer();
+
+    const run = onJob().getByTestId("job-run");
+    expect(run).toHaveTextContent("1 of 4 done");
+    expect(run).toHaveTextContent("Now: b");
+    expect(screen.queryByTestId("job-start")).toBeNull();
+    await click(within(run).getByRole("button", { name: "Open the folder of results" }));
+    expect(calls("plugin:opener|reveal_item_in_dir")[0].paths).toEqual(["C:\\Out\\t.txt"]);
+  });
+
+  it("stops this job and starts nothing more", async () => {
+    stored = four();
+    const answer = held();
+    await open(oneAtATime);
+    await openFeed("Stars");
+    await click(jobStart());
+    await click(onJob().getByRole("button", { name: "Stop" }));
+    await answer({ kind: "cancelled" });
+
+    expect(started()).toEqual([media("a")]);
+    expect(calls("cancel_queue_job")).toHaveLength(1);
+    expect(onJob().queryByTestId("job-run")).toBeNull();
+    expect(jobStart()).toHaveTextContent("Get texts: 4 records");
+  });
+});
+
+describe("C9: retry failed", () => {
+  it("lets the other files finish when one fails", async () => {
+    stored = four();
+    replies.acquire_media_item = (args) => {
+      if (String(args.source).includes("b.mp4")) throw "disk is full";
+      return completed;
+    };
+    await open(oneAtATime);
+    await openFeed("Stars");
+    await click(jobStart());
+    await settle();
+
+    expect(started()).toHaveLength(4);
+    expect(onJob().getByTestId("job-state")).toHaveTextContent("3 of 4 done");
+    expect(onJob().getByTestId("job-state")).toHaveTextContent("1 failed");
+  });
+
+  it("starts the failed files of the job again, and only those", async () => {
+    stored = [
+      member("a", done),
+      member("b", failed),
+      member("c"),
+      record("alone", failed),
+    ];
+    await open();
+    await openFeed("Stars");
+    await click(onJob().getByRole("button", { name: "Retry failed: 1" }));
+
+    expect(started()).toEqual([media("b")]);
+  });
+
+  it("asks before sending several of them", async () => {
+    stored = [member("a", failed), member("b", failed)];
+    await open(cloud);
+    await openFeed("Stars");
+    await click(onJob().getByRole("button", { name: "Retry failed: 2" }));
+
+    expect(dialog()).toHaveTextContent("2 records");
+    await answer("Cancel");
+    expect(started()).toEqual([]);
+  });
+
+  it("shows the failed files through the filter of the state column", async () => {
+    stored = [member("a", done), member("b", failed), member("c")];
+    await open();
+    await openFeed("Stars");
+    await click(onJob().getByRole("button", { name: "Show failed" }));
+    expect(tableRows()).toHaveLength(1);
+    expect(tableRows()[0]).toHaveTextContent("b");
+  });
+});
+
+describe("C10: remove the whole job", () => {
+  it("asks with the count and keeps the job on Cancel", async () => {
+    stored = twoJobs();
+    await open();
+    await openFeed("Stars");
+    await click(onJob().getByRole("button", { name: "Remove from list" }));
+
+    expect(dialog()).toHaveTextContent("3 records");
+    await answer("Cancel");
+    expect(rows()).toHaveLength(3);
+  });
+
+  it("removes its records and no others, and deletes no saved file", async () => {
+    stored = [
+      member("a", { ...done, transcriptPath: "C:\\Out\\a.txt" }),
+      member("b"),
+      record("alone"),
+    ];
+    await open();
+    await openFeed("Stars");
+    await click(onJob().getByRole("button", { name: "Remove from list" }));
+    await answer("Remove 2 records");
+    await saveWait();
+
+    expect(jobScreen()).toBeNull();
+    expect(rows()).toHaveLength(1);
+    const saved = calls("save_ui_queue").slice(-1)[0].items as QueueItem[];
+    expect(saved.map((it) => it.id)).toEqual(["alone"]);
+    expect(calls("discard_artifact")).toEqual([]);
+  });
+
+  it("stops a running job without starting its next file", async () => {
+    stored = four();
+    const answer_ = held();
+    await open(oneAtATime);
+    await openFeed("Stars");
+    await click(jobStart());
+    await click(onJob().getByRole("button", { name: "Remove from list" }));
+    await answer("Remove 4 records");
+    await answer_({ kind: "cancelled" });
+
+    expect(started()).toEqual([media("a")]);
+    expect(rows()).toHaveLength(1);
+  });
+});

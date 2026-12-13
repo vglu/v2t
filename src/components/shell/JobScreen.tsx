@@ -11,13 +11,14 @@ import {
 import { useTranslation } from "react-i18next";
 import { type Blocker, type FixTarget, sendLines } from "../../lib/addInput";
 import { briefServiceReady } from "../../lib/briefService";
-import { type Job, takeable } from "../../lib/jobs";
+import { type Job, takeable, tally } from "../../lib/jobs";
 import { plainPath } from "../../lib/plainPath";
 import { recordTitle } from "../../lib/queueLifecycle/queue";
 import { SPEECH_LANGUAGE_OPTIONS } from "../../lib/speechLanguages";
 import { speechMismatch } from "../../lib/speechMismatch";
-import type { QueueItem, Scenario } from "../../types/queue";
+import { itemStatus, type QueueItem, type Scenario } from "../../types/queue";
 import type { AppSettings } from "../../types/settings";
+import { Modal } from "../Modal";
 import { NotReady, SendLines } from "./AddScreen";
 import type { JobFilter } from "./jobFilter";
 import { type ShownStatus, shownStatus } from "./processing";
@@ -35,6 +36,14 @@ type Props = {
   onScenario: (ids: string[], next: Scenario) => void;
   onLanguage: (ids: string[], next: string | null) => void;
   onStart: (ids: string[]) => void;
+  /** The run in progress, or a summary being made, holds records of this job. */
+  running: boolean;
+  percents: Record<string, number | undefined>;
+  onStop: (ids: string[]) => void;
+  onRetryFailed: (ids: string[]) => void;
+  /** Shows a result file, or the folder of results, in the file manager. */
+  onReveal: (path: string) => void;
+  onRemove: (ids: string[]) => void;
   /** Something is being worked on: nothing more can start. */
   busy: boolean;
   /** Why nothing at all can start. */
@@ -58,6 +67,12 @@ export function JobScreen({
   onScenario,
   onLanguage,
   onStart,
+  running,
+  percents,
+  onStop,
+  onRetryFailed,
+  onReveal,
+  onRemove,
   busy,
   blocker,
   onFix,
@@ -100,6 +115,37 @@ export function JobScreen({
         : tQueue("btn.start")
       : tShell(summarises ? "batch.summaries" : "batch.texts", { count: taken.length });
 
+  const state = tally(records);
+  const failed = records.filter((it) => itemStatus(it) === "error").map((it) => it.id);
+  const current = records.filter(
+    (it) => it.acquire.status === "running" || it.transcribe.status === "running",
+  );
+  // Next to a finished text when there is one, else the folder they will go to.
+  const results =
+    [...records].reverse().find((it) => it.transcriptPath)?.transcriptPath ?? settings.outputDir?.trim();
+  const [removing, setRemoving] = useState(false);
+  const openResults =
+    results && (running || state.done > 0) ? (
+      <button type="button" onClick={() => onReveal(results)}>
+        {t("open_folder")}
+      </button>
+    ) : null;
+  const removeJob = (
+    <button type="button" onClick={() => setRemoving(true)}>
+      {t("remove")}
+    </button>
+  );
+  const progress = (
+    <p className="job-progress" role="status" data-testid="job-state">
+      <span>{tShell("job.progress", { done: state.done, total: state.total })}</span>
+      {state.failed > 0 ? (
+        <span className="state-label state--error">
+          {tShell("job.failed", { count: state.failed })}
+        </span>
+      ) : null}
+    </p>
+  );
+
   const needle = filter.name.trim().toLowerCase();
   const shown = records.filter(
     (it) =>
@@ -137,7 +183,54 @@ export function JobScreen({
       </header>
       {notices}
 
-      {open.length > 0 ? (
+      {running ? (
+        <div className="job-plan" data-testid="job-run">
+          {progress}
+          <progress aria-label={t("progress_label")} max={state.total} value={state.done} />
+          {current.length > 0 ? (
+            <p className="job-current">
+              {t("now", {
+                names: current
+                  .map((it) => {
+                    const percent = percents[it.id];
+                    const name = recordTitle(it);
+                    return percent === undefined ? name : `${name} (${percent}%)`;
+                  })
+                  .join(", "),
+              })}
+            </p>
+          ) : null}
+          <div className="job-actions">
+            <button
+              type="button"
+              className="primary"
+              onClick={() => onStop(records.map((it) => it.id))}
+            >
+              {t("stop")}
+            </button>
+            {openResults}
+            {removeJob}
+          </div>
+        </div>
+      ) : null}
+
+      {!running && state.done + state.failed > 0 ? (
+        <div className="job-result">
+          {progress}
+          {state.failed > 0 ? (
+            <>
+              <button type="button" onClick={() => onFilter({ name: "", state: "error" })}>
+                {t("show_failed")}
+              </button>
+              <button type="button" disabled={busy} onClick={() => onRetryFailed(failed)}>
+                {t("retry_failed", { count: failed.length })}
+              </button>
+            </>
+          ) : null}
+        </div>
+      ) : null}
+
+      {!running && open.length > 0 ? (
         <div className="job-plan">
           <div className="job-choices">
             <fieldset className="job-what">
@@ -203,6 +296,27 @@ export function JobScreen({
             </button>
           )}
         </div>
+      ) : null}
+
+      {!running ? (
+        <div className="job-actions">
+          {openResults}
+          {removeJob}
+        </div>
+      ) : null}
+      {removing ? (
+        <Modal
+          title={t("remove_title")}
+          confirm={t("remove_confirm", { count: records.length })}
+          cancel={t("cancel")}
+          onConfirm={() => {
+            setRemoving(false);
+            onRemove(records.map((it) => it.id));
+          }}
+          onCancel={() => setRemoving(false)}
+        >
+          <p>{t("remove_body", { count: records.length })}</p>
+        </Modal>
       ) : null}
 
       <table className="job-table" ref={table}>

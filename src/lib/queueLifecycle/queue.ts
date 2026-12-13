@@ -197,33 +197,73 @@ export function createQueue(ports: QueuePorts): Queue {
     pump(host, current);
   }
 
-  function stopItem(itemId: string) {
-    cancelBrief(itemId);
+  /** Stop these rows; the others of the run go on. Nothing new starts until all
+   * of them are stopped. */
+  function stopItems(ids: readonly string[]) {
+    for (const id of ids) cancelBrief(id);
     const current = run;
-    const item = find(itemId);
-    if (!current || !item || !current.members.has(itemId)) return;
-    current.stopped.add(itemId);
-    if (current.acquiring.has(itemId) || current.transcribing.has(itemId)) {
-      setBusy(itemId, true);
-      track(
-        host,
-        current,
-        stages.cancel(itemId, "item").finally(() => setBusy(itemId, false)),
-      );
-    } else if (item.acquire.status === "pending" || item.acquire.status === "waiting") {
-      update(itemId, (it) => ({
-        ...it,
-        acquire: { ...it.acquire, status: "cancelled", detail: "Cancelled" },
-      }));
-    } else if (item.acquire.status === "done" && item.transcribe.status === "pending") {
-      current.paused.add(itemId);
-      update(itemId, (it) => ({
-        ...it,
-        transcribe: { ...it.transcribe, status: "cancelled", detail: "Cancelled" },
-      }));
-      if (item.browserPrepared) releaseSlot(host, current, item);
+    if (!current) return;
+    for (const itemId of ids) {
+      const item = find(itemId);
+      if (!item || !current.members.has(itemId)) continue;
+      current.stopped.add(itemId);
+      if (current.acquiring.has(itemId) || current.transcribing.has(itemId)) {
+        setBusy(itemId, true);
+        track(
+          host,
+          current,
+          stages.cancel(itemId, "item").finally(() => setBusy(itemId, false)),
+        );
+      } else if (item.acquire.status === "pending" || item.acquire.status === "waiting") {
+        update(itemId, (it) => ({
+          ...it,
+          acquire: { ...it.acquire, status: "cancelled", detail: "Cancelled" },
+        }));
+      } else if (item.acquire.status === "done" && item.transcribe.status === "pending") {
+        current.paused.add(itemId);
+        update(itemId, (it) => ({
+          ...it,
+          transcribe: { ...it.transcribe, status: "cancelled", detail: "Cancelled" },
+        }));
+        if (item.browserPrepared) releaseSlot(host, current, item);
+      }
     }
     pump(host, current);
+  }
+
+  /** Take several rows out at once. Result files stay; returns the rows that
+   * could not be freed and stay in the list. */
+  async function removeMany(ids: readonly string[]): Promise<string[]> {
+    stopItems(ids);
+    const current = run;
+    const gone = new Set<string>();
+    const kept: string[] = [];
+    for (const item of items.filter((it) => ids.includes(it.id))) {
+      if (current && (current.acquiring.has(item.id) || current.transcribing.has(item.id))) {
+        // The stage still uses the files: they are freed when it answers.
+        removed.set(item.id, item);
+        gone.add(item.id);
+        continue;
+      }
+      if (busy.has(item.id)) {
+        kept.push(item.id);
+        continue;
+      }
+      current?.paused.delete(item.id);
+      if (item.transcribe.status === "done" || !holdingOf(item)) {
+        gone.add(item.id);
+        continue;
+      }
+      setBusy(item.id, true);
+      const released = await releaseFiles(item);
+      setBusy(item.id, false);
+      if (released) gone.add(item.id);
+      else kept.push(item.id);
+    }
+    items = items.filter((it) => !gone.has(it.id));
+    emit();
+    if (current) pump(host, current);
+    return kept;
   }
 
   async function retry(itemId: string, stage: "acquire" | "transcribe"): Promise<Outcome> {
@@ -539,7 +579,9 @@ export function createQueue(ports: QueuePorts): Queue {
       return done;
     },
     stop,
-    stopItem,
+    stopItem: (itemId) => stopItems([itemId]),
+    stopItems,
+    removeMany,
     retry,
     cancelBrief,
 

@@ -14,5 +14,22 @@
   "reset": "Wyczyść",
   "select_all": "Weź wszystkie pokazane pliki",
   "take": "Weź {{name}}",
-  "no_match": "Żaden plik nie pasuje do filtrów kolumn."
+  "no_match": "Żaden plik nie pasuje do filtrów kolumn.",
+  "now": "Teraz: {{names}}",
+  "stop": "Zatrzymaj",
+  "open_folder": "Otwórz folder z wynikami",
+  "retry_failed": "Ponów nieudane: {{count}}",
+  "show_failed": "Pokaż nieudane",
+  "remove": "Usuń z listy",
+  "cancel": "Anuluj",
+  "progress_label": "Postęp pracy",
+  "remove_confirm_one": "Usuń {{count}} nagranie",
+  "remove_confirm_few": "Usuń {{count}} nagrania",
+  "remove_confirm_many": "Usuń {{count}} nagrań",
+  "remove_confirm_other": "Usuń {{count}} nagrania",
+  "remove_body_one": "{{count}} nagranie zniknie z listy. Zapisane teksty zostaną na dysku.",
+  "remove_body_few": "{{count}} nagrania znikną z listy. Zapisane teksty zostaną na dysku.",
+  "remove_body_many": "{{count}} nagrań zniknie z listy. Zapisane teksty zostaną na dysku.",
+  "remove_body_other": "{{count}} nagrania zniknie z listy. Zapisane teksty zostaną na dysku.",
+  "remove_title": "Usunąć całe zadanie?"
 }

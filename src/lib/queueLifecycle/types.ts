@@ -209,6 +209,10 @@ export interface Queue {
   stop(scope: "downloads" | "transcription" | "all"): void;
   /** Stop one row; the others of the run go on. */
   stopItem(itemId: string): void;
+  stopItems(ids: readonly string[]): void;
+  /** `remove` for several rows: nothing of them starts meanwhile. Returns the ids
+   * that stay because their files could not be freed. */
+  removeMany(ids: readonly string[]): Promise<string[]>;
   retry(itemId: string, stage: "acquire" | "transcribe"): Promise<Outcome>;
   /** The summary stage alone, over the finished text; recognises nothing. */
   retryBrief(itemId: string, settings: AppSettings): Promise<Outcome>;
