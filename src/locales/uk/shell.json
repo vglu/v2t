@@ -590,5 +590,32 @@
       "setup": "Відкрити налаштування",
       "summary": "Вибрати сервіс"
     }
+  },
+  "batch": {
+    "texts_one": "Отримати тексти: {{count}} запис",
+    "texts_few": "Отримати тексти: {{count}} записи",
+    "texts_many": "Отримати тексти: {{count}} записів",
+    "texts_other": "Отримати тексти: {{count}} запису",
+    "summaries_one": "Тексти й підсумки: {{count}} запис",
+    "summaries_few": "Тексти й підсумки: {{count}} записи",
+    "summaries_many": "Тексти й підсумки: {{count}} записів",
+    "summaries_other": "Тексти й підсумки: {{count}} запису",
+    "title_one": "Запустити {{count}} запис?",
+    "title_few": "Запустити {{count}} записи?",
+    "title_many": "Запустити {{count}} записів?",
+    "title_other": "Запустити {{count}} запису?",
+    "send_one": "Надіслати {{count}}",
+    "send_few": "Надіслати {{count}}",
+    "send_many": "Надіслати {{count}}",
+    "send_other": "Надіслати {{count}}",
+    "language_all_one": "Ця мова для всіх: {{count}} запис",
+    "language_all_few": "Ця мова для всіх: {{count}} записи",
+    "language_all_many": "Ця мова для всіх: {{count}} записів",
+    "language_all_other": "Ця мова для всіх: {{count}} запису",
+    "cancel": "Скасувати",
+    "texts_only": "Лише тексти, підсумки потім",
+    "mismatch": "Вибрано мову «{{language}}», а назви файлів здебільшого кирилицею.",
+    "detect": "Визначати мову автоматично",
+    "with_channel": "{{start}} + випуски каналу"
   }
 }

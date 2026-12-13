@@ -10,6 +10,7 @@ import {
 } from "../../lib/errorCatalog";
 import { componentFix } from "../../lib/componentFix";
 import { isProbablyWindows } from "../../lib/platform";
+import { plainPath } from "../../lib/plainPath";
 import type { ComponentsStore } from "../../lib/useComponents";
 import { ComponentFix, FixSource, useFixWords } from "./ComponentFix";
 import { DetectedLanguage } from "./DetectedLanguage";
@@ -96,6 +97,8 @@ type Props = {
   /** Opens the settings of the summary service. */
   onSetUpSummary?: () => void;
   onLanguageChange: (itemId: string, language: string | null) => void;
+  /** Gives the language of this record to all that wait, where they differ (card 138). */
+  languageForAll?: { count: number; apply: () => void };
   /** Makes a finished record again in another language (card 135). */
   onRedoInLanguage?: (language: string) => void;
   onOpenSubtaskLink: (url: string) => void;
@@ -138,6 +141,7 @@ export function RecordView({
   onCancelBrief,
   onSetUpSummary,
   onLanguageChange,
+  languageForAll,
   onRedoInLanguage,
   onOpenSubtaskLink,
   gpuFallback,
@@ -352,7 +356,7 @@ export function RecordView({
     service,
     place: drive
       ? t("errors.diskFull.drive", { letter: drive })
-      : t("errors.diskFull.folder", { path: settings.outputDir ?? "" }),
+      : t("errors.diskFull.folder", { path: plainPath(settings.outputDir ?? "") }),
     // "Retry" goes on from what is kept only where there is something kept.
     ...(failure?.code === "diskFull" && keepsWork(item) && { context: "keeps" }),
     ...(failure?.code === "downloaderOutdated" && youtube && { context: "youtube" }),
@@ -387,7 +391,7 @@ export function RecordView({
   // is not offered.
   const savedAs = result && !ready && !silent ? (
     <p className="record-note">
-      {t("record.saved_as")} <span className="record-path">{result}</span>
+      {t("record.saved_as")} <span className="record-path">{plainPath(result)}</span>
     </p>
   ) : null;
 
@@ -403,8 +407,14 @@ export function RecordView({
         </p>
         {/* Cut after a few lines: the whole of it is in the title. */}
         <h2 data-testid="record-title" title={heading}>{heading}</h2>
-        <p className="record-source">
-          {t(`kind.${item.kind}`)} · {item.source}
+        <p className="record-source" data-testid="record-source">
+          {t(`kind.${item.kind}`)} ·{" "}
+          {item.kind === "url" ? (
+            item.source
+          ) : (
+            // The name is what a person knows the file by; the path is in the tooltip.
+            <span title={plainPath(item.source)}>{item.source.split(/[\\/]/).pop() || item.source}</span>
+          )}
           {item.createdAt ? (
             <> · {t("record.added", { date: new Date(item.createdAt).toLocaleDateString(i18n.language) })}</>
           ) : null}
@@ -414,10 +424,17 @@ export function RecordView({
       <div className="record-card">
         {/* On a finished record there is nothing left to choose. */}
         {ready || silent ? null : (
-          <label className="record-language">
-            <span>{t("record.language")}</span>
-            <LanguageSelect item={item} title={heading} onChange={onLanguageChange} />
-          </label>
+          <div className="record-language-row">
+            <label className="record-language">
+              <span>{t("record.language")}</span>
+              <LanguageSelect item={item} title={heading} onChange={onLanguageChange} />
+            </label>
+            {languageForAll ? (
+              <button type="button" onClick={languageForAll.apply}>
+                {t("batch.language_all", { count: languageForAll.count })}
+              </button>
+            ) : null}
+          </div>
         )}
 
         {processing ? <ProcessingPanel processing={processing} /> : null}

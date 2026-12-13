@@ -77,6 +77,9 @@ const PICTURES = /\.(jpe?g|png|gif|webp|bmp|tiff?|pdf)$/i;
 /** A source text is read from, not heard. */
 export const isImageOrDocument = (source: string) => PICTURES.test(source) || /\.docx$/i.test(source);
 
+/** A link is downloaded and heard, whatever it ends with (`vision.rs::is_vision_input`). */
+const isLink = (source: string) => /^https?:\/\//i.test(source.trim()) || LINK.test(source);
+
 export type SendLine =
   | { key: "audioStays" | "summaryStays" }
   | { key: "audioGoes" | "imagesGo" | "summaryGoes"; to: ServiceLabel };
@@ -88,12 +91,14 @@ export function sendLines(
   summary: boolean,
 ): SendLine[] {
   const lines: SendLine[] = [];
-  if (settings.transcriptionMode === "httpApi" && !isLocalAddress(settings.apiBaseUrl)) {
-    lines.push({ key: "audioGoes", to: serviceLabel(settings.apiBaseUrl) });
-  } else {
+  // Picture and document files have no sound to send.
+  const heard = sources.length === 0 || sources.some((s) => isLink(s) || !isImageOrDocument(s));
+  if (settings.transcriptionMode !== "httpApi" || isLocalAddress(settings.apiBaseUrl)) {
     lines.push({ key: "audioStays" });
+  } else if (heard) {
+    lines.push({ key: "audioGoes", to: serviceLabel(settings.apiBaseUrl) });
   }
-  if (settings.visionMode === "gemini" && sources.some((s) => PICTURES.test(s))) {
+  if (settings.visionMode === "gemini" && sources.some((s) => !isLink(s) && PICTURES.test(s))) {
     lines.push({ key: "imagesGo", to: serviceLabel(GEMINI) });
   }
   if (summary) {

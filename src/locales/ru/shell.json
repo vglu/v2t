@@ -590,5 +590,32 @@
       "setup": "Открыть настройки",
       "summary": "Выбрать сервис"
     }
+  },
+  "batch": {
+    "texts_one": "Получить тексты: {{count}} запись",
+    "texts_few": "Получить тексты: {{count}} записи",
+    "texts_many": "Получить тексты: {{count}} записей",
+    "texts_other": "Получить тексты: {{count}} записи",
+    "summaries_one": "Тексты и итоги: {{count}} запись",
+    "summaries_few": "Тексты и итоги: {{count}} записи",
+    "summaries_many": "Тексты и итоги: {{count}} записей",
+    "summaries_other": "Тексты и итоги: {{count}} записи",
+    "title_one": "Запустить {{count}} запись?",
+    "title_few": "Запустить {{count}} записи?",
+    "title_many": "Запустить {{count}} записей?",
+    "title_other": "Запустить {{count}} записи?",
+    "send_one": "Отправить {{count}}",
+    "send_few": "Отправить {{count}}",
+    "send_many": "Отправить {{count}}",
+    "send_other": "Отправить {{count}}",
+    "language_all_one": "Этот язык для всех: {{count}} запись",
+    "language_all_few": "Этот язык для всех: {{count}} записи",
+    "language_all_many": "Этот язык для всех: {{count}} записей",
+    "language_all_other": "Этот язык для всех: {{count}} записи",
+    "cancel": "Отмена",
+    "texts_only": "Только тексты, итоги потом",
+    "mismatch": "Выбран язык «{{language}}», а названия файлов в основном на кириллице.",
+    "detect": "Определять язык автоматически",
+    "with_channel": "{{start}} + выпуски канала"
   }
 }

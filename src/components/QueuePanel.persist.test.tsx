@@ -83,7 +83,12 @@ const completed = {
   summary: "Saved: C:\\Out\\a.txt",
 };
 
-const settings = { ...defaultAppSettings, outputDir: "C:\\Out" };
+// Several records are started here: a service on this computer, so nothing asks first (card 138).
+const settings = {
+  ...defaultAppSettings,
+  outputDir: "C:\\Out",
+  apiBaseUrl: "http://127.0.0.1:1/v1",
+};
 
 async function settle(ms = 30) {
   await act(async () => {

@@ -7,6 +7,7 @@ import { briefServiceReady, isLocalAddress } from "../../lib/briefService";
 import { nameAndFolder } from "../../lib/transcriptText";
 import type { QueueItem } from "../../types/queue";
 import type { AppSettings } from "../../types/settings";
+import { plainPath } from "../../lib/plainPath";
 import type { Jump } from "./ResultText";
 
 const TICK_MS = 2000;
@@ -315,7 +316,7 @@ export function SummaryView({
         </div>
         <p className="record-note">
           {names.length > 0 ? `${t("summary.saved", { files: names.join(", ") })} ` : ""}
-          <span className="record-path">{folder}</span>
+          <span className="record-path">{plainPath(folder)}</span>
         </p>
       </div>
     );

@@ -8,6 +8,7 @@ import {
   type KeptFact,
   redactSecrets,
 } from "../../lib/errorCatalog";
+import { plainPath } from "../../lib/plainPath";
 
 /** The words of a code. The keys are built at run time. */
 export function useErrorWords() {
@@ -84,7 +85,7 @@ export function ErrorBlock({
       {details ? (
         <details>
           <summary>{t("record.details")}</summary>
-          <p>{redactSecrets(details)}</p>
+          <p>{plainPath(redactSecrets(details))}</p>
         </details>
       ) : null}
     </div>

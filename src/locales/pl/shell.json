@@ -590,5 +590,32 @@
       "setup": "Otwórz ustawienia",
       "summary": "Wybierz usługę"
     }
+  },
+  "batch": {
+    "texts_one": "Pobierz teksty: {{count}} nagranie",
+    "texts_few": "Pobierz teksty: {{count}} nagrania",
+    "texts_many": "Pobierz teksty: {{count}} nagrań",
+    "texts_other": "Pobierz teksty: {{count}} nagrania",
+    "summaries_one": "Teksty i streszczenia: {{count}} nagranie",
+    "summaries_few": "Teksty i streszczenia: {{count}} nagrania",
+    "summaries_many": "Teksty i streszczenia: {{count}} nagrań",
+    "summaries_other": "Teksty i streszczenia: {{count}} nagrania",
+    "title_one": "Uruchomić {{count}} nagranie?",
+    "title_few": "Uruchomić {{count}} nagrania?",
+    "title_many": "Uruchomić {{count}} nagrań?",
+    "title_other": "Uruchomić {{count}} nagrania?",
+    "send_one": "Wyślij {{count}}",
+    "send_few": "Wyślij {{count}}",
+    "send_many": "Wyślij {{count}}",
+    "send_other": "Wyślij {{count}}",
+    "language_all_one": "Użyj tego języka dla {{count}} nagrania",
+    "language_all_few": "Użyj tego języka dla wszystkich {{count}} nagrań",
+    "language_all_many": "Użyj tego języka dla wszystkich {{count}} nagrań",
+    "language_all_other": "Użyj tego języka dla wszystkich {{count}} nagrań",
+    "cancel": "Anuluj",
+    "texts_only": "Tylko teksty, streszczenia później",
+    "mismatch": "Wybrany język to {{language}}, a większość nazw plików jest zapisana cyrylicą.",
+    "detect": "Wykrywaj język automatycznie",
+    "with_channel": "{{start}} + odcinki kanału"
   }
 }

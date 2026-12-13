@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { errorReason } from "../lib/addInput";
 import { redactSecrets } from "../lib/errorCatalog";
+import { plainPath } from "../lib/plainPath";
 import type { SubtaskState, SubtaskStatus } from "../types/queue";
 
 type Props = {
@@ -88,7 +89,7 @@ export function SubtaskRow({
         {tShell(`processing.video.${status}`, { defaultValue: tShell("processing.video.pending") })}
       </span>
       {why ? (
-        <span className="subtask-reason" title={reason && redactSecrets(reason)}>
+        <span className="subtask-reason" title={reason && plainPath(redactSecrets(reason))}>
           {why}
         </span>
       ) : null}

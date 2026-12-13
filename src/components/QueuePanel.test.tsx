@@ -76,6 +76,9 @@ const settingsFixture = {
   ...defaultAppSettings,
   outputDir: "C:\\temp\\v2t-out",
   recursiveFolderScan: false,
+  // Several records are started here: a service on this computer, so nothing
+  // asks first (card 138).
+  apiBaseUrl: "http://127.0.0.1:1/v1",
 };
 
 function makeTimedTranscript(text: string): TimedTranscript {

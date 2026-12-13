@@ -590,5 +590,32 @@
       "setup": "Abrir configurações",
       "summary": "Escolher um serviço"
     }
+  },
+  "batch": {
+    "texts_one": "Obter textos: {{count}} registo",
+    "texts_few": "Obter textos: {{count}} registos",
+    "texts_many": "Obter textos: {{count}} registos",
+    "texts_other": "Obter textos: {{count}} registos",
+    "summaries_one": "Textos e resumos: {{count}} registo",
+    "summaries_few": "Textos e resumos: {{count}} registos",
+    "summaries_many": "Textos e resumos: {{count}} registos",
+    "summaries_other": "Textos e resumos: {{count}} registos",
+    "title_one": "Iniciar {{count}} registo?",
+    "title_few": "Iniciar {{count}} registos?",
+    "title_many": "Iniciar {{count}} registos?",
+    "title_other": "Iniciar {{count}} registos?",
+    "send_one": "Enviar {{count}}",
+    "send_few": "Enviar {{count}}",
+    "send_many": "Enviar {{count}}",
+    "send_other": "Enviar {{count}}",
+    "language_all_one": "Usar este idioma para {{count}} registo",
+    "language_all_few": "Usar este idioma para os {{count}} registos",
+    "language_all_many": "Usar este idioma para os {{count}} registos",
+    "language_all_other": "Usar este idioma para os {{count}} registos",
+    "cancel": "Cancelar",
+    "texts_only": "Só textos, resumos depois",
+    "mismatch": "O idioma escolhido é {{language}}, mas a maioria dos nomes de ficheiro está em cirílico.",
+    "detect": "Detetar o idioma automaticamente",
+    "with_channel": "{{start}} + episódios do canal"
   }
 }

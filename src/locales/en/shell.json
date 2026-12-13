@@ -590,5 +590,32 @@
       "setup": "Open settings",
       "summary": "Choose a service"
     }
+  },
+  "batch": {
+    "texts_one": "Get texts: {{count}} record",
+    "texts_few": "Get texts: {{count}} records",
+    "texts_many": "Get texts: {{count}} records",
+    "texts_other": "Get texts: {{count}} records",
+    "summaries_one": "Texts and summaries: {{count}} record",
+    "summaries_few": "Texts and summaries: {{count}} records",
+    "summaries_many": "Texts and summaries: {{count}} records",
+    "summaries_other": "Texts and summaries: {{count}} records",
+    "title_one": "Start {{count}} record?",
+    "title_few": "Start {{count}} records?",
+    "title_many": "Start {{count}} records?",
+    "title_other": "Start {{count}} records?",
+    "send_one": "Send {{count}}",
+    "send_few": "Send {{count}}",
+    "send_many": "Send {{count}}",
+    "send_other": "Send {{count}}",
+    "language_all_one": "Use this language for {{count}} record",
+    "language_all_few": "Use this language for all {{count}} records",
+    "language_all_many": "Use this language for all {{count}} records",
+    "language_all_other": "Use this language for all {{count}} records",
+    "cancel": "Cancel",
+    "texts_only": "Texts only, summaries later",
+    "mismatch": "The chosen language is {{language}}, but most file names are in Cyrillic.",
+    "detect": "Detect language automatically",
+    "with_channel": "{{start}} + channel episodes"
   }
 }

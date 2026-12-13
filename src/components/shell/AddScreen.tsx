@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import type { Blocker, FixTarget, SendLine } from "../../lib/addInput";
 import type { ExpandMediaPathsResult } from "../../lib/invokeSafe";
 import type { QueueItem, Scenario } from "../../types/queue";
+import { plainPath } from "../../lib/plainPath";
 import { ServiceName } from "../ServiceName";
 
 export function ScenarioSwitch({
@@ -105,7 +106,7 @@ export function AddedList({
       <ul aria-labelledby="added-title">
         {items.map((item) => (
           <li key={item.id}>
-            <span className="added-name" title={item.source}>
+            <span className="added-name" title={plainPath(item.source)}>
               {addedName(item)}
             </span>
             <button
