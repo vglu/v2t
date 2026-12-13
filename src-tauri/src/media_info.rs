@@ -437,7 +437,7 @@ pub fn build_document_with_asr(
 
 /// A language that was really chosen: automatic is no value (or `auto`, as a REST
 /// caller may send it).
-fn chosen_language(language: Option<&str>) -> Option<String> {
+pub(crate) fn chosen_language(language: Option<&str>) -> Option<String> {
     language
         .map(str::trim)
         .filter(|l| !l.is_empty() && !l.eq_ignore_ascii_case("auto"))
@@ -452,13 +452,14 @@ pub(crate) fn made_in_another_language(doc: &serde_json::Value, asked: Option<&s
     chosen_language(recorded).is_some_and(|r| chosen_language(asked) != Some(r))
 }
 
-/// Scan `out_dir` for an existing `*.info.json` with the same `sourceContentHash`,
-/// made with the language asked for.
+/// Scan `out_dir` for an existing `*.info.json` with the same `sourceContentHash`.
+/// `other_language` tells whether that result (transcript, sidecar) was made with
+/// another language than asked for.
 pub fn find_transcript_by_source_hash(
     out_dir: &Path,
     source_hash: &str,
     export_webvtt: bool,
-    language: Option<&str>,
+    other_language: impl Fn(&Path, &serde_json::Value) -> bool,
 ) -> Result<Option<PathBuf>, String> {
     let want = source_hash.trim().to_ascii_lowercase();
     if want.is_empty() || !out_dir.is_dir() {
@@ -488,10 +489,12 @@ pub fn find_transcript_by_source_hash(
         let Some(existing) = v.get("sourceContentHash").and_then(|x| x.as_str()) else {
             continue;
         };
-        if existing.trim().to_ascii_lowercase() == want && !made_in_another_language(&v, language) {
+        if existing.trim().to_ascii_lowercase() == want {
             let stem = name.trim_end_matches(".info.json");
             let txt = out_dir.join(format!("{stem}.txt"));
-            if crate::timed_transcript::outputs_complete_for_duplicate(&txt, export_webvtt)? {
+            if !other_language(&txt, &v)
+                && crate::timed_transcript::outputs_complete_for_duplicate(&txt, export_webvtt)?
+            {
                 return Ok(Some(txt));
             }
         }
@@ -515,7 +518,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            find_transcript_by_source_hash(dir.path(), "abc", false, None).unwrap(),
+            find_transcript_by_source_hash(dir.path(), "abc", false, any).unwrap(),
             None
         );
     }
@@ -533,7 +536,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(
-            find_transcript_by_source_hash(dir.path(), "abc", true, None).unwrap(),
+            find_transcript_by_source_hash(dir.path(), "abc", true, any).unwrap(),
             None
         );
     }
@@ -549,7 +552,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            find_transcript_by_source_hash(dir.path(), "abc", true, None).unwrap(),
+            find_transcript_by_source_hash(dir.path(), "abc", true, any).unwrap(),
             None
         );
 
@@ -566,7 +569,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            find_transcript_by_source_hash(dir.path(), "abc", true, None).unwrap(),
+            find_transcript_by_source_hash(dir.path(), "abc", true, any).unwrap(),
             Some(complete)
         );
     }
@@ -626,6 +629,10 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    fn any(_: &Path, _: &serde_json::Value) -> bool {
+        false
+    }
+
     /// The same audio recognised in another language is not the result asked for.
     #[test]
     fn same_audio_is_reused_only_in_its_language() {
@@ -637,7 +644,10 @@ mod tests {
         )
         .unwrap();
         let find = |language| {
-            find_transcript_by_source_hash(dir.path(), "abc", false, language).unwrap()
+            find_transcript_by_source_hash(dir.path(), "abc", false, |_, doc| {
+                made_in_another_language(doc, language)
+            })
+            .unwrap()
         };
 
         assert_eq!(find(Some("ru")), None);

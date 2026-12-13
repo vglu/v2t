@@ -40,6 +40,8 @@ struct Contract {
     unknown_old_file_is_done: bool,
     /// A rerun of the same source after its own result writes nothing.
     rerun_is_done: bool,
+    /// The same after the speech language changed.
+    other_language_is_done: bool,
     /// The job writes the `.vtt` sibling.
     writes_vtt: bool,
 }
@@ -50,16 +52,19 @@ impl Source {
             Source::Asr | Source::Browser => Contract {
                 unknown_old_file_is_done: true,
                 rerun_is_done: true,
+                other_language_is_done: false,
                 writes_vtt: true,
             },
             Source::Subtitles => Contract {
                 unknown_old_file_is_done: false,
                 rerun_is_done: true,
+                other_language_is_done: true,
                 writes_vtt: true,
             },
             Source::Ocr => Contract {
                 unknown_old_file_is_done: false,
                 rerun_is_done: false,
+                other_language_is_done: false,
                 writes_vtt: false,
             },
         }
@@ -435,10 +440,10 @@ fn p4_a_vtt_of_another_source_survives_every_source() {
     }
 }
 
-// ── P5: a changed model or language does not bring a new text silently ──────
+// ── P5: a changed model does not bring a new text silently; a language does ─
 
 #[test]
-fn p5_a_changed_model_and_language_reuse_the_finished_result() {
+fn p5_a_changed_model_reuses_the_finished_result() {
     for source in SOURCES {
         let env = Env::new("p5");
         let mut s = settings(&env, true);
@@ -449,9 +454,8 @@ fn p5_a_changed_model_and_language_reuse_the_finished_result() {
         let before = snapshot(&env);
         env.restart();
         s.whisper_model = "large-v3".to_string();
-        s.language = Some("ru".to_string());
 
-        let second = publish(&env, &env.window(), &s, source, &link, "ru", "text of the new model");
+        let second = publish(&env, &env.window(), &s, source, &link, "en", "text of the new model");
 
         assert_eq!(second.txt, first.txt, "{source:?}");
         if source.contract().rerun_is_done {
@@ -472,6 +476,33 @@ fn p5_a_changed_model_and_language_reuse_the_finished_result() {
             // OCR has no finished result to reuse: the same name is written again.
             assert!(!second.skipped, "{source:?}");
             assert_eq!(read(&second.txt), "text of the new model", "{source:?}");
+        }
+    }
+}
+
+#[test]
+fn p5_another_speech_language_makes_a_new_recognition() {
+    for source in SOURCES {
+        let env = Env::new("p5-language");
+        let mut s = settings(&env, true);
+        let link = source.link(&env);
+        let first = publish(&env, &env.window(), &s, source, &link, "en", "first text");
+        env.restart();
+        s.language = Some("ru".to_string());
+
+        let second = publish(&env, &env.window(), &s, source, &link, "ru", "new text");
+
+        match source {
+            Source::Ocr => assert_eq!(second.txt, first.txt, "{source:?}"),
+            _ if source.contract().other_language_is_done => {
+                assert!(second.skipped, "{source:?}");
+                assert_eq!(second.txt, first.txt, "{source:?}");
+            }
+            _ => {
+                assert!(!second.skipped, "{source:?}");
+                assert_eq!(name_of(&second.txt), SECOND_TXT, "{source:?}");
+                assert_eq!(read(&first.txt), "[00:00:00] first text", "{source:?}");
+            }
         }
     }
 }

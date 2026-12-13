@@ -2577,20 +2577,88 @@ fn automatic_does_not_reuse_a_forced_language() {
     }
 }
 
+/// The registry as an earlier version wrote it: owners, no languages.
+fn forget_languages(env: &Env) {
+    let mut registry: serde_json::Value = serde_json::from_str(&env.registry_text()).unwrap();
+    registry.as_object_mut().unwrap().remove("languages");
+    fs::write(&env.registry, registry.to_string()).unwrap();
+    env.restart();
+}
+
 #[test]
 fn a_result_without_language_information_is_reused_as_before() {
-    // Automatic leaves no language in the sidecar; old sidecars may have none.
+    // An old registry, and a sidecar with no language in it.
     let env = Env::new("lang-unrecorded");
-    talk(&env, &speaking(&env, None), "heard");
-    assert!(talk(&env, &speaking(&env, Some("ru")), "unused").skip);
+    let first = talk(&env, &speaking(&env, None), "heard");
+    forget_languages(&env);
+    let again = talk(&env, &speaking(&env, Some("ru")), "unused");
+    assert!(again.skip);
+    assert_eq!(again.names.txt, first.names.txt);
 
-    // No sidecar at all.
+    // An old registry and no sidecar at all.
     let env = Env::new("lang-no-sidecar");
     let mut settings = speaking(&env, Some("en"));
     settings.keep_media_info = false;
     talk(&env, &settings, "english");
+    forget_languages(&env);
     settings.language = Some("ru".to_string());
     assert!(talk(&env, &settings, "unused").skip);
+}
+
+#[test]
+fn the_language_is_remembered_without_a_sidecar() {
+    for (made, asked) in [
+        (Some("en"), Some("ru")),
+        (Some("en"), None),
+        (None, Some("ru")),
+    ] {
+        let env = Env::new("lang-registry");
+        let with = |language: Option<&str>| {
+            let mut settings = speaking(&env, language);
+            settings.keep_media_info = false;
+            settings
+        };
+        let first = talk(&env, &with(made), "first");
+        env.restart();
+
+        let second = talk(&env, &with(asked), "second");
+
+        assert!(!second.skip, "made with {made:?}, reported as done for {asked:?}");
+        assert_eq!(read(&first.names.txt), "first");
+        for (language, names) in [(made, &first.names), (asked, &second.names)] {
+            let again = talk(&env, &with(language), "unused");
+            assert!(again.skip, "{language:?}");
+            assert_eq!(again.names.txt, names.txt, "{language:?}");
+        }
+    }
+}
+
+/// Automatic leaves the sidecar without a language: the registry knows.
+#[test]
+fn an_automatic_result_with_a_sidecar_is_not_done_for_a_chosen_language() {
+    let env = Env::new("lang-auto-sidecar");
+    talk(&env, &speaking(&env, None), "heard");
+    assert!(!talk(&env, &speaking(&env, Some("ru")), "russian").skip);
+}
+
+/// Subtitles follow the priority list, so the speech language does not matter to
+/// them; a recognition of the same link asked in another language is not them.
+#[test]
+fn subtitles_without_a_sidecar_are_reused_by_subtitles_only() {
+    let env = Env::new("lang-subs-bare");
+    let url = "https://www.youtube.com/watch?v=mine";
+    let mut en = speaking(&env, Some("en"));
+    en.keep_media_info = false;
+    let mut ru = speaking(&env, Some("ru"));
+    ru.keep_media_info = false;
+    let first = subtitles(&env, &env.window(), &quiet(), &en, "Clip", url, "subs");
+
+    let found = subs_early_check(&env, &ru, url).expect("subtitles are reused");
+    assert_eq!(found.file_name(), first.file_name());
+
+    let recognized = asr_track(&env, &env.window(), &ru, "Clip", url, 1, 1, "russian");
+    assert!(!recognized.skip, "English subtitles reported as done for Russian speech");
+    assert_eq!(read(&first), "subs");
 }
 
 #[test]
@@ -2664,4 +2732,27 @@ fn a_subtitle_result_does_not_depend_on_the_speech_language() {
     assert_eq!(found.file_name(), first.file_name());
     let second = subtitles(&env, &env.window(), &quiet(), &ru, "Clip", url, "subs");
     assert_eq!(second, first);
+}
+
+/// The same audio from another file: the plan takes a free name, then this check.
+#[test]
+fn same_audio_is_not_reused_across_languages_by_the_registry() {
+    let env = Env::new("lang-hash");
+    let auto = speaking(&env, None);
+    let first = talk(&env, &auto, "heard").names.txt;
+    let find = |language| {
+        env.window()
+            .find_same_audio(&env.out, "content-hash-of-source", false, language)
+            .unwrap()
+    };
+    let mut doc: serde_json::Value =
+        serde_json::from_str(&read(&first.with_extension("info.json"))).unwrap();
+    doc["sourceContentHash"] = "content-hash-of-source".into();
+    fs::write(first.with_extension("info.json"), doc.to_string()).unwrap();
+
+    assert_eq!(find(Some("ru")), None);
+    assert_eq!(find(None), Some(first.clone()));
+
+    forget_languages(&env);
+    assert_eq!(find(Some("ru")), Some(first.clone()));
 }

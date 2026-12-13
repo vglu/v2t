@@ -24,9 +24,10 @@
 //! - Files without a record are never written over. For an ASR track, a complete old
 //!   result without a record still counts as done (as before), unless its `.info.json`
 //!   names another source. OCR and subtitles never take an unknown file as done.
-//! - A result whose `.info.json` records another chosen language is neither done nor
-//!   written over: the new one takes the next name. For subtitles only a sidecar of a
-//!   recognition counts, their own language follows the subtitle priority list.
+//! - A result made with another speech language is neither done nor written over: the
+//!   new one takes the next name. The registry records the language asked for,
+//!   automatic included; without that record the `.info.json` is read. Subtitles
+//!   follow their own priority list, so the speech language does not hold them back.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -42,7 +43,8 @@ use crate::timed_transcript::outputs_complete_for_resume_with_empty;
 /// File name of the owner registry inside the app data folder.
 pub const REGISTRY_FILE_NAME: &str = "output-owners.json";
 
-/// Registry format: owners are hashes of the source identity.
+/// Registry format: owners are hashes of the source identity. Adding an optional
+/// field keeps the version: an older version drops every record.
 const REGISTRY_VERSION: u32 = 2;
 
 const MAX_CANDIDATES: u32 = 999;
@@ -440,12 +442,65 @@ fn info_names_this_source(info: &Path, source: &str, track: u32) -> Option<bool>
     Some(!other_track)
 }
 
-/// Whether the result next to `info` was made with another language than asked for.
-fn in_another_language(info: &Path, req: &TranscriptRequest<'_>) -> bool {
-    if req.purpose == TranscriptUse::Ocr
-        // A sidecar of another source says nothing about this result.
-        || info_names_this_source(info, req.source, req.track) == Some(false)
-    {
+const AUTOMATIC: &str = "auto";
+
+/// Before the language of a subtitle result: the text follows the subtitle priority
+/// list, not the speech language.
+const SUBTITLES_MARK: &str = "subs:";
+
+fn language_value(asked: Option<&str>) -> String {
+    media_info::chosen_language(asked).unwrap_or_else(|| AUTOMATIC.to_string())
+}
+
+fn language_record(req: &TranscriptRequest<'_>) -> Option<String> {
+    let value = language_value(req.language);
+    match req.purpose {
+        TranscriptUse::Asr => Some(value),
+        TranscriptUse::Subtitles => Some(format!("{SUBTITLES_MARK}{value}")),
+        TranscriptUse::Ocr => None,
+    }
+}
+
+/// The recorded language of the first of `files` that is there and has one.
+fn recorded_language<'o>(owners: &'o Owners, files: &[&Path]) -> Option<&'o str> {
+    let Owners::Known(registry) = owners else {
+        return None;
+    };
+    files
+        .iter()
+        .filter(|path| exists(path))
+        .find_map(|path| registry.languages.get(&path_key(path)))
+        .map(String::as_str)
+}
+
+/// Whether the result on `names` was made with another language than asked for.
+fn in_another_language(
+    names: &TranscriptNames,
+    req: &TranscriptRequest<'_>,
+    owners: &Owners,
+) -> bool {
+    if req.purpose == TranscriptUse::Ocr {
+        return false;
+    }
+    match recorded_language(owners, &checked_files(names, req)) {
+        Some(recorded) => match recorded.strip_prefix(SUBTITLES_MARK) {
+            // A recognition: the registry is the last word.
+            None => recorded != language_value(req.language),
+            // Subtitles matter only to a recognition request.
+            Some(asked_then) => {
+                req.purpose == TranscriptUse::Asr
+                    && (asked_then != language_value(req.language)
+                        || sidecar_in_another_language(&names.info, req))
+            }
+        },
+        None => sidecar_in_another_language(&names.info, req),
+    }
+}
+
+/// The same question to the `.info.json`, for a result without a recorded language.
+fn sidecar_in_another_language(info: &Path, req: &TranscriptRequest<'_>) -> bool {
+    // A sidecar of another source says nothing about this result.
+    if info_names_this_source(info, req.source, req.track) == Some(false) {
         return false;
     }
     let Some(doc) = fs::read_to_string(info)
@@ -465,10 +520,14 @@ fn in_another_language(info: &Path, req: &TranscriptRequest<'_>) -> bool {
 struct RegistryFile {
     version: u32,
     owners: HashMap<String, String>,
+    /// Path key → speech language asked for when the file was written: `auto` or a
+    /// code, after [`SUBTITLES_MARK`] for subtitles. No entry: not recorded.
+    #[serde(default)]
+    languages: HashMap<String, String>,
 }
 
 enum Owners {
-    Known(HashMap<String, String>),
+    Known(RegistryFile),
     /// Missing path, unreadable file or damaged JSON: every file is unknown.
     Unreadable,
 }
@@ -480,45 +539,51 @@ fn load_owners(file: Option<&Path>) -> Owners {
     match fs::read_to_string(file) {
         Ok(raw) => match serde_json::from_str::<RegistryFile>(&raw) {
             // Older records (raw links) are not used: those files count as unknown.
-            Ok(registry) if registry.version < REGISTRY_VERSION => Owners::Known(HashMap::new()),
-            Ok(registry) => Owners::Known(registry.owners),
+            Ok(registry) if registry.version < REGISTRY_VERSION => {
+                Owners::Known(RegistryFile::default())
+            }
+            Ok(registry) => Owners::Known(registry),
             Err(_) => Owners::Unreadable,
         },
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Owners::Known(HashMap::new()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            Owners::Known(RegistryFile::default())
+        }
         Err(_) => Owners::Unreadable,
     }
 }
 
 /// Best effort: a registry problem never fails the job.
-fn record_owners(file: Option<&Path>, entries: &[(String, String)]) {
+fn record_owners(file: Option<&Path>, entries: &[(String, String)], language: Option<&str>) {
     let Some(file) = file else {
         return;
     };
     if entries.is_empty() {
         return;
     }
-    let mut owners = match fs::read_to_string(file) {
+    let mut registry = match fs::read_to_string(file) {
         Ok(raw) => match serde_json::from_str::<RegistryFile>(&raw) {
             // Drop older records: they hold raw links.
-            Ok(registry) if registry.version < REGISTRY_VERSION => HashMap::new(),
-            Ok(registry) => registry.owners,
+            Ok(registry) if registry.version < REGISTRY_VERSION => RegistryFile::default(),
+            Ok(registry) => registry,
             Err(_) => {
                 // Keep the damaged file for inspection; start a new registry.
                 let _ = fs::rename(file, file.with_extension("json.unreadable"));
-                HashMap::new()
+                RegistryFile::default()
             }
         },
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => HashMap::new(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => RegistryFile::default(),
         // Locked or not a file: leave it alone.
         Err(_) => return,
     };
     for (key, owner) in entries {
-        owners.insert(key.clone(), owner.clone());
+        registry.owners.insert(key.clone(), owner.clone());
+        match language {
+            Some(language) => registry.languages.insert(key.clone(), language.to_string()),
+            None => registry.languages.remove(key),
+        };
     }
-    let Ok(raw) = serde_json::to_string(&RegistryFile {
-        version: REGISTRY_VERSION,
-        owners,
-    }) else {
+    registry.version = REGISTRY_VERSION;
+    let Ok(raw) = serde_json::to_string(&registry) else {
         return;
     };
     if let Some(parent) = file.parent() {
@@ -582,6 +647,8 @@ pub struct Claim {
     reserved: Option<Reservations>,
     registry_file: Option<PathBuf>,
     owner: String,
+    /// Speech language to record with the files; `None` for OCR text and media.
+    language: Option<String>,
     /// Every claimed file (path key, path).
     files: Vec<(String, PathBuf)>,
     /// Keys this claim counted in the reservation set.
@@ -595,6 +662,7 @@ impl Claim {
             reserved: None,
             registry_file: None,
             owner: String::new(),
+            language: None,
             files: Vec::new(),
             held: Vec::new(),
         }
@@ -631,7 +699,11 @@ impl Claim {
             .filter(|(_, path)| exists(path))
             .map(|(key, _)| (key.clone(), self.owner.clone()))
             .collect();
-        record_owners(self.registry_file.as_deref(), &entries);
+        record_owners(
+            self.registry_file.as_deref(),
+            &entries,
+            self.language.as_deref(),
+        );
         self.release(&mut map);
     }
 }
@@ -791,7 +863,7 @@ fn disk_holder(path: &Path, me: &str, owners: &Owners) -> Holder {
         return Holder::Free;
     }
     match owners {
-        Owners::Known(map) => match map.get(&path_key(path)) {
+        Owners::Known(registry) => match registry.owners.get(&path_key(path)) {
             Some(owner) if owner == me => Holder::Mine,
             Some(_) => Holder::Other,
             None => Holder::Unknown,
@@ -856,6 +928,7 @@ impl OutputLaw {
         map: &mut HashMap<String, (String, usize)>,
         files: &[&Path],
         me: &str,
+        language: Option<String>,
     ) -> Claim {
         let mut claimed: Vec<(String, PathBuf)> = Vec::new();
         let mut held = Vec::new();
@@ -876,6 +949,7 @@ impl OutputLaw {
             reserved: Some(self.reserved.clone()),
             registry_file: self.registry_file.clone(),
             owner: me.to_string(),
+            language,
             files: claimed,
             held,
         }
@@ -918,7 +992,7 @@ impl OutputLaw {
                     }
                     _ => false,
                 };
-                if !accepted || in_another_language(&names.info, req) {
+                if !accepted || in_another_language(&names, req, owners) {
                     continue;
                 }
                 // Nothing is written on a skip, so only files on disk matter here.
@@ -939,6 +1013,32 @@ impl OutputLaw {
             }
         }
         Ok(None)
+    }
+
+    /// A finished result of the same source media (by hash), from any file, made with
+    /// the language asked for.
+    pub fn find_same_audio(
+        &self,
+        out_dir: &Path,
+        source_hash: &str,
+        export_webvtt: bool,
+        language: Option<&str>,
+    ) -> Result<Option<PathBuf>, String> {
+        let owners = {
+            let _reserved = self.reserved.lock();
+            load_owners(self.registry_file.as_deref())
+        };
+        media_info::find_transcript_by_source_hash(
+            out_dir,
+            source_hash,
+            export_webvtt,
+            |txt, doc| match recorded_language(&owners, &[txt]) {
+                Some(recorded) if !recorded.starts_with(SUBTITLES_MARK) => {
+                    recorded != language_value(language)
+                }
+                _ => media_info::made_in_another_language(doc, language),
+            },
+        )
     }
 
     /// A finished result of this source, without planning a name.
@@ -972,7 +1072,7 @@ impl OutputLaw {
         }
         for k in 1..=MAX_CANDIDATES {
             let names = transcript_candidate(req, k);
-            let taken = in_another_language(&names.info, req)
+            let taken = in_another_language(&names, req, &owners)
                 || checked_files(&names, req).iter().any(|p| {
                     match holder(p, &me, &owners, &reserved) {
                         Holder::Other | Holder::Unknown => true,
@@ -984,7 +1084,12 @@ impl OutputLaw {
             if taken {
                 continue;
             }
-            let claim = self.claim(&mut reserved, &claimed_files(&names, req), &me);
+            let claim = self.claim(
+                &mut reserved,
+                &claimed_files(&names, req),
+                &me,
+                language_record(req),
+            );
             return Ok(TranscriptPlan {
                 names,
                 skip: false,
@@ -1018,7 +1123,7 @@ impl OutputLaw {
                 Holder::Mine => WriteMode::Replace,
                 Holder::Other | Holder::Unknown => continue,
             };
-            let claim = self.claim(&mut reserved, &[path.as_path()], &me);
+            let claim = self.claim(&mut reserved, &[path.as_path()], &me, None);
             return Ok(MediaPlan {
                 path,
                 renamed_from: (k > 1).then(|| first.clone()),
