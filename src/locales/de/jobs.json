@@ -31,5 +31,6 @@
   "remove_body_few": "{{count}} Aufnahmen verschwinden aus der Liste. Gespeicherte Texte bleiben auf der Festplatte.",
   "remove_body_many": "{{count}} Aufnahmen verschwinden aus der Liste. Gespeicherte Texte bleiben auf der Festplatte.",
   "remove_body_other": "{{count}} Aufnahmen verschwinden aus der Liste. Gespeicherte Texte bleiben auf der Festplatte.",
-  "remove_title": "Den ganzen Auftrag entfernen?"
+  "remove_title": "Den ganzen Auftrag entfernen?",
+  "remove_running": "Die laufende Arbeit wird angehalten."
 }

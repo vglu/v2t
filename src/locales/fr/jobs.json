@@ -31,5 +31,6 @@
   "remove_body_few": "{{count}} enregistrements quitteront la liste. Les textes enregistrés restent sur le disque.",
   "remove_body_many": "{{count}} enregistrements quitteront la liste. Les textes enregistrés restent sur le disque.",
   "remove_body_other": "{{count}} enregistrements quitteront la liste. Les textes enregistrés restent sur le disque.",
-  "remove_title": "Retirer tout le travail ?"
+  "remove_title": "Retirer tout le travail ?",
+  "remove_running": "Le travail en cours sera arrêté."
 }

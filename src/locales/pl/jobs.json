@@ -31,5 +31,6 @@
   "remove_body_few": "{{count}} nagrania znikną z listy. Zapisane teksty zostaną na dysku.",
   "remove_body_many": "{{count}} nagrań zniknie z listy. Zapisane teksty zostaną na dysku.",
   "remove_body_other": "{{count}} nagrania zniknie z listy. Zapisane teksty zostaną na dysku.",
-  "remove_title": "Usunąć całe zadanie?"
+  "remove_title": "Usunąć całe zadanie?",
+  "remove_running": "Trwająca praca zostanie zatrzymana."
 }

@@ -244,7 +244,11 @@ export function JobScreen({
               <button type="button" onClick={() => onFilter({ name: "", state: "error" })}>
                 {t("show_failed")}
               </button>
-              <button type="button" disabled={busy} onClick={() => onRetryFailed(failed)}>
+              <button
+                type="button"
+                disabled={busy || blocker !== null}
+                onClick={() => onRetryFailed(failed)}
+              >
                 {t("retry_failed", { count: failed.length })}
               </button>
             </>
@@ -252,7 +256,8 @@ export function JobScreen({
         </div>
       ) : null}
 
-      {!running && open.length > 0 ? (
+      {/* What is lacking is said also when only the failed files are left. */}
+      {!running && (open.length > 0 || (blocker && (blocker === "ytdlp" || failed.length > 0))) ? (
         <div className="job-plan">
           <div className="job-choices">
             <fieldset className="job-what">
@@ -341,6 +346,7 @@ export function JobScreen({
           onCancel={() => setRemoving(false)}
         >
           <p>{t("remove_body", { count: records.length })}</p>
+          {running ? <p>{t("remove_running")}</p> : null}
         </Modal>
       ) : null}
 

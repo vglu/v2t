@@ -508,7 +508,11 @@
   "exists": {
     "body": "“{{title}}” já está pronto.",
     "open": "Abrir",
-    "redo": "Fazer de novo"
+    "redo": "Fazer de novo",
+    "many_one": "Já está pronta e não foi adicionada de novo: {{count}} gravação.",
+    "many_few": "Já estão prontas e não foram adicionadas de novo: {{count}} gravações.",
+    "many_many": "Já estão prontas e não foram adicionadas de novo: {{count}} gravações.",
+    "many_other": "Já estão prontas e não foram adicionadas de novo: {{count}} gravações."
   },
   "clear": {
     "title": "Remover todas as gravações?",

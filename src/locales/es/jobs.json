@@ -31,5 +31,6 @@
   "remove_body_few": "{{count}} grabaciones saldrán de la lista. Los textos guardados siguen en el disco.",
   "remove_body_many": "{{count}} grabaciones saldrán de la lista. Los textos guardados siguen en el disco.",
   "remove_body_other": "{{count}} grabaciones saldrán de la lista. Los textos guardados siguen en el disco.",
-  "remove_title": "¿Quitar todo el trabajo?"
+  "remove_title": "¿Quitar todo el trabajo?",
+  "remove_running": "El trabajo en curso se detendrá."
 }

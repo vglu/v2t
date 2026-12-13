@@ -5,7 +5,7 @@ Domain terms of the queue. Design: `docs/adr/0001-queue-lifecycle-and-artifact-o
 - **Queue item** (элемент очереди) — one source (file or link) with its two stages and result.
 - **Job** (работа) — what was added in one go: a folder, several files, the episodes of a channel.
   Its queue items stay separate and carry `groupId` (and `groupTitle` when it has a name). A job of
-  one item is shown as the item; a playlist is one item with subtasks and reads as a job. Not the
+  one item is shown as the item, and is still not started by the add screen; a playlist is one item with subtasks and reads as a job. Not the
   **job index** below and not the `jobId` of backend events, which is the id of one item.
 - **Stage** (стадия) — **acquire** (get audio, or a ready text from subtitles/OCR) or
   **transcribe** (artifact → transcript).

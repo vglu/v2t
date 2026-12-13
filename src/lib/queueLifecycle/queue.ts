@@ -199,7 +199,7 @@ export function createQueue(ports: QueuePorts): Queue {
 
   /** Stop these rows; the others of the run go on. Nothing new starts until all
    * of them are stopped. */
-  function stopItems(ids: readonly string[]) {
+  function stopItems(ids: readonly string[], keepSlots = false) {
     for (const id of ids) cancelBrief(id);
     const current = run;
     if (!current) return;
@@ -225,7 +225,7 @@ export function createQueue(ports: QueuePorts): Queue {
           ...it,
           transcribe: { ...it.transcribe, status: "cancelled", detail: "Cancelled" },
         }));
-        if (item.browserPrepared) releaseSlot(host, current, item);
+        if (item.browserPrepared && !keepSlots) releaseSlot(host, current, item);
       }
     }
     pump(host, current);
@@ -234,7 +234,8 @@ export function createQueue(ports: QueuePorts): Queue {
   /** Take several rows out at once. Result files stay; returns the rows that
    * could not be freed and stay in the list. */
   async function removeMany(ids: readonly string[]): Promise<string[]> {
-    stopItems(ids);
+    // A row that is leaving frees its slot with its files, here.
+    stopItems(ids, true);
     const current = run;
     const gone = new Set<string>();
     const kept: string[] = [];
@@ -245,10 +246,7 @@ export function createQueue(ports: QueuePorts): Queue {
         gone.add(item.id);
         continue;
       }
-      if (busy.has(item.id)) {
-        kept.push(item.id);
-        continue;
-      }
+      // A release still in progress on it does not keep it in the list.
       current?.paused.delete(item.id);
       if (item.transcribe.status === "done" || !holdingOf(item)) {
         gone.add(item.id);

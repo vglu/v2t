@@ -508,7 +508,11 @@
   "exists": {
     "body": "« {{title}} » est déjà fait.",
     "open": "Ouvrir",
-    "redo": "Refaire"
+    "redo": "Refaire",
+    "many_one": "Déjà terminé, non ajouté de nouveau : {{count}} enregistrement.",
+    "many_few": "Déjà terminés, non ajoutés de nouveau : {{count}} enregistrements.",
+    "many_many": "Déjà terminés, non ajoutés de nouveau : {{count}} enregistrements.",
+    "many_other": "Déjà terminés, non ajoutés de nouveau : {{count}} enregistrements."
   },
   "clear": {
     "title": "Retirer tous les enregistrements ?",

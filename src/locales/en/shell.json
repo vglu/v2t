@@ -508,7 +508,11 @@
   "exists": {
     "body": "“{{title}}” is already done.",
     "open": "Open",
-    "redo": "Make it again"
+    "redo": "Make it again",
+    "many_one": "Already done, not added again: {{count}} record.",
+    "many_few": "Already done, not added again: {{count}} records.",
+    "many_many": "Already done, not added again: {{count}} records.",
+    "many_other": "Already done, not added again: {{count}} records."
   },
   "clear": {
     "title": "Remove all records?",

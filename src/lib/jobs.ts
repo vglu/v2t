@@ -56,11 +56,5 @@ export function takeable(item: QueueItem, canDownload: boolean): boolean {
   return hasPendingWork(item) || itemStatus(item) === "cancelled";
 }
 
-/** The ids of the records that belong to a job of several. */
-export const inJobs = (items: readonly QueueItem[]) =>
-  new Set(
-    feedEntries(items).flatMap((e) => ("job" in e ? e.job.records.map((it) => it.id) : [])),
-  );
-
 export const folderName = (path: string) =>
   path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || undefined;

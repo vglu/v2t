@@ -31,5 +31,6 @@
   "remove_body_few": "{{count}} records will leave the list. Saved texts stay on the disk.",
   "remove_body_many": "{{count}} records will leave the list. Saved texts stay on the disk.",
   "remove_body_other": "{{count}} records will leave the list. Saved texts stay on the disk.",
-  "remove_title": "Remove the whole job?"
+  "remove_title": "Remove the whole job?",
+  "remove_running": "The work in progress will be stopped."
 }

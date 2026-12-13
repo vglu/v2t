@@ -408,15 +408,15 @@ describe("B4: the start takes exactly the ticked files of this job", () => {
     expect(started()).toEqual([media("alone")]);
   });
 
-  it("takes the ticked files of its job from the screen of one of them", async () => {
+  it("takes only the record itself from the screen of one of them, ticked or not", async () => {
     stored = twoJobs();
     await open();
     await openFeed("Stars");
     await tick("b");
-    await click(onJob().getByRole("button", { name: "a" }));
-    expect(screen.getByTestId("start-queue")).toHaveTextContent("Get texts: 2 records");
+    await click(onJob().getByRole("button", { name: "b" }));
+    expect(screen.getByTestId("start-queue")).toHaveTextContent(/^Get text$/);
     await click(screen.getByTestId("start-queue"));
-    expect(started()).toEqual([media("a"), media("c")]);
+    expect(started()).toEqual([media("b")]);
   });
 
   it("starts the episodes of a channel typed together with a link of its own", async () => {
@@ -678,5 +678,153 @@ describe("C10: remove the whole job", () => {
 
     expect(started()).toEqual([media("a")]);
     expect(rows()).toHaveLength(1);
+  });
+});
+
+const twoFailed = () => [
+  member("a", { acquire: { status: "error", attempts: 1, detail: "disk full" } }),
+  member("b", { acquire: { status: "error", attempts: 1, detail: "no access" } }),
+  member("c", done),
+];
+/** The sound goes to a service nothing was allowed to go to yet. */
+const unconsented = () => [
+  { kind: "recognition", host: "api.example.com", local: false, parts: ["audio"] },
+];
+
+describe("QA: records change only after the answer", () => {
+  it("keeps the failed records when the question of Retry failed is cancelled", async () => {
+    stored = twoFailed();
+    await open(cloud);
+    await openFeed("Stars");
+    await click(onJob().getByRole("button", { name: "Retry failed: 2" }));
+    await answer("Cancel");
+    await saveWait();
+
+    expect(started()).toEqual([]);
+    expect(onJob().getByTestId("job-state")).toHaveTextContent("2 failed");
+    expect(onJob().getByRole("button", { name: "Retry failed: 2" })).toBeInTheDocument();
+    expect(calls("save_ui_queue").flatMap((c) => c.items as QueueItem[]).map((it) => it.acquire.status))
+      .not.toContain("pending");
+  });
+
+  it("offers no retry while something is lacking and says what", async () => {
+    stored = twoFailed();
+    render(
+      <QueuePanel settings={{ ...local, outputDir: "" }} readinessComplete={false} blocker="output" />,
+    );
+    await settle();
+    await openFeed("Stars");
+
+    expect(onJob().getByRole("button", { name: "Retry failed: 2" })).toBeDisabled();
+    expect(onJob().getByTestId("not-ready")).toBeInTheDocument();
+  });
+
+  it("keeps a finished record when its redo in another language is refused", async () => {
+    stored = [record("talk", { ...done, transcriptPath: "C:\\Out\\talk.txt", detectedLanguage: "en" })];
+    replies.pending_sends = unconsented;
+    await open(cloud);
+    await click(within(rows()[0]).getByRole("button"));
+    await press("Choose language");
+    const detected = within(screen.getByTestId("record-detected-language"));
+    fireEvent.change(detected.getByRole("combobox"), { target: { value: "de" } });
+    await press("Transcribe again");
+    await answer(/^Don't send/);
+    await saveWait();
+
+    expect(started()).toEqual([]);
+    expect(calls("save_ui_queue").flatMap((c) => c.items as QueueItem[]).map((it) => it.transcribe.status))
+      .not.toContain("pending");
+  });
+
+  it("keeps a stopped record stopped when sending is refused", async () => {
+    stored = [record("talk", { acquire: { status: "cancelled", attempts: 1 } })];
+    replies.pending_sends = unconsented;
+    await open(cloud);
+    await click(within(rows()[0]).getByRole("button"));
+    await press("Continue");
+    await answer(/^Don't send/);
+
+    expect(screen.getByRole("button", { name: "Continue" })).toBeInTheDocument();
+  });
+
+  it("shows all files again after the failed ones are retried", async () => {
+    stored = [member("a", done), member("b", failed), member("c")];
+    await open();
+    await openFeed("Stars");
+    await click(onJob().getByRole("button", { name: "Show failed" }));
+    await click(onJob().getByRole("button", { name: "Retry failed: 1" }));
+
+    expect(started()).toEqual([media("b")]);
+    expect(tableRows()).toHaveLength(3);
+  });
+});
+
+describe("QA: a job of links without yt-dlp", () => {
+  const links = (over: Partial<QueueItem> = {}) =>
+    ["1", "2"].map((n) =>
+      member(n, { kind: "url", source: `https://castbox.fm/episode/${n}`, ...over }),
+    );
+
+  it.each([
+    ["waiting", {}],
+    ["failed", failed],
+  ])("says what is lacking for %s links", async (_name, over) => {
+    stored = links(over);
+    render(<QueuePanel settings={local} readinessComplete={true} ytDlpAvailable={false} />);
+    await settle();
+    await openFeed("Stars");
+
+    expect(onJob().getByTestId("not-ready")).toHaveTextContent("downloading links");
+  });
+});
+
+describe("QA: a folder added again when part of it is done", () => {
+  it("says it once, with the number", async () => {
+    const paths = names("D:\\media\\Stars", 40);
+    stored = paths.slice(0, 30).map((source, i) => member(`d${i}`, { ...done, source }));
+    await open();
+    await addFolder("D:\\media\\Stars", paths);
+
+    const notices = jobScreen()!.querySelectorAll(".exists-notice");
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toHaveTextContent("30");
+  });
+});
+
+describe("QA: a record of a job is not started from elsewhere", () => {
+  it("stays out of the add screen when its job shrinks to one", async () => {
+    stored = [member("a", done), member("b"), record("alone")];
+    await open();
+    await openFeed("Stars");
+    await tick("b");
+    await press("Remove done");
+
+    expect(screen.getByTestId("start-queue")).toHaveTextContent(/^Get text$/);
+    await click(screen.getByTestId("start-queue"));
+    expect(started()).toEqual([media("alone")]);
+  });
+
+  it("is started from its own screen", async () => {
+    stored = [member("b"), record("alone")];
+    await open();
+    await openFeed("b");
+    await click(screen.getByTestId("start-queue"));
+    expect(started()).toEqual([media("b")]);
+  });
+});
+
+describe("QA: removing a job with in-app recognition and a running one", () => {
+  it("says in the question that the run stops", async () => {
+    stored = four();
+    held();
+    await open(oneAtATime);
+    await openFeed("Stars");
+    await click(onJob().getByRole("button", { name: "Remove from list" }));
+    expect(dialog()).not.toHaveTextContent("will be stopped");
+    await answer("Cancel");
+
+    await click(jobStart());
+    await click(onJob().getByRole("button", { name: "Remove from list" }));
+    expect(dialog()).toHaveTextContent("The work in progress will be stopped.");
   });
 });

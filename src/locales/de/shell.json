@@ -508,7 +508,11 @@
   "exists": {
     "body": "„{{title}}“ ist schon fertig.",
     "open": "Öffnen",
-    "redo": "Noch einmal erstellen"
+    "redo": "Noch einmal erstellen",
+    "many_one": "Schon fertig, nicht erneut hinzugefügt: {{count}} Aufnahme.",
+    "many_few": "Schon fertig, nicht erneut hinzugefügt: {{count}} Aufnahmen.",
+    "many_many": "Schon fertig, nicht erneut hinzugefügt: {{count}} Aufnahmen.",
+    "many_other": "Schon fertig, nicht erneut hinzugefügt: {{count}} Aufnahmen."
   },
   "clear": {
     "title": "Alle Aufnahmen entfernen?",

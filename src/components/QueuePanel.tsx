@@ -16,7 +16,6 @@ import {
   feedEntries,
   folderName,
   hasPendingWork,
-  inJobs,
   jobKey,
   takeable,
 } from "../lib/jobs";
@@ -46,6 +45,7 @@ import {
 } from "../lib/effectiveSettings";
 import { briefServiceReady, isLocalAddress } from "../lib/briefService";
 import { createQueue, recordTitle } from "../lib/queueLifecycle/queue";
+import { holdingOf } from "../lib/queueLifecycle/scheduler";
 import { tauriStages, tauriStore } from "../lib/queueLifecycle/tauriAdapter";
 import type { NewGroup, NewSource, Outcome, QueueLogEntry } from "../lib/queueLifecycle/types";
 import type { JobProgressSnapshot, QueueItem, Scenario, SubtaskStatus } from "../types/queue";
@@ -727,8 +727,7 @@ export function QueuePanel({
       // The episodes of a channel typed here are a job, and were asked for too.
       if (!only && added.length > 0) {
         const rows = queue.getSnapshot().items;
-        const grouped = inJobs(rows);
-        const loose = rows.filter((it) => !grouped.has(it.id) && canStart(it));
+        const loose = rows.filter((it) => !it.groupId && canStart(it));
         only = [...new Set([...loose.map((it) => it.id), ...added])];
       }
       // A running queue must not keep "Only add" waiting.
@@ -737,20 +736,36 @@ export function QueuePanel({
 
   const startJob = (ids: string[]) => oncePressed((release) => startQueue(ids, release));
 
+  const canDownload = (item: QueueItem) => item.kind !== "url" || ytDlpAvailable;
+
   /** The failed files of a job again, under the same rules as a start. */
   const retryFailed = (ids: string[]) =>
-    oncePressed(async (release) => {
+    oncePressed((release) => {
       setRetryError(null);
-      const again: string[] = [];
-      for (const id of ids) {
-        const item = queue.getSnapshot().items.find((it) => it.id === id);
-        if (!item) continue;
-        const stage = item.acquire.status === "done" ? "transcribe" : "acquire";
-        const outcome = await queue.retry(id, stage);
-        if (outcome.ok) again.push(id);
-        else if (outcome.reason === "releaseFailed") setRetryError(item);
-      }
-      if (again.length > 0) await startQueue(again, release);
+      return startQueue(ids, release, {
+        takes: (item) =>
+          itemStatus(item) === "error" &&
+          (canDownload(item) || (item.acquire.status === "done" && holdingOf(item) !== null)),
+        apply: async (id) => {
+          const item = queue.getSnapshot().items.find((it) => it.id === id);
+          if (!item) return;
+          const stage = item.acquire.status === "done" ? "transcribe" : "acquire";
+          const outcome = await queue.retry(id, stage);
+          if (!outcome.ok) {
+            if (outcome.reason === "releaseFailed") setRetryError(item);
+            return;
+          }
+          // Nothing is left to show as failed: the column shows every state again.
+          const job = item.groupId;
+          if (job) {
+            setJobFilters((all) =>
+              all[job]?.state === "error"
+                ? { ...all, [job]: { ...all[job], state: "" } }
+                : all,
+            );
+          }
+        },
+      });
     });
 
   async function removeJob(groupId: string, ids: string[]) {
@@ -791,13 +806,12 @@ export function QueuePanel({
       }
     });
 
-  /** The add screen speaks for the records that are in no job. */
+  /** The add screen speaks for the records that came from no job. */
   function setLooseScenario(next: Scenario) {
     const rows = queue.getSnapshot().items;
-    const grouped = inJobs(rows);
     const unstarted = rows.filter(
       (it) =>
-        !grouped.has(it.id) &&
+        !it.groupId &&
         it.acquire.status === "pending" &&
         it.transcribe.status === "pending",
     );
@@ -833,7 +847,7 @@ export function QueuePanel({
 
   /** Card 138: the language heard by detection, for the records it looks wrong for. */
   function detectFor(records: readonly QueueItem[]) {
-    if (!scopeJob && records.some((it) => it.language === batchLanguage)) setBatchLanguage(null);
+    if (!scopeJob && !own && records.some((it) => it.language === batchLanguage)) setBatchLanguage(null);
     for (const item of records) queue.setLanguage(item.id, null);
   }
 
@@ -924,19 +938,29 @@ export function QueuePanel({
     hasPendingWork(item) &&
     (ytDlpAvailable || item.kind !== "url" || item.acquire.status === "done");
 
+  /** What a start has to do to a record before it can run it. It is done only
+   * once everything is agreed to. */
+  type Change = {
+    takes: (item: QueueItem) => boolean;
+    apply: (itemId: string) => void | Promise<void>;
+  };
+
   /** Ask for consent where needed, then run the rows of `only`; without it, every
    * row in no job that can start. */
-  async function startQueue(only?: readonly string[], launched?: () => void) {
+  async function startQueue(
+    only?: readonly string[],
+    launched?: () => void,
+    change?: Change,
+  ) {
     const current = queue.getSnapshot();
     if (current.running) {
       appendLog(t("msg.queue_already_running"));
       return;
     }
-    const grouped = inJobs(current.items);
     const pending = current.items.filter((it) =>
       only
-        ? only.includes(it.id) && takeable(it, ytDlpAvailable)
-        : !grouped.has(it.id) && canStart(it),
+        ? only.includes(it.id) && (change ? change.takes(it) : takeable(it, ytDlpAvailable))
+        : !it.groupId && canStart(it),
     );
     if (pending.length === 0) {
       appendLog(t("msg.nothing_to_run"));
@@ -948,14 +972,17 @@ export function QueuePanel({
     // Only this answer takes a summary away: a service that is not set up does not.
     let textsChosen = false;
     const sources = pending.map((it) => it.source);
-    const speechStays = recognisedHere(pending, settings);
+    // A finished record that is to be made again is heard again.
+    const speechStays = recognisedHere(
+      pending.map((it) => ({ ...it, transcribe: { ...it.transcribe, status: "pending" as const } })),
+      settings,
+    );
     const lines = sendLines(settings, sources, summary);
     if (pending.length > 1 && sendsOut(lines)) {
       const textsOnly = lines.every((line) => !("to" in line) || line.key === "summaryGoes");
       const answer = await batch.ask(pending.length, lines, textsOnly);
       if (answer === "cancel") return;
       if (answer === "textsOnly") {
-        queue.setScenario(pending.map((it) => it.id), "text");
         textsChosen = true;
         summary = false;
       }
@@ -966,6 +993,16 @@ export function QueuePanel({
       ? []
       : pending.filter((it) => it.scenario === "summary").map((it) => it.id);
     if (!(await consent.ensure(settings, sources, { summary, speechStays }))) return;
+    if (change) {
+      // What could not be run now is not touched.
+      const now = queue.getSnapshot();
+      if (now.running || now.busyItemIds.size > 0 || !settings.outputDir?.trim()) {
+        const reason = now.running ? "running" : now.busyItemIds.size > 0 ? "busy" : "notAllowed";
+        appendLog(t("msg.start_refused", { reason: refusalText(reason) }));
+        return;
+      }
+      for (const id of ids) await change.apply(id);
+    }
     // A stopped record among them goes on; for the others this does nothing.
     for (const id of ids) queue.resume(id);
     queue.setScenario(withSummary, "summary");
@@ -1037,8 +1074,9 @@ export function QueuePanel({
     if (item) await queue.makeSummary(item.id, next);
   }
 
+  /** A stopped record is resumed by the start itself, once that is agreed. */
   function continueRecord(itemId: string) {
-    if (queue.resume(itemId).ok) void startQueue([itemId]);
+    void oncePressed((release) => startQueue([itemId], release));
   }
 
   /** Why Start or Clear all was refused. */
@@ -1190,10 +1228,16 @@ export function QueuePanel({
 
   /** The language heard was wrong: the record is made again in this one, now (card 135). */
   function redoRecordIn(itemId: string, language: string) {
-    if (!queue.redo(itemId, language).ok) return;
-    setExistingIds((ids) => ids.filter((id) => id !== itemId));
-    setChoice(itemId);
-    void startQueue([itemId]);
+    void oncePressed((release) =>
+      startQueue([itemId], release, {
+        takes: (item) => item.transcribe.status === "done" && canDownload(item),
+        apply: (id) => {
+          if (!queue.redo(id, language).ok) return;
+          setExistingIds((ids) => ids.filter((other) => other !== id));
+          setChoice(id);
+        },
+      }),
+    );
   }
 
   // Progress in percent is on the record itself (decision 58): the log has no such lines.
@@ -1379,31 +1423,39 @@ export function QueuePanel({
   const selected = items.find(
     (it) => it.id === choice || (!chosenJob && it.groupId && choice === jobKey(it.groupId)),
   );
-  const grouped = inJobs(items);
-  const loose = items.filter((it) => !grouped.has(it.id));
+  // A record of a job is started from its job or its own screen, also when it is
+  // the last one of that job.
+  const loose = items.filter((it) => !it.groupId);
   /** The job on the screen, or the one of the record on it. */
   const scopeJob =
     chosenJob ??
     entries.flatMap((e) =>
       "job" in e && e.job.records.some((it) => it.id === selected?.id) ? [e.job] : [],
     )[0];
-  /** What the start of that job takes. */
-  const jobTake = scopeJob?.records.filter(
-    (it) => takeable(it, ytDlpAvailable) && !unticked.has(it.id),
-  );
+  /** Under the record of a job the button takes that record alone. */
+  const own = selected?.groupId ? selected : undefined;
+  /** What the button takes where it does not speak for the records of no job. */
+  const jobTake = own
+    ? [own].filter(canStart)
+    : chosenJob?.records.filter((it) => takeable(it, ytDlpAvailable) && !unticked.has(it.id));
   const onAdd = !selected && !chosenJob;
   const waits = (it: QueueItem) =>
     hasPendingWork(it) && !(queueRunning && it.acquire.status === "done");
   /** Added and not started: the list of the add screen. */
   const listed = loose.filter(waits);
   /** The same for the records the screen speaks for. */
-  const scopeListed = scopeJob ? scopeJob.records.filter(waits) : listed;
+  const scopeListed = scopeJob ? scopeJob.records.filter(waits) : own ? [own].filter(waits) : listed;
+  /** Of those, the ones the button on the screen speaks for. */
+  const startListed = own ? [own].filter(waits) : scopeListed;
   const startable = jobTake ? jobTake.length > 0 : loose.some(canStart);
   // Links are all there is, and nothing can download them.
   const linksBlocked =
     !ytDlpAvailable &&
     !startable &&
-    (pendingUrlCount > 0 || listed.some((it) => it.kind === "url"));
+    (chosenJob
+      ? // A job has no field of links: what waits, stopped or failed needs the download.
+        chosenJob.records.some((it) => it.kind === "url" && it.acquire.status !== "done")
+      : pendingUrlCount > 0 || startListed.some((it) => it.kind === "url"));
   const notReady: Blocker | null = !readinessComplete
     ? (blocker ?? "setup")
     : linksBlocked
@@ -1504,7 +1556,7 @@ export function QueuePanel({
       (draftLinks.length > 0 && scenario === "summary"));
   const startLines = sendLines(
     settings,
-    startSources.length > 0 ? startSources : scopeListed.map((it) => it.source),
+    startSources.length > 0 ? startSources : startListed.map((it) => it.source),
     startSources.length > 0 ? startSummarises : summaryReady && scenario === "summary",
   );
   const counted = () =>
@@ -1518,7 +1570,7 @@ export function QueuePanel({
           ? tShell("add.make_summary")
           : t("btn.start");
 
-  const mismatch = speechMismatch(scopeListed);
+  const mismatch = speechMismatch(startListed);
   const mismatchWarning = mismatch ? (
     <div className="language-mismatch" role="status" data-testid="language-mismatch">
       <p>
@@ -1611,17 +1663,24 @@ export function QueuePanel({
     </div>
   );
 
-  const existingNotices = existing.map((it) => (
-    <div className="exists-notice" role="status" key={it.id}>
-      <p>{tShell("exists.body", { title: recordTitle(it) })}</p>
-      <button type="button" onClick={() => choose(it.id)}>
-        {tShell("exists.open")}
-      </button>
-      <button type="button" disabled={queueRunning} onClick={() => redoRecord(it.id)}>
-        {tShell("exists.redo")}
-      </button>
-    </div>
-  ));
+  const existingNotices =
+    existing.length > 1 ? (
+      <div className="exists-notice" role="status">
+        <p>{tShell("exists.many", { count: existing.length })}</p>
+      </div>
+    ) : (
+      existing.map((it) => (
+        <div className="exists-notice" role="status" key={it.id}>
+          <p>{tShell("exists.body", { title: recordTitle(it) })}</p>
+          <button type="button" onClick={() => choose(it.id)}>
+            {tShell("exists.open")}
+          </button>
+          <button type="button" disabled={queueRunning} onClick={() => redoRecord(it.id)}>
+            {tShell("exists.redo")}
+          </button>
+        </div>
+      ))
+    );
 
   return (
     <section

@@ -508,7 +508,11 @@
   "exists": {
     "body": "„{{title}}” jest już gotowe.",
     "open": "Otwórz",
-    "redo": "Zrób jeszcze raz"
+    "redo": "Zrób jeszcze raz",
+    "many_one": "Już gotowe, nie dodano ponownie: {{count}} nagranie.",
+    "many_few": "Już gotowe, nie dodano ponownie: {{count}} nagrania.",
+    "many_many": "Już gotowe, nie dodano ponownie: {{count}} nagrań.",
+    "many_other": "Już gotowe, nie dodano ponownie: {{count}} nagrania."
   },
   "clear": {
     "title": "Usunąć wszystkie nagrania?",
