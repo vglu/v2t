@@ -27,7 +27,8 @@ import { keepsWork, partKey, processingOf, shownStatus, waitsForConsent } from "
 import { ProcessingPanel } from "./ProcessingPanel";
 import { ResultText } from "./ResultText";
 import { StatusMark } from "./StatusMark";
-import { type SummaryKept, SummaryView } from "./SummaryView";
+import { LazyBoundary, SummaryView } from "../../lazyScreens";
+import type { SummaryKept } from "./SummaryView";
 
 /** Which button of the screen is the main one; the others are secondary. */
 export type RecordPrimary = "continue" | "retry" | "open" | null;
@@ -560,22 +561,24 @@ export function RecordView({
           </p>
         ) : null}
         {summaryScreen ? (
-          <SummaryView
-            // Another transcript is another summary.
-            key={ready}
-            item={item}
-            path={ready!}
-            settings={settings}
-            main={primary === "open"}
-            running={briefRunning}
-            onStop={onCancelBrief}
-            onRepeat={onBrief}
-            onSetUp={onSetUpSummary}
-            onOpenFile={onOpenFile}
-            onReveal={onReveal}
-            transcript={(slot) => text({ ...slot, summary: null, summaryRunning: false })}
-            onKept={onKept}
-          />
+          <LazyBoundary>
+            <SummaryView
+              // Another transcript is another summary.
+              key={ready}
+              item={item}
+              path={ready!}
+              settings={settings}
+              main={primary === "open"}
+              running={briefRunning}
+              onStop={onCancelBrief}
+              onRepeat={onBrief}
+              onSetUp={onSetUpSummary}
+              onOpenFile={onOpenFile}
+              onReveal={onReveal}
+              transcript={(slot) => text({ ...slot, summary: null, summaryRunning: false })}
+              onKept={onKept}
+            />
+          </LazyBoundary>
         ) : ready ? (
           <>
             {item.summaryIssue === "summaryNotConfigured" ? (

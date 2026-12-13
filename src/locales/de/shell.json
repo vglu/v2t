@@ -351,7 +351,7 @@
       "choose": "Sprache wählen",
       "run": "Noch einmal in Text umwandeln"
     },
-    "details":"Details",
+    "details": "Details",
     "reason": {
       "forbidden": "Die Website hat die Datei nicht herausgegeben. Warten Sie ein paar Minuten und versuchen Sie es erneut, oder melden Sie sich in den Einstellungen bei der Website an.",
       "rateLimited": "Die Website bittet, langsamer zu machen. Warten Sie eine Stunde und versuchen Sie es erneut.",
@@ -508,7 +508,11 @@
   "exists": {
     "body": "„{{title}}“ ist schon fertig.",
     "open": "Öffnen",
-    "redo": "Noch einmal erstellen"
+    "redo": "Noch einmal erstellen",
+    "many_one": "Schon fertig, nicht erneut hinzugefügt: {{count}} Aufnahme.",
+    "many_few": "Schon fertig, nicht erneut hinzugefügt: {{count}} Aufnahmen.",
+    "many_many": "Schon fertig, nicht erneut hinzugefügt: {{count}} Aufnahmen.",
+    "many_other": "Schon fertig, nicht erneut hinzugefügt: {{count}} Aufnahmen."
   },
   "clear": {
     "title": "Alle Aufnahmen entfernen?",
@@ -617,5 +621,22 @@
     "mismatch": "Gewählte Sprache: {{language}}, aber die meisten Dateinamen sind kyrillisch.",
     "detect": "Sprache automatisch erkennen",
     "with_channel": "{{start}} + Folgen des Kanals"
+  },
+  "job": {
+    "records_one": "{{count}} Aufnahme",
+    "records_few": "{{count}} Aufnahmen",
+    "records_many": "{{count}} Aufnahmen",
+    "records_other": "{{count}} Aufnahmen",
+    "files_one": "{{count}} Datei",
+    "files_few": "{{count}} Dateien",
+    "files_many": "{{count}} Dateien",
+    "files_other": "{{count}} Dateien",
+    "failed_one": "{{count}} fehlgeschlagen",
+    "failed_few": "{{count}} fehlgeschlagen",
+    "failed_many": "{{count}} fehlgeschlagen",
+    "failed_other": "{{count}} fehlgeschlagen",
+    "progress": "{{done}} von {{total}} fertig",
+    "not_started": "nicht gestartet",
+    "back": "Zurück zu {{title}}"
   }
 }

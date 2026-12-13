@@ -13,6 +13,13 @@ import {
 } from "../lib/addInput";
 import { GPU_FALLBACK_MARK, redactSecrets } from "../lib/errorCatalog";
 import {
+  feedEntries,
+  folderName,
+  hasPendingWork,
+  jobKey,
+  takeable,
+} from "../lib/jobs";
+import {
   briefFromTranscript,
   openSessionLog,
   resolveCastboxChannel,
@@ -38,11 +45,14 @@ import {
 } from "../lib/effectiveSettings";
 import { briefServiceReady, isLocalAddress } from "../lib/briefService";
 import { createQueue, recordTitle } from "../lib/queueLifecycle/queue";
+import { holdingOf } from "../lib/queueLifecycle/scheduler";
 import { tauriStages, tauriStore } from "../lib/queueLifecycle/tauriAdapter";
-import type { NewSource, Outcome, QueueLogEntry } from "../lib/queueLifecycle/types";
+import type { NewGroup, NewSource, Outcome, QueueLogEntry } from "../lib/queueLifecycle/types";
 import type { JobProgressSnapshot, QueueItem, Scenario, SubtaskStatus } from "../types/queue";
 import { itemStatus } from "../types/queue";
 import type { AppSettings } from "../types/settings";
+import { type JobFilter, NO_FILTER } from "./shell/jobFilter";
+import { JobScreen, LazyBoundary, ServiceSetup } from "../lazyScreens";
 import { useBatchConfirm } from "./BatchConfirm";
 import { Modal } from "./Modal";
 import { QueueLoadError } from "./QueueLoadError";
@@ -59,7 +69,6 @@ import {
   type SkipReport,
 } from "./shell/AddScreen";
 import { processingOf, waitsForConsent } from "./shell/processing";
-import { ServiceSetup } from "./ServiceSetup";
 import { RecordFeed } from "./shell/RecordFeed";
 import { type RecordPrimary, RecordView } from "./shell/RecordView";
 import type { ComponentsStore } from "../lib/useComponents";
@@ -140,14 +149,6 @@ function recognisedHere(rows: readonly QueueItem[], settings: AppSettings): bool
     settings.transcriptionMode !== "httpApi" || isLocalAddress(settings.apiBaseUrl);
   if (rows.length === 0) return here;
   return rows.every((it) => (it.transcribe.status === "done" ? it.madeBy === "local" : here));
-}
-
-function hasPendingWork(item: QueueItem): boolean {
-  return (
-    item.acquire.status === "pending" ||
-    item.acquire.status === "waiting" ||
-    (item.acquire.status === "done" && item.transcribe.status === "pending")
-  );
 }
 
 function shortOutputFolder(path: string | null | undefined, fallback: string): string {
@@ -245,7 +246,8 @@ export function QueuePanel({
   const [brokenSaved, setBrokenSaved] = useState<{ file: string; count: number | null } | null>(
     null,
   );
-  /** The chosen record, "new" for the add screen; null until the user chooses. */
+  /** The chosen record or job (`jobKey`), "new" for the add screen; null until
+   * the user chooses. */
   const [choice, setChoice] = useState<string | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [confirmingClear, setConfirmingClear] = useState(false);
@@ -266,6 +268,15 @@ export function QueuePanel({
   const [fileSummary, setFileSummary] = useState<
     { state: "running" } | { state: "done"; path: string } | { state: "failed"; text: string } | null
   >(null);
+  /** The job of the last add: what was said about that add is read on its screen. */
+  const [addedJob, setAddedJob] = useState<string | null>(null);
+  /** Records of jobs the user took the tick from. */
+  const [unticked, setUnticked] = useState<ReadonlySet<string>>(new Set());
+  const [jobFilters, setJobFilters] = useState<Record<string, JobFilter>>({});
+  /** Where the focus goes between a job and one of its records. */
+  const [jobFocus, setJobFocus] = useState<{ to: "record" | "row"; id: string } | null>(null);
+  /** The scenario switch as it was pressed here; a job starts as text without that. */
+  const pickedScenario = useRef<Scenario | null>(null);
   /** A second press while the first is still being taken in adds nothing. */
   const submitting = useRef(false);
   const choiceRef = useRef<string | null>(null);
@@ -338,14 +349,25 @@ export function QueuePanel({
   }, [settings.generateBrief]);
 
   const addItems = useCallback(
-    /** `behind`: an open record stays on the screen. */
-    (incoming: NewSource[], behind = false) => {
-      const { added, existing } = queue.add(incoming, batchLanguage, scenario);
+    /** `behind`: an open record stays on the screen. `group`: several records
+     * of it are one job, and its screen is opened. */
+    (incoming: NewSource[], behind = false, group?: NewGroup) => {
+      const { added, existing } = queue.add(
+        incoming,
+        batchLanguage,
+        scenario,
+        group && { scenario: pickedScenario.current ?? "text", ...group },
+      );
       setExistingIds(existing);
-      const open = queue.getSnapshot().items.some((it) => it.id === choiceRef.current);
-      if (behind && open) setDroppedBehind((count) => count + added.length);
+      const rows = queue.getSnapshot().items;
+      const job = rows.find((it) => it.id === added[0])?.groupId;
+      setAddedJob(job ?? null);
+      const open = feedEntries(rows).some((entry) => entry.key === choiceRef.current);
+      if (job) setChoice(jobKey(job));
+      else if (behind && open) setDroppedBehind((count) => count + added.length);
       // What was just added is shown on the add screen, ready to start.
       else setChoice("new");
+      return { added, job };
     },
     [batchLanguage, queue, scenario],
   );
@@ -369,7 +391,7 @@ export function QueuePanel({
             source,
             displayLabel: fileBasenameNoExt(source),
           }));
-          addItems(incoming, true);
+          addItems(incoming, true, {});
           appendLog(t("msg.added_paths_drop", { count: incoming.length }));
           return;
         }
@@ -400,6 +422,13 @@ export function QueuePanel({
             displayLabel: fileBasenameNoExt(source),
           })),
           true,
+          // One folder dropped gives the job its name.
+          {
+            title:
+              paths.length === 1 && !expanded.files.includes(paths[0])
+                ? folderName(plainPath(paths[0]))
+                : undefined,
+          },
         );
         appendLog(t("msg.added_paths_drop", { count: expanded.files.length }));
       })();
@@ -620,26 +649,35 @@ export function QueuePanel({
     const lines = links.map((link) =>
       playlistKind(link) === "videoInList" && !wholePlaylist ? oneVideo(link) : link,
     );
-    if (lines.length === 0) return;
+    if (lines.length === 0) return [];
 
-    const toAdd: Array<{
-      kind: "url";
-      source: string;
-      displayLabel: string;
-    }> = [];
+    let toAdd: NewSource[] = [];
+    const added: string[] = [];
+    let channelJob: string | undefined;
+    const addLinks = (incoming: NewSource[], group?: NewGroup) => {
+      if (incoming.length === 0) return;
+      const taken = addItems(incoming, false, group);
+      added.push(...taken.added);
+      channelJob = taken.job ?? channelJob;
+      appendLog(t("msg.added_urls", { count: incoming.length }));
+    };
 
     for (const source of lines) {
       if (isCastboxChannelUrl(source)) {
         appendLog(t("msg.expanding_castbox", { url: shortLabel(source, 64) }));
         try {
           const ch = await resolveCastboxChannel(source);
-          for (const ep of ch.episodes) {
-            toAdd.push({
+          // A channel is a job of its own; the links before it go first.
+          addLinks(toAdd);
+          toAdd = [];
+          addLinks(
+            ch.episodes.map((ep) => ({
               kind: "url",
               source: ep.url,
               displayLabel: ep.title.trim() || shortLabel(ep.url),
-            });
-          }
+            })),
+            { title: ch.title.trim() || undefined },
+          );
           appendLog(
             t("msg.expanded_castbox", {
               title: ch.title,
@@ -659,11 +697,12 @@ export function QueuePanel({
       });
     }
 
-    if (toAdd.length === 0) return;
-    addItems(toAdd);
-    appendLog(t("msg.added_urls", { count: toAdd.length }));
+    addLinks(toAdd);
+    if (channelJob) setChoice(jobKey(channelJob));
+    if (added.length === 0) return added;
     setUrlDraft(notLinks.join("\n"));
     setWholePlaylist(false);
+    return added;
   }
 
   /** One press at a time, until the work is done or says it is under way. */
@@ -683,10 +722,60 @@ export function QueuePanel({
   /** The main button: what is typed is added, then everything listed starts. */
   const getText = () =>
     oncePressed(async (release) => {
-      if (!selected) await addUrlsFromDraft();
+      const added = onAdd ? await addUrlsFromDraft() : [];
+      let only = jobTake?.map((it) => it.id);
+      // The episodes of a channel typed here are a job, and were asked for too.
+      if (!only && added.length > 0) {
+        const rows = queue.getSnapshot().items;
+        const loose = rows.filter((it) => !it.groupId && canStart(it));
+        only = [...new Set([...loose.map((it) => it.id), ...added])];
+      }
       // A running queue must not keep "Only add" waiting.
-      await startQueue(undefined, release);
+      await startQueue(only, release);
     });
+
+  const startJob = (ids: string[]) => oncePressed((release) => startQueue(ids, release));
+
+  const canDownload = (item: QueueItem) => item.kind !== "url" || ytDlpAvailable;
+
+  /** The failed files of a job again, under the same rules as a start. */
+  const retryFailed = (ids: string[]) =>
+    oncePressed((release) => {
+      setRetryError(null);
+      return startQueue(ids, release, {
+        takes: (item) =>
+          itemStatus(item) === "error" &&
+          (canDownload(item) || (item.acquire.status === "done" && holdingOf(item) !== null)),
+        apply: async (id) => {
+          const item = queue.getSnapshot().items.find((it) => it.id === id);
+          if (!item) return;
+          const stage = item.acquire.status === "done" ? "transcribe" : "acquire";
+          const outcome = await queue.retry(id, stage);
+          if (!outcome.ok) {
+            if (outcome.reason === "releaseFailed") setRetryError(item);
+            return;
+          }
+          // Nothing is left to show as failed: the column shows every state again.
+          const job = item.groupId;
+          if (job) {
+            setJobFilters((all) =>
+              all[job]?.state === "error"
+                ? { ...all, [job]: { ...all[job], state: "" } }
+                : all,
+            );
+          }
+        },
+      });
+    });
+
+  async function removeJob(groupId: string, ids: string[]) {
+    setRetryError(null);
+    const kept = await queue.removeMany(ids);
+    forgetProgress(ids.filter((id) => !kept.includes(id)));
+    const stays = queue.getSnapshot().items.find((it) => kept.includes(it.id));
+    if (stays) setRetryError(stays);
+    else setChoice((current) => (current === jobKey(groupId) ? "new" : current));
+  }
 
   const addToList = () => oncePressed(addUrlsFromDraft);
 
@@ -717,9 +806,22 @@ export function QueuePanel({
       }
     });
 
+  /** The add screen speaks for the records that came from no job. */
+  function setLooseScenario(next: Scenario) {
+    const rows = queue.getSnapshot().items;
+    const unstarted = rows.filter(
+      (it) =>
+        !it.groupId &&
+        it.acquire.status === "pending" &&
+        it.transcribe.status === "pending",
+    );
+    queue.setScenario(unstarted.map((it) => it.id), next);
+  }
+
   function chooseScenario(next: Scenario) {
+    pickedScenario.current = next;
     setScenario(next);
-    queue.setScenarioForPending(next);
+    setLooseScenario(next);
   }
 
   /** The language of the recording applies to what is listed and added next. */
@@ -728,9 +830,24 @@ export function QueuePanel({
     for (const item of listed) queue.setLanguage(item.id, next);
   }
 
+  function setLanguages(ids: readonly string[], next: string | null) {
+    for (const id of ids) queue.setLanguage(id, next);
+  }
+
+  function tickRecords(ids: readonly string[], ticked: boolean) {
+    setUnticked((old) => {
+      const next = new Set(old);
+      for (const id of ids) {
+        if (ticked) next.delete(id);
+        else next.add(id);
+      }
+      return next;
+    });
+  }
+
   /** Card 138: the language heard by detection, for the records it looks wrong for. */
   function detectFor(records: readonly QueueItem[]) {
-    if (records.some((it) => it.language === batchLanguage)) setBatchLanguage(null);
+    if (!scopeJob && !own && records.some((it) => it.language === batchLanguage)) setBatchLanguage(null);
     for (const item of records) queue.setLanguage(item.id, null);
   }
 
@@ -752,6 +869,8 @@ export function QueuePanel({
         source,
         displayLabel: fileBasenameNoExt(source),
       })),
+      false,
+      { title: folderName(plainPath(dir.trim())) },
     );
     appendLog(t("msg.enqueued_folder", { count: files.length }));
   }
@@ -802,6 +921,8 @@ export function QueuePanel({
         source,
         displayLabel: fileBasenameNoExt(source),
       })),
+      false,
+      {},
     );
     appendLog(t("msg.added_files_picker", { count: list.length }));
   }
@@ -817,14 +938,30 @@ export function QueuePanel({
     hasPendingWork(item) &&
     (ytDlpAvailable || item.kind !== "url" || item.acquire.status === "done");
 
-  /** Ask for consent where needed, then run every row that can start, or `only`. */
-  async function startQueue(only?: string, launched?: () => void) {
+  /** What a start has to do to a record before it can run it. It is done only
+   * once everything is agreed to. */
+  type Change = {
+    takes: (item: QueueItem) => boolean;
+    apply: (itemId: string) => void | Promise<void>;
+  };
+
+  /** Ask for consent where needed, then run the rows of `only`; without it, every
+   * row in no job that can start. */
+  async function startQueue(
+    only?: readonly string[],
+    launched?: () => void,
+    change?: Change,
+  ) {
     const current = queue.getSnapshot();
     if (current.running) {
       appendLog(t("msg.queue_already_running"));
       return;
     }
-    const pending = current.items.filter((it) => (!only || it.id === only) && canStart(it));
+    const pending = current.items.filter((it) =>
+      only
+        ? only.includes(it.id) && (change ? change.takes(it) : takeable(it, ytDlpAvailable))
+        : !it.groupId && canStart(it),
+    );
     if (pending.length === 0) {
       appendLog(t("msg.nothing_to_run"));
       return;
@@ -835,14 +972,17 @@ export function QueuePanel({
     // Only this answer takes a summary away: a service that is not set up does not.
     let textsChosen = false;
     const sources = pending.map((it) => it.source);
-    const speechStays = recognisedHere(pending, settings);
+    // A finished record that is to be made again is heard again.
+    const speechStays = recognisedHere(
+      pending.map((it) => ({ ...it, transcribe: { ...it.transcribe, status: "pending" as const } })),
+      settings,
+    );
     const lines = sendLines(settings, sources, summary);
     if (pending.length > 1 && sendsOut(lines)) {
       const textsOnly = lines.every((line) => !("to" in line) || line.key === "summaryGoes");
       const answer = await batch.ask(pending.length, lines, textsOnly);
       if (answer === "cancel") return;
       if (answer === "textsOnly") {
-        queue.setScenario(pending.map((it) => it.id), "text");
         textsChosen = true;
         summary = false;
       }
@@ -853,6 +993,18 @@ export function QueuePanel({
       ? []
       : pending.filter((it) => it.scenario === "summary").map((it) => it.id);
     if (!(await consent.ensure(settings, sources, { summary, speechStays }))) return;
+    if (change) {
+      // What could not be run now is not touched.
+      const now = queue.getSnapshot();
+      if (now.running || now.busyItemIds.size > 0 || !settings.outputDir?.trim()) {
+        const reason = now.running ? "running" : now.busyItemIds.size > 0 ? "busy" : "notAllowed";
+        appendLog(t("msg.start_refused", { reason: refusalText(reason) }));
+        return;
+      }
+      for (const id of ids) await change.apply(id);
+    }
+    // A stopped record among them goes on; for the others this does nothing.
+    for (const id of ids) queue.resume(id);
     queue.setScenario(withSummary, "summary");
     queue.setScenario(
       ids.filter((id) => !withSummary.includes(id)),
@@ -912,18 +1064,19 @@ export function QueuePanel({
     // that could go is what is asked about.
     const sources = item
       ? [item.source]
-      : listed.length > 0
-        ? listed.map((it) => it.source)
+      : scopeListed.length > 0
+        ? scopeListed.map((it) => it.source)
         : ["video.mp4"];
-    const speechStays = item ? item.madeBy === "local" : recognisedHere(listed, next);
+    const speechStays = item ? item.madeBy === "local" : recognisedHere(scopeListed, next);
     const refusal = item ? ("text" as const) : ("later" as const);
     const ask = { summary: true, only: "summary" as const, speechStays, refusal };
     if (!(await consent.ensure(next, sources, ask))) return;
     if (item) await queue.makeSummary(item.id, next);
   }
 
+  /** A stopped record is resumed by the start itself, once that is agreed. */
   function continueRecord(itemId: string) {
-    if (queue.resume(itemId).ok) void startQueue(itemId);
+    void oncePressed((release) => startQueue([itemId], release));
   }
 
   /** Why Start or Clear all was refused. */
@@ -991,7 +1144,8 @@ export function QueuePanel({
       return;
     }
     forgetProgress([item.id]);
-    setChoice((current) => (current === item.id ? (neighbour?.id ?? null) : current));
+    const next = item.groupId ? jobKey(item.groupId) : (neighbour?.id ?? null);
+    setChoice((current) => (current === item.id ? next : current));
   }
 
   function copyLog() {
@@ -1074,10 +1228,16 @@ export function QueuePanel({
 
   /** The language heard was wrong: the record is made again in this one, now (card 135). */
   function redoRecordIn(itemId: string, language: string) {
-    if (!queue.redo(itemId, language).ok) return;
-    setExistingIds((ids) => ids.filter((id) => id !== itemId));
-    setChoice(itemId);
-    void startQueue(itemId);
+    void oncePressed((release) =>
+      startQueue([itemId], release, {
+        takes: (item) => item.transcribe.status === "done" && canDownload(item),
+        apply: (id) => {
+          if (!queue.redo(id, language).ok) return;
+          setExistingIds((ids) => ids.filter((other) => other !== id));
+          setChoice(id);
+        },
+      }),
+    );
   }
 
   // Progress in percent is on the record itself (decision 58): the log has no such lines.
@@ -1212,7 +1372,7 @@ export function QueuePanel({
           return;
         }
         next = toggled;
-        queue.setScenarioForPending(next.generateBrief ? "summary" : "text");
+        setLooseScenario(next.generateBrief ? "summary" : "text");
       } else {
         next.keepMediaInfo = !settings.keepMediaInfo;
       }
@@ -1224,7 +1384,7 @@ export function QueuePanel({
   const handleBriefPrivacyConfirm = useCallback(() => {
     if (!onPersistSettings) return;
     setBriefPrivacyPending(false);
-    queue.setScenarioForPending("summary");
+    setLooseScenario("summary");
     void onPersistSettings(confirmBriefPrivacy(settings));
   }, [onPersistSettings, queue, settings]);
 
@@ -1257,23 +1417,51 @@ export function QueuePanel({
 
   // ── What the screen shows ──────────────────────────────────────────────────
   // The add screen until a record of the feed is chosen.
-  const selected = items.find((it) => it.id === choice);
-  const startable = items.some(canStart);
-  /** Added and not started: the list of the add screen. */
-  const listed = items.filter(
-    (it) => hasPendingWork(it) && !(queueRunning && it.acquire.status === "done"),
+  const entries = feedEntries(items);
+  const chosenJob = entries.flatMap((e) => ("job" in e && e.key === choice ? [e.job] : []))[0];
+  // A job that shrank to one record is that record.
+  const selected = items.find(
+    (it) => it.id === choice || (!chosenJob && it.groupId && choice === jobKey(it.groupId)),
   );
+  // A record of a job is started from its job or its own screen, also when it is
+  // the last one of that job.
+  const loose = items.filter((it) => !it.groupId);
+  /** The job on the screen, or the one of the record on it. */
+  const scopeJob =
+    chosenJob ??
+    entries.flatMap((e) =>
+      "job" in e && e.job.records.some((it) => it.id === selected?.id) ? [e.job] : [],
+    )[0];
+  /** Under the record of a job the button takes that record alone. */
+  const own = selected?.groupId ? selected : undefined;
+  /** What the button takes where it does not speak for the records of no job. */
+  const jobTake = own
+    ? [own].filter(canStart)
+    : chosenJob?.records.filter((it) => takeable(it, ytDlpAvailable) && !unticked.has(it.id));
+  const onAdd = !selected && !chosenJob;
+  const waits = (it: QueueItem) =>
+    hasPendingWork(it) && !(queueRunning && it.acquire.status === "done");
+  /** Added and not started: the list of the add screen. */
+  const listed = loose.filter(waits);
+  /** The same for the records the screen speaks for. */
+  const scopeListed = scopeJob ? scopeJob.records.filter(waits) : own ? [own].filter(waits) : listed;
+  /** Of those, the ones the button on the screen speaks for. */
+  const startListed = own ? [own].filter(waits) : scopeListed;
+  const startable = jobTake ? jobTake.length > 0 : loose.some(canStart);
   // Links are all there is, and nothing can download them.
   const linksBlocked =
     !ytDlpAvailable &&
     !startable &&
-    (pendingUrlCount > 0 || listed.some((it) => it.kind === "url"));
+    (chosenJob
+      ? // A job has no field of links: what waits, stopped or failed needs the download.
+        chosenJob.records.some((it) => it.kind === "url" && it.acquire.status !== "done")
+      : pendingUrlCount > 0 || startListed.some((it) => it.kind === "url"));
   const notReady: Blocker | null = !readinessComplete
     ? (blocker ?? "setup")
     : linksBlocked
       ? "ytdlp"
       : null;
-  const somethingToTake = startable || (!selected && pendingUrlCount > 0);
+  const somethingToTake = startable || (onAdd && pendingUrlCount > 0);
   const startDisabled =
     queueRunning || queueLoad.status === "loading" || busyItemIds.size > 0 || !somethingToTake;
 
@@ -1318,6 +1506,7 @@ export function QueuePanel({
   });
 
   const choose = (id: string) => {
+    setJobFocus(null);
     setChoice(id);
     setSheetOpen(false);
     if (id === "new") setDroppedBehind(0);
@@ -1345,12 +1534,12 @@ export function QueuePanel({
   // What a press of the button takes: the waiting records and, on the add screen,
   // the links of the field. A channel is not counted, its size is not known yet:
   // the label says that it comes on top.
-  const waiting = items.filter(canStart);
+  const waiting = jobTake ?? loose.filter(canStart);
   const finishedSources = new Set(
     items.filter((it) => it.transcribe.status === "done").map((it) => it.source),
   );
   const draftLinks =
-    selected || !ytDlpAvailable
+    !onAdd || !ytDlpAvailable
       ? []
       : draft.links
           .map((link) =>
@@ -1367,7 +1556,7 @@ export function QueuePanel({
       (draftLinks.length > 0 && scenario === "summary"));
   const startLines = sendLines(
     settings,
-    startSources.length > 0 ? startSources : listed.map((it) => it.source),
+    startSources.length > 0 ? startSources : startListed.map((it) => it.source),
     startSources.length > 0 ? startSummarises : summaryReady && scenario === "summary",
   );
   const counted = () =>
@@ -1381,7 +1570,7 @@ export function QueuePanel({
           ? tShell("add.make_summary")
           : t("btn.start");
 
-  const mismatch = speechMismatch(listed);
+  const mismatch = speechMismatch(startListed);
   const mismatchWarning = mismatch ? (
     <div className="language-mismatch" role="status" data-testid="language-mismatch">
       <p>
@@ -1400,9 +1589,15 @@ export function QueuePanel({
   // The record screen: its language for every record that waits.
   const languageForAll =
     selected &&
-    listed.some((it) => it.id === selected.id) &&
-    listed.some((it) => it.language !== selected.language)
-      ? { count: listed.length, apply: () => chooseLanguage(selected.language) }
+    scopeListed.some((it) => it.id === selected.id) &&
+    scopeListed.some((it) => it.language !== selected.language)
+      ? {
+          count: scopeListed.length,
+          apply: () =>
+            scopeJob
+              ? setLanguages(scopeListed.map((it) => it.id), selected.language)
+              : chooseLanguage(selected.language),
+        }
       : undefined;
 
   const mainButton = notReady ? (
@@ -1422,6 +1617,7 @@ export function QueuePanel({
   // A record the run holds has "Stop" on itself: no dead Start under it. And
   // no pale Start with nothing to start; what is lacking is still said.
   const barButton =
+    chosenJob ||
     !selected ||
     ownWayOn ||
     // Nor on a failed one while a run goes on: its way on is "Retry", after the run.
@@ -1467,6 +1663,25 @@ export function QueuePanel({
     </div>
   );
 
+  const existingNotices =
+    existing.length > 1 ? (
+      <div className="exists-notice" role="status">
+        <p>{tShell("exists.many", { count: existing.length })}</p>
+      </div>
+    ) : (
+      existing.map((it) => (
+        <div className="exists-notice" role="status" key={it.id}>
+          <p>{tShell("exists.body", { title: recordTitle(it) })}</p>
+          <button type="button" onClick={() => choose(it.id)}>
+            {tShell("exists.open")}
+          </button>
+          <button type="button" disabled={queueRunning} onClick={() => redoRecord(it.id)}>
+            {tShell("exists.redo")}
+          </button>
+        </div>
+      ))
+    );
+
   return (
     <section
       className="queue-panel shell"
@@ -1477,11 +1692,13 @@ export function QueuePanel({
       {batch.dialog}
       {consent.dialog}
       {setup ? (
-        <ServiceSetup
-          settings={settings}
-          onDone={(next) => void finishSetup(next)}
-          onClose={() => setSetup(null)}
-        />
+        <LazyBoundary>
+          <ServiceSetup
+            settings={settings}
+            onDone={(next) => void finishSetup(next)}
+            onClose={() => setSetup(null)}
+          />
+        </LazyBoundary>
       ) : null}
       {dragging ? <DropOverlay /> : null}
       {confirmingClear ? (
@@ -1526,7 +1743,7 @@ export function QueuePanel({
 
       <RecordFeed
         items={items}
-        selectedId={selected?.id ?? null}
+        selectedId={chosenJob ? jobKey(chosenJob.id) : (selected?.id ?? null)}
         percents={percents}
         onSelect={choose}
         onNew={() => choose("new")}
@@ -1565,7 +1782,7 @@ export function QueuePanel({
           </div>
         ) : null}
 
-        {selected && droppedBehind > 0 ? (
+        {(selected || chosenJob) && droppedBehind > 0 ? (
           <div className="exists-notice" role="status">
             <p>{tShell("add.dropped", { count: droppedBehind })}</p>
             <button type="button" onClick={() => choose("new")}>
@@ -1575,24 +1792,14 @@ export function QueuePanel({
         ) : null}
 
         {/* The add screen stays mounted: what was typed is not lost. */}
-        <div className="add-screen" hidden={selected !== undefined}>
+        <div className="add-screen" hidden={selected !== undefined || chosenJob !== undefined}>
           <header className="queue-intro">
             {items.length === 0 ? <Wave /> : null}
             <h2>{title}</h2>
             <p>{tShell("add.tagline")}</p>
           </header>
 
-          {existing.map((it) => (
-            <div className="exists-notice" role="status" key={it.id}>
-              <p>{tShell("exists.body", { title: recordTitle(it) })}</p>
-              <button type="button" onClick={() => choose(it.id)}>
-                {tShell("exists.open")}
-              </button>
-              <button type="button" disabled={queueRunning} onClick={() => redoRecord(it.id)}>
-                {tShell("exists.redo")}
-              </button>
-            </div>
-          ))}
+          {chosenJob ? null : existingNotices}
 
           <ScenarioSwitch
             value={scenario}
@@ -1683,7 +1890,7 @@ export function QueuePanel({
               </div>
             </div>
 
-            {skipped ? <SkippedNotice report={skipped} /> : null}
+            {skipped && !chosenJob ? <SkippedNotice report={skipped} /> : null}
 
             <AddedList items={listed} onRemove={(item) => void removeRecord(item)} />
 
@@ -1796,6 +2003,70 @@ export function QueuePanel({
           {notReady ? null : actionsRow}
         </div>
 
+        {selected && scopeJob ? (
+          <button
+            // Not the key of the record view beside it.
+            key={`back:${selected.id}`}
+            type="button"
+            className="job-back"
+            autoFocus={jobFocus?.to === "record" && jobFocus.id === selected.id}
+            onClick={() => {
+              choose(jobKey(scopeJob.id));
+              setJobFocus({ to: "row", id: selected.id });
+            }}
+          >
+            <span aria-hidden="true">← </span>
+            {tShell("job.back", {
+              title: scopeJob.title || tShell("job.files", { count: scopeJob.records.length }),
+            })}
+          </button>
+        ) : null}
+
+        {chosenJob ? (
+          <LazyBoundary>
+            <JobScreen
+              key={chosenJob.id}
+              job={chosenJob}
+              settings={settings}
+              ytDlpAvailable={ytDlpAvailable}
+              unticked={unticked}
+              onTick={tickRecords}
+              filter={jobFilters[chosenJob.id] ?? NO_FILTER}
+              onFilter={(next) => setJobFilters((all) => ({ ...all, [chosenJob.id]: next }))}
+              onScenario={(ids, next) => queue.setScenario(ids, next)}
+              onLanguage={setLanguages}
+              onStart={(ids) => void startJob(ids)}
+              running={chosenJob.records.some(
+                (it) => runItemIds.has(it.id) || briefRetries.has(it.id),
+              )}
+              percents={percents}
+              onStop={(ids) => {
+                queue.stopItems(ids);
+                appendLog(t("msg.stop_requested"));
+              }}
+              onRetryFailed={(ids) => void retryFailed(ids)}
+              onReveal={(path) => void revealTranscriptInFolder(path)}
+              onRemove={(ids) => void removeJob(chosenJob.id, ids)}
+              busy={queueRunning || queueLoad.status === "loading" || busyItemIds.size > 0}
+              blocker={notReady}
+              onFix={fix}
+              onOpen={(id) => {
+                choose(id);
+                setJobFocus({ to: "record", id });
+              }}
+              focusId={jobFocus?.to === "row" ? jobFocus.id : undefined}
+              notices={
+                  addedJob === chosenJob.id ? (
+                    <>
+                      {existingNotices}
+                      {skipped ? <SkippedNotice report={skipped} /> : null}
+                    </>
+                  ) : null
+                }
+              />
+          </LazyBoundary>
+        ) : null}
+
         {selected ? (
           <RecordView
             key={selected.id}
@@ -1847,7 +2118,10 @@ export function QueuePanel({
         ) : null}
 
         {failedUrlCount > 0 ? (
-          <details className="broken-links-save" hidden={selected !== undefined}>
+          <details
+            className="broken-links-save"
+            hidden={selected !== undefined || chosenJob !== undefined}
+          >
             <summary>{tShell("add.advanced")}</summary>
             <p className="hint">{t("broken_links.where")}</p>
             <button
@@ -1886,7 +2160,8 @@ export function QueuePanel({
               ? "queue-run-row batch-bar batch-bar--pinned"
               : "queue-run-row batch-bar"
           }
-          hidden={!queueRunning && !barButton}
+          // A job has its own start and stop on its screen.
+          hidden={chosenJob !== undefined || (!queueRunning && !barButton)}
         >
           {/* What leaves this computer is read with the button, right above it. */}
           {barButton && !notReady ? (

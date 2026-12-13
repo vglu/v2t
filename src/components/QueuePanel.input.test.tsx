@@ -134,9 +134,12 @@ describe("one main way: Get text", () => {
   });
 
   it("lists what was added, with Remove", async () => {
-    replies["plugin:dialog|open"] = () => ["D:\\a\\one.mp4", "D:\\a\\two.mp3"];
     await open();
-    await press(screen.getByRole("button", { name: "Choose files…" }));
+    // One at a time: several files added at once are a job with its own screen (card 139).
+    for (const path of ["D:\\a\\one.mp4", "D:\\a\\two.mp3"]) {
+      replies["plugin:dialog|open"] = () => [path];
+      await press(screen.getByRole("button", { name: "Choose files…" }));
+    }
 
     const list = screen.getByRole("list", { name: "Added" });
     expect(within(list).getAllByRole("listitem")).toHaveLength(2);

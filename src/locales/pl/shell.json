@@ -351,7 +351,7 @@
       "choose": "Wybierz język",
       "run": "Zamień na tekst jeszcze raz"
     },
-    "details":"Szczegóły",
+    "details": "Szczegóły",
     "reason": {
       "forbidden": "Strona odmówiła wydania pliku. Poczekaj kilka minut i spróbuj ponownie albo zaloguj się na stronie w ustawieniach.",
       "rateLimited": "Strona prosi o zwolnienie tempa. Poczekaj godzinę i spróbuj ponownie.",
@@ -508,7 +508,11 @@
   "exists": {
     "body": "„{{title}}” jest już gotowe.",
     "open": "Otwórz",
-    "redo": "Zrób jeszcze raz"
+    "redo": "Zrób jeszcze raz",
+    "many_one": "Już gotowe, nie dodano ponownie: {{count}} nagranie.",
+    "many_few": "Już gotowe, nie dodano ponownie: {{count}} nagrania.",
+    "many_many": "Już gotowe, nie dodano ponownie: {{count}} nagrań.",
+    "many_other": "Już gotowe, nie dodano ponownie: {{count}} nagrania."
   },
   "clear": {
     "title": "Usunąć wszystkie nagrania?",
@@ -617,5 +621,22 @@
     "mismatch": "Wybrany język to {{language}}, a większość nazw plików jest zapisana cyrylicą.",
     "detect": "Wykrywaj język automatycznie",
     "with_channel": "{{start}} + odcinki kanału"
+  },
+  "job": {
+    "records_one": "{{count}} nagranie",
+    "records_few": "{{count}} nagrania",
+    "records_many": "{{count}} nagrań",
+    "records_other": "{{count}} nagrania",
+    "files_one": "{{count}} plik",
+    "files_few": "{{count}} pliki",
+    "files_many": "{{count}} plików",
+    "files_other": "{{count}} pliku",
+    "failed_one": "{{count}} nieudane",
+    "failed_few": "{{count}} nieudane",
+    "failed_many": "{{count}} nieudanych",
+    "failed_other": "{{count}} nieudanego",
+    "progress": "gotowe {{done}} z {{total}}",
+    "not_started": "nie rozpoczęto",
+    "back": "Wróć: {{title}}"
   }
 }

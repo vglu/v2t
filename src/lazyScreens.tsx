@@ -82,9 +82,27 @@ export const HelpSheet = preloadable(() =>
   withLazyNamespaces(import("./components/HelpSheet")).then((m) => m.HelpSheet),
 );
 
-/** Load both chunks after the first paint, so opening them does not wait. */
+export const JobScreen = preloadable(() =>
+  withLazyNamespaces(import("./components/shell/JobScreen")).then((m) => m.JobScreen),
+);
+
+export const ServiceSetup = preloadable(() =>
+  import("./components/ServiceSetup").then((m) => m.ServiceSetup),
+);
+
+export const SummaryView = preloadable(() =>
+  import("./components/shell/SummaryView").then((m) => m.SummaryView),
+);
+
+/** Load the chunks after the first paint, so opening them does not wait. */
 export function preloadScreens() {
-  return Promise.all([SettingsScreen.preload(), HelpSheet.preload()]);
+  return Promise.all([
+    SettingsScreen.preload(),
+    HelpSheet.preload(),
+    JobScreen.preload(),
+    ServiceSetup.preload(),
+    SummaryView.preload(),
+  ]);
 }
 
 /** What a screen shows while its chunk loads: announced, not focusable. */

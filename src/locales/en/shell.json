@@ -351,7 +351,7 @@
       "choose": "Choose language",
       "run": "Transcribe again"
     },
-    "details":"Details",
+    "details": "Details",
     "reason": {
       "forbidden": "The site refused to give the file. Wait a few minutes and retry, or sign in to the site in Settings.",
       "rateLimited": "The site asks to slow down. Wait an hour and retry.",
@@ -508,7 +508,11 @@
   "exists": {
     "body": "“{{title}}” is already done.",
     "open": "Open",
-    "redo": "Make it again"
+    "redo": "Make it again",
+    "many_one": "Already done, not added again: {{count}} record.",
+    "many_few": "Already done, not added again: {{count}} records.",
+    "many_many": "Already done, not added again: {{count}} records.",
+    "many_other": "Already done, not added again: {{count}} records."
   },
   "clear": {
     "title": "Remove all records?",
@@ -617,5 +621,22 @@
     "mismatch": "The chosen language is {{language}}, but most file names are in Cyrillic.",
     "detect": "Detect language automatically",
     "with_channel": "{{start}} + channel episodes"
+  },
+  "job": {
+    "records_one": "{{count}} record",
+    "records_few": "{{count}} records",
+    "records_many": "{{count}} records",
+    "records_other": "{{count}} records",
+    "files_one": "{{count}} file",
+    "files_few": "{{count}} files",
+    "files_many": "{{count}} files",
+    "files_other": "{{count}} files",
+    "failed_one": "{{count}} failed",
+    "failed_few": "{{count}} failed",
+    "failed_many": "{{count}} failed",
+    "failed_other": "{{count}} failed",
+    "progress": "{{done}} of {{total}} done",
+    "not_started": "not started",
+    "back": "Back to {{title}}"
   }
 }
