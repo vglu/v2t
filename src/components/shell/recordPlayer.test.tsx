@@ -551,6 +551,20 @@ describe("media the window cannot play (card 152)", () => {
     expect(screen.queryByText("Preparing a copy that can be played…")).toBeNull();
   });
 
+  it("calls the copy off when its record is left, and only then", async () => {
+    stored.push(row("second", "done", "done", { transcriptPath: "C:\\Out\\second.txt" }));
+    media = () => ({ path: "C:\\voice.mp3", kind: "audio", from: "original", wantsCopy: true });
+    replies.make_playback_copy = () => new Promise(() => {});
+    await open();
+    expect(calls("cancel_playback_copy")).toEqual([]);
+
+    const feed = screen.getByRole("complementary", { name: "Records" });
+    fireEvent.click(within(feed).getByRole("button", { name: /second/ }));
+    await settle();
+
+    expect(calls("cancel_playback_copy")).toEqual([{ recordId: "rec-1" }]);
+  });
+
   it("plays the MP3 itself when no copy could be made", async () => {
     media = () => ({ path: "C:\\voice.mp3", kind: "audio", from: "original", wantsCopy: true });
     replies.make_playback_copy = () => {

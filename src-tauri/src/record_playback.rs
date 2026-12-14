@@ -3,14 +3,18 @@
 //! nothing else; the files worked on are checked as the player's are.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::time::Duration;
+use std::process::Stdio;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use serde_json::Value;
+use tokio::io::AsyncReadExt;
 use tokio_util::sync::CancellationToken;
 
 use crate::api_folders::{is_network, plain_path};
+use crate::process_kill::{SpawnError, StreamingProcessTree};
 use crate::record_media::{checked, own_file, usable_kept_video, usable_original};
 use crate::record_store::{self, RecordStore, Records, StoreError};
 
@@ -33,6 +37,60 @@ const COPY_TIMEOUT: Duration = Duration::from_secs(900);
 /// One copy is made at a time: a second ask waits and finds it made.
 static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+const CANCELLED: &str = "record-copy-failed: cancelled";
+
+/// Every ask for a copy, waiting or working, so that it can be called off.
+static ASKED: Mutex<Vec<(u64, String, CancellationToken)>> = Mutex::new(Vec::new());
+
+fn asks() -> MutexGuard<'static, Vec<(u64, String, CancellationToken)>> {
+    ASKED.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// One ask in [`ASKED`], until it is dropped.
+struct Ask {
+    number: u64,
+    stop: CancellationToken,
+}
+
+impl Ask {
+    fn new(record_id: &str, shutdown: &CancellationToken) -> Ask {
+        static NUMBER: AtomicU64 = AtomicU64::new(0);
+        let number = NUMBER.fetch_add(1, Ordering::Relaxed);
+        let stop = shutdown.child_token();
+        asks().push((number, record_id.to_string(), stop.clone()));
+        Ask { number, stop }
+    }
+}
+
+impl Drop for Ask {
+    fn drop(&mut self) {
+        asks().retain(|(number, ..)| *number != self.number);
+    }
+}
+
+/// The record was left: its copy, waiting or working, is not wanted any more.
+pub(crate) fn cancel(record_id: &str) {
+    for (_, id, stop) in asks().iter() {
+        if id == record_id {
+            stop.cancel();
+        }
+    }
+}
+
+/// Blocks until no copy is waiting or working. The exit of the app calls it
+/// after cancelling, so that it does not leave before ffmpeg is dead.
+pub(crate) fn wait_idle(limit: Duration) {
+    let from = Instant::now();
+    while !asks().is_empty() && from.elapsed() < limit {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[cfg(test)]
+fn asked(record_id: &str) -> bool {
+    asks().iter().any(|(_, id, _)| id == record_id)
+}
+
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Made {
@@ -44,19 +102,27 @@ pub(crate) struct Made {
 
 /// Makes what the window can play of a record's media: the streams copied into
 /// an MP4, else the picture copied and the sound encoded, else the sound alone
-/// (the saved audio, when there is one, needs no work). `sound_only`: the
-/// picture of an earlier copy did not play. The original is only read.
+/// (the saved audio, when there is one, needs no work). The sound alone is
+/// kept only for a picture that cannot play: a run that fails saves nothing.
+/// `sound_only`: the picture of an earlier copy did not play. The original is
+/// only read. `shutdown` or [`cancel`] ends the work and kills ffmpeg.
 pub(crate) async fn make_copy(
     records: Arc<Records>,
     record_id: &str,
     sound_only: bool,
     ffmpeg: &Path,
     ffprobe: &Path,
+    shutdown: &CancellationToken,
 ) -> Result<Made, String> {
-    let _one = ONE_AT_A_TIME.lock().await;
+    // Declared first, so it is gone only after the process and its files.
+    let ask = Ask::new(record_id, shutdown);
+    let _one = tokio::select! {
+        () = ask.stop.cancelled() => return Err(CANCELLED.to_string()),
+        one = ONE_AT_A_TIME.lock() => one,
+    };
     let id = record_id.to_string();
     let (files, epoch) = blocking(records.clone(), move |store| {
-        Ok((store.media_files(&id)?, store.audio_epoch()))
+        Ok((store.media_files(&id)?, store.audio_epoch(&id)))
     })
     .await?;
     let made = |sound_only: bool| {
@@ -85,7 +151,7 @@ pub(crate) async fn make_copy(
             Err("record-no-media: there is no file to make a copy from".to_string())
         };
     };
-    let streams = probe_streams(ffprobe, &source).await?;
+    let streams = probe_streams(ffprobe, &source, &ask.stop).await?;
     let Some(sound) = streams.sound else {
         return Err("record-copy-failed: the file has no sound".to_string());
     };
@@ -99,32 +165,24 @@ pub(crate) async fn make_copy(
         .picture
         .filter(|codec| !sound_only && PICTURES.contains(&codec.as_str()));
     let copied = SOUNDS.contains(&sound.as_str());
-    let mut attempts = Vec::new();
-    for with_picture in [true, false] {
-        if with_picture && picture.is_none() {
-            continue;
-        }
-        // Sound alone is already there: nothing to make.
-        if !with_picture && saved_audio {
-            break;
-        }
-        if copied {
-            attempts.push((with_picture, true));
-        }
-        attempts.push((with_picture, false));
+    // Sound alone is already there: nothing to make.
+    if picture.is_none() && saved_audio {
+        return made(true).await;
     }
-    let mut last_error = None;
-    for (with_picture, copy_sound) in attempts {
-        let name = if with_picture {
-            "playback.mp4"
-        } else {
-            "playback.m4a"
-        };
-        let out = dir.path().join(name);
-        let hevc = picture.as_deref() == Some("hevc");
+    let with_picture = picture.is_some();
+    let (name, hevc) = if with_picture {
+        ("playback.mp4", picture.as_deref() == Some("hevc"))
+    } else {
+        ("playback.m4a", false)
+    };
+    let out = dir.path().join(name);
+    let mut last_error = String::new();
+    // The sound as it is first, when an MP4 takes it; then encoded.
+    let ways: &[bool] = if copied { &[true, false] } else { &[false] };
+    for &copy_sound in ways {
         let args = copy_args(&source, &out, with_picture, copy_sound, hevc);
-        match run(ffmpeg, &args, COPY_TIMEOUT).await {
-            Ok(_) => {
+        match encode(ffmpeg, &args, COPY_TIMEOUT, &ask.stop).await {
+            Ok(()) => {
                 let id = record_id.to_string();
                 blocking(records.clone(), move |store| {
                     store.attach_playback(&id, &out, name, epoch)
@@ -132,12 +190,70 @@ pub(crate) async fn make_copy(
                 .await?;
                 return made(!with_picture).await;
             }
-            Err(e) => last_error = Some(e),
+            Err(Run::Stopped(why)) => return Err(why),
+            Err(Run::Failed(why)) => last_error = why,
         }
     }
-    match last_error {
-        Some(e) if !saved_audio => Err(format!("record-copy-failed: {e}")),
-        _ => made(true).await,
+    Err(format!("record-copy-failed: {last_error}"))
+}
+
+enum Run {
+    /// Cancelled or out of time: another way would not help.
+    Stopped(String),
+    Failed(String),
+}
+
+/// Runs ffmpeg with all its children held, and returns only when it is dead.
+async fn encode(
+    ffmpeg: &Path,
+    args: &[String],
+    timeout: Duration,
+    stop: &CancellationToken,
+) -> Result<(), Run> {
+    let mut command = tokio::process::Command::new(ffmpeg);
+    command
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    if stop.is_cancelled() {
+        return Err(Run::Stopped(CANCELLED.to_string()));
+    }
+    let (mut child, tree) = StreamingProcessTree::spawn(&mut command).map_err(|e| {
+        let (SpawnError::Start(e) | SpawnError::Contain(e)) = e;
+        Run::Failed(format!("ffmpeg did not start: {e}"))
+    })?;
+    let mut pipe = child.stderr.take();
+    let mut said = Vec::new();
+    let ended = {
+        let run = async {
+            if let Some(pipe) = pipe.as_mut() {
+                let _ = pipe.read_to_end(&mut said).await;
+            }
+            child.wait().await
+        };
+        tokio::select! {
+            status = run => Ok(status),
+            () = stop.cancelled() => Err(CANCELLED.to_string()),
+            () = tokio::time::sleep(timeout) => {
+                Err(format!("record-copy-failed: not ready after {} s", timeout.as_secs()))
+            }
+        }
+    };
+    match ended {
+        Err(why) => {
+            tree.kill();
+            let _ = child.wait().await;
+            Err(Run::Stopped(why))
+        }
+        Ok(Ok(status)) if status.success() => Ok(()),
+        Ok(Ok(status)) => Err(Run::Failed(format!(
+            "exit {}: {}",
+            status.code().unwrap_or(-1),
+            crate::pipeline::tail_stderr(&said)
+        ))),
+        Ok(Err(e)) => Err(Run::Failed(e.to_string())),
     }
 }
 
@@ -174,9 +290,12 @@ fn copy_args(
     args.into_iter().map(str::to_string).collect()
 }
 
-async fn run(program: &Path, args: &[String], timeout: Duration) -> Result<Vec<u8>, String> {
-    let never = CancellationToken::new();
-    let out = crate::pipeline::run_cmd(program, args, timeout, &never).await?;
+async fn run(
+    program: &Path,
+    args: &[String],
+    stop: &CancellationToken,
+) -> Result<Vec<u8>, String> {
+    let out = crate::pipeline::run_cmd(program, args, PROBE_TIMEOUT, stop).await?;
     if !out.status.success() {
         return Err(format!(
             "exit {}: {}",
@@ -189,14 +308,19 @@ async fn run(program: &Path, args: &[String], timeout: Duration) -> Result<Vec<u
 
 /// What ffprobe says of a local file. A playlist named like a media file must
 /// not send anything anywhere.
-async fn probe(ffprobe: &Path, source: &Path, ask: &[&str]) -> Result<Vec<u8>, String> {
+async fn probe(
+    ffprobe: &Path,
+    source: &Path,
+    ask: &[&str],
+    stop: &CancellationToken,
+) -> Result<Vec<u8>, String> {
     let args: Vec<String> = ["-v", "error", "-protocol_whitelist", "file"]
         .iter()
         .chain(ask)
         .map(|s| s.to_string())
         .chain([source.to_string_lossy().into_owned()])
         .collect();
-    run(ffprobe, &args, PROBE_TIMEOUT).await
+    run(ffprobe, &args, stop).await
 }
 
 struct Streams {
@@ -204,9 +328,13 @@ struct Streams {
     sound: Option<String>,
 }
 
-async fn probe_streams(ffprobe: &Path, source: &Path) -> Result<Streams, String> {
+async fn probe_streams(
+    ffprobe: &Path,
+    source: &Path,
+    stop: &CancellationToken,
+) -> Result<Streams, String> {
     let entries = "stream=codec_type,codec_name:stream_disposition=attached_pic";
-    let out = probe(ffprobe, source, &["-show_entries", entries, "-of", "json"])
+    let out = probe(ffprobe, source, &["-show_entries", entries, "-of", "json"], stop)
         .await
         .map_err(|e| format!("record-copy-failed: {e}"))?;
     let facts: Value =
@@ -229,7 +357,9 @@ async fn probe_streams(ffprobe: &Path, source: &Path) -> Result<Streams, String>
 /// without a header) only a guess from the size.
 async fn probe_format(ffprobe: &Path, source: &Path) -> Option<u64> {
     let ask = ["-show_entries", "format=duration", "-of", "csv=p=0"];
-    let out = probe(ffprobe, source, &ask).await.ok()?;
+    let out = probe(ffprobe, source, &ask, &CancellationToken::new())
+        .await
+        .ok()?;
     milliseconds(String::from_utf8_lossy(&out).trim())
 }
 
@@ -244,7 +374,9 @@ async fn probe_packets(ffprobe: &Path, source: &Path) -> Option<u64> {
         "-of",
         "csv=p=0",
     ];
-    let out = probe(ffprobe, source, &ask).await.ok()?;
+    let out = probe(ffprobe, source, &ask, &CancellationToken::new())
+        .await
+        .ok()?;
     let mut first = None;
     let mut end = 0.0_f64;
     for line in String::from_utf8_lossy(&out).lines() {

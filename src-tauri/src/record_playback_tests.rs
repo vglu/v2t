@@ -102,7 +102,65 @@ impl Env {
     }
 
     async fn copy(&self, tools: &Tools, id: &str, sound_only: bool) -> Result<Made, String> {
-        make_copy(self.records.clone(), id, sound_only, &tools.ffmpeg, &tools.ffprobe).await
+        let stop = CancellationToken::new();
+        make_copy(self.records.clone(), id, sound_only, &tools.ffmpeg, &tools.ffprobe, &stop).await
+    }
+
+    /// A program in place of ffmpeg: `body` for `cmd` on Windows, else for `sh`.
+    fn fake(&self, name: &str, windows: &str, unix: &str) -> PathBuf {
+        let folder = self.dir.path().join(name);
+        fs::create_dir(&folder).unwrap();
+        if cfg!(windows) {
+            let path = folder.join("ffmpeg.cmd");
+            fs::write(&path, format!("@echo off\r\n{windows}\r\n")).unwrap();
+            path
+        } else {
+            let path = folder.join("ffmpeg.sh");
+            fs::write(&path, format!("#!/bin/sh\ncd \"$(dirname \"$0\")\"\n{unix}\n")).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            path
+        }
+    }
+
+    /// An "ffmpeg" that works for seven seconds and says when it starts and ends.
+    fn slow(&self) -> PathBuf {
+        self.fake(
+            "slow",
+            "echo x> \"%~dp0started\"\r\nping -n 8 127.0.0.1 >nul\r\necho x> \"%~dp0survived\"",
+            ": > started\nsleep 7\n: > survived",
+        )
+    }
+
+    /// Starts a copy with the slow program and waits until that one runs.
+    async fn start_slow(
+        &self,
+        tools: &Tools,
+        id: &str,
+        stop: &CancellationToken,
+    ) -> (tokio::task::JoinHandle<Result<Made, String>>, PathBuf) {
+        let slow = self.slow();
+        let started = slow.with_file_name("started");
+        let (records, ffprobe, id, stop) = (
+            self.records.clone(),
+            tools.ffprobe.clone(),
+            id.to_string(),
+            stop.clone(),
+        );
+        let program = slow.clone();
+        let copy = tokio::spawn(async move {
+            make_copy(records, &id, false, &program, &ffprobe, &stop).await
+        });
+        for _ in 0..1_200 {
+            if started.exists() {
+                return (copy, slow.with_file_name("survived"));
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("the slow program did not start");
     }
 
     async fn locate(&self, tools: &Tools, id: &str, picked: &Path) -> Result<(), String> {
@@ -247,11 +305,81 @@ async fn two_asks_at_once_make_one_copy() {
     assert_eq!(kept.len(), 1);
 }
 
+/// Closing the app: the token of its shutdown kills the program, and the exit
+/// waits until it is dead.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn closing_the_app_kills_the_copy() {
+    let Some(tools) = tools() else { return };
+    let env = Env::new();
+    let avi = env.made(&tools, "a.avi", 3, Some("libx264"), "libmp3lame");
+    let id = env.record(Some(avi), None);
+    let shutdown = CancellationToken::new();
+    let (copy, survived) = env.start_slow(&tools, &id, &shutdown).await;
+
+    shutdown.cancel();
+    tokio::task::block_in_place(|| wait_idle(Duration::from_secs(30)));
+
+    assert!(!asked(&id), "the exit does not outrun the kill");
+    let error = copy.await.unwrap().expect_err("cancelled");
+    assert!(error.starts_with("record-copy-failed: cancelled"), "{error}");
+    tokio::time::sleep(Duration::from_secs(9)).await;
+    assert!(!survived.exists(), "the program or a child of it lived on");
+    assert_eq!(env.store().read(&id).unwrap().audio_bytes, None);
+}
+
+#[tokio::test]
+async fn leaving_a_record_stops_its_copy_and_lets_the_next_one_work() {
+    let Some(tools) = tools() else { return };
+    let env = Env::new();
+    let left = env.record(Some(env.made(&tools, "a.avi", 3, Some("libx264"), "libmp3lame")), None);
+    let next = env.record(Some(env.made(&tools, "b.mp3", 3, None, "libmp3lame")), None);
+    let (copy, survived) = env.start_slow(&tools, &left, &CancellationToken::new()).await;
+
+    cancel(&left);
+    let began = std::time::Instant::now();
+    env.copy(&tools, &next, false).await.expect("the next record");
+
+    assert!(began.elapsed() < Duration::from_secs(6), "it did not wait behind");
+    assert!(copy.await.unwrap().is_err());
+    assert!(!survived.exists());
+    assert_eq!(env.open(&left, false).unwrap().from, "original");
+}
+
+/// A run that fails is an error, never a sound-only copy that would hide the
+/// picture for good.
+#[tokio::test]
+async fn a_failed_picture_copy_saves_nothing() {
+    let Some(tools) = tools() else { return };
+    let env = Env::new();
+    let avi = env.made(&tools, "a.avi", 3, Some("libx264"), "libmp3lame");
+    let id = env.record(Some(avi), None);
+    // Fails whenever a picture is asked for; the sound alone would succeed.
+    let failing = env.fake(
+        "failing",
+        concat!(
+            ":next\r\nif \"%~1\"==\"\" goto done\r\nif \"%~1\"==\"-vn\" set sound=1\r\n",
+            "set \"out=%~1\"\r\nshift\r\ngoto next\r\n:done\r\n",
+            "if not defined sound exit /b 1\r\necho x> \"%out%\""
+        ),
+        "case \"$*\" in *-vn*) for a; do out=$a; done; echo x > \"$out\"; exit 0;; esac\nexit 1",
+    );
+    let stop = CancellationToken::new();
+    let made = make_copy(env.records.clone(), &id, false, &failing, &tools.ffprobe, &stop).await;
+
+    let error = made.expect_err("the run failed");
+    assert!(error.starts_with("record-copy-failed"), "{error}");
+    assert_eq!(env.store().read(&id).unwrap().audio_bytes, None);
+    assert_eq!(env.open(&id, false).unwrap().from, "original");
+    // Asked again with a working program, the picture is there.
+    env.copy(&tools, &id, false).await.unwrap();
+    assert_eq!(env.open(&id, false).unwrap().kind, "video");
+}
+
 #[tokio::test]
 async fn audio_deleted_while_a_copy_is_made_stays_deleted() {
     let env = Env::new();
     let id = env.record(None, None);
-    let epoch = env.store().audio_epoch();
+    let epoch = env.store().audio_epoch(&id);
     env.store().delete_audio(&id).unwrap();
 
     let late = env.path("late.m4a");
@@ -260,6 +388,20 @@ async fn audio_deleted_while_a_copy_is_made_stays_deleted() {
 
     assert!(error.is_err());
     assert_eq!(env.store().read(&id).unwrap().audio_bytes, None);
+}
+
+#[test]
+fn audio_deleted_of_one_record_does_not_refuse_the_copy_of_another() {
+    let env = Env::new();
+    let (made_for, other) = (env.record(None, None), env.record(None, None));
+    let epoch = env.store().audio_epoch(&made_for);
+    env.store().delete_audio(&other).unwrap();
+
+    let copy = env.path("copy.m4a");
+    fs::write(&copy, b"sound").unwrap();
+    env.store()
+        .attach_playback(&made_for, &copy, "playback.m4a", epoch)
+        .expect("nothing of this record was deleted");
 }
 
 #[tokio::test]
@@ -394,4 +536,9 @@ fn the_commands_take_no_path_from_the_window() {
             .collect();
         assert_eq!(asked, expected, "{command}");
     }
+    assert!(lib.contains("fn cancel_playback_copy(record_id: String)"));
+    let exit = &lib[lib.find("RunEvent::ExitRequested").expect("the exit")..];
+    let token = exit.find("state::<CancellationToken>().cancel()").unwrap();
+    let wait = exit.find("record_playback::wait_idle(").expect("the wait");
+    assert!(token < wait, "cancel first, then wait");
 }

@@ -11,6 +11,7 @@ import { paragraphAt } from "../../lib/briefResult";
 import { LazyBoundary, RecordTranscript } from "../../lazyScreens";
 import type { Media } from "./RecordTranscript";
 import {
+  cancelPlaybackCopy,
   deleteRecordAudio,
   fileSize,
   findRecord,
@@ -91,6 +92,8 @@ function useRecordMedia(recordId: string | undefined) {
   // Each kind of file is given one copy; none after "Delete audio".
   const tried = useRef(new Set<string>());
   const unwanted = useRef<string>(undefined);
+  /** The records whose copy is being made. */
+  const making = useRef(new Set<string>());
 
   /** `null`: no copy was made. */
   const makeCopy = useCallback(async (id: string, from: string, withoutPicture: boolean) => {
@@ -98,14 +101,29 @@ function useRecordMedia(recordId: string | undefined) {
     if (unwanted.current === id || tried.current.has(key)) return null;
     tried.current.add(key);
     const asked = epoch.current;
+    making.current.add(id);
     try {
       const made = await makePlaybackCopy(id, withoutPicture);
       if (made && asked === epoch.current) setSaved({ of: id, bytes: made.savedBytes });
       return made;
     } catch {
       return null;
+    } finally {
+      making.current.delete(id);
     }
   }, []);
+
+  // A record that is left does not go on working: the next one is not kept waiting.
+  useEffect(() => {
+    if (!recordId) return;
+    const copies = making.current;
+    const asked = tried.current;
+    return () => {
+      if (!copies.delete(recordId)) return;
+      for (const key of asked) if (key.startsWith(`${recordId}:`)) asked.delete(key);
+      void cancelPlaybackCopy(recordId).catch(() => {});
+    };
+  }, [recordId]);
 
   useEffect(() => {
     if (!recordId) return;

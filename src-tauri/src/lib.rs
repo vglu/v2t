@@ -927,8 +927,15 @@ async fn make_playback_copy(
         sound_only.unwrap_or(false),
         &tool("ffmpeg")?,
         &tool("ffprobe")?,
+        app.state::<CancellationToken>().inner(),
     )
     .await
+}
+
+/// The record was left: its playback copy is called off.
+#[tauri::command]
+fn cancel_playback_copy(record_id: String) {
+    record_playback::cancel(&record_id);
 }
 
 /// "Locate file…": the system's dialog, opened here, picks the moved original of
@@ -1255,6 +1262,7 @@ pub fn run() {
             record_clipboard_text,
             delete_record_audio,
             make_playback_copy,
+            cancel_playback_copy,
             locate_record_media,
             open_record_media,
             read_brief_result,
@@ -1290,6 +1298,8 @@ pub fn run() {
         .run(|app_handle, event| {
             if let tauri::RunEvent::ExitRequested { .. } = event {
                 app_handle.state::<CancellationToken>().cancel();
+                // Not before ffmpeg of a playback copy is dead.
+                record_playback::wait_idle(std::time::Duration::from_secs(5));
                 if let Some(reg) = app_handle.try_state::<JobCancelRegistry>() {
                     reg.cancel_all();
                 }

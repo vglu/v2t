@@ -119,3 +119,8 @@ export function makePlaybackCopy(recordId: string, soundOnly: boolean) {
 export function locateRecordMedia(recordId: string) {
   return call<boolean | null>("locate_record_media", { recordId });
 }
+
+/** The record was left: its playback copy is called off. */
+export function cancelPlaybackCopy(recordId: string) {
+  return call<void>("cancel_playback_copy", { recordId });
+}

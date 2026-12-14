@@ -12,7 +12,6 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
@@ -672,7 +671,7 @@ pub(crate) struct RecordStore {
     /// Text files written anew that the database could not be told about.
     released: Mutex<HashSet<String>>,
     /// See [`RecordStore::audio_epoch`].
-    audio_deletions: AtomicU64,
+    audio_deletions: Mutex<HashMap<String, u64>>,
 }
 
 impl std::fmt::Debug for RecordStore {
@@ -705,7 +704,7 @@ impl RecordStore {
             conn: Mutex::new(conn),
             media_root: local_data.join("records"),
             released: Mutex::default(),
-            audio_deletions: AtomicU64::new(0),
+            audio_deletions: Mutex::default(),
         })
     }
 
@@ -991,10 +990,16 @@ impl RecordStore {
         Ok(())
     }
 
-    /// Counts the deletions of audio, so that a copy still being made when
-    /// "Delete audio" was pressed does not come back after it.
-    pub(crate) fn audio_epoch(&self) -> u64 {
-        self.audio_deletions.load(Ordering::SeqCst)
+    /// Counts the deletions of a record's audio, so that a copy still being
+    /// made when "Delete audio" was pressed does not come back after it.
+    pub(crate) fn audio_epoch(&self, id: &str) -> u64 {
+        self.deletions().get(id).copied().unwrap_or(0)
+    }
+
+    fn deletions(&self) -> MutexGuard<'_, HashMap<String, u64>> {
+        self.audio_deletions
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     /// Moves a finished playback copy into the record's folder, in place of the
@@ -1014,7 +1019,7 @@ impl RecordStore {
         let part = folder.join(format!("{name}.part"));
         move_file(made, &part).map_err(failed)?;
         let conn = self.conn();
-        if epoch != self.audio_epoch() {
+        if epoch != self.audio_epoch(id) {
             let _ = fs::remove_file(&part);
             return Err(StoreError::Failed("the audio was deleted meanwhile".into()));
         }
@@ -1080,7 +1085,7 @@ impl RecordStore {
     pub(crate) fn delete_audio(&self, id: &str) -> Result<(), StoreError> {
         self.exists(id)?;
         let conn = self.conn();
-        self.audio_deletions.fetch_add(1, Ordering::SeqCst);
+        *self.deletions().entry(id.to_string()).or_default() += 1;
         remove_media(&conn, &self.media_root.join(id), id, &["audio", "playback"])
     }
 
