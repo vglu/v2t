@@ -12,6 +12,7 @@
 //! [`CleanTranscript::render`] writes marker text, and nothing here reads it:
 //! speech that reads like a marker is speech.
 
+use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
 use crate::pipeline::JOB_CANCELLED_MSG;
@@ -115,6 +116,53 @@ impl LostSpan {
                 .max(self.from_ms)
                 .saturating_add(offset_ms),
             ..self
+        }
+    }
+}
+
+/// The cues behind a timed transcript, speech and lost spans apart, for the
+/// record store (card 145). Same order and length as the rendered segments.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct RecordCues {
+    pub cues: Vec<RecordCue>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
+pub(crate) enum RecordCue {
+    Speech {
+        start_ms: u64,
+        end_ms: u64,
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        speaker: Option<String>,
+    },
+    /// Built from a [`LostSpan`] only, never from text. A marker has no speaker.
+    Lost {
+        from_ms: u64,
+        to_ms: u64,
+        cue_from_ms: u64,
+        cue_to_ms: u64,
+        unrecoverable: bool,
+    },
+}
+
+impl RecordCues {
+    /// Every segment is speech: the HTTP and subtitle paths write no markers.
+    pub(crate) fn all_speech(segments: &[TimedSegment]) -> Self {
+        RecordCues {
+            cues: segments.iter().cloned().map(RecordCue::speech).collect(),
+        }
+    }
+}
+
+impl RecordCue {
+    fn speech(segment: TimedSegment) -> Self {
+        RecordCue::Speech {
+            start_ms: segment.start_ms,
+            end_ms: segment.end_ms,
+            text: segment.text,
+            speaker: segment.speaker,
         }
     }
 }
@@ -281,8 +329,28 @@ impl CleanTranscript {
         }
     }
 
-    /// Lost spans in track order (none on the text-only path). Read by tests
-    /// until card 89 stores them with the result.
+    /// The cues of a timed track; `None` on the text-only path.
+    pub(crate) fn record_cues(&self) -> Option<RecordCues> {
+        let Track::Cues(cues) = &self.track else {
+            return None;
+        };
+        let cues = cues
+            .iter()
+            .map(|cue| match cue {
+                Cue::Speech(segment) => RecordCue::speech(segment.clone()),
+                Cue::Lost(span) => RecordCue::Lost {
+                    from_ms: span.from_ms,
+                    to_ms: span.to_ms,
+                    cue_from_ms: span.cue_from_ms,
+                    cue_to_ms: span.cue_to_ms,
+                    unrecoverable: span.kind == LostKind::Unrecoverable,
+                },
+            })
+            .collect();
+        Some(RecordCues { cues })
+    }
+
+    /// Lost spans in track order (none on the text-only path). Read by tests.
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn lost(&self) -> Vec<LostSpan> {
         match &self.track {

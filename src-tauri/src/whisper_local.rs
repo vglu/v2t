@@ -1778,6 +1778,7 @@ fn outcome_from(
 ) -> Result<TimedTranscribeOutcome, String> {
     let report = clean.report();
     Ok(TimedTranscribeOutcome {
+        record_cues: clean.record_cues(),
         transcript: clean.render(),
         chunk_checkpoint_dir,
         asr_loop_quality: Some(report.loops.clone()).filter(|q| !q.is_empty()),
@@ -2160,6 +2161,7 @@ mod tests {
                 asr_vad: None,
                 asr_cue_quality: None,
                 asr_decode_runs: vec![],
+                record_cues: None,
             })
         };
         let first = single_whisper_pass(dir.path(), decode).await.unwrap();

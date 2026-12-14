@@ -11,7 +11,7 @@ use crate::chunk_loop::{
 };
 use crate::decode_plan::HttpLaunch;
 use crate::pipeline::JOB_CANCELLED_MSG;
-use crate::transcript_cleanup::{ChunkBody, DecodedChunk};
+use crate::transcript_cleanup::{ChunkBody, DecodedChunk, RecordCues};
 use crate::timed_transcript::{
     build_cues_from_words, chunk_checkpoint_set_key, merge_overlapping_chunk_transcripts,
     plain_text_from_segments, require_timed_segments_for_export, secs_to_ms,
@@ -92,6 +92,10 @@ pub struct TimedTranscribeOutcome {
     pub asr_cue_quality: Option<crate::timed_transcript::AsrCueQuality>,
     /// Actual local decoder attempts, including those restored from checkpoints.
     pub asr_decode_runs: Vec<crate::timed_transcript::AsrDecodeRun>,
+    /// The cues behind the transcript for the record store (card 145). `None`
+    /// without phrase times: no WebVTT, or an older cached pass.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) record_cues: Option<RecordCues>,
 }
 
 pub fn parse_transcription_json(body: &str) -> Result<String, String> {
@@ -670,7 +674,9 @@ async fn transcribe_wav_maybe_split_with<C: ChunkCutter>(
         // HTTP verbose_json metrics are optional; compression_ratio still comes from cue text.
         let asr_cue_quality = Some(summarize_cue_quality(&transcript, &[]))
             .filter(|q| !q.is_empty());
+        let record_cues = http_record_cues(&transcript, export_webvtt);
         return Ok(TimedTranscribeOutcome {
+            record_cues,
             transcript,
             chunk_checkpoint_dir: None,
             asr_loop_quality: None,
@@ -699,6 +705,11 @@ async fn transcribe_wav_maybe_split_with<C: ChunkCutter>(
     )
     .await?;
     finish_http_chunks(split.chunks, export_webvtt, duration_sec, checkpoint_dir)
+}
+
+/// The HTTP path writes no lost markers: every timed cue is speech.
+fn http_record_cues(transcript: &TimedTranscript, export_webvtt: bool) -> Option<RecordCues> {
+    export_webvtt.then(|| RecordCues::all_speech(&transcript.segments))
 }
 
 /// Production [`ChunkDecoder`] of the HTTP engine: one request per chunk, and the
@@ -771,7 +782,9 @@ fn finish_http_chunks(
     .filter(|q| !q.is_empty());
     let asr_cue_quality = Some(summarize_cue_quality(&transcript, &[]))
         .filter(|q| !q.is_empty());
+    let record_cues = http_record_cues(&transcript, export_webvtt);
     Ok(TimedTranscribeOutcome {
+        record_cues,
         transcript,
         chunk_checkpoint_dir: Some(checkpoint_dir.to_path_buf()),
         asr_loop_quality: None,
