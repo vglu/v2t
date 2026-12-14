@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 
 use crate::api_folders::{is_inside, is_network, plain_path};
@@ -17,6 +18,9 @@ use crate::record_text::{locate, text_file};
 use crate::subs::clean_inline_tags;
 use crate::timed_transcript::{extract_voice_speaker, parse_timestamp};
 use crate::transcript_cleanup::{RecordCue, RecordCues};
+
+/// A text saved this much later than its `.vtt` was corrected by hand.
+const EDITED_AFTER: Duration = Duration::from_secs(2);
 
 /// A probe reads only the headers of a local file.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(20);
@@ -40,9 +44,9 @@ pub(crate) async fn record_for_item(
     ffprobe: Option<PathBuf>,
 ) -> Result<Option<String>, String> {
     let looked = blocking(records.clone(), move |store| look(store, &ask)).await?;
-    let record = match looked {
+    let (record, txt_sha256) = match looked {
         Looked::Show(id) => return Ok(id),
-        Looked::Import(mut record, source) => {
+        Looked::Import(mut record, txt_sha256, source) => {
             // Outside the store: a probe takes time.
             if let (Some(source), Some(ffprobe)) = (source, ffprobe.as_deref()) {
                 if let Some(duration_ms) = probe_media(ffprobe, &source).await {
@@ -50,10 +54,13 @@ pub(crate) async fn record_for_item(
                     record.duration_ms = duration_ms;
                 }
             }
-            record
+            (record, txt_sha256)
         }
     };
-    blocking(records, move |store| store.import_legacy(*record).map(Some)).await
+    blocking(records, move |store| {
+        store.import_legacy(*record, txt_sha256).map(Some)
+    })
+    .await
 }
 
 async fn blocking<T: Send + 'static>(
@@ -72,8 +79,9 @@ async fn blocking<T: Send + 'static>(
 
 enum Looked {
     Show(Option<String>),
-    /// A record to make, and the local source to probe for the player.
-    Import(Box<NewRecord>, Option<PathBuf>),
+    /// A record to make, the hash of the bytes it was read from and the local
+    /// source to probe for the player.
+    Import(Box<NewRecord>, String, Option<PathBuf>),
 }
 
 fn look(store: &RecordStore, ask: &Ask) -> Result<Looked, StoreError> {
@@ -112,7 +120,11 @@ fn look(store: &RecordStore, ask: &Ask) -> Result<Looked, StoreError> {
         return Ok(Looked::Show(show()?));
     }
     // Unreadable (too large, not UTF-8): the screen says why, as before.
-    let Ok(text) = crate::brief_input::read(&txt) else {
+    let Ok(bytes) = crate::brief_input::read_bytes(&txt) else {
+        return none;
+    };
+    let txt_sha256 = format!("{:x}", Sha256::digest(&bytes));
+    let Ok(text) = crate::brief_input::text_of(bytes) else {
         return none;
     };
     if text.trim().is_empty() {
@@ -166,7 +178,7 @@ fn look(store: &RecordStore, ask: &Ask) -> Result<Looked, StoreError> {
         words: Vec::new(),
     };
     let local = (!link).then(|| media_source(source)).flatten();
-    Ok(Looked::Import(Box::new(record), local))
+    Ok(Looked::Import(Box::new(record), txt_sha256, local))
 }
 
 /// The paragraphs of a text as they are, and the blank line they are apart by:
@@ -210,6 +222,15 @@ fn timed_pair(txt: &Path, text: &str, results: Option<&str>) -> Option<Vec<Recor
         is_inside(real, &pair) && is_inside(&pair, real)
     })
     .ok()?;
+    // Corrections made in the text are not in the `.vtt`: the text then stands
+    // alone, though the two still share their words.
+    let saved = |path: &Path| path.metadata().and_then(|m| m.modified()).ok();
+    if let (Some(text_saved), Some(vtt_saved)) = (saved(txt), saved(&real)) {
+        let later = text_saved.duration_since(vtt_saved);
+        if later.is_ok_and(|later| later > EDITED_AFTER) {
+            return None;
+        }
+    }
     let vtt = crate::brief_input::read(&real).ok()?;
     if !crate::brief_input::is_pair_of(&vtt, text) {
         return None;
@@ -232,18 +253,23 @@ fn vtt_cues(vtt: &str) -> Option<Vec<RecordCue>> {
             .replace("&gt;", ">")
             .replace("&amp;", "&")
     };
+    let is_timing = |line: &str| {
+        line.split_once("-->")
+            .is_some_and(|(from, _)| time(from.trim()).is_some())
+    };
     let mut cues = Vec::new();
-    let mut lines = vtt.lines();
+    let mut lines = vtt.lines().peekable();
     while let Some(line) = lines.next() {
         let Some((from, to)) = line.split_once("-->") else {
             continue;
         };
         let start_ms = time(from.trim())?;
         let end_ms = time(to.split_whitespace().next()?)?.max(start_ms);
-        let payload: Vec<&str> = lines
-            .by_ref()
-            .take_while(|line| !line.trim().is_empty())
-            .collect();
+        // A cue ends at a blank line, or at the next timing line without one.
+        let mut payload: Vec<&str> = Vec::new();
+        while let Some(next) = lines.next_if(|next| !next.trim().is_empty() && !is_timing(next)) {
+            payload.push(next);
+        }
         let (speaker, body) = extract_voice_speaker(&payload.join(" "));
         let text = unescape(&clean_inline_tags(&body)).trim().to_string();
         if !text.is_empty() {

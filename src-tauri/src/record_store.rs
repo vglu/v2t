@@ -293,6 +293,12 @@ pub(crate) struct Draft {
 
 impl Draft {
     pub(crate) fn prepare(record: NewRecord) -> Draft {
+        let txt_sha256 = crate::timed_transcript::sha256_file_hex(&record.txt).ok();
+        Draft::of(record, txt_sha256)
+    }
+
+    /// `txt_sha256` is the hash of the text the record was made of.
+    fn of(record: NewRecord, txt_sha256: Option<String>) -> Draft {
         let media_facts = record.media_path.as_deref().and_then(|path| {
             let meta = fs::metadata(path).ok().filter(|m| m.is_file())?;
             let modified = meta
@@ -309,7 +315,7 @@ impl Draft {
         Draft {
             id: uuid::Uuid::new_v4().to_string(),
             txt_key: path_key(&record.txt),
-            txt_sha256: crate::timed_transcript::sha256_file_hex(&record.txt).ok(),
+            txt_sha256,
             media_facts,
             record,
         }
@@ -685,12 +691,17 @@ impl RecordStore {
     }
 
     /// Keeps the record of a text made before 3.0, once: a file that already has
-    /// one, also one made meanwhile, keeps that one.
-    pub(crate) fn import_legacy(&self, record: NewRecord) -> Result<String, StoreError> {
+    /// one, also one made meanwhile, keeps that one. `txt_sha256` is of the
+    /// bytes the record was read from: the file may have changed since.
+    pub(crate) fn import_legacy(
+        &self,
+        record: NewRecord,
+        txt_sha256: String,
+    ) -> Result<String, StoreError> {
         if record.cues.cues.is_empty() {
             return Err(StoreError::Empty);
         }
-        let draft = Draft::prepare(record);
+        let draft = Draft::of(record, Some(txt_sha256));
         let conn = self.conn();
         let tx = conn.unchecked_transaction()?;
         if let Some(id) = holder_of(&tx, &draft.txt_key)? {

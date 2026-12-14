@@ -50,6 +50,11 @@ const MAX_BYTES: u64 = 5 * 1024 * 1024;
 
 /// The refusals begin with a code the window translates.
 pub(crate) fn read(path: &Path) -> Result<String, String> {
+    text_of(read_bytes(path)?)
+}
+
+/// The bytes of a file [`read`] takes, as they are on disk.
+pub(crate) fn read_bytes(path: &Path) -> Result<Vec<u8>, String> {
     let unreadable = |e: std::io::Error| format!("Could not read transcript: {e}");
     if std::fs::metadata(path).map_err(unreadable)?.len() > MAX_BYTES {
         return Err(
@@ -58,7 +63,11 @@ pub(crate) fn read(path: &Path) -> Result<String, String> {
                 .to_string(),
         );
     }
-    let bytes = std::fs::read(path).map_err(unreadable)?;
+    std::fs::read(path).map_err(unreadable)
+}
+
+/// The text of those bytes, without a byte order mark.
+pub(crate) fn text_of(bytes: Vec<u8>) -> Result<String, String> {
     String::from_utf8(bytes)
         .map(without_bom)
         .map_err(|_| "transcript-not-utf8: The transcript is not UTF-8 text".to_string())

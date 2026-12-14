@@ -375,3 +375,89 @@ async fn a_screen_that_asks_twice_at_once_gets_the_same_record_both_times() {
         assert_eq!(second, first, "{number}");
     }
 }
+
+/// A stand-in for ffprobe that types over the text while the source is probed.
+fn editing_probe(env: &Env, txt: &str) -> PathBuf {
+    let facts = r#"{"streams":[{"codec_type":"audio"}],"format":{"duration":"1.0"}}"#;
+    if cfg!(windows) {
+        let script = env.dir.path().join("probe.cmd");
+        let body = format!("@echo off\r\necho changed>>\"{txt}\"\r\necho {facts}\r\n");
+        fs::write(&script, body).unwrap();
+        script
+    } else {
+        let script = env.dir.path().join("probe.sh");
+        let body = format!("#!/bin/sh\necho changed >> '{txt}'\necho '{facts}'\n");
+        fs::write(&script, body).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        script
+    }
+}
+
+#[tokio::test]
+async fn a_text_typed_over_during_the_import_is_shown_as_the_file() {
+    let env = Env::new();
+    let txt = env.file("a.txt", TXT);
+    let sound = env.path("talk.wav");
+    fs::write(&sound, wav()).unwrap();
+    let probe = editing_probe(&env, &txt);
+
+    let id = env
+        .ask_with(row("A", &sound, &txt), &txt, Some(probe))
+        .await
+        .unwrap();
+
+    assert_ne!(
+        fs::read_to_string(&txt).unwrap(),
+        TXT,
+        "the probe edited it"
+    );
+    assert_eq!(env.copied(&id), TXT);
+    // The record is of the text as read, so the file is not it.
+    assert_eq!(env.ask(row("A", &sound, &txt), &txt).await, None);
+}
+
+#[tokio::test]
+async fn a_text_saved_after_its_vtt_is_imported_alone() {
+    for (seconds, kind) in [(3, "imported-text"), (1, "imported-vtt")] {
+        let env = Env::new();
+        let txt = env.file("a.txt", TXT);
+        env.file("a.vtt", VTT);
+        let written = std::time::SystemTime::now();
+        let stamp = |path: &str, time| {
+            let file = fs::File::options().write(true).open(path).unwrap();
+            file.set_modified(time).unwrap();
+        };
+        stamp(&env.path("a.vtt"), written);
+        stamp(&txt, written + std::time::Duration::from_secs(seconds));
+
+        env.ask(row("A", "x", &txt), &txt).await.unwrap();
+
+        assert_eq!(
+            env.column::<String>("SELECT kind FROM recognitions"),
+            [kind],
+            "{seconds} s"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_cue_ends_at_the_next_timing_line_without_a_blank_one() {
+    let env = Env::new();
+    let txt = env.file("a.txt", TXT);
+    env.file("a.vtt", &VTT.replace("\n\n00:00:04", "\n00:00:04"));
+
+    let id = env.ask(row("A", "x", &txt), &txt).await.unwrap();
+
+    let texts: Vec<_> = env.read(&id).phrases.into_iter().map(|p| p.text).collect();
+    assert_eq!(
+        texts,
+        [
+            "Good morning to everyone here.",
+            "We start with the budget."
+        ]
+    );
+}
