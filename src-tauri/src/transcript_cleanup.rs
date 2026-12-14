@@ -12,9 +12,11 @@
 //! [`CleanTranscript::render`] writes marker text, and nothing here reads it:
 //! speech that reads like a marker is speech.
 
+use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
 use crate::pipeline::JOB_CANCELLED_MSG;
+use crate::word_log;
 use crate::timed_transcript::{
     collapse_hallucination_loops, collapse_loops_in, compute_asr_vad_quality_in,
     find_loop_spans_in, format_hms_secs, lost_loop_marker, merge_overlapping_spans,
@@ -115,6 +117,53 @@ impl LostSpan {
                 .max(self.from_ms)
                 .saturating_add(offset_ms),
             ..self
+        }
+    }
+}
+
+/// The cues behind a timed transcript, speech and lost spans apart, for the
+/// record store (card 145). Same order and length as the rendered segments.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct RecordCues {
+    pub cues: Vec<RecordCue>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
+pub(crate) enum RecordCue {
+    Speech {
+        start_ms: u64,
+        end_ms: u64,
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        speaker: Option<String>,
+    },
+    /// Built from a [`LostSpan`] only, never from text. A marker has no speaker.
+    Lost {
+        from_ms: u64,
+        to_ms: u64,
+        cue_from_ms: u64,
+        cue_to_ms: u64,
+        unrecoverable: bool,
+    },
+}
+
+impl RecordCues {
+    /// Every segment is speech: the HTTP and subtitle paths write no markers.
+    pub(crate) fn all_speech(segments: &[TimedSegment]) -> Self {
+        RecordCues {
+            cues: segments.iter().cloned().map(RecordCue::speech).collect(),
+        }
+    }
+}
+
+impl RecordCue {
+    fn speech(segment: TimedSegment) -> Self {
+        RecordCue::Speech {
+            start_ms: segment.start_ms,
+            end_ms: segment.end_ms,
+            text: segment.text,
+            speaker: segment.speaker,
         }
     }
 }
@@ -281,8 +330,28 @@ impl CleanTranscript {
         }
     }
 
-    /// Lost spans in track order (none on the text-only path). Read by tests
-    /// until card 89 stores them with the result.
+    /// The cues of a timed track; `None` on the text-only path.
+    pub(crate) fn record_cues(&self) -> Option<RecordCues> {
+        let Track::Cues(cues) = &self.track else {
+            return None;
+        };
+        let cues = cues
+            .iter()
+            .map(|cue| match cue {
+                Cue::Speech(segment) => RecordCue::speech(segment.clone()),
+                Cue::Lost(span) => RecordCue::Lost {
+                    from_ms: span.from_ms,
+                    to_ms: span.to_ms,
+                    cue_from_ms: span.cue_from_ms,
+                    cue_to_ms: span.cue_to_ms,
+                    unrecoverable: span.kind == LostKind::Unrecoverable,
+                },
+            })
+            .collect();
+        Some(RecordCues { cues })
+    }
+
+    /// Lost spans in track order (none on the text-only path). Read by tests.
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn lost(&self) -> Vec<LostSpan> {
         match &self.track {
@@ -845,14 +914,13 @@ async fn recover_lost_spans<D: RangeDecoder>(
                 attempts: LOOP_SPAN_MAX_RETRIES,
                 target: span,
             });
-            let answer = decoder
-                .decode_range(ClipRequest {
-                    from_ms: clip_from,
-                    to_ms: clip_to,
-                    span_index,
-                    attempt,
-                })
-                .await;
+            let (answer, words) = word_log::capture(decoder.decode_range(ClipRequest {
+                from_ms: clip_from,
+                to_ms: clip_to,
+                span_index,
+                attempt,
+            }))
+            .await;
             let clip = match answer {
                 Err(RangeAbort::Cancelled) => return Err(CleanupError::Cancelled),
                 Err(RangeAbort::Fatal(message)) => return Err(CleanupError::Fatal(message)),
@@ -866,6 +934,19 @@ async fn recover_lost_spans<D: RangeDecoder>(
                 }
             };
             if let Some(accepted) = accept_clip(clip, clip_from, span) {
+                // Card 145: only the cues the clip gave take its words.
+                let given: Vec<TimedSegment> = accepted
+                    .iter()
+                    .filter_map(|cue| match cue {
+                        Cue::Speech(segment) => Some(TimedSegment {
+                            start_ms: segment.start_ms.saturating_sub(clip_from),
+                            end_ms: segment.end_ms.saturating_sub(clip_from),
+                            ..segment.clone()
+                        }),
+                        Cue::Lost(_) => None,
+                    })
+                    .collect();
+                word_log::redecoded(words, clip_from, &given);
                 recovered = Some(accepted);
                 break;
             }

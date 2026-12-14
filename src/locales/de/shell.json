@@ -234,6 +234,14 @@
       "what": "Die temporären Dateien dieser Aufnahme sind weg.",
       "hint": "Die Arbeit beginnt von vorn."
     },
+    "recordNotFound": {
+      "what": "Dieser gespeicherte Eintrag ist nicht mehr vorhanden.",
+      "hint": "Verarbeiten Sie die Datei oder den Link noch einmal, um ihn erneut zu speichern."
+    },
+    "recordsUnavailable": {
+      "what": "Die gespeicherten Einträge ließen sich nicht öffnen.",
+      "hint": "Nichts wurde gelöscht. Starten Sie das Programm neu und versuchen Sie es noch einmal."
+    },
     "releaseFailed": {
       "hint": "Schließen Sie, was die Dateien festhält, und versuchen Sie es noch einmal."
     },

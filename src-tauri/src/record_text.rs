@@ -19,6 +19,23 @@ pub(crate) fn read(
     results: Option<&str>,
     record: Option<&str>,
 ) -> Result<String, String> {
+    let real = text_file(path, results, record).map_err(|refusal| {
+        match refusal {
+            Refusal::Outside => OUTSIDE,
+            Refusal::TooLong => "transcript-path-too-long: the path of this file is too long",
+            Refusal::Missing => "transcript-missing: the file of this text is not there",
+        }
+        .to_string()
+    })?;
+    crate::brief_input::read(&real)
+}
+
+/// The `.txt` the window names, when it is the text of a record (see [`read`]).
+pub(crate) fn text_file(
+    path: &str,
+    results: Option<&str>,
+    record: Option<&str>,
+) -> Result<PathBuf, Refusal> {
     let is_text = |path: &Path| {
         path.extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("txt"))
@@ -30,15 +47,7 @@ pub(crate) fn read(
             .filter(|stored| !is_network(stored))
             .is_some_and(|stored| is_inside(real, &stored) && is_inside(&stored, real))
     };
-    let real = locate(path, results, &is_text, &of_record).map_err(|refusal| {
-        match refusal {
-            Refusal::Outside => OUTSIDE,
-            Refusal::TooLong => "transcript-path-too-long: the path of this file is too long",
-            Refusal::Missing => "transcript-missing: the file of this text is not there",
-        }
-        .to_string()
-    })?;
-    crate::brief_input::read(&real)
+    locate(path, results, &is_text, &of_record)
 }
 
 /// Why a path named by the window is not read.

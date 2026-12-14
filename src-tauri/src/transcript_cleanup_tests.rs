@@ -590,3 +590,43 @@ async fn card57_last_clip_decode_cancel_is_not_unrecoverable() {
         JOB_CANCELLED_MSG.to_string()
     );
 }
+
+// Card 145: the cues behind the transcript, for the record store.
+#[test]
+fn record_cues_are_aligned_with_render_and_keep_lost_spans_as_data() {
+    let cancel = CancellationToken::new();
+    let lookalike = "[lost 00:00:01–00:00:02 — ASR loop collapsed]";
+    let mut segments = vec![seg(0, 1_000, "kept"), seg(1_000, 2_000, lookalike)];
+    segments.extend((0..10).map(|i| seg(2_000 + i * 500, 2_500 + i * 500, "again and again")));
+    let clean = clean_transcript_without_redecode(
+        one_timed_chunk(60_000, segments, &cancel),
+        &mut |_| {},
+    )
+    .unwrap();
+
+    let rendered = clean.render().segments;
+    let cues = clean.record_cues().expect("a timed track has cues").cues;
+    assert_eq!(cues.len(), rendered.len());
+    for (cue, segment) in cues.iter().zip(&rendered) {
+        match cue {
+            RecordCue::Speech { start_ms, end_ms, text, .. } => {
+                assert_eq!((*start_ms, *end_ms, text), (segment.start_ms, segment.end_ms, &segment.text));
+            }
+            RecordCue::Lost { cue_from_ms, cue_to_ms, unrecoverable, .. } => {
+                assert_eq!((*cue_from_ms, *cue_to_ms), (segment.start_ms, segment.end_ms));
+                assert!(!unrecoverable);
+            }
+        }
+    }
+    assert!(matches!(&cues[1], RecordCue::Speech { text, .. } if text == lookalike));
+    assert_eq!(cues.iter().filter(|c| matches!(c, RecordCue::Lost { .. })).count(), 1);
+}
+
+#[test]
+fn a_text_only_track_has_no_record_cues() {
+    let cancel = CancellationToken::new();
+    let mut request = one_timed_chunk(1_000, Vec::new(), &cancel);
+    request.chunks[0].body = ChunkBody::Plain("only text".to_string());
+    let clean = clean_transcript_without_redecode(request, &mut |_| {}).unwrap();
+    assert!(clean.record_cues().is_none());
+}

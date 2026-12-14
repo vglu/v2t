@@ -234,6 +234,14 @@
       "what": "The temporary files of this record are gone.",
       "hint": "The work starts from the beginning."
     },
+    "recordNotFound": {
+      "what": "This saved record is no longer there.",
+      "hint": "Process the file or link once more to save it again."
+    },
+    "recordsUnavailable": {
+      "what": "The saved records could not be opened.",
+      "hint": "Nothing was deleted. Start the program again and try once more."
+    },
     "releaseFailed": {
       "hint": "Close whatever holds the files, then try once more."
     },

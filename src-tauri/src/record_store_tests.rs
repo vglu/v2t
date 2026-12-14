@@ -1,0 +1,511 @@
+//! Card 145: the record store. Real database files in a temporary folder.
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use super::*;
+use crate::transcript_cleanup::{RecordCue, RecordCues};
+use std::fs;
+use std::path::PathBuf;
+use std::time::Duration;
+
+struct Env {
+    dir: tempfile::TempDir,
+}
+
+impl Env {
+    fn new() -> Self {
+        Env { dir: tempfile::tempdir().unwrap() }
+    }
+
+    fn data(&self) -> PathBuf {
+        self.dir.path().join("data")
+    }
+
+    fn local(&self) -> PathBuf {
+        self.dir.path().join("local")
+    }
+
+    fn open(&self) -> Result<RecordStore, StoreError> {
+        RecordStore::open(&self.data(), &self.local())
+    }
+
+    fn store(&self) -> RecordStore {
+        self.open().expect("the store opens")
+    }
+
+    fn sql(&self) -> rusqlite::Connection {
+        rusqlite::Connection::open(db_path(&self.data())).unwrap()
+    }
+
+    fn count(&self, table: &str) -> i64 {
+        self.sql()
+            .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+            .unwrap()
+    }
+
+    fn txt(&self, name: &str) -> PathBuf {
+        let path = self.dir.path().join(name);
+        fs::write(&path, "published text").unwrap();
+        path
+    }
+}
+
+fn speech(start_ms: u64, end_ms: u64, text: &str, speaker: Option<&str>) -> RecordCue {
+    RecordCue::Speech {
+        start_ms,
+        end_ms,
+        text: text.to_string(),
+        speaker: speaker.map(str::to_string),
+    }
+}
+
+fn lost(from_ms: u64, to_ms: u64) -> RecordCue {
+    RecordCue::Lost {
+        from_ms,
+        to_ms,
+        cue_from_ms: from_ms,
+        cue_to_ms: to_ms,
+        unrecoverable: false,
+    }
+}
+
+fn record(item: &str, txt: &Path, cues: Vec<RecordCue>) -> NewRecord {
+    NewRecord {
+        queue_item_id: item.to_string(),
+        track: 1,
+        title: "Meeting".to_string(),
+        source_kind: SourceKindOfRecord::Local,
+        source: "C:/media/meeting.wav".to_string(),
+        media_path: None,
+        txt: txt.to_path_buf(),
+        language: Some("en".to_string()),
+        made_by: MadeBy::Local,
+        voices_from: VoicesFrom::Source,
+        duration_ms: Some(60_000),
+        engine: Some("local".to_string()),
+        model: Some("base".to_string()),
+        provenance_json: None,
+        cues: RecordCues { cues },
+        words: Vec::new(),
+    }
+}
+
+fn two_phrases() -> Vec<RecordCue> {
+    vec![speech(0, 1_000, "Hello there.", None), speech(1_200, 2_000, "Hi.", None)]
+}
+
+#[test]
+fn a_record_reads_back_with_phrases_words_and_revision_zero() {
+    let env = Env::new();
+    let store = env.store();
+    let txt = env.txt("a.txt");
+    let mut new = record("A", &txt, two_phrases());
+    new.words = vec![vec![(0, 400, "Hello".into()), (500, 1_000, "there.".into())], Vec::new()];
+    let id = store.create_from_job(new).unwrap();
+
+    let doc = store.read(&id).unwrap();
+    assert_eq!(doc.revision, 0);
+    assert!(doc.has_times);
+    let texts: Vec<_> = doc.phrases.iter().map(|p| (p.start_ms, p.end_ms, p.text.as_str())).collect();
+    assert_eq!(
+        texts,
+        vec![(Some(0), Some(1_000), "Hello there."), (Some(1_200), Some(2_000), "Hi.")]
+    );
+    assert_eq!(doc.phrases[0].id, 1);
+    assert_eq!(doc.phrases[1].id, 2);
+    let words: Vec<Option<String>> = env
+        .sql()
+        .prepare("SELECT words_json FROM recognition_phrases ORDER BY seq")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(words, vec![Some(r#"[[0,400,"Hello"],[500,1000,"there."]]"#.to_string()), None]);
+    assert_eq!(store.list("A").unwrap().len(), 1);
+    assert!(store.list("B").unwrap().is_empty());
+}
+
+#[test]
+fn paragraphs_follow_the_speaker_the_pause_the_length_and_a_lost_span() {
+    let env = Env::new();
+    let store = env.store();
+    let cues = vec![
+        speech(0, 1_000, "one", Some("Person 1")),
+        speech(1_000, 2_000, "two", Some("Person 1")),
+        // another speaker
+        speech(2_000, 3_000, "three", Some("Person 2")),
+        // a pause of 2 s
+        speech(5_000, 6_000, "four", Some("Person 2")),
+        // longer than 45 s: closed after this phrase
+        speech(6_000, 51_000, "five", Some("Person 2")),
+        speech(51_000, 52_000, "six", Some("Person 2")),
+        // a lost span ends its paragraph
+        lost(52_000, 53_000),
+        speech(53_000, 54_000, "seven", Some("Person 2")),
+    ];
+    let id = store.create_from_job(record("A", &env.txt("a.txt"), cues)).unwrap();
+    let doc = store.read(&id).unwrap();
+    let paragraphs: Vec<Vec<i64>> = doc.paragraphs.iter().map(|p| p.phrase_ids.clone()).collect();
+    assert_eq!(paragraphs, vec![vec![1, 2], vec![3], vec![4, 5], vec![6, 7], vec![8]]);
+    assert_eq!(doc.paragraphs[0].start_ms, Some(0));
+    assert_eq!(doc.paragraphs[0].end_ms, Some(2_000));
+    assert_eq!(doc.paragraphs[0].speaker_id, Some(1));
+    assert_eq!(doc.paragraphs[1].speaker_id, Some(2));
+}
+
+#[test]
+fn a_marker_has_no_speaker_and_speech_that_reads_like_one_stays_speech() {
+    let env = Env::new();
+    let store = env.store();
+    let lookalike = "[lost 00:00:01–00:00:02 — ASR loop collapsed]";
+    let cues = vec![
+        speech(0, 1_000, lookalike, Some("Person 1")),
+        lost(1_000, 4_000),
+    ];
+    let id = store.create_from_job(record("A", &env.txt("a.txt"), cues)).unwrap();
+    let doc = store.read(&id).unwrap();
+
+    assert_eq!(doc.phrases[0].kind, "speech");
+    assert_eq!(doc.phrases[0].text, lookalike);
+    assert_eq!(doc.phrases[0].speaker_id, Some(1));
+    assert!(doc.phrases[0].lost.is_none());
+
+    assert_eq!(doc.phrases[1].kind, "lost");
+    assert_eq!(doc.phrases[1].speaker_id, None);
+    let span = doc.phrases[1].lost.as_ref().unwrap();
+    assert_eq!((span.from_ms, span.to_ms, span.unrecoverable), (1_000, 4_000, false));
+    assert_eq!(doc.phrases[1].text, crate::timed_transcript::lost_loop_marker(1_000, 4_000));
+
+    // Labels of a decoder are not names; the list counts speakers from 1.
+    assert_eq!(doc.speakers.len(), 1);
+    assert_eq!((doc.speakers[0].id, doc.speakers[0].ordinal, doc.speakers[0].name.as_deref()), (1, 1, None));
+}
+
+#[test]
+fn subtitle_voices_are_names_and_their_tags_leave_the_text() {
+    let env = Env::new();
+    let store = env.store();
+    let mut new = record(
+        "A",
+        &env.txt("a.txt"),
+        vec![speech(0, 1_000, "<i>Good morning</i>", Some("Oleg"))],
+    );
+    new.made_by = MadeBy::Subtitles;
+    let id = store.create_from_job(new).unwrap();
+    let doc = store.read(&id).unwrap();
+    assert_eq!(doc.phrases[0].text, "Good morning");
+    assert_eq!(doc.speakers[0].name.as_deref(), Some("Oleg"));
+    assert_eq!(env.count("separations"), 1);
+    assert_eq!(env.count("separation_turns"), 1);
+}
+
+#[test]
+fn a_recognition_cannot_be_updated_or_deleted_on_its_own() {
+    let env = Env::new();
+    let store = env.store();
+    store
+        .create_from_job(record("A", &env.txt("a.txt"), vec![speech(0, 1_000, "x", Some("P"))]))
+        .unwrap();
+    let sql = env.sql();
+    sql.pragma_update(None, "recursive_triggers", true).unwrap();
+    for statement in [
+        "UPDATE recognition_phrases SET text = 'changed'",
+        "UPDATE recognitions SET kind = 'changed'",
+        "UPDATE separations SET method = 'changed'",
+        "UPDATE separation_turns SET label = 'changed'",
+        "DELETE FROM recognition_phrases",
+        "DELETE FROM recognitions",
+        "DELETE FROM separations",
+        "DELETE FROM separation_turns",
+    ] {
+        let refused = sql.execute(statement, []).unwrap_err().to_string();
+        assert!(refused.contains("immutable"), "{statement}: {refused}");
+    }
+}
+
+#[test]
+fn deleting_a_record_removes_all_its_rows_and_its_folder() {
+    let env = Env::new();
+    let store = env.store();
+    let cues = vec![speech(0, 1_000, "x", Some("P"))];
+    let id = store.create_from_job(record("A", &env.txt("a.txt"), cues)).unwrap();
+    let other = store.create_from_job(record("B", &env.txt("b.txt"), two_phrases())).unwrap();
+    let folder = env.local().join("records").join(&id);
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("audio.m4a"), b"sound").unwrap();
+
+    store.delete_record(&id).unwrap();
+
+    assert!(!folder.exists());
+    for (table, left) in [
+        ("records", 1),
+        ("recognitions", 1),
+        ("recognition_phrases", 2),
+        ("phrases", 2),
+        ("speakers", 0),
+        ("separations", 0),
+        ("separation_turns", 0),
+    ] {
+        assert_eq!(env.count(table), left, "{table}");
+    }
+    assert!(store.read(&id).is_err());
+    assert!(store.read(&other).is_ok());
+}
+
+#[test]
+fn a_removed_rows_record_is_opened_again_by_its_text_file() {
+    let env = Env::new();
+    let store = env.store();
+    let txt = env.txt("a.txt");
+    let id = store.create_from_job(record("A", &txt, two_phrases())).unwrap();
+
+    // Row B is the same file, reused as "already done": no record of its own.
+    assert_eq!(store.open_for_item("B", 1, Some(&txt)).unwrap(), Some(id.clone()));
+    assert_eq!(env.count("records"), 1);
+    assert_eq!(store.list("B").unwrap()[0].id, id);
+    assert!(store.list("A").unwrap().is_empty());
+    // Now it is found by the row alone.
+    assert_eq!(store.open_for_item("B", 1, None).unwrap(), Some(id));
+    assert_eq!(store.open_for_item("C", 1, None).unwrap(), None);
+}
+
+#[test]
+fn the_newest_record_of_a_row_and_track_wins() {
+    let env = Env::new();
+    let store = env.store();
+    store.create_from_job(record("A", &env.txt("a.txt"), two_phrases())).unwrap();
+    let newer = store.create_from_job(record("A", &env.txt("a (2).txt"), two_phrases())).unwrap();
+    assert_eq!(store.open_for_item("A", 1, None).unwrap(), Some(newer.clone()));
+    assert_eq!(store.list("A").unwrap()[0].id, newer);
+    assert_eq!(store.open_for_item("A", 2, None).unwrap(), None);
+}
+
+#[test]
+fn a_second_record_of_one_text_file_takes_its_path_and_both_stay() {
+    let env = Env::new();
+    let store = env.store();
+    let txt = env.txt("a.txt");
+    let first = store.create_from_job(record("A", &txt, two_phrases())).unwrap();
+    let second = store.create_from_job(record("A", &txt, two_phrases())).unwrap();
+
+    assert_eq!(env.count("records"), 2);
+    let paths: Vec<(String, Option<String>)> = env
+        .sql()
+        .prepare("SELECT id, txt_path FROM records")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    for (id, path) in paths {
+        assert_eq!(path.is_some(), id == second, "{id}");
+    }
+    assert!(store.read(&first).is_ok());
+    assert_eq!(store.open_for_item("B", 1, Some(&txt)).unwrap(), Some(second));
+}
+
+/// The bytes of a database that the store must not touch.
+fn left_as_it_is(env: &Env) -> StoreError {
+    let before = fs::read(db_path(&env.data())).unwrap();
+    let error = env.open().expect_err("the store stays off");
+    assert_eq!(fs::read(db_path(&env.data())).unwrap(), before);
+    error
+}
+
+#[test]
+fn a_database_of_a_newer_build_is_left_untouched() {
+    let env = Env::new();
+    drop(env.store());
+    env.sql().pragma_update(None, "user_version", 99).unwrap();
+    assert!(matches!(left_as_it_is(&env), StoreError::Newer { found: 99, .. }));
+}
+
+#[test]
+fn a_broken_database_is_left_untouched() {
+    let env = Env::new();
+    fs::create_dir_all(env.data()).unwrap();
+    fs::write(db_path(&env.data()), b"this is not a database at all, not even close").unwrap();
+    assert!(matches!(left_as_it_is(&env), StoreError::Broken(_)));
+}
+
+/// The long work of a record (reading its text file now, encoding the sound in
+/// card 150) is done before the database is locked. Seen through the real call:
+/// the file changes while the call waits for the lock, and the record still
+/// holds what was read before that.
+#[test]
+fn creating_a_record_prepares_it_before_it_locks_the_database() {
+    let env = Env::new();
+    let store = env.store();
+    let txt = env.txt("a.txt");
+
+    std::thread::scope(|scope| {
+        let held = store.conn();
+        let creating = scope.spawn(|| store.create_from_job(record("A", &txt, two_phrases())));
+        std::thread::sleep(Duration::from_secs(1));
+        fs::write(&txt, "changed while the database was locked").unwrap();
+        drop(held);
+        creating.join().unwrap().unwrap();
+    });
+
+    let stored: String = env
+        .sql()
+        .query_row("SELECT txt_sha256 FROM records", [], |r| r.get(0))
+        .unwrap();
+    fs::write(&txt, "published text").unwrap();
+    assert_eq!(stored, crate::timed_transcript::sha256_file_hex(&txt).unwrap());
+}
+
+#[test]
+fn a_record_can_be_read_while_another_is_being_prepared() {
+    let env = Env::new();
+    let store = env.store();
+    let id = store.create_from_job(record("A", &env.txt("a.txt"), two_phrases())).unwrap();
+    let draft = Draft::prepare(record("B", &env.txt("b.txt"), two_phrases()));
+
+    assert!(store.read(&id).is_ok());
+    store.commit(draft).unwrap();
+}
+
+#[test]
+fn opening_the_records_touches_no_database_until_they_are_used() {
+    let env = Env::new();
+    let records = Records::open(&env.data(), &env.local());
+    assert!(!db_path(&env.data()).exists(), "the check of the database belongs off the main thread");
+    assert!(records.store().is_ok());
+    assert!(db_path(&env.data()).exists());
+}
+
+struct Quiet;
+
+impl crate::progress::ProgressSink for Quiet {
+    fn emit(&self, _: crate::progress::JobEvent) {}
+}
+
+/// A save that waits for the database must not stop the other work of the runtime.
+#[test]
+fn saving_a_record_does_not_stall_the_async_runtime() {
+    let env = Env::new();
+    let records = std::sync::Arc::new(Records::open(&env.data(), &env.local()));
+    assert!(records.store().is_ok());
+    let txt = env.txt("a.txt");
+    let other = env.sql();
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+
+    let ticks = std::sync::Arc::new(AtomicUsize::new(0));
+    let counted = ticks.clone();
+    runtime.spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            counted.fetch_add(1, Ordering::SeqCst);
+        }
+    });
+    let saving = runtime.spawn(async move {
+        let sink: crate::progress::SinkHandle = std::sync::Arc::new(Quiet);
+        records.save_from_job(&sink, "job", record("A", &txt, two_phrases()));
+    });
+    std::thread::sleep(Duration::from_millis(200));
+    let before = ticks.load(Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(500));
+    let during = ticks.load(Ordering::SeqCst) - before;
+    other.execute_batch("COMMIT").unwrap();
+    runtime.block_on(saving).unwrap();
+
+    assert!(during > 5, "the runtime made {during} steps while the save waited");
+    assert_eq!(env.count("records"), 1);
+}
+
+#[test]
+fn a_record_without_phrases_is_refused() {
+    let env = Env::new();
+    let store = env.store();
+    assert!(store.create_from_job(record("A", &env.txt("a.txt"), Vec::new())).is_err());
+    assert_eq!(env.count("records"), 0);
+}
+
+/// Card 145 asks for the size of one hour: 1200 phrases of 8 words with times.
+#[test]
+fn size_of_an_hour_of_speech() {
+    let env = Env::new();
+    let store = env.store();
+    let mut cues = Vec::new();
+    let mut words = Vec::new();
+    for i in 0..1_200u64 {
+        let start = i * 3_000;
+        let text: Vec<String> = (0..8).map(|w| format!("word{}", (i * 8 + w) % 4_000)).collect();
+        words.push(
+            text.iter()
+                .enumerate()
+                .map(|(w, t)| (start + w as u64 * 300, start + w as u64 * 300 + 250, t.clone()))
+                .collect(),
+        );
+        cues.push(speech(start, start + 2_600, &text.join(" "), None));
+    }
+    let mut new = record("A", &env.txt("a.txt"), cues);
+    new.words = words;
+    store.create_from_job(new).unwrap();
+    drop(store);
+    let sql = env.sql();
+    sql.execute_batch("PRAGMA wal_checkpoint(TRUNCATE); VACUUM;").unwrap();
+    drop(sql);
+    let bytes = fs::metadata(db_path(&env.data())).unwrap().len();
+    println!("records db with one hour: {bytes} bytes");
+    assert!(bytes < 2_000_000, "{bytes}");
+}
+
+#[test]
+fn the_record_of_the_rows_text_file_wins_over_the_rows_older_record() {
+    let env = Env::new();
+    let store = env.store();
+    let txt = env.txt("a.txt");
+    let first = store.create_from_job(record("A", &txt, two_phrases())).unwrap();
+    // Another row wrote the same file again: it shows the second record's text.
+    let second = store.create_from_job(record("B", &txt, two_phrases())).unwrap();
+
+    assert_eq!(store.open_for_item("B", 1, Some(&txt)).unwrap(), Some(second.clone()));
+    assert_eq!(store.open_for_item("A", 1, Some(&txt)).unwrap(), Some(second.clone()));
+    assert_eq!(env.count("records"), 2);
+    // Without a file the row still finds what it has.
+    assert_eq!(store.open_for_item("A", 1, None).unwrap(), Some(second));
+    assert!(store.read(&first).is_ok());
+}
+
+/// A database of some other program (or a damaged install) under our name.
+fn foreign_database(env: &Env, user_version: i64) {
+    fs::create_dir_all(env.data()).unwrap();
+    let sql = env.sql();
+    sql.execute_batch("CREATE TABLE notes (body TEXT); INSERT INTO notes VALUES ('mine');")
+        .unwrap();
+    sql.pragma_update(None, "user_version", user_version).unwrap();
+}
+
+#[test]
+fn a_foreign_database_is_left_untouched() {
+    for user_version in [0, 1] {
+        let env = Env::new();
+        foreign_database(&env, user_version);
+        let error = left_as_it_is(&env).to_string();
+        assert!(error.contains("not a records database"), "{user_version}: {error}");
+    }
+}
+
+#[test]
+fn a_database_that_is_only_busy_is_not_called_damaged() {
+    let env = Env::new();
+    drop(env.store());
+    let holder = env.sql();
+    holder
+        .execute_batch(
+            "PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE;
+             CREATE TABLE held (x); COMMIT;",
+        )
+        .unwrap();
+
+    let error = env.open().expect_err("locked by another process").to_string();
+
+    assert!(!error.contains("damaged"), "{error}");
+}

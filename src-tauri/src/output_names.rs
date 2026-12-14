@@ -38,6 +38,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use serde::{Deserialize, Serialize};
 
 use crate::media_info;
+use crate::record_store::Records;
 use crate::timed_transcript::outputs_complete_for_resume_with_empty;
 
 /// File name of the owner registry inside the app data folder.
@@ -70,6 +71,8 @@ pub struct OutputLaw {
     /// The user asked to make a result again: nothing finished is reused, and no
     /// file of the earlier result is written over.
     redo: bool,
+    /// Where a published window result keeps its record (card 145); REST has none.
+    records: Option<Arc<Records>>,
 }
 
 /// Every file a transcript job may write or delete on one name.
@@ -290,7 +293,7 @@ fn normalize_text(raw: &str) -> String {
 
 /// Registry key of an output file: absolute, folder resolved, case-folded on
 /// Windows and macOS.
-fn path_key(path: &Path) -> String {
+pub(crate) fn path_key(path: &Path) -> String {
     let abs = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
     let resolved = match (abs.parent(), abs.file_name()) {
         (Some(parent), Some(name)) => parent
@@ -903,7 +906,17 @@ impl OutputLaw {
             registry_file,
             reserved,
             redo: false,
+            records: None,
         }
+    }
+
+    pub(crate) fn recording(mut self, records: Option<Arc<Records>>) -> Self {
+        self.records = records;
+        self
+    }
+
+    pub(crate) fn records(&self) -> Option<&Records> {
+        self.records.as_deref()
     }
 
     pub fn redoing(mut self, redo: bool) -> Self {

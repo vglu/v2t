@@ -234,6 +234,14 @@
       "what": "Les fichiers temporaires de cet enregistrement ont disparu.",
       "hint": "Le travail recommence depuis le début."
     },
+    "recordNotFound": {
+      "what": "Cette fiche enregistrée n’existe plus.",
+      "hint": "Traitez à nouveau le fichier ou le lien pour l’enregistrer de nouveau."
+    },
+    "recordsUnavailable": {
+      "what": "Impossible d’ouvrir les fiches enregistrées.",
+      "hint": "Rien n’a été supprimé. Redémarrez le programme et réessayez."
+    },
     "releaseFailed": {
       "hint": "Fermez ce qui retient les fichiers, puis réessayez."
     },

@@ -2,6 +2,7 @@ use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
 use crate::artifact;
@@ -21,6 +22,9 @@ use crate::output_names::{
 };
 use crate::output_template;
 use crate::pipeline;
+use crate::record_store::{MadeBy, NewRecord, Records, SourceKindOfRecord, VoicesFrom};
+use crate::transcript_cleanup::{RecordCue, RecordCues};
+use crate::word_log::WordLog;
 use crate::progress::{
     emit_result_file, JobEvent, QueueJobProgressEvent, ResultFileKind, SettingNotAppliedEvent,
     SinkHandle, SubtaskStatusEvent, TauriSink,
@@ -614,6 +618,7 @@ pub async fn run_acquire_stage(
     cancel: CancellationToken,
     gate: Option<&HostGate>,
     pacing: Option<&PacingConfig>,
+    records: Option<Arc<Records>>,
 ) -> Result<AcquireOutcome, String> {
     crate::yt_dlp_args::check_url_source(&source, &source_kind)?;
     // Before any request: a link must not go out without the profile asked for.
@@ -624,7 +629,9 @@ pub async fn run_acquire_stage(
         )?;
     }
     let out_dir = require_output_dir(&settings)?;
-    let law = OutputLaw::for_app(&app).redoing(settings.redo_existing);
+    let law = OutputLaw::for_app(&app)
+        .redoing(settings.redo_existing)
+        .recording(records);
 
     // Vision fast-path: route image/document files before the audio pipeline.
     if crate::vision::is_vision_input(&source) {
@@ -1173,9 +1180,12 @@ pub async fn run_transcribe_stage(
     ffmpeg_path_override: Option<String>,
     cancel: CancellationToken,
     completed_transcript: &mut Option<PathBuf>,
+    records: Option<Arc<Records>>,
 ) -> Result<ProcessQueueItemResult, String> {
     let out_dir = require_output_dir(&settings)?;
-    let law = OutputLaw::for_app(&app).redoing(settings.redo_existing);
+    let law = OutputLaw::for_app(&app)
+        .redoing(settings.redo_existing)
+        .recording(records);
     let ffmpeg_pb = deps::resolve_tool_path(ffmpeg_path_override.as_deref(), "ffmpeg")
         .ok_or_else(|| crate::component_fault::missing("ffmpeg", "ffmpeg not found (settings or folder next to app)"))?;
 
@@ -1270,6 +1280,8 @@ pub async fn run_transcribe_stage(
         // The key, every launch and the provenance of this track come from one plan.
         let decode_plan = decode_plan_for_track(&settings, vad_model.as_deref())?;
 
+        // Words of the cues built below, for the record.
+        let mut words = WordLog::default();
         let transcribe_result: Result<transcribe::TimedTranscribeOutcome, String> =
             match decode_plan.as_ref() {
                 None => Err(crate::decode_plan::BROWSER_HAS_NO_PLAN.to_string()),
@@ -1278,16 +1290,19 @@ pub async fn run_transcribe_stage(
                     match track_plan.kind() {
                 EngineKind::Http => match track_plan.http_launch() {
                     Some(launch) => {
-                        transcribe::transcribe_wav_maybe_split(
-                            wav_path,
-                            &ffmpeg_pb,
-                            &work_dir,
-                            &checkpoint_dir,
-                            &launch,
-                            &settings.api_key,
-                            &cancel,
-                        )
-                        .await
+                        let (result, built) =
+                            crate::word_log::capture(transcribe::transcribe_wav_maybe_split(
+                                wav_path,
+                                &ffmpeg_pb,
+                                &work_dir,
+                                &checkpoint_dir,
+                                &launch,
+                                &settings.api_key,
+                                &cancel,
+                            ))
+                            .await;
+                        words = built;
+                        result
                     }
                     None => Err("Decode plan has no HTTP launch".to_string()),
                 },
@@ -1365,20 +1380,24 @@ pub async fn run_transcribe_stage(
                                 .ok_or_else(|| {
                                     crate::component_fault::missing("whisper-cli", "whisper-cli not found. Build whisper.cpp, set path in Settings, or place whisper-cli (or main) next to the app.")
                                 })?;
-                        whisper_local::transcribe_wav_maybe_split_whisper(
-                            wav_path,
-                            &cli,
-                            &launch,
-                            &ffmpeg_pb,
-                            &work_dir,
-                            &checkpoint_dir,
-                            &cancel,
-                            &sink,
-                            &app,
-                            &job_id,
-                            &acceleration,
+                        let (result, built) = crate::word_log::capture(
+                            whisper_local::transcribe_wav_maybe_split_whisper(
+                                wav_path,
+                                &cli,
+                                &launch,
+                                &ffmpeg_pb,
+                                &work_dir,
+                                &checkpoint_dir,
+                                &cancel,
+                                &sink,
+                                &app,
+                                &job_id,
+                                &acceleration,
+                            ),
                         )
-                        .await
+                        .await;
+                        words = built;
+                        result
                     }
                     .await
                 }
@@ -1386,7 +1405,7 @@ pub async fn run_transcribe_stage(
                 }
             };
 
-        let outcome = match transcribe_result {
+        let mut outcome = match transcribe_result {
             Ok(t) => t,
             Err(e) => {
                 // Cancellations are not "errors" from the subtask's perspective — the
@@ -1403,52 +1422,6 @@ pub async fn run_transcribe_stage(
                 decode_plan.as_ref(),
                 &settings,
                 &outcome.asr_decode_runs,
-            );
-        }
-
-        let transcript = if diarize::diarize_speakers_effective(&settings) {
-            emit_progress(
-                &sink,
-                &job_id,
-                "diarize",
-                &format!("Diarizing speakers {track}/{n_tracks}…"),
-            );
-            let sink_warn = sink.clone();
-            let jid = job_id.clone();
-            diarize::apply_diarize_to_transcript(
-                &settings,
-                wav_path,
-                &work_dir,
-                outcome.transcript,
-                &cancel,
-                |msg| {
-                    pipeline::emit_pipeline_text(&sink_warn, &jid, "diarize", msg);
-                },
-            )
-            .await
-            .map_err(|e| {
-                if e != pipeline::JOB_CANCELLED_MSG {
-                    emit_subtask_status(&sink, &job_id, track, "error", Some(e.clone()));
-                }
-                e
-            })?
-        } else {
-            outcome.transcript
-        };
-
-        emit_progress(
-            &sink,
-            &job_id,
-            "save",
-            &format!("Writing transcript {track}/{n_tracks}…"),
-        );
-
-        if settings.export_webvtt && transcript.timed_export_skipped() {
-            pipeline::emit_pipeline_text(
-                &sink,
-                &job_id,
-                "vtt",
-                "VTT skipped: no usable timed cues; writing .txt only (stub .vtt). Transcription text was kept.",
             );
         }
 
@@ -1482,24 +1455,72 @@ pub async fn run_transcribe_stage(
                 outcome.asr_vad.clone(),
                 outcome.asr_cue_quality.clone(),
                 provenance,
-                Some(transcript_content_hash(&transcript.text)),
+                Some(transcript_content_hash(&outcome.transcript.text)),
                 source_hash.clone(),
             ))
         } else {
             None
         };
-        if decode_plan.as_ref().is_some_and(DecodePlan::is_local) && cancel.is_cancelled() {
-            return Err(pipeline::JOB_CANCELLED_MSG.to_string());
-        }
-        write_planned_track(
-            &sink,
-            &job_id,
+        let recognized = Recognized {
+            cues: outcome.record_cues.take(),
+            transcript: outcome.transcript,
+            words,
+        };
+        let facts = RecognizedTrack {
+            queue_item_id: &job_id,
             track,
+            n_tracks,
+            title: display_label,
+            source: &source,
+            source_kind: &source_kind,
+            settings: &settings,
+            decode_plan: decode_plan.as_ref(),
+            runs: &outcome.asr_decode_runs,
+            duration_ms: wav_duration_ms(wav_path),
+        };
+        let stop = decode_plan
+            .as_ref()
+            .is_some_and(DecodePlan::is_local)
+            .then_some(&cancel);
+        let label_speakers = |transcript: TimedTranscript| async {
+            if !diarize::diarize_speakers_effective(&settings) {
+                return Ok(transcript);
+            }
+            emit_progress(
+                &sink,
+                &job_id,
+                "diarize",
+                &format!("Diarizing speakers {track}/{n_tracks}…"),
+            );
+            diarize::apply_diarize_to_transcript(
+                &settings,
+                wav_path,
+                &work_dir,
+                transcript,
+                &cancel,
+                |msg| {
+                    pipeline::emit_pipeline_text(&sink, &job_id, "diarize", msg);
+                },
+            )
+            .await
+            .map_err(|e| {
+                if e != pipeline::JOB_CANCELLED_MSG {
+                    emit_subtask_status(&sink, &job_id, track, "error", Some(e.clone()));
+                }
+                e
+            })
+        };
+        publish_recognized_track(
+            &law,
+            &sink,
             plan,
-            &transcript,
-            settings.export_webvtt,
+            facts,
+            recognized,
             info_doc.as_ref(),
-        )?;
+            stop,
+            label_speakers,
+        )
+        .await?;
 
         // Cleanup stable checkpoints only after the required output pair is saved.
         if let Some(dir) = outcome.chunk_checkpoint_dir.as_ref() {
@@ -1591,6 +1612,7 @@ pub async fn run_process_queue_item(
         cancel.clone(),
         gate,
         pacing,
+        None,
     );
     // REST reports only the message, so the completed path is not used here.
     let transcribe = move |artifact| async move {
@@ -1606,6 +1628,7 @@ pub async fn run_process_queue_item(
             ffmpeg_path_override,
             cancel,
             &mut None,
+            None,
         )
         .await
     };
@@ -2198,6 +2221,20 @@ fn publish_subs_result(
         saved_info,
     );
 
+    if let Some(records) = law.records() {
+        // The row's label, as for a recognised track.
+        save_subtitle_record(
+            records,
+            sink,
+            job_id,
+            display_label,
+            source,
+            lang,
+            srt_path,
+            &dest_path,
+        );
+    }
+
     emit_subtask_status(
         sink,
         job_id,
@@ -2503,6 +2540,239 @@ fn write_planned_track(
     Ok(dest_path)
 }
 
+/// What recognition gave for one track.
+struct Recognized {
+    transcript: TimedTranscript,
+    /// `None` without phrase times: such a track gets no record yet.
+    cues: Option<RecordCues>,
+    words: WordLog,
+}
+
+/// What the job knows about that track.
+struct RecognizedTrack<'a> {
+    queue_item_id: &'a str,
+    track: u32,
+    n_tracks: u32,
+    title: &'a str,
+    source: &'a str,
+    source_kind: &'a str,
+    settings: &'a AppSettings,
+    decode_plan: Option<&'a DecodePlan>,
+    runs: &'a [crate::timed_transcript::AsrDecodeRun],
+    duration_ms: Option<u64>,
+}
+
+/// The step after recognition: speaker labels, the result files, then the record.
+#[allow(clippy::too_many_arguments)]
+async fn publish_recognized_track<L, F>(
+    law: &OutputLaw,
+    sink: &SinkHandle,
+    plan: TranscriptPlan,
+    facts: RecognizedTrack<'_>,
+    recognized: Recognized,
+    info_doc: Option<&media_info::MediaInfoDocument>,
+    stop: Option<&CancellationToken>,
+    label_speakers: L,
+) -> Result<PathBuf, String>
+where
+    L: FnOnce(TimedTranscript) -> F,
+    F: std::future::Future<Output = Result<TimedTranscript, String>>,
+{
+    let Recognized {
+        transcript,
+        cues,
+        words,
+    } = recognized;
+    let speakers: Vec<Option<String>> = transcript
+        .segments
+        .iter()
+        .map(|segment| segment.speaker.clone())
+        .collect();
+    let transcript = label_speakers(transcript).await?;
+    // The only labelling after recognition is pyannote's.
+    let voices_from = if transcript.segments.iter().map(|s| &s.speaker).eq(&speakers) {
+        VoicesFrom::Source
+    } else {
+        VoicesFrom::Pyannote
+    };
+    let export_webvtt = facts.settings.export_webvtt;
+
+    emit_progress(
+        sink,
+        facts.queue_item_id,
+        "save",
+        &format!("Writing transcript {}/{}…", facts.track, facts.n_tracks),
+    );
+    if export_webvtt && transcript.timed_export_skipped() {
+        pipeline::emit_pipeline_text(
+            sink,
+            facts.queue_item_id,
+            "vtt",
+            "VTT skipped: no usable timed cues; writing .txt only (stub .vtt). Transcription text was kept.",
+        );
+    }
+    if stop.is_some_and(CancellationToken::is_cancelled) {
+        return Err(pipeline::JOB_CANCELLED_MSG.to_string());
+    }
+    let dest_path = write_planned_track(
+        sink,
+        facts.queue_item_id,
+        facts.track,
+        plan,
+        &transcript,
+        export_webvtt,
+        info_doc,
+    )?;
+    let labelled = Labelled {
+        transcript: &transcript,
+        voices_from,
+    };
+    save_track_record(law, sink, facts, &dest_path, labelled, cues, words);
+    Ok(dest_path)
+}
+
+/// The transcript as written to the result files, speaker labels included.
+struct Labelled<'a> {
+    transcript: &'a TimedTranscript,
+    voices_from: VoicesFrom,
+}
+
+/// The language a record states: what the engine was told, else what it detected.
+fn record_language(told: Option<&str>, detected: Option<String>) -> Option<String> {
+    let named = |language: &str| {
+        let language = language.trim();
+        (!language.is_empty() && !language.eq_ignore_ascii_case("auto"))
+            .then(|| language.to_string())
+    };
+    told.and_then(named)
+        .or_else(|| detected.as_deref().and_then(named))
+}
+
+/// Keeps the record of a track whose result files are written. Never fails the
+/// job. Does nothing without a store (REST).
+fn save_track_record(
+    law: &OutputLaw,
+    sink: &SinkHandle,
+    facts: RecognizedTrack<'_>,
+    txt: &Path,
+    Labelled {
+        transcript,
+        voices_from,
+    }: Labelled<'_>,
+    cues: Option<RecordCues>,
+    words: WordLog,
+) {
+    let (Some(records), Some(mut cues)) = (law.records(), cues) else {
+        return;
+    };
+    // Speaker labels added after recognition, one segment per cue. A lost span
+    // keeps none, although its marker line in the files may carry one.
+    if cues.cues.len() == transcript.segments.len() {
+        for (cue, segment) in cues.cues.iter_mut().zip(&transcript.segments) {
+            if let RecordCue::Speech { speaker, .. } = cue {
+                speaker.clone_from(&segment.speaker);
+            }
+        }
+    }
+    let link = facts.source_kind == "url" || pipeline::is_http_url(facts.source);
+    let provenance = facts.decode_plan.map(|p| p.provenance(facts.runs));
+    let local_engine = provenance
+        .as_ref()
+        .is_some_and(|p| p.mode == "localWhisper");
+    let words = words.words_for(&cues);
+    records.save_from_job(
+        sink,
+        facts.queue_item_id,
+        NewRecord {
+            queue_item_id: facts.queue_item_id.to_string(),
+            track: facts.track,
+            title: facts.title.to_string(),
+            source_kind: if link {
+                SourceKindOfRecord::Link
+            } else {
+                SourceKindOfRecord::Local
+            },
+            source: facts.source.to_string(),
+            media_path: (!link).then(|| PathBuf::from(facts.source)),
+            txt: txt.to_path_buf(),
+            // `en` of a speaker-label decode comes with the provenance.
+            language: record_language(
+                provenance.as_ref().and_then(|p| p.language.as_deref()),
+                detected_language_for_record(facts.decode_plan, facts.settings, facts.runs),
+            ),
+            voices_from,
+            made_by: if local_engine {
+                MadeBy::Local
+            } else {
+                MadeBy::Cloud
+            },
+            duration_ms: facts.duration_ms,
+            engine: provenance.as_ref().map(|p| p.mode.clone()),
+            model: provenance.as_ref().map(|p| p.model.clone()),
+            provenance_json: provenance
+                .as_ref()
+                .and_then(|p| serde_json::to_string(p).ok()),
+            cues,
+            words,
+        },
+    );
+}
+
+/// Length of a normalized WAV.
+fn wav_duration_ms(wav: &Path) -> Option<u64> {
+    let payload = transcribe::pcm_payload_bytes(wav).ok()?;
+    Some(payload * 1_000 / transcribe::PCM_BYTES_PER_SEC)
+}
+
+/// The record of a site's subtitles. Only when every cue has its time: a record
+/// must not hold less text than the file.
+#[allow(clippy::too_many_arguments)]
+fn save_subtitle_record(
+    records: &Records,
+    sink: &SinkHandle,
+    job_id: &str,
+    title: &str,
+    source: &str,
+    lang: &str,
+    srt_path: &Path,
+    txt: &Path,
+) {
+    let journal = |line: &str| pipeline::emit_pipeline_text(sink, job_id, "record", line);
+    let srt = match fs::read_to_string(srt_path) {
+        Ok(srt) => srt,
+        Err(e) => return journal(&format!("This record was not saved: {e}")),
+    };
+    // With WebVTT off the text file does not need times, so this is no failure.
+    let Ok(timed) = subs::srt_to_timed_transcript(&srt, true) else {
+        return journal(
+            "No saved record for this track: the subtitles have no time for every phrase. \
+             The text file is written.",
+        );
+    };
+    records.save_from_job(
+        sink,
+        job_id,
+        NewRecord {
+            queue_item_id: job_id.to_string(),
+            track: 1,
+            title: title.to_string(),
+            source_kind: SourceKindOfRecord::Link,
+            source: source.to_string(),
+            media_path: None,
+            txt: txt.to_path_buf(),
+            language: record_language(Some(lang), None),
+            made_by: MadeBy::Subtitles,
+            voices_from: VoicesFrom::Source,
+            duration_ms: None,
+            engine: None,
+            model: None,
+            provenance_json: None,
+            cues: RecordCues::all_speech(&timed.segments),
+            words: Vec::new(),
+        },
+    );
+}
+
 /// BrowserWhisper: pick every track's transcript name on Acquire; the browser
 /// writes them later through `browser_queue_job_finish`.
 #[allow(clippy::too_many_arguments)]
@@ -2554,6 +2824,10 @@ fn prepare_browser_tracks(
     output_names::hold_for_job(job_id, claims);
     Ok(tracks)
 }
+
+#[cfg(test)]
+#[path = "record_job_tests.rs"]
+mod record_job_tests;
 
 #[cfg(test)]
 #[path = "job_g0_tests.rs"]

@@ -1,0 +1,481 @@
+//! Card 145: a window job writes a record. The chain of `run_transcribe_stage`
+//! over the HTTP engine against a local stand-in server: plan, recognition
+//! inside `word_log::capture`, then `publish_recognized_track`.
+
+use super::*;
+use crate::output_names::Reservations;
+use crate::progress::ProgressSink;
+use crate::record_store::{db_path, Records};
+use crate::test_http::{MockServer, Reply};
+use std::sync::{Arc, Mutex};
+
+#[derive(Default)]
+struct Journal(Mutex<Vec<(String, String)>>);
+
+impl ProgressSink for Journal {
+    fn emit(&self, event: JobEvent) {
+        if let JobEvent::PipelineLog(line) = event {
+            self.0.lock().unwrap().push((line.label, line.message));
+        }
+    }
+}
+
+impl Journal {
+    fn record_lines(&self) -> Vec<String> {
+        self.0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(label, _)| label == "record")
+            .map(|(_, message)| message.clone())
+            .collect()
+    }
+}
+
+struct Env {
+    dir: tempfile::TempDir,
+    journal: Arc<Journal>,
+}
+
+impl Env {
+    fn new() -> Self {
+        let env = Env {
+            dir: tempfile::tempdir().unwrap(),
+            journal: Arc::default(),
+        };
+        fs::create_dir_all(env.out()).unwrap();
+        // Three seconds of 16 kHz PCM behind a header the engine only skips.
+        fs::write(env.wav(), vec![0u8; 64 + 3 * 32_000]).unwrap();
+        fs::write(env.source(), b"the original").unwrap();
+        env
+    }
+    fn out(&self) -> PathBuf {
+        self.dir.path().join("out")
+    }
+    fn wav(&self) -> PathBuf {
+        self.dir.path().join("track.wav")
+    }
+    fn source(&self) -> PathBuf {
+        self.dir.path().join("meeting.mp3")
+    }
+    fn data(&self) -> PathBuf {
+        self.dir.path().join("data")
+    }
+    fn records(&self) -> Arc<Records> {
+        Arc::new(Records::open(&self.data(), &self.dir.path().join("local")))
+    }
+    fn law(&self, records: Option<Arc<Records>>) -> OutputLaw {
+        OutputLaw::with_reservations(None, Reservations::new()).recording(records)
+    }
+    fn sink(&self) -> SinkHandle {
+        self.journal.clone()
+    }
+
+    /// One track from recognition to the record, as `run_transcribe_stage` does it.
+    async fn run(&self, law: &OutputLaw, item: &str) -> PathBuf {
+        let server = MockServer::always(Reply::ok(
+            r#"{"text":"Hello there. Hi.",
+                "words":[{"word":"Hello","start":0.0,"end":0.4},
+                         {"word":"there.","start":0.5,"end":1.0},
+                         {"word":"Hi.","start":1.2,"end":2.0}]}"#,
+        ));
+        let settings = AppSettings {
+            transcription_mode: TranscriptionMode::HttpApi,
+            api_base_url: server.url.clone(),
+            api_key: "test-key".to_string(),
+            export_webvtt: true,
+            language: Some("en".to_string()),
+            ..AppSettings::default()
+        };
+        let sink = self.sink();
+        let source = self.source().to_string_lossy().into_owned();
+        let plan = plan_transcript_track(
+            law, &sink, item, &settings, &self.out(), "meeting", "2026-12-14", 1, 1, 1, &source,
+            false,
+        )
+        .unwrap();
+        let txt = plan.names.txt.clone();
+        assert!(!plan.skip);
+        let decode_plan = DecodePlan::from_settings(&settings, None).unwrap();
+        let (outcome, words) = crate::word_log::capture(transcribe::transcribe_wav_maybe_split(
+            &self.wav(),
+            Path::new("ffmpeg-not-needed"),
+            self.dir.path(),
+            &self.dir.path().join("checkpoints"),
+            &decode_plan.http_launch().unwrap(),
+            &settings.api_key,
+            &CancellationToken::new(),
+        ))
+        .await;
+        let mut outcome = outcome.unwrap();
+        let recognized = Recognized {
+            cues: outcome.record_cues.take(),
+            transcript: outcome.transcript,
+            words,
+        };
+        let facts = RecognizedTrack {
+            queue_item_id: item,
+            track: 1,
+            n_tracks: 1,
+            title: "meeting",
+            source: &source,
+            source_kind: "file",
+            settings: &settings,
+            decode_plan: Some(&decode_plan),
+            runs: &outcome.asr_decode_runs,
+            duration_ms: wav_duration_ms(&self.wav()),
+        };
+        publish_recognized_track(law, &sink, plan, facts, recognized, None, None, |t| async {
+            Ok(t)
+        })
+        .await
+        .unwrap();
+        txt
+    }
+}
+
+#[tokio::test]
+async fn a_window_job_with_webvtt_writes_a_record_with_times_and_words() {
+    let env = Env::new();
+    let records = env.records();
+    let txt = env.run(&env.law(Some(records.clone())), "row-1").await;
+
+    assert_eq!(env.journal.record_lines(), Vec::<String>::new());
+    let store = records.store().unwrap();
+    let id = store.open_for_item("row-1", 1, Some(&txt)).unwrap().expect("a record");
+    let doc = store.read(&id).unwrap();
+    let phrases: Vec<_> = doc.phrases.iter().map(|p| (p.start_ms, p.end_ms, p.text.as_str())).collect();
+    assert_eq!(
+        phrases,
+        vec![(Some(0), Some(1_000), "Hello there."), (Some(1_200), Some(2_000), "Hi.")]
+    );
+    assert_eq!(doc.paragraphs.len(), 1);
+    assert_eq!(doc.made_by, "cloud");
+    assert_eq!(doc.duration_ms, Some(3_000));
+    assert_eq!(doc.source_kind, "local");
+
+    let sql = rusqlite::Connection::open(db_path(&env.data())).unwrap();
+    let words: String = sql
+        .query_row("SELECT words_json FROM recognition_phrases WHERE seq = 0", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(words, r#"[[0,400,"Hello"],[500,1000,"there."]]"#);
+    let (media, hash): (String, String) = sql
+        .query_row("SELECT media_path, txt_sha256 FROM records", [], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap();
+    assert_eq!(Path::new(&media), env.source());
+    assert_eq!(hash, sha256_file_hex(&txt).unwrap());
+}
+
+/// REST hands no store to the stages, so its law has none.
+#[tokio::test]
+async fn a_job_without_a_store_writes_no_record() {
+    let env = Env::new();
+    let records = env.records();
+    env.run(&env.law(None), "rest-job").await;
+    assert!(records.store().unwrap().list("rest-job").unwrap().is_empty());
+    assert!(env.journal.record_lines().is_empty());
+}
+
+#[test]
+fn the_rest_composition_passes_no_store_to_either_stage() {
+    let source = include_str!("job.rs").replace([' ', '\r', '\n'], "");
+    let body = &source[source.find("pubasyncfnrun_process_queue_item(").unwrap()..];
+    let body = &body[..body.find("compose_process_queue_item(acquire").unwrap()];
+    assert!(body.contains("pacing,None,);"), "acquire takes no store");
+    assert!(body.contains("&mutNone,None,)"), "transcribe takes no store");
+}
+
+#[tokio::test]
+async fn a_read_only_database_is_a_journal_line_and_the_track_is_still_written() {
+    let env = Env::new();
+    env.records().store().expect("the store is created");
+    let db = db_path(&env.data());
+    let set_read_only = |read_only: bool| {
+        let mut permissions = fs::metadata(&db).unwrap().permissions();
+        permissions.set_readonly(read_only);
+        fs::set_permissions(&db, permissions).unwrap();
+    };
+    set_read_only(true);
+    let records = env.records();
+    let txt = env.run(&env.law(Some(records)), "row-1").await;
+    set_read_only(false);
+
+    assert!(txt.is_file());
+    let lines = env.journal.record_lines();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("readonly"), "{lines:?}");
+}
+
+#[tokio::test]
+async fn an_unusable_database_is_named_in_the_journal_and_the_track_is_written() {
+    let env = Env::new();
+    fs::create_dir_all(env.data()).unwrap();
+    fs::write(db_path(&env.data()), b"not a database, not even close to one").unwrap();
+    let records = env.records();
+    let txt = env.run(&env.law(Some(records)), "row-1").await;
+
+    assert!(txt.is_file());
+    let lines = env.journal.record_lines();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].starts_with("Saved records could not be opened. Nothing was deleted."));
+    assert_eq!(fs::read(db_path(&env.data())).unwrap(), b"not a database, not even close to one");
+}
+
+#[test]
+fn both_window_commands_hand_their_store_to_the_stages() {
+    let source = include_str!("lib.rs");
+    assert_eq!(source.matches("Some(records.inner().clone()),").count(), 2);
+}
+
+/// Speech, then a decoder loop that cleanup turns into a lost-span marker.
+fn speech_and_a_lost_span() -> (TimedTranscript, Option<RecordCues>) {
+    use crate::transcript_cleanup::{
+        clean_transcript_without_redecode, ChunkBody, CleanupRequest, DecodedChunk,
+    };
+    let mut segments = vec![
+        r#"{"offsets":{"from":0,"to":2000},"text":" Good morning."}"#.to_string(),
+    ];
+    segments.extend((0..10).map(|i| {
+        let from = 3_000 + i * 2_000;
+        format!(r#"{{"offsets":{{"from":{from},"to":{}}},"text":" Again."}}"#, from + 2_000)
+    }));
+    let json = format!(r#"{{"transcription":[{}]}}"#, segments.join(","));
+    let cancel = CancellationToken::new();
+    let clean = clean_transcript_without_redecode(
+        CleanupRequest {
+            chunks: vec![DecodedChunk {
+                start_ms: 0,
+                duration_ms: 30_000,
+                body: ChunkBody::Timed(whisper_local::parse_whisper_json(&json, false).unwrap()),
+                samples: Vec::new(),
+            }],
+            media_end_ms: 30_000,
+            total_ms: 30_000,
+            vad_enabled: false,
+            vad_model_file: None,
+            cancel: &cancel,
+        },
+        &mut |_| {},
+    )
+    .unwrap();
+    (clean.render(), clean.record_cues())
+}
+
+impl Env {
+    /// The step after recognition with a recognition given by the test.
+    async fn publish(
+        &self,
+        records: &Arc<Records>,
+        settings: &AppSettings,
+        detected: Option<&str>,
+        (transcript, cues): (TimedTranscript, Option<RecordCues>),
+        speaker_added_later: Option<&str>,
+    ) {
+        let law = self.law(Some(records.clone()));
+        let sink = self.sink();
+        let source = self.source().to_string_lossy().into_owned();
+        let plan = plan_transcript_track(
+            &law, &sink, "row-1", settings, &self.out(), "meeting", "2026-12-14", 1, 1, 1,
+            &source, false,
+        )
+        .unwrap();
+        let decode_plan = DecodePlan::from_settings(settings, None).unwrap();
+        let runs = vec![crate::timed_transcript::AsrDecodeRun {
+            temperature: 0.0,
+            selected: true,
+            condition_on_previous_text: true,
+            isolated_clip: false,
+            suppress_nst: true,
+            vad_enabled: false,
+            vad_model: None,
+            vad_min_speech_ms: None,
+            detected_language: detected.map(str::to_string),
+        }];
+        let facts = RecognizedTrack {
+            queue_item_id: "row-1",
+            track: 1,
+            n_tracks: 1,
+            title: "meeting",
+            source: &source,
+            source_kind: "file",
+            settings,
+            decode_plan: Some(&decode_plan),
+            runs: &runs,
+            duration_ms: Some(30_000),
+        };
+        let recognized = Recognized {
+            transcript,
+            cues,
+            words: WordLog::default(),
+        };
+        publish_recognized_track(
+            &law,
+            &sink,
+            plan,
+            facts,
+            recognized,
+            None,
+            None,
+            |mut transcript| async move {
+                if let Some(name) = speaker_added_later {
+                    for segment in &mut transcript.segments {
+                        segment.speaker = Some(name.to_string());
+                    }
+                }
+                Ok(transcript)
+            },
+        )
+        .await
+        .unwrap();
+    }
+
+    fn value(&self, sql: &str) -> Option<String> {
+        rusqlite::Connection::open(db_path(&self.data()))
+            .unwrap()
+            .query_row(sql, [], |row| row.get(0))
+            .unwrap()
+    }
+}
+
+fn http(language: Option<&str>) -> AppSettings {
+    AppSettings {
+        transcription_mode: TranscriptionMode::HttpApi,
+        export_webvtt: true,
+        language: language.map(str::to_string),
+        ..AppSettings::default()
+    }
+}
+
+#[tokio::test]
+async fn labels_added_after_recognition_reach_the_record_and_a_lost_span_gets_none() {
+    let env = Env::new();
+    let records = env.records();
+    env.publish(&records, &http(Some("en")), None, speech_and_a_lost_span(), Some("Person 1"))
+        .await;
+
+    let store = records.store().unwrap();
+    let id = store.list("row-1").unwrap()[0].id.clone();
+    let doc = store.read(&id).unwrap();
+    let speakers: Vec<(&str, bool)> = doc
+        .phrases
+        .iter()
+        .map(|p| (p.kind.as_str(), p.speaker_id.is_some()))
+        .collect();
+    assert_eq!(speakers, [("speech", true), ("speech", true), ("lost", false)]);
+    assert_eq!(env.value("SELECT method FROM separations").as_deref(), Some("pyannote"));
+}
+
+#[tokio::test]
+async fn labels_the_source_gave_stay_source_voices() {
+    let env = Env::new();
+    let records = env.records();
+    let (mut transcript, mut cues) = speech_and_a_lost_span();
+    transcript.segments[0].speaker = Some("Speaker 1".to_string());
+    if let Some(RecordCues { cues }) = &mut cues {
+        if let RecordCue::Speech { speaker, .. } = &mut cues[0] {
+            *speaker = Some("Speaker 1".to_string());
+        }
+    }
+    env.publish(&records, &http(Some("en")), None, (transcript, cues), None)
+        .await;
+
+    assert_eq!(env.value("SELECT method FROM separations").as_deref(), Some("source-voice"));
+}
+
+#[tokio::test]
+async fn the_record_language_is_what_was_decoded() {
+    let local = |language: Option<&str>, label_speakers: bool| AppSettings {
+        transcription_mode: TranscriptionMode::LocalWhisper,
+        label_speakers,
+        ..http(language)
+    };
+    for (settings, detected, expected) in [
+        (http(Some("  de ")), None, Some("de")),
+        (http(Some("   ")), None, None),
+        (local(None, false), Some("uk"), Some("uk")),
+        (local(Some("auto"), false), None, None),
+        (local(Some("en"), true), None, Some("en")),
+    ] {
+        let env = Env::new();
+        let records = env.records();
+        env.publish(&records, &settings, detected, speech_and_a_lost_span(), None)
+            .await;
+        for table in ["records", "recognitions"] {
+            assert_eq!(
+                env.value(&format!("SELECT language FROM {table}")).as_deref(),
+                expected,
+                "{table}: {:?}",
+                settings.language
+            );
+        }
+    }
+}
+
+/// Site subtitles without phrase times, written with WebVTT off: the text file
+/// is there, only the record is not made.
+#[tokio::test]
+async fn untimed_subtitles_are_not_reported_as_a_failure() {
+    let env = Env::new();
+    let records = env.records();
+    let srt = env.dir.path().join("x.en.srt");
+    fs::write(&srt, "Hello there\n\nHi\n").unwrap();
+    save_subtitle_record(
+        &records,
+        &env.sink(),
+        "row-1",
+        "meeting",
+        "https://example.com/v",
+        "en",
+        &srt,
+        &env.dir.path().join("meeting.txt"),
+    );
+
+    let lines = env.journal.record_lines();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("no time for every phrase"), "{lines:?}");
+    assert!(lines[0].contains("text file is written"), "{lines:?}");
+    assert!(!lines[0].contains("not saved"), "{lines:?}");
+}
+
+/// The same row label names the record of a link, however its text was made.
+#[test]
+fn a_subtitle_record_is_named_like_the_row() {
+    let env = Env::new();
+    let records = env.records();
+    let law = env.law(Some(records.clone()));
+    let srt = env.dir.path().join("x.en.srt");
+    fs::write(&srt, "1\n00:00:00,000 --> 00:00:01,000\nHello\n").unwrap();
+    publish_subs_result(
+        &law,
+        &env.sink(),
+        "row-1",
+        1,
+        "https://example.com/v",
+        "row label",
+        "2026-12-14",
+        &http(Some("en")),
+        &env.out(),
+        &subs::srt_to_timed_transcript(&fs::read_to_string(&srt).unwrap(), true).unwrap(),
+        &srt,
+        "en",
+        &subs::SubsProbe {
+            id: None,
+            title: Some("Title on the site".to_string()),
+            subtitles: Default::default(),
+            automatic_captions: Default::default(),
+        },
+    )
+    .unwrap();
+
+    assert_eq!(env.value("SELECT title FROM records").as_deref(), Some("row label"));
+}
+
+/// The stage that runs in the app goes through the step tested above.
+#[test]
+fn the_transcribe_stage_publishes_through_the_tested_step() {
+    let source = include_str!("job.rs").replace("\r\n", "\n");
+    let stage = &source[source.find("pub async fn run_transcribe_stage(").unwrap()..];
+    let stage = &stage[..stage.find("\npub async fn ").unwrap()];
+    assert!(stage.contains("publish_recognized_track("));
+    assert!(stage.contains("cues: outcome.record_cues.take(),"));
+}

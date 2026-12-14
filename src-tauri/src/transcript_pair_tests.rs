@@ -455,3 +455,43 @@ fn successful_writes_leave_no_temporary_or_backup_files() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+// G0-S (design 89 §6, card 145): the result files keep the speaker on a lost-span
+// marker cue. The record store drops it; these bytes must not move.
+#[test]
+fn g0_s_files_keep_the_speaker_on_a_marker_cue() {
+    let dir = test_dir("g0-s");
+    let txt = dir.join("g0.txt");
+    let segment = |start_ms, end_ms, text: &str| TimedSegment {
+        start_ms,
+        end_ms,
+        text: text.to_string(),
+        speaker: None,
+    };
+    let mut transcript = TimedTranscript::from_segments(vec![
+        segment(0, 2_000, "Hello there."),
+        segment(2_000, 5_000, &lost_loop_marker(2_000, 5_000)),
+    ]);
+    crate::diarize::merge_diarize_turns(
+        &mut transcript.segments,
+        &[crate::diarize::DiarizeTurn {
+            start_ms: 0,
+            end_ms: 6_000,
+            speaker: "Person 1".to_string(),
+        }],
+    );
+
+    write_transcript_pair(&txt, &transcript, true).unwrap();
+
+    assert_eq!(
+        fs::read_to_string(&txt).unwrap(),
+        "[00:00:00] Hello there. [lost 00:00:02–00:00:05 — ASR loop collapsed]"
+    );
+    assert_eq!(
+        fs::read_to_string(dir.join("g0.vtt")).unwrap(),
+        "WEBVTT\n\n00:00:00.000 --> 00:00:02.000\n<v Person 1>Hello there.</v>\n\n\
+         00:00:02.000 --> 00:00:05.000\n\
+         <v Person 1>[lost 00:00:02–00:00:05 — ASR loop collapsed]</v>\n"
+    );
+    fs::remove_dir_all(dir).unwrap();
+}

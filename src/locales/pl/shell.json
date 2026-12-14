@@ -234,6 +234,14 @@
       "what": "Pliki tymczasowe tego nagrania zniknęły.",
       "hint": "Praca zaczyna się od początku."
     },
+    "recordNotFound": {
+      "what": "Tego zapisanego wpisu już nie ma.",
+      "hint": "Przetwórz plik lub link jeszcze raz, aby zapisać go ponownie."
+    },
+    "recordsUnavailable": {
+      "what": "Nie udało się otworzyć zapisanych wpisów.",
+      "hint": "Nic nie zostało usunięte. Uruchom program ponownie i spróbuj jeszcze raz."
+    },
     "releaseFailed": {
       "hint": "Zamknij to, co trzyma pliki, i spróbuj jeszcze raz."
     },
