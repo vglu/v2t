@@ -103,3 +103,44 @@ Design: `docs/adr/0009-one-output-law-for-every-source.md` (proposed). Tests:
 | **Failed** | done | error | yes, unless the files are gone |
 | **Done** | done | done | never |
 | **Requeued** (after restore only: files gone) | pending, waiting or running | cancelled or error | no |
+
+## Records
+
+Design: `docs/adr/0010-record-store-is-the-source-of-truth.md`, `docs/adr/0011-speaker-separation-seam.md`
+(proposed). Detail: `.scratch/v2t-3.0/research/design-records.md`.
+
+- **Record** (запись) — one published transcript of one track, as the window keeps it: its
+  recognition, current text, speakers, history and audio. A queue item has one record per transcript
+  (a playlist has several; "make again" adds one). A record outlives its queue row and is found again
+  by its `.txt`. REST jobs have no records.
+- **Record store** — the app's own database of records (`v2t-records.db`) and the folder of their
+  files (`records/<id>/`). The source of truth for what a record says; result files are written out
+  from it, never read back into it.
+- **Recognition** (распознавание) — the phrases one recognition (or one import of an old record)
+  produced. Never changed after it is written. Shown as "Original" in versions.
+- **Phrase** (фраза) — the smallest timed piece of a record's text, with a stable id that is never
+  reused. Editing changes its text, never its time. A paragraph is built from phrases for showing and
+  for TXT; paragraphs are not stored.
+- **Phrase times** (время фраз) — start and end of each phrase on the track timeline. A record without
+  them (old, OCR, text-only provider) has no subtitles, no synced player and no speakers.
+- **Speaker** (говорящий) — one entry of a record's speaker list: id and an optional name ("Speaker 2"
+  until named). Phrases point at it, so a name is changed in one place.
+- **Separation** (разделение говорящих) — one run of a speaker separation method over a record: turns
+  with labels on the track timeline. Stored unchanged; applying it assigns phrases to speakers.
+- **Merge speakers** — all phrases of one speaker go to another, the first is removed.
+- **Split speaker** — some phrases of one speaker go to a new speaker (by selection, or suggested by
+  voice vectors).
+- **Voice vector** — a numeric description of a voice computed locally during one action. Never
+  stored, never sent out.
+- **Operation** — one change of the current text or speakers, stored with its inverse; undo and redo
+  walk the operations.
+- **Version** (версия) — a stored copy of a record's text and speakers at one moment: Original,
+  automatic snapshots before large changes, and ones the user saves. Restoring makes a new revision.
+- **Audio copy** — the compact sound of a record kept in the record store (AAC in `.m4a`), made from
+  the same audio the recognition heard.
+- **Playback copy** — a converted copy of a local original the app window cannot play (for example
+  AVI). The original is never changed.
+- **Export** (выгрузить) — writing the current text to a file the user picks: TXT, SRT, VTT, JSON.
+  Never replaces a result file or a file of another source.
+- **Hand-changed file** — a result `.txt` whose content differs from what the app published. The
+  window would never write over it (proposed, ADR 0010; waits for the owner, ADR 0009 P7 holds until then).
