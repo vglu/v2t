@@ -214,7 +214,8 @@ fn publish(
                 lang,
                 &subs_probe(LABEL),
             )
-            .unwrap();
+            .unwrap()
+            .0;
             let ProcessQueueItemOutcome::Done {
                 transcript_path, ..
             } = outcome

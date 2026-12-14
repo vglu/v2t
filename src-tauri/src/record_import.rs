@@ -164,6 +164,7 @@ fn look(store: &RecordStore, ask: &Ask) -> Result<Looked, StoreError> {
         },
         source: source.to_string(),
         media_path: None,
+        kept_video: None,
         txt,
         language: text_of("language")
             .or_else(|| text_of("detectedLanguage"))

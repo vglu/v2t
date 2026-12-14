@@ -389,6 +389,10 @@
     "place_not_found": "Nie znaleziono tego miejsca w tekście.",
     "language_hint": "Tekst nie wygląda na język wybrany dla tego nagrania ({{language}}). Sprawdź: to tylko podpowiedź.",
     "no_times": "Brak czasów zdań. Zrób ponownie, aby uzyskać czasy, odtwarzacz i mówców.",
+    "audio_saved": "Dźwięk zapisany · {{size}}",
+    "audio_delete": "Usuń dźwięk",
+    "audio_deleted": "Zapisany dźwięk usunięty. Tekst zostaje.",
+    "audio_delete_failed": "Nie udało się usunąć dźwięku. Spróbuj ponownie.",
     "one_of_many": "To tylko tekst ostatniego filmu. Pozostałe są w folderze.",
     "origin": {
       "local": "Mowa została zamieniona na tekst na tym komputerze: dźwięk nie został nigdzie wysłany.",

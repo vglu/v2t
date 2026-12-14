@@ -389,6 +389,10 @@
     "place_not_found": "Could not find this place in the text.",
     "language_hint": "The text does not look like the language chosen for this recording ({{language}}). Check it: this is only a hint.",
     "no_times": "No phrase times. Make again to get times, the player and speakers.",
+    "audio_saved": "Audio saved · {{size}}",
+    "audio_delete": "Delete audio",
+    "audio_deleted": "Saved audio deleted. The text stays.",
+    "audio_delete_failed": "Could not delete the audio. Try again.",
     "one_of_many": "This is the text of the last video only. The others are in the folder.",
     "origin": {
       "local": "Speech was transcribed on this computer: the sound was not sent anywhere.",

@@ -74,12 +74,15 @@ struct HostState {
 /// every function that spawns yt-dlp for a URL source.
 pub struct HostGate {
     state: Mutex<HashMap<String, HostState>>,
+    /// Hosts that refused a download the job can do without, and what they said.
+    refused_optional: Mutex<HashMap<String, &'static str>>,
 }
 
 impl Default for HostGate {
     fn default() -> Self {
         Self {
             state: Mutex::new(HashMap::new()),
+            refused_optional: Mutex::default(),
         }
     }
 }
@@ -132,6 +135,19 @@ impl HostGate {
                 _ = tokio::time::sleep(sleep_dur) => {}
             }
         }
+    }
+
+    /// Stops optional downloads from `host` until the app is restarted. No
+    /// cooldown: requests a job needs are not held back.
+    pub fn refuse_optional(&self, host: &str, said: &'static str) {
+        let mut refused = self.refused_optional.lock().unwrap_or_else(|p| p.into_inner());
+        refused.insert(host.to_string(), said);
+    }
+
+    /// What `host` said when it refused an optional download, if it did.
+    pub fn optional_refused(&self, host: &str) -> Option<&'static str> {
+        let refused = self.refused_optional.lock().unwrap_or_else(|p| p.into_inner());
+        refused.get(host).copied()
     }
 
     /// Update host state based on the result of the yt-dlp run.

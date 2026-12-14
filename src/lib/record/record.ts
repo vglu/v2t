@@ -29,6 +29,8 @@ export type RecordDoc = {
   madeBy: string;
   hasTimes: boolean;
   durationMs: number | null;
+  /** Size of the saved audio copy; `null` when the record keeps none. */
+  audioBytes?: number | null;
   speakers: RecordSpeaker[];
   phrases: RecordPhrase[];
   paragraphs: RecordParagraph[];
@@ -69,4 +71,20 @@ export function recordClipboardText(
   lostLabel: string,
 ) {
   return call<string>("record_clipboard_text", { recordId, stamps, speakerLabel, lostLabel });
+}
+
+/** Removes the sound a record keeps; its text and times stay. */
+export function deleteRecordAudio(recordId: string) {
+  return call<void>("delete_record_audio", { recordId });
+}
+
+/** "52 MB" in the words of the language, counted as the file manager counts. */
+export function fileSize(bytes: number, language: string) {
+  const big = bytes >= 1024 * 1024;
+  const value = bytes / (big ? 1024 * 1024 : 1024);
+  return new Intl.NumberFormat(language, {
+    style: "unit",
+    unit: big ? "megabyte" : "kilobyte",
+    maximumFractionDigits: big && value < 10 ? 1 : 0,
+  }).format(value);
 }

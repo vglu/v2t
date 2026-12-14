@@ -162,6 +162,7 @@ mod tests {
             n_tracks: 1,
             bytes_on_disk: 0,
             video_for_brief: video.map(|v| v.to_string_lossy().into_owned()),
+            kept_video: None,
         }
     }
 

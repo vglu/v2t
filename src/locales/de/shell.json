@@ -389,6 +389,10 @@
     "place_not_found": "Diese Stelle ließ sich im Text nicht finden.",
     "language_hint": "Der Text sieht nicht nach der für diese Aufnahme gewählten Sprache aus ({{language}}). Prüfen Sie ihn: Das ist nur ein Hinweis.",
     "no_times": "Keine Satzzeiten. Neu erstellen, um Zeiten, den Player und die Sprecher zu erhalten.",
+    "audio_saved": "Audio gespeichert · {{size}}",
+    "audio_delete": "Audio löschen",
+    "audio_deleted": "Gespeichertes Audio gelöscht. Der Text bleibt.",
+    "audio_delete_failed": "Das Audio ließ sich nicht löschen. Versuchen Sie es noch einmal.",
     "one_of_many": "Das ist nur der Text des letzten Videos. Die anderen liegen im Ordner.",
     "origin": {
       "local": "Die Sprache wurde auf diesem Computer in Text umgewandelt: Der Ton wurde nirgendwohin gesendet.",

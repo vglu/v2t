@@ -10,6 +10,8 @@ import {
 import { paragraphAt } from "../../lib/briefResult";
 import { LazyBoundary, RecordTranscript } from "../../lazyScreens";
 import {
+  deleteRecordAudio,
+  fileSize,
   findRecord,
   type FoundRecord,
   recordClipboardText,
@@ -95,6 +97,40 @@ function Sheet({ text, jump }: { text: string; jump?: Jump }) {
 }
 
 const written = ({ name, host }: ServiceLabel) => (host ? `${name} (${host})` : name);
+
+/** "Audio saved · 52 MB · Delete audio" of a record that keeps its sound. */
+function SavedAudio({ recordId, bytes }: { recordId: string; bytes: number }) {
+  const { t, i18n } = useTranslation("shell");
+  const [state, setState] = useState<"busy" | "deleted" | "failed">();
+  const line = useRef<HTMLParagraphElement>(null);
+  // The button is gone with the audio: the focus stays where it was.
+  useEffect(() => {
+    if (state === "deleted") line.current?.focus();
+  }, [state]);
+  function remove() {
+    setState("busy");
+    deleteRecordAudio(recordId).then(
+      () => setState("deleted"),
+      () => setState("failed"),
+    );
+  }
+  return (
+    <p className="record-note" data-testid="record-audio" role="status" tabIndex={-1} ref={line}>
+      {state === "deleted" ? (
+        t("result.audio_deleted")
+      ) : (
+        <>
+          {t("result.audio_saved", { size: fileSize(bytes, i18n.language) })}
+          {" · "}
+          <button type="button" className="text-link" disabled={state === "busy"} onClick={remove}>
+            {t("result.audio_delete")}
+          </button>
+          {state === "failed" ? ` ${t("result.audio_delete_failed")}` : null}
+        </>
+      )}
+    </p>
+  );
+}
 
 type Props = {
   item: QueueItem;
@@ -446,6 +482,9 @@ export function ResultText({
         <p className="record-note" data-testid="text-no-times">
           {t("result.no_times")}
         </p>
+      ) : null}
+      {record?.audioBytes != null ? (
+        <SavedAudio key={record.id} recordId={record.id} bytes={record.audioBytes} />
       ) : null}
       {record ? (
         <LazyBoundary>

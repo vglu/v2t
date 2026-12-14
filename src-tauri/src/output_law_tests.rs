@@ -415,7 +415,8 @@ fn subtitles(
         "en",
         &subs_probe(label),
     )
-    .unwrap();
+    .unwrap()
+    .0;
     match outcome {
         ProcessQueueItemOutcome::Done {
             transcript_path, ..
@@ -2121,13 +2122,26 @@ fn fake_subtitle_yt_dlp(env: &Env, fail_metadata: bool, multiple: bool) -> PathB
     #[cfg(windows)]
     let (name, script) = ("fake-yt-dlp.cmd", r#"@echo off
 setlocal
+rem %0 moves with shift, so the folder is kept first.
+set "HERE=%~dp0"
 :args
 if "%~1"=="" exit /b 2
 if "%~1"=="--flat-playlist" goto metadata
 if "%~1"=="--dump-json" goto probe
 if "%~1"=="--write-subs" goto subs
+if "%~1"=="-f" goto audio
 shift
 goto args
+:audio
+if "%~1"=="" exit /b 2
+if "%~1"=="-o" goto save
+shift
+goto audio
+:save
+>>"%HERE%audio-calls.txt" echo asked
+echo [download] 100.0%% of 1.00KiB in 00:00:01
+for %%F in ("%~2") do copy /y "%HERE%sound.wav" "%%~dpFaudio.wav" >nul
+exit /b %errorlevel%
 :metadata
 echo {"_type":"playlist","entries":[{"id":"one"},{"id":"two"}]}
 exit /b 0
@@ -2155,6 +2169,17 @@ while [ "$#" -gt 0 ]; do
     --flat-playlist) echo '{"_type":"playlist","entries":[{"id":"one"},{"id":"two"}]}'; exit 0 ;;
     --dump-json) echo '{"id":"one","title":"First","subtitles":{"en":[{"ext":"srt"}]}}'; echo '{"id":"two","subtitles":{"en":[{"ext":"srt"}]}}'; exit 0 ;;
     --write-subs) shift; break ;;
+    -f)
+      echo asked >> "$(dirname "$0")/audio-calls.txt"
+      echo '[download] 100.0% of 1.00KiB in 00:00:01'
+      while [ "$#" -gt 0 ]; do
+        if [ "$1" = "-o" ]; then
+          cp "$(dirname "$0")/sound.wav" "$(dirname "$2")/audio.wav"
+          exit $?
+        fi
+        shift
+      done
+      exit 2 ;;
   esac
   shift
 done
@@ -2509,7 +2534,8 @@ fn subtitle_txt_has_no_markup_and_vtt_keeps_it() {
             "en",
             &subs_probe("Talk"),
         )
-        .unwrap();
+        .unwrap()
+        .0;
         let ProcessQueueItemOutcome::Done {
             transcript_path, ..
         } = outcome
@@ -2813,4 +2839,126 @@ async fn a_probe_without_usable_subtitles_still_tells_the_title() {
     ).await.unwrap();
     assert!(outcome.is_none(), "{outcome:?}");
     assert_eq!(seen.as_deref(), Some("First"));
+}
+
+/// Card 150: one window job whose text comes from site subtitles.
+async fn subtitle_job(
+    env: &Env,
+    records: Option<std::sync::Arc<crate::record_store::Records>>,
+) -> Option<ProcessQueueItemOutcome> {
+    subtitle_job_on(env, &quiet(), records).await
+}
+
+async fn subtitle_job_on(
+    env: &Env,
+    sink: &SinkHandle,
+    records: Option<std::sync::Arc<crate::record_store::Records>>,
+) -> Option<ProcessQueueItemOutcome> {
+    let yt = env.root.join(if cfg!(windows) { "fake-yt-dlp.cmd" } else { "fake-yt-dlp" });
+    let mut settings = env.settings("{title}.{ext}");
+    settings.use_subtitles_when_available = true;
+    settings.subtitle_priority_langs = vec!["en".into()];
+    // The app finds ffmpeg beside itself; a test names the one on PATH.
+    settings.ffmpeg_path = which::which("ffmpeg").ok().map(|p| p.to_string_lossy().into_owned());
+    try_resolved_subs_fast_path(
+        &env.window().recording(records), sink, "row", 1,
+        "https://www.youtube.com/watch?v=one", "url", "Video", DATE,
+        &settings, &env.out, yt.to_str(), None, &CancellationToken::new(), None, None,
+        &mut None,
+    )
+    .await
+    .unwrap()
+}
+
+fn audio_requests(env: &Env) -> usize {
+    fs::read_to_string(env.root.join("audio-calls.txt")).map_or(0, |t| t.lines().count())
+}
+
+#[tokio::test]
+async fn a_link_with_site_subtitles_keeps_its_downloaded_audio() {
+    use crate::record_audio::tests::{probe, tool, write_wav};
+    let (Some(_), Some(ffprobe)) = (tool("ffmpeg"), tool("ffprobe")) else {
+        return;
+    };
+    let env = Env::new("subs-audio");
+    fake_subtitle_yt_dlp(&env, false, false);
+    write_wav(&env.root.join("sound.wav"), 2_000);
+    let data = tempfile::tempdir().unwrap();
+    let records = std::sync::Arc::new(crate::record_store::Records::open(data.path(), data.path()));
+
+    let outcome = subtitle_job(&env, Some(records.clone())).await;
+
+    assert!(matches!(outcome, Some(ProcessQueueItemOutcome::Done { .. })), "{outcome:?}");
+    assert_eq!(audio_requests(&env), 1);
+    let store = records.store().unwrap();
+    let doc = store.read(&store.list("row").unwrap()[0].id).unwrap();
+    assert_eq!(doc.made_by, "subtitles");
+    assert!(doc.phrases[0].text.contains("First video"));
+    assert!(doc.audio_bytes.is_some());
+    let audio = data.path().join("records").join(&doc.id).join("audio.m4a");
+    let (stream, seconds) = probe(&ffprobe, &audio);
+    assert_eq!(stream, "aac,16000,1");
+    assert!((seconds - 2.0).abs() <= 0.1, "{seconds}");
+}
+
+#[tokio::test]
+async fn a_failed_audio_download_leaves_the_subtitle_job_done() {
+    let env = Env::new("subs-audio-fail");
+    // No `sound.wav`: the request for the audio fails.
+    fake_subtitle_yt_dlp(&env, false, false);
+    let data = tempfile::tempdir().unwrap();
+    let records = std::sync::Arc::new(crate::record_store::Records::open(data.path(), data.path()));
+
+    let outcome = subtitle_job(&env, Some(records.clone())).await;
+
+    assert!(matches!(outcome, Some(ProcessQueueItemOutcome::Done { .. })), "{outcome:?}");
+    let store = records.store().unwrap();
+    let doc = store.read(&store.list("row").unwrap()[0].id).unwrap();
+    assert_eq!(doc.audio_bytes, None);
+}
+
+/// REST keeps no records, so it asks the site for nothing more than before.
+#[tokio::test]
+async fn a_job_without_records_downloads_no_audio() {
+    let env = Env::new("subs-audio-rest");
+    fake_subtitle_yt_dlp(&env, false, false);
+
+    let outcome = subtitle_job(&env, None).await;
+
+    assert!(matches!(outcome, Some(ProcessQueueItemOutcome::Done { .. })), "{outcome:?}");
+    assert_eq!(audio_requests(&env), 0);
+}
+
+/// The last progress of a finished job says it is done, not how far the audio got.
+#[tokio::test]
+async fn done_is_the_last_progress_after_the_audio_download() {
+    use crate::record_audio::tests::{tool, write_wav};
+    if tool("ffmpeg").is_none() {
+        return;
+    }
+    let env = Env::new("subs-audio-done");
+    fake_subtitle_yt_dlp(&env, false, false);
+    write_wav(&env.root.join("sound.wav"), 500);
+    let data = tempfile::tempdir().unwrap();
+    let records = std::sync::Arc::new(crate::record_store::Records::open(data.path(), data.path()));
+    let phases = std::sync::Arc::new(Phases::default());
+    let sink: SinkHandle = phases.clone();
+
+    subtitle_job_on(&env, &sink, Some(records)).await;
+
+    let seen = phases.0.lock().unwrap().clone();
+    assert!(seen.iter().any(|p| p == "yt-dlp-record-audio"), "{seen:?}");
+    assert_eq!(seen.last().map(String::as_str), Some("done"), "{seen:?}");
+    assert_eq!(seen.iter().filter(|p| *p == "done").count(), 1, "{seen:?}");
+}
+
+#[derive(Default)]
+struct Phases(std::sync::Mutex<Vec<String>>);
+
+impl crate::progress::ProgressSink for Phases {
+    fn emit(&self, event: JobEvent) {
+        if let JobEvent::QueueJobProgress(progress) = event {
+            self.0.lock().unwrap().push(progress.phase);
+        }
+    }
 }

@@ -50,6 +50,7 @@ let lookup: () => unknown = () => "rec-1";
 let writeText = vi.fn(async (_text: string) => {});
 let scrolled: Element[] = [];
 let refused = false;
+let deleteRefused = false;
 
 const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 30)));
 
@@ -62,6 +63,7 @@ beforeEach(() => {
   writeText = vi.fn(async (_text: string) => {});
   scrolled = [];
   refused = false;
+  deleteRefused = false;
   localStorage.clear();
   Element.prototype.scrollIntoView = function (this: Element) {
     scrolled.push(this);
@@ -78,6 +80,7 @@ beforeEach(() => {
       if (refused) throw "Saved records could not be opened.";
       return (args as { stamps: boolean }).stamps ? "[00:00:00] stamped" : "plain";
     }
+    if (cmd === "delete_record_audio" && deleteRefused) throw "delete audio: in use";
     return null;
   });
 });
@@ -509,5 +512,64 @@ describe("the word for a speaker without a name", () => {
     expect(sheet()).toHaveTextContent("Говорящий 2");
     const asked = invoked.find((call) => call.cmd === "record_clipboard_text")!;
     expect(asked.args).toMatchObject({ speakerLabel: "Говорящий {n}" });
+  });
+});
+
+describe("the saved audio of a record (card 150)", () => {
+  afterEach(async () => {
+    await act(async () => {
+      await i18n.changeLanguage("en");
+    });
+  });
+  const line = () => screen.queryByTestId("record-audio");
+  const remove = () => screen.getByRole("button", { name: "Delete audio" });
+
+  it("shows its size and deletes it, the text stays", async () => {
+    doc = record(3, 0, { audioBytes: 52 * 1024 * 1024 + 200_000 });
+    await open();
+    expect(line()).toHaveTextContent("Audio saved · 52 MB");
+
+    fireEvent.click(remove());
+    await settle();
+
+    expect(invoked).toContainEqual({ cmd: "delete_record_audio", args: { recordId: "rec-1" } });
+    expect(line()).toHaveTextContent("Saved audio deleted. The text stays.");
+    expect(line()).toHaveFocus();
+    expect(screen.queryByRole("button", { name: "Delete audio" })).toBeNull();
+    expect(sheet()).toHaveTextContent("[00:02:00]");
+    expect(sheet()).toHaveTextContent("Phrase number 3.");
+  });
+
+  it("names a small size in KB and keeps the button when deleting fails", async () => {
+    doc = record(1, 0, { audioBytes: 40 * 1024 });
+    deleteRefused = true;
+    await open();
+    expect(line()).toHaveTextContent("Audio saved · 40 kB");
+
+    fireEvent.click(remove());
+    await settle();
+
+    expect(line()).toHaveTextContent("Could not delete the audio. Try again.");
+    expect(remove()).toBeEnabled();
+  });
+
+  it("is not mentioned on a record without audio", async () => {
+    await open();
+    expect(line()).toBeNull();
+  });
+
+  it("is told in the words and units of the language", async () => {
+    await act(async () => {
+      await i18n.changeLanguage("ru");
+    });
+    doc = record(1, 0, { audioBytes: 52 * 1024 * 1024 });
+    render(<QueuePanel settings={settings} readinessComplete={true} />);
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: /first/ }));
+    await settle();
+    await settle();
+
+    expect(line()).toHaveTextContent(/Звук сохранён · 52\sМБ/);
+    expect(screen.getByRole("button", { name: "Удалить звук" })).toBeInTheDocument();
   });
 });

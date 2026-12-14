@@ -79,6 +79,18 @@ impl Env {
     /// `timed: false`: recognition gave no phrase times, so no record is made
     /// (in-app recognition, untimed subtitles).
     async fn run_with(&self, law: &OutputLaw, item: &str, timed: bool) -> PathBuf {
+        self.run_job(law, item, timed, None, None).await
+    }
+
+    /// `audio` and `kept_video` as the stage of a window job hands them over.
+    async fn run_job(
+        &self,
+        law: &OutputLaw,
+        item: &str,
+        timed: bool,
+        audio: Option<record_audio::AudioSource<'_>>,
+        kept_video: Option<&str>,
+    ) -> PathBuf {
         let server = MockServer::always(Reply::ok(
             r#"{"text":"Hello there. Hi.",
                 "words":[{"word":"Hello","start":0.0,"end":0.4},
@@ -130,6 +142,8 @@ impl Env {
             decode_plan: Some(&decode_plan),
             runs: &outcome.asr_decode_runs,
             duration_ms: wav_duration_ms(&self.wav()),
+            kept_video,
+            audio,
         };
         publish_recognized_track(law, &sink, plan, facts, recognized, None, None, |t| async {
             Ok(t)
@@ -138,6 +152,66 @@ impl Env {
         .unwrap();
         txt
     }
+}
+
+/// Card 150: the step a window job publishes through keeps the audio of the WAV
+/// recognition heard, and the path of the kept video.
+#[tokio::test]
+async fn a_window_job_keeps_the_audio_of_its_wav_and_the_kept_video() {
+    use crate::record_audio::tests::{probe, tool, write_wav};
+    let (Some(ffmpeg), Some(ffprobe)) = (tool("ffmpeg"), tool("ffprobe")) else {
+        return;
+    };
+    let env = Env::new();
+    write_wav(&env.wav(), 3_000);
+    let video = env.dir.path().join("meeting.mp4");
+    fs::write(&video, b"video").unwrap();
+    let records = env.records();
+    let cancel = CancellationToken::new();
+    let wav = env.wav();
+    let copy = record_audio::AudioSource {
+        input: &wav,
+        ffmpeg: &ffmpeg,
+        run: &audio_save::SystemFfmpeg,
+        cancel: &cancel,
+    };
+
+    env.run_job(&env.law(Some(records.clone())), "row-1", true, Some(copy), video.to_str()).await;
+
+    let doc = env.doc(&records);
+    assert!(doc.audio_bytes.is_some(), "{:?}", env.journal.0.lock().unwrap());
+    let audio = env.dir.path().join("local").join("records").join(&doc.id).join("audio.m4a");
+    let (stream, seconds) = probe(&ffprobe, &audio);
+    assert_eq!(stream, "aac,16000,1");
+    assert!((seconds - 3.0).abs() <= 0.1, "{seconds}");
+    assert_eq!(
+        env.value("SELECT kept_video_path FROM records").as_deref(),
+        video.to_str()
+    );
+}
+
+/// A failed encode is the record's loss, never the job's.
+#[tokio::test]
+async fn a_window_job_succeeds_when_the_audio_cannot_be_made() {
+    let env = Env::new();
+    let records = env.records();
+    let cancel = CancellationToken::new();
+    let wav = env.wav();
+    let copy = record_audio::AudioSource {
+        input: &wav,
+        ffmpeg: Path::new("no-such-ffmpeg"),
+        run: &audio_save::SystemFfmpeg,
+        cancel: &cancel,
+    };
+
+    let txt =
+        env.run_job(&env.law(Some(records.clone())), "row-1", true, Some(copy), None).await;
+
+    assert!(txt.is_file());
+    let doc = env.doc(&records);
+    assert_eq!(doc.audio_bytes, None);
+    let lines = env.journal.record_lines();
+    assert!(lines.iter().any(|l| l.contains("no saved audio")), "{lines:?}");
 }
 
 #[tokio::test]
@@ -308,6 +382,8 @@ impl Env {
             decode_plan: Some(&decode_plan),
             runs: &runs,
             duration_ms: Some(30_000),
+            kept_video: None,
+            audio: None,
         };
         let recognized = Recognized {
             transcript,
@@ -397,6 +473,8 @@ impl Env {
             decode_plan: Some(&decode_plan),
             runs: &outcome.asr_decode_runs,
             duration_ms: wav_duration_ms(&self.wav()),
+            kept_video: None,
+            audio: None,
         };
         publish_recognized_track(&law, &sink, plan, facts, recognized, None, None, |t| async {
             Ok(t)
@@ -805,6 +883,9 @@ fn the_transcribe_stage_publishes_through_the_tested_step() {
     let stage = &stage[..stage.find("\npub async fn ").unwrap()];
     assert!(stage.contains("publish_recognized_track("));
     assert!(stage.contains("cues: outcome.record_cues.take(),"));
+    // Card 150: the copy is made of the WAV recognition heard.
+    assert!(stage.contains("audio: Some(record_audio::AudioSource {"));
+    assert!(stage.contains("input: wav_path,"));
     // Card 147: a job with a record asks for times; `law.records()` is `None` for REST.
     assert!(stage.contains("let keep_timings = asks_for_times(&law);"));
     assert!(stage.contains(".map(|plan| plan.keeping_timings(keep_timings));"));

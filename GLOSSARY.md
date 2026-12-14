@@ -138,6 +138,7 @@ Design: `docs/adr/0010-record-store-is-the-source-of-truth.md`, `docs/adr/0011-s
   automatic snapshots before large changes, and ones the user saves. Restoring makes a new revision.
 - **Audio copy** — the compact sound of a record kept in the record store (AAC in `.m4a`), made from
   the same audio the recognition heard.
+  A text that came from site subtitles had no recognition: the audio of its link is downloaded for it.
 - **Playback copy** — a converted copy of a local original the app window cannot play (for example
   AVI). The original is never changed.
 - **Export** (выгрузить) — writing the current text to a file the user picks: TXT, SRT, VTT, JSON.

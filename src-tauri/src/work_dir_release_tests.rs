@@ -41,6 +41,7 @@ fn artifact(path: &Path) -> AcquiredArtifact {
         n_tracks: 0,
         bytes_on_disk: 0,
         video_for_brief: None,
+        kept_video: None,
     }
 }
 
