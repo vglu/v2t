@@ -15,6 +15,8 @@ import {
   fileSize,
   findRecord,
   type FoundRecord,
+  locateRecordMedia,
+  makePlaybackCopy,
   openRecordMedia,
   recordClipboardText,
   type RecordDoc,
@@ -33,6 +35,7 @@ import {
 import type { QueueItem } from "../../types/queue";
 import type { AppSettings } from "../../types/settings";
 import { plainPath } from "../../lib/plainPath";
+import { isProbablyMac } from "../../lib/platform";
 
 /** Paragraphs added to the page at a time, so a long text does not hold it up. */
 const BATCH = 60;
@@ -57,57 +60,165 @@ type Opened = {
   media: Media | null;
   /** There was a file, but the window could not play it. */
   broken?: boolean;
+  /** A copy that can be played is being made. */
+  preparing?: boolean;
+  /** The original was moved or changed. */
+  moved?: boolean;
 };
 
-/** Asks Rust what the record may play. A picture that does not play gives way
- * to the sound alone (card 152 will make a copy that does). */
+/** WKWebView on macOS does not open MKV: no need to wait for its error. */
+function containerUnknown(path: string) {
+  return (
+    isProbablyMac() &&
+    /\.mkv$/i.test(path) &&
+    !document.createElement("video").canPlayType("video/x-matroska")
+  );
+}
+
+/** Asks Rust what the record may play. What does not play gets a copy made
+ * that does (card 152); failing that, a picture gives way to the sound alone. */
 function useRecordMedia(recordId: string | undefined) {
   const [ask, setAsk] = useState({ of: recordId, turn: 0, soundOnly: false });
   const [opened, setOpened] = useState<Opened>();
+  const [saved, setSaved] = useState<{ of: string; bytes: number | null }>();
   const soundOnly = ask.of === recordId && ask.soundOnly;
   const { turn } = ask;
   // Raised when the sound is let go: an answer asked before then is out of date.
   const epoch = useRef(0);
+  // The record on the screen: a copy of another one that ends late says nothing.
+  const shown = useRef(recordId);
+  shown.current = recordId;
+  // Each kind of file is given one copy; none after "Delete audio".
+  const tried = useRef(new Set<string>());
+  const unwanted = useRef<string>(undefined);
+
+  /** `null`: no copy was made. */
+  const makeCopy = useCallback(async (id: string, from: string, withoutPicture: boolean) => {
+    const key = `${id}:${from}`;
+    if (unwanted.current === id || tried.current.has(key)) return null;
+    tried.current.add(key);
+    const asked = epoch.current;
+    try {
+      const made = await makePlaybackCopy(id, withoutPicture);
+      if (made && asked === epoch.current) setSaved({ of: id, bytes: made.savedBytes });
+      return made;
+    } catch {
+      return null;
+    }
+  }, []);
+
   useEffect(() => {
     if (!recordId) return;
     let current = true;
     const asked = epoch.current;
-    const keep = (media: Media | null) => {
-      if (current && asked === epoch.current) {
-        setOpened({ of: recordId, media, broken: soundOnly && !media });
-      }
+    const late = () => !current || asked !== epoch.current;
+    const show = (next: Omit<Opened, "of">) => {
+      if (!late()) setOpened({ of: recordId, ...next });
     };
-    void openRecordMedia(recordId, soundOnly)
-      .then(async (found) => {
-        if (!found) return keep(null);
-        const { convertFileSrc } = await import("@tauri-apps/api/core");
-        const src = convertFileSrc(found.path);
-        keep({ src, kind: found.kind, copy: found.from === "copy" });
-      })
-      .catch(() => keep(null));
+    void (async () => {
+      let found = await openRecordMedia(recordId, soundOnly);
+      let moved = Boolean(found?.originalMissing);
+      if (found && !late() && (found.wantsCopy || containerUnknown(found.path))) {
+        show({ media: null, preparing: true, moved });
+        const made = await makeCopy(recordId, found.from, false);
+        if (made) {
+          // The answer before it may be gone: what there is now is asked for.
+          found = await openRecordMedia(recordId, soundOnly || made.soundOnly);
+          moved = Boolean(found?.originalMissing);
+        }
+      }
+      if (!found) return show({ media: null, broken: soundOnly, moved });
+      const { convertFileSrc } = await import("@tauri-apps/api/core");
+      const copy = found.from === "copy" || found.from === "playback";
+      show({
+        media: { src: convertFileSrc(found.path), kind: found.kind, copy, from: found.from },
+        moved,
+      });
+    })().catch((e) => {
+      const moved = String(e).startsWith("record-original-missing");
+      show({ media: null, broken: soundOnly && !moved, moved });
+    });
     return () => {
       current = false;
     };
-  }, [recordId, soundOnly, turn]);
+  }, [recordId, soundOnly, turn, makeCopy]);
 
   const own = opened && opened.of === recordId ? opened : undefined;
-  // Sound that failed has nothing to give way to.
-  const picture = own?.media?.kind === "video";
+  const media = own?.media;
   const failed = useCallback(() => {
-    if (!recordId) return;
-    if (soundOnly || !picture) setOpened({ of: recordId, media: null, broken: true });
-    else setAsk((before) => ({ of: recordId, turn: before.turn + 1, soundOnly: true }));
-  }, [recordId, soundOnly, picture]);
+    if (!recordId || !media) return;
+    const picture = media.kind === "video";
+    const giveUp = () => {
+      // Sound that failed has nothing to give way to.
+      if (soundOnly || !picture) setOpened({ of: recordId, media: null, broken: true });
+      else setAsk((before) => ({ of: recordId, turn: before.turn + 1, soundOnly: true }));
+    };
+    // The saved audio is what the others give way to.
+    if (media.from === "copy") return giveUp();
+    const asked = epoch.current;
+    // Lets go of the file, which the copy may replace.
+    setOpened({ of: recordId, media: null, preparing: true, moved: own?.moved });
+    void makeCopy(recordId, media.from ?? "original", media.from === "playback" && picture).then((made) => {
+      if (shown.current !== recordId || asked !== epoch.current) return;
+      if (!made) return giveUp();
+      setAsk((before) => ({ of: recordId, turn: before.turn + 1, soundOnly: made.soundOnly }));
+    });
+  }, [recordId, soundOnly, media, own?.moved, makeCopy]);
+
   // An original plays on: "Delete audio" removes only the store's copy.
-  const original = own?.media?.copy === false;
+  const original = media?.copy === false;
   /** Before the sound is deleted: the element must not hold it. */
   const release = useCallback(() => {
-    if (!recordId || original) return () => {};
+    if (!recordId) return () => {};
+    unwanted.current = recordId;
+    if (original) return () => {};
     epoch.current += 1;
     setOpened({ of: recordId, media: null });
     return () => setAsk((before) => ({ of: recordId, turn: before.turn + 1, soundOnly: false }));
   }, [recordId, original]);
-  return { media: own?.media ?? null, broken: Boolean(own?.broken), failed, release };
+  /** The original was found again: everything is asked anew. */
+  const again = useCallback(() => {
+    if (!recordId) return;
+    tried.current.clear();
+    setAsk((before) => ({ of: recordId, turn: before.turn + 1, soundOnly: false }));
+  }, [recordId]);
+  return {
+    media: media ?? null,
+    broken: Boolean(own?.broken),
+    preparing: Boolean(own?.preparing),
+    moved: Boolean(own?.moved),
+    savedBytes: saved && saved.of === recordId ? saved.bytes : undefined,
+    failed,
+    release,
+    again,
+  };
+}
+
+/** "The original file is not where it was. Locate file…" */
+function MovedOriginal({ recordId, onFound }: { recordId: string; onFound: () => void }) {
+  const { t } = useTranslation("shell");
+  const [state, setState] = useState<"busy" | "different" | "failed">();
+  function locate() {
+    setState("busy");
+    locateRecordMedia(recordId).then(
+      (found) => {
+        setState(undefined);
+        if (found) onFound();
+      },
+      (e) => setState(String(e).startsWith("record-different-file") ? "different" : "failed"),
+    );
+  }
+  return (
+    <p className="record-note record-partial" role="status">
+      {t("player.moved")}{" "}
+      <button type="button" className="text-link" disabled={state === "busy"} onClick={locate}>
+        {t("player.locate")}
+      </button>
+      {state === "different" || state === "failed" ? (
+        <span> {t(state === "different" ? "player.different" : "player.locate_failed")}</span>
+      ) : null}
+    </p>
+  );
 }
 
 /** A time mark of the summary that was pressed; `seq` tells two presses apart. */
@@ -306,6 +417,8 @@ export function ResultText({
   const record = missing && isOneOfMany(item) ? undefined : (found?.doc ?? undefined);
   const gone = missing && !record && found !== undefined;
   const sound = useRecordMedia(record?.id);
+  // A playback copy made on this screen changes what the record keeps.
+  const savedBytes = sound.savedBytes !== undefined ? sound.savedBytes : record?.audioBytes;
   useEffect(() => {
     if (record) onRecord?.(record);
   }, [record, onRecord]);
@@ -559,13 +672,21 @@ export function ResultText({
           {t("result.no_times")}
         </p>
       ) : null}
-      {record?.audioBytes != null ? (
+      {record && savedBytes != null ? (
         <SavedAudio
           key={record.id}
           recordId={record.id}
-          bytes={record.audioBytes}
+          bytes={savedBytes}
           onDelete={sound.release}
         />
+      ) : null}
+      {sound.preparing ? (
+        <p className="record-note" role="status">
+          {t("player.preparing")}
+        </p>
+      ) : null}
+      {record && sound.moved ? (
+        <MovedOriginal key={record.id} recordId={record.id} onFound={sound.again} />
       ) : null}
       {sound.broken ? (
         <p className="record-note record-partial" role="status">

@@ -439,6 +439,11 @@
     "hide_video": "Video ausblenden",
     "show_video": "Video einblenden",
     "cannot_play": "Diese Datei lässt sich hier nicht abspielen.",
+    "preparing": "Eine abspielbare Kopie wird erstellt…",
+    "moved": "Die Originaldatei liegt nicht mehr an ihrem Platz.",
+    "locate": "Datei suchen…",
+    "different": "Das ist eine andere Datei.",
+    "locate_failed": "Diese Datei ließ sich nicht übernehmen.",
     "play_from": "Ab {{time}} abspielen"
   },
   "summary": {

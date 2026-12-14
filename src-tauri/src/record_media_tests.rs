@@ -160,7 +160,9 @@ fn a_hard_link_and_a_missing_file_open_nothing() {
     let gone = env.file("gone.mp4");
     let id = env.record(Some(gone.clone()), None);
     fs::remove_file(gone).unwrap();
-    env.refused(&id);
+    // A file that is gone can be pointed at again (card 152).
+    let error = env.open(&id, false).expect_err("gone");
+    assert!(error.starts_with("record-original-missing"), "{error}");
 }
 
 #[cfg(windows)]

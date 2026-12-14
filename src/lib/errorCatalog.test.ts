@@ -162,6 +162,7 @@ const SAMPLES: Array<[string, "acquire" | "transcribe", string, string | null]> 
   ["HTTP Error 429: Too Many Requests", "acquire", "rateLimited", null],
   ["HTTP 403", "acquire", "siteRefused", null],
   ["transcript-missing: the file of this text is not there", "transcribe", "fileGone", null],
+  ["record-original-missing: the original file is not where it was", "transcribe", "fileGone", null],
   ["whisper-cli timed out after 600s", "transcribe", "unknown", "whisper-cli timed out after"],
   ["something nobody has seen", "transcribe", "unknown", null],
   ["", "acquire", "unknown", null],

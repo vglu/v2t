@@ -439,6 +439,11 @@
     "hide_video": "Hide video",
     "show_video": "Show video",
     "cannot_play": "This file cannot be played here.",
+    "preparing": "Preparing a copy that can be played…",
+    "moved": "The original file is not where it was.",
+    "locate": "Locate file…",
+    "different": "This is a different file.",
+    "locate_failed": "Could not take this file.",
     "play_from": "Play from {{time}}"
   },
   "summary": {

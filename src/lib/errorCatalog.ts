@@ -128,6 +128,12 @@ export const REFUSAL_CODE: Record<string, ErrorCode> = {
   "record-not-found": "recordNotFound",
   // Not shown: the screen of the record is then the text alone (card 151).
   "record-no-media": "fileGone",
+  "record-original-missing": "fileGone",
+  // Card 152; said by the screen of the record in its own words.
+  "record-copy-failed": "unknown",
+  "record-different-file": "fileGone",
+  "record-not-media": "fileGone",
+  "record-no-original": "fileGone",
   "records-unavailable": "recordsUnavailable",
   "transcript-missing": "fileGone",
   "transcript-too-large": "resultUnreadable",

@@ -84,6 +84,7 @@ mod queue_state_tests;
 mod record_audio;
 mod record_import;
 mod record_media;
+mod record_playback;
 mod record_store;
 mod record_text;
 #[cfg(test)]
@@ -907,6 +908,66 @@ async fn open_record_media(
     .map_err(|e| format!("records task: {e}"))?
 }
 
+/// Makes a copy of a record's media the window can play (see `record_playback`).
+#[tauri::command]
+async fn make_playback_copy(
+    app: tauri::AppHandle,
+    records: tauri::State<'_, Arc<Records>>,
+    record_id: String,
+    sound_only: Option<bool>,
+) -> Result<record_playback::Made, String> {
+    let settings = settings::load(&app)?;
+    let tool = |name: &str| {
+        deps::resolve_tool_path(settings.ffmpeg_path.as_deref(), name)
+            .ok_or_else(|| format!("record-copy-failed: {name} not found"))
+    };
+    record_playback::make_copy(
+        records.inner().clone(),
+        &record_id,
+        sound_only.unwrap_or(false),
+        &tool("ffmpeg")?,
+        &tool("ffprobe")?,
+    )
+    .await
+}
+
+/// "Locate file…": the system's dialog, opened here, picks the moved original of
+/// a record. `false` when the dialog was closed. No path comes from the window.
+#[tauri::command]
+async fn locate_record_media(
+    app: tauri::AppHandle,
+    records: tauri::State<'_, Arc<Records>>,
+    record_id: String,
+) -> Result<bool, String> {
+    let settings = settings::load(&app)?;
+    let ffprobe = deps::resolve_tool_path(settings.ffmpeg_path.as_deref(), "ffprobe");
+    let records = records.inner().clone();
+    let asked = record_id.clone();
+    let was = with_records(records.clone(), move |store| store.original_of(&asked))
+        .await?
+        .ok_or_else(|| record_playback::NO_ORIGINAL.to_string())?;
+    let dialog = tauri::async_runtime::spawn_blocking(move || {
+        use tauri_plugin_dialog::DialogExt;
+        let mut dialog = app
+            .dialog()
+            .file()
+            .add_filter("Media", scan::MEDIA_EXTENSIONS);
+        if let Some(window) = app.get_webview_window("main") {
+            dialog = dialog.set_parent(&window);
+        }
+        if let Some(folder) = record_playback::start_folder(&was.path) {
+            dialog = dialog.set_directory(folder);
+        }
+        dialog.blocking_pick_file()
+    });
+    let Some(picked) = dialog.await.map_err(|e| format!("file dialog: {e}"))? else {
+        return Ok(false);
+    };
+    let picked = picked.into_path().map_err(|e| format!("file dialog: {e}"))?;
+    record_playback::locate_original(records, &record_id, &picked, ffprobe.as_deref()).await?;
+    Ok(true)
+}
+
 /// A saved summary (`.brief.json`), to show and copy (see `brief_result`).
 #[tauri::command]
 async fn read_brief_result(
@@ -1193,6 +1254,8 @@ pub fn run() {
             read_record,
             record_clipboard_text,
             delete_record_audio,
+            make_playback_copy,
+            locate_record_media,
             open_record_media,
             read_brief_result,
             brief_result_clipboard,

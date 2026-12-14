@@ -439,6 +439,11 @@
     "hide_video": "Ocultar vídeo",
     "show_video": "Mostrar vídeo",
     "cannot_play": "Este arquivo não pode ser reproduzido aqui.",
+    "preparing": "Preparando uma cópia que possa ser reproduzida…",
+    "moved": "O arquivo original não está mais onde estava.",
+    "locate": "Localizar arquivo…",
+    "different": "Este é outro arquivo.",
+    "locate_failed": "Não foi possível usar este arquivo.",
     "play_from": "Reproduzir a partir de {{time}}"
   },
   "summary": {
