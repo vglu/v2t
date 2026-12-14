@@ -5,9 +5,11 @@
 //! keeps a record runs its recognition inside [`capture`], and every cue built
 //! from words notes them here. Outside `capture` nothing is kept.
 //!
-//! A cue is found again by its text and length: putting a chunk on the track
-//! timeline moves a cue but changes neither. A cue without a match (resumed
-//! from a checkpoint, cut to its chunk) simply has no words.
+//! A cue is found again by its text and its place on the track timeline. A
+//! decoding pass whose timeline is not the track's (a chunk, a re-decoded
+//! clip), or whose result may be thrown away (a retry), notes into its own
+//! [`capture`]; only the cues it really gave are then filed, by [`heard`] or
+//! [`redecoded`]. A cue without a match simply has no words.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -17,9 +19,11 @@ use crate::record_store::Word;
 use crate::timed_transcript::{extract_voice_speaker, TimedSegment, TimedWord};
 use crate::transcript_cleanup::{RecordCue, RecordCues};
 
-/// Word times relative to the start of their cue, by cue text and length.
+/// Word times relative to the start of their cue, by cue text, start and end.
 #[derive(Debug, Default)]
-pub(crate) struct WordLog(HashMap<(String, u64), Vec<Vec<Word>>>);
+pub(crate) struct WordLog(HashMap<Key, Vec<Word>>);
+
+type Key = (String, u64, u64);
 
 tokio::task_local! {
     static LOG: Arc<Mutex<WordLog>>;
@@ -50,24 +54,57 @@ pub(crate) fn note(cue: &TimedSegment, words: &[TimedWord]) {
                 )
             })
             .collect();
+        // A later note of the same cue is a later build of it: it replaces.
         log.0
-            .entry(key(&cue.text, cue.start_ms, cue.end_ms))
-            .or_default()
-            .push(relative);
+            .insert(key(&cue.text, cue.start_ms, cue.end_ms), relative);
     });
 }
 
-fn key(text: &str, start_ms: u64, end_ms: u64) -> (String, u64) {
+/// Files the cues of one chunk at `offset_ms`. Where chunks overlap, the first
+/// one keeps the cue, as the merge does, even when it has no words for it.
+pub(crate) fn heard(pass: WordLog, offset_ms: u64, cues: &[TimedSegment]) {
+    file(pass, offset_ms, cues, false);
+}
+
+/// Files the cues of a decode that replaced what was there.
+pub(crate) fn redecoded(pass: WordLog, offset_ms: u64, cues: &[TimedSegment]) {
+    file(pass, offset_ms, cues, true);
+}
+
+fn file(mut pass: WordLog, offset_ms: u64, cues: &[TimedSegment], replaces: bool) {
+    let _ = LOG.try_with(|log| {
+        let Ok(mut log) = log.lock() else { return };
+        for cue in cues {
+            let words = pass
+                .0
+                .remove(&key(&cue.text, cue.start_ms, cue.end_ms))
+                .unwrap_or_default();
+            let at = key(
+                &cue.text,
+                cue.start_ms.saturating_add(offset_ms),
+                cue.end_ms.saturating_add(offset_ms),
+            );
+            if replaces {
+                log.0.insert(at, words);
+            } else {
+                log.0.entry(at).or_insert(words);
+            }
+        }
+    });
+}
+
+fn key(text: &str, start_ms: u64, end_ms: u64) -> Key {
     (
         extract_voice_speaker(text).1.trim().to_string(),
-        end_ms.saturating_sub(start_ms),
+        start_ms,
+        end_ms,
     )
 }
 
 impl WordLog {
     /// The words of each cue on the track timeline, by index; empty where
     /// unknown.
-    pub(crate) fn words_for(mut self, cues: &RecordCues) -> Vec<Vec<Word>> {
+    pub(crate) fn words_for(self, cues: &RecordCues) -> Vec<Vec<Word>> {
         cues.cues
             .iter()
             .map(|cue| {
@@ -80,21 +117,17 @@ impl WordLog {
                 else {
                     return Vec::new();
                 };
-                let Some(found) = self.0.get_mut(&key(text, *start_ms, *end_ms)) else {
-                    return Vec::new();
-                };
-                // Equal cues are built in track order; the last one stays for a
-                // cue decoded twice (overlapping chunks).
-                let words = if found.len() > 1 {
-                    found.remove(0)
-                } else {
-                    found[0].clone()
-                };
-                words
+                self.0
+                    .get(&key(text, *start_ms, *end_ms))
                     .into_iter()
-                    .map(|(from, to, word)| (start_ms + from, start_ms + to, word))
+                    .flatten()
+                    .map(|(from, to, word)| (start_ms + from, start_ms + to, word.clone()))
                     .collect()
             })
             .collect()
     }
 }
+
+#[cfg(test)]
+#[path = "record_words_tests.rs"]
+mod tests;

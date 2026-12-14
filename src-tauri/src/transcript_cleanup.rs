@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
 use crate::pipeline::JOB_CANCELLED_MSG;
+use crate::word_log;
 use crate::timed_transcript::{
     collapse_hallucination_loops, collapse_loops_in, compute_asr_vad_quality_in,
     find_loop_spans_in, format_hms_secs, lost_loop_marker, merge_overlapping_spans,
@@ -913,14 +914,13 @@ async fn recover_lost_spans<D: RangeDecoder>(
                 attempts: LOOP_SPAN_MAX_RETRIES,
                 target: span,
             });
-            let answer = decoder
-                .decode_range(ClipRequest {
-                    from_ms: clip_from,
-                    to_ms: clip_to,
-                    span_index,
-                    attempt,
-                })
-                .await;
+            let (answer, words) = word_log::capture(decoder.decode_range(ClipRequest {
+                from_ms: clip_from,
+                to_ms: clip_to,
+                span_index,
+                attempt,
+            }))
+            .await;
             let clip = match answer {
                 Err(RangeAbort::Cancelled) => return Err(CleanupError::Cancelled),
                 Err(RangeAbort::Fatal(message)) => return Err(CleanupError::Fatal(message)),
@@ -934,6 +934,19 @@ async fn recover_lost_spans<D: RangeDecoder>(
                 }
             };
             if let Some(accepted) = accept_clip(clip, clip_from, span) {
+                // Card 145: only the cues the clip gave take its words.
+                let given: Vec<TimedSegment> = accepted
+                    .iter()
+                    .filter_map(|cue| match cue {
+                        Cue::Speech(segment) => Some(TimedSegment {
+                            start_ms: segment.start_ms.saturating_sub(clip_from),
+                            end_ms: segment.end_ms.saturating_sub(clip_from),
+                            ..segment.clone()
+                        }),
+                        Cue::Lost(_) => None,
+                    })
+                    .collect();
+                word_log::redecoded(words, clip_from, &given);
                 recovered = Some(accepted);
                 break;
             }

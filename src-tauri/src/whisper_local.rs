@@ -703,7 +703,7 @@ where
         if cancel.is_cancelled() {
             return Err(JOB_CANCELLED_MSG.to_string());
         }
-        let retry_result = retry().await;
+        let (retry_result, retry_words) = crate::word_log::capture(retry()).await;
         if cancel.is_cancelled() {
             return Err(JOB_CANCELLED_MSG.to_string());
         }
@@ -712,6 +712,7 @@ where
             Ok(Some((retried, retried_samples)))
                 if retry_preserves_first(&transcript, &retried) =>
             {
+                crate::word_log::redecoded(retry_words, 0, &retried.segments);
                 transcript = retried;
                 quality_samples = retried_samples;
                 selected_retry = true;
@@ -3218,5 +3219,58 @@ mod tests {
              00:00:03.900 --> 00:00:04.600\n<v Person 2>six.</v>\n\n\
              00:00:08.000 --> 00:00:09.500\n<v Person 2>seven eight</v>\n"
         );
+    }
+
+    // Card 145: the record's words come from the decode whose text is kept.
+    async fn words_after_an_anti_loop_retry(retry_keeps_the_text: bool) -> Vec<(u64, u64, String)> {
+        fn decode(split: u64, tail: &str) -> TimedTranscript {
+            // Once a segment has tokens, only tokens give segments their text.
+            let again: String = (0..if tail == "again and again." { 10 } else { 1 })
+                .map(|i| {
+                    let from = 2_000 + i * 500;
+                    let to = from + 500;
+                    format!(
+                        r#",{{"offsets":{{"from":{from},"to":{to}}},"text":" {tail}","tokens":[
+                            {{"text":" {tail}","offsets":{{"from":{from},"to":{to}}}}}]}}"#
+                    )
+                })
+                .collect();
+            let start = format!(
+                r#"{{"offsets":{{"from":0,"to":1000}},"text":" Start here.","tokens":[
+                    {{"text":" Start","offsets":{{"from":0,"to":{split}}}}},
+                    {{"text":" here.","offsets":{{"from":{split},"to":1000}}}}]}}"#
+            );
+            parse_whisper_json(&format!(r#"{{"transcription":[{start}{again}]}}"#), false).unwrap()
+        }
+        let cancel = CancellationToken::new();
+        let sink = quiet_sink();
+        let ((transcript, _, _), log) = crate::word_log::capture(async {
+            let first = decode(400, "again and again.");
+            finish_whisper_decode(first, Vec::new(), true, &cancel, &sink, "job", || async {
+                let tail = if retry_keeps_the_text { "then real words." } else { "again and again." };
+                Ok(Some((decode(600, tail), Vec::new())))
+            })
+            .await
+            .unwrap()
+        })
+        .await;
+        let cues = crate::transcript_cleanup::RecordCues::all_speech(&transcript.segments[..1]);
+        log.words_for(&cues).remove(0)
+    }
+
+    #[tokio::test]
+    async fn a_selected_retry_gives_its_words_and_a_rejected_one_does_not() {
+        let at = |words: &[(u64, u64, String)]| words.first().map(|w| w.1);
+        assert_eq!(at(&words_after_an_anti_loop_retry(true).await), Some(600));
+        assert_eq!(at(&words_after_an_anti_loop_retry(false).await), Some(400));
+    }
+
+    struct Quiet;
+    impl crate::progress::ProgressSink for Quiet {
+        fn emit(&self, _: crate::progress::JobEvent) {}
+    }
+
+    fn quiet_sink() -> SinkHandle {
+        std::sync::Arc::new(Quiet)
     }
 }

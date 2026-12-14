@@ -20,6 +20,7 @@ use crate::transcribe::{
 };
 use crate::transcript_cleanup::{ChunkBody, DecodedChunk};
 use crate::whisper_local;
+use crate::word_log::{self, WordLog};
 
 /// One chunk of the track.
 #[derive(Debug, Clone, PartialEq)]
@@ -368,6 +369,10 @@ pub(crate) async fn run_split<C: ChunkCutter, D: ChunkDecoder>(
 
         let checkpoint = profile.format.path(checkpoint_dir, index, export_webvtt);
         if let Some(resumed) = profile.format.read(&checkpoint, spec, export_webvtt)? {
+            // Card 145: its words are not saved, and no other chunk may give them.
+            if let ChunkBody::Timed(saved) = &resumed.chunk.body {
+                word_log::heard(WordLog::default(), resumed.chunk.start_ms, &saved.segments);
+            }
             runs.extend(resumed.runs);
             chunks.push(resumed.chunk);
             continue;
@@ -375,7 +380,9 @@ pub(crate) async fn run_split<C: ChunkCutter, D: ChunkDecoder>(
 
         let chunk_path = work_dir.join(profile.chunk_file.name(index));
         cutter.cut_chunk(spec, &chunk_path).await?;
-        let decode = decoder.decode_chunk(&chunk_path, spec).await?;
+        let (decode, words) =
+            word_log::capture(decoder.decode_chunk(&chunk_path, spec)).await;
+        let decode = decode?;
         if profile.after_stop == AfterStop::DropResult && cancel.is_cancelled() {
             return Err(JOB_CANCELLED_MSG.to_string());
         }
@@ -388,6 +395,7 @@ pub(crate) async fn run_split<C: ChunkCutter, D: ChunkDecoder>(
             runs: chunk_runs,
         } = decode;
         runs.extend(chunk_runs);
+        word_log::heard(words, spec.start_ms, &transcript.segments);
         chunks.push(DecodedChunk {
             start_ms: spec.start_ms,
             duration_ms: spec.duration_ms,
