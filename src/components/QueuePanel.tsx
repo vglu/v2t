@@ -730,8 +730,19 @@ export function QueuePanel({
         const loose = rows.filter((it) => !it.groupId && canStart(it));
         only = [...new Set([...loose.map((it) => it.id), ...added])];
       }
+      // A start from the add screen opens what it started: otherwise nothing on
+      // the screen shows that work has begun.
+      const fromAdd = !jobTake && !queue.getSnapshot().items.some((it) => it.id === choiceRef.current);
       // A running queue must not keep "Only add" waiting.
-      await startQueue(only, release);
+      await startQueue(only, (ids) => {
+        release();
+        // With more rows waiting the add screen stays: its list and switches are still of use.
+        const others = queue.getSnapshot().items.filter((it) => !ids.includes(it.id) && hasPendingWork(it));
+        const alone = ids.length === 1 && others.length === 0;
+        if (!fromAdd || !alone || !queue.getSnapshot().running) return;
+        const first = queue.getSnapshot().items.find((it) => it.id === ids[0]);
+        if (first) setChoice(first.groupId ? jobKey(first.groupId) : first.id);
+      });
     });
 
   const startJob = (ids: string[]) => oncePressed((release) => startQueue(ids, release));
@@ -949,7 +960,7 @@ export function QueuePanel({
    * row in no job that can start. */
   async function startQueue(
     only?: readonly string[],
-    launched?: () => void,
+    launched?: (ids: string[]) => void,
     change?: Change,
   ) {
     const current = queue.getSnapshot();
@@ -1019,7 +1030,7 @@ export function QueuePanel({
     if (queue.getSnapshot().running) {
       appendLog(t("msg.starting_queue", { count: pending.length }));
     }
-    launched?.();
+    launched?.(ids);
     const outcome = await run;
     appendLog(
       outcome.ok
