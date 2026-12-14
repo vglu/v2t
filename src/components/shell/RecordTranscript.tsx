@@ -165,15 +165,49 @@ const Paragraph = memo(function Paragraph(props: ParagraphProps) {
   );
 });
 
-/** Seen whole, under no bar: the scroll margins say how much the bars cover. */
+/** Between the bars: the scroll margins say how much they cover. */
+function freeView(element: HTMLElement) {
+  const area = scrollerOf(element)?.getBoundingClientRect();
+  const style = getComputedStyle(element);
+  return {
+    top: (area?.top ?? 0) + (parseFloat(style.scrollMarginTop) || 0),
+    bottom: (area?.bottom ?? window.innerHeight) - (parseFloat(style.scrollMarginBottom) || 0),
+  };
+}
+
+/** Seen whole, under no bar. */
 function inFreeView(element: HTMLElement) {
   const own = element.getBoundingClientRect();
   if (!own.height) return false;
-  const area = scrollerOf(element)?.getBoundingClientRect();
-  const style = getComputedStyle(element);
-  const top = (area?.top ?? 0) + (parseFloat(style.scrollMarginTop) || 0);
-  const bottom = (area?.bottom ?? window.innerHeight) - (parseFloat(style.scrollMarginBottom) || 0);
-  return own.top >= top && own.bottom <= bottom;
+  const free = freeView(element);
+  return own.top >= free.top && own.bottom <= free.bottom;
+}
+
+/** A piece of the text and where it stood on the screen. */
+type Place = { element: HTMLElement; top: number };
+
+/** The first line read under the bars: a phrase, else a paragraph without times. */
+function readingPlace(text: HTMLElement): Place | undefined {
+  let above: Place | undefined;
+  for (const element of text.querySelectorAll<HTMLElement>(".rt-para p, [data-phrase]")) {
+    const own = element.getBoundingClientRect();
+    if (!own.height) continue;
+    // Within a pixel: a place brought to the edge is not above it.
+    if (own.top >= freeView(element).top - 1) return { element, top: own.top };
+    above = { element, top: own.top };
+  }
+  // One piece longer than the view.
+  return above;
+}
+
+/** Scrolls so that the piece stands where it stood, never under a bar. */
+function putBack({ element, top }: Place) {
+  const own = element.getBoundingClientRect().top;
+  const by = own - (top < 0 ? top : Math.max(top, freeView(element).top));
+  if (Math.abs(by) < 1) return;
+  const area = scrollerOf(element);
+  if (area) area.scrollTop += by;
+  else window.scrollBy?.(0, by);
 }
 
 /** What scrolls the text: the nearest ancestor that does, else the window. */
@@ -265,6 +299,8 @@ export function RecordTranscript({ doc, jump, toolsSlot, media, playerSlot, onMe
       }),
     [player, blockOf],
   );
+  // Before anything was played there is no place to go back to.
+  const hearing = useSyncExternalStore(player.subscribe, () => player.phrase() !== null);
   // A video without a picture, or one hidden by its own button.
   const [sightless, setSightless] = useState<string>();
   const [videoOff, setVideoOff] = useState(false);
@@ -462,7 +498,51 @@ export function RecordTranscript({ doc, jump, toolsSlot, media, playerSlot, onMe
     go(event.shiftKey ? -1 : 1);
   }
 
+  // Hiding or showing the column or the video reflows the text: what is read
+  // stays where it is, and what is played stays in view while it is followed.
+  const held = useRef<Place>(undefined);
+  const last = useRef<Place>(undefined);
+  const playingElement = () =>
+    following.current && heard.current
+      ? scroller.current?.querySelector<HTMLElement>(`[data-phrase="${heard.current.phrase}"]`)
+      : null;
+  function holdPlace() {
+    const playing = playingElement();
+    if (playing && inFreeView(playing)) {
+      held.current = { element: playing, top: playing.getBoundingClientRect().top };
+      return;
+    }
+    // Nothing was scrolled since the last time: the same piece, though more
+    // text above it may have come into view.
+    const before = last.current;
+    held.current =
+      before?.element.isConnected &&
+      Math.abs(before.element.getBoundingClientRect().top - before.top) < 2
+        ? before
+        : scroller.current
+          ? readingPlace(scroller.current)
+          : undefined;
+  }
+  useLayoutEffect(() => {
+    const place = held.current;
+    if (!place) return;
+    held.current = undefined;
+    // The bars are measured again after the layout: put back once more then.
+    let frames = 2;
+    let frame = 0;
+    const put = () => {
+      putBack(place);
+      const playing = playingElement();
+      if (playing && !inFreeView(playing)) playing.scrollIntoView?.({ block: "center" });
+      last.current = { element: place.element, top: place.element.getBoundingClientRect().top };
+      if (frames-- > 0) frame = requestAnimationFrame(put);
+    };
+    put();
+    return () => cancelAnimationFrame(frame);
+  }, [hidden, videoOff]);
+
   function togglePanel() {
+    holdPlace();
     heights.current.clear();
     setHidden(!hidden);
     try {
@@ -480,12 +560,14 @@ export function RecordTranscript({ doc, jump, toolsSlot, media, playerSlot, onMe
   );
   const panel = speakers.size > 0;
   const column = (panel || video) && !hidden;
+  // Only a picture that is shown covers the text above which it stands.
+  const picture = video && column && !videoOff;
   // Under the video where there is room beside the text, else at the foot.
   const controls = media ? <PlayerControls player={player} durationMs={doc.durationMs} /> : null;
   const controlsInColumn = column && video && wide;
   const foot = media ? (
     <>
-      {playable && !follow ? (
+      {playable && !follow && hearing ? (
         <button type="button" className="rt-back" onClick={backToCurrent}>
           <span aria-hidden="true">↓ </span>
           {t("player.back_current")}
@@ -540,7 +622,10 @@ export function RecordTranscript({ doc, jump, toolsSlot, media, playerSlot, onMe
   );
 
   return (
-    <div ref={root} className={video ? "rt rt--video" : "rt"}>
+    <div
+      ref={root}
+      className={["rt", video && "rt--video", picture && "rt--picture"].filter(Boolean).join(" ")}
+    >
       {toolsSlot === undefined ? tools : toolsSlot && createPortal(tools, toolsSlot)}
       {jump && jumped < 0 ? (
         <p className="record-note record-partial" role="status">
@@ -579,7 +664,10 @@ export function RecordTranscript({ doc, jump, toolsSlot, media, playerSlot, onMe
                     }}
                   />
                   {video ? (
-                    <button type="button" className="rt-video-toggle" onClick={() => setVideoOff(!videoOff)}>
+                    <button type="button" className="rt-video-toggle" onClick={() => {
+                      holdPlace();
+                      setVideoOff(!videoOff);
+                    }}>
                       {t(videoOff ? "player.show_video" : "player.hide_video")}
                     </button>
                   ) : null}

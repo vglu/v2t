@@ -118,6 +118,8 @@ fn the_kept_video_of_a_link_is_played() {
     assert_eq!(env.opened(&id), ("video", "keptVideo", "talk.webm".into()));
 }
 
+/// The window seeks in a VBR MP3 by estimate, seconds off in a long file: the
+/// saved copy is played instead wherever the record has one.
 #[test]
 fn an_original_of_sound_stands_behind_the_saved_copy() {
     let env = Env::new();

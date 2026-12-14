@@ -193,6 +193,16 @@ describe("the player of a record", () => {
     expect(scrolled[scrolled.length - 1]).toBe(phrase(2));
   });
 
+  it("offers no way back before anything was played", async () => {
+    await open();
+    fireEvent.wheel(sheet());
+    expect(back()).toBeNull();
+    // Once something is heard, there is a place to go back to.
+    fireEvent.click(screen.getByRole("button", { name: "Play" }));
+    at(13);
+    expect(back()).not.toBeNull();
+  });
+
   it("plays a record without times, marking nothing", async () => {
     doc = record([null, null]);
     await open();

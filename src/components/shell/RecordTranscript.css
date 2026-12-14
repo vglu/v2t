@@ -240,15 +240,17 @@
 }
 
 /* A phrase brought into view is under neither the bars nor the player. */
+.rt-para p,
 .rt-para span[data-phrase] {
   scroll-margin-top: var(--result-bar);
   scroll-margin-bottom: 72px;
 }
 
 /* Narrow: the video stands above the text and covers it too. */
-.rt--video .rt-para span[data-phrase],
-.rt--video .rt-para mark,
-.rt--video .rt-para.rt-at {
+.rt--picture .rt-para p,
+.rt--picture .rt-para span[data-phrase],
+.rt--picture .rt-para mark,
+.rt--picture .rt-para.rt-at {
   scroll-margin-top: calc(var(--result-bar) + var(--rt-video));
 }
 
@@ -342,9 +344,10 @@
     max-height: max(120px, min(42vh, var(--rt-view) - var(--result-bar) - 150px));
   }
 
-  .rt--video .rt-para span[data-phrase],
-  .rt--video .rt-para mark,
-  .rt--video .rt-para.rt-at {
+  .rt--picture .rt-para p,
+  .rt--picture .rt-para span[data-phrase],
+  .rt--picture .rt-para mark,
+  .rt--picture .rt-para.rt-at {
     scroll-margin-top: var(--result-bar);
   }
 }
