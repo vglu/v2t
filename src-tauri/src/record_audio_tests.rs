@@ -106,7 +106,14 @@ impl Env {
 pub(crate) fn tool(name: &str) -> Option<PathBuf> {
     let found = which::which(name).ok();
     if found.is_none() {
-        eprintln!("skipped: no {name} on PATH");
+        // Written past the capture of the test runner: a skip must be seen.
+        use std::io::Write;
+        let test = std::thread::current();
+        let _ = writeln!(
+            std::io::stderr(),
+            "SKIPPED, not run: {} (no {name} on PATH)",
+            test.name().unwrap_or("a test")
+        );
     }
     found
 }

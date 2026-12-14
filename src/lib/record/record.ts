@@ -93,11 +93,34 @@ export function fileSize(bytes: number, language: string) {
 export type RecordMedia = {
   path: string;
   kind: "audio" | "video";
-  from: "original" | "keptVideo" | "copy";
+  from: "original" | "keptVideo" | "copy" | "playback";
+  /** A playback copy should be made before this is played. */
+  wantsCopy?: boolean;
+  /** The original was moved or changed. */
+  originalMissing?: boolean;
 };
 
 /** `soundOnly`: the window could not play the picture. Rejects when the record
  * has nothing to play. */
 export function openRecordMedia(recordId: string, soundOnly: boolean) {
   return call<RecordMedia | null>("open_record_media", { recordId, soundOnly });
+}
+
+/** Makes what the window can play of a record's media (card 152). `soundOnly`:
+ * the picture of an earlier copy did not play. */
+export function makePlaybackCopy(recordId: string, soundOnly: boolean) {
+  return call<{ soundOnly: boolean; savedBytes: number | null } | null>("make_playback_copy", {
+    recordId,
+    soundOnly,
+  });
+}
+
+/** "Locate file…": Rust asks for the moved original. `false`: nothing was picked. */
+export function locateRecordMedia(recordId: string) {
+  return call<boolean | null>("locate_record_media", { recordId });
+}
+
+/** The record was left: its playback copy is called off. */
+export function cancelPlaybackCopy(recordId: string) {
+  return call<void>("cancel_playback_copy", { recordId });
 }

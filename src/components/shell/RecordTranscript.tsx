@@ -83,6 +83,8 @@ export type Media = {
   kind: "audio" | "video";
   /** The store's own copy, which "Delete audio" removes. */
   copy: boolean;
+  /** Which of the record's files it is, as Rust named it. */
+  from?: string;
 };
 
 type ParagraphProps = {

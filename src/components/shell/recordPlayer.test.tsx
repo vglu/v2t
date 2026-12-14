@@ -47,6 +47,7 @@ let invoked: Array<{ cmd: string; args: unknown }> = [];
 let stored: QueueItem[] = [];
 let doc: RecordDoc;
 let media: (soundOnly: boolean) => RecordMedia | Promise<RecordMedia>;
+let replies: Record<string, (args: Record<string, unknown>) => unknown> = {};
 let scrolled: Element[] = [];
 let pauses = 0;
 
@@ -63,6 +64,7 @@ beforeEach(() => {
   stored = [row("first", "done", "done", { transcriptPath: PATH })];
   doc = record([300, 12_000, 40_000]);
   media = () => AUDIO;
+  replies = {};
   scrolled = [];
   pauses = 0;
   localStorage.clear();
@@ -96,7 +98,7 @@ beforeEach(() => {
     if (cmd === "read_record") return doc;
     if (cmd === "record_clipboard_text") return "plain";
     if (cmd === "open_record_media") return media((args as { soundOnly: boolean }).soundOnly);
-    return null;
+    return replies[cmd]?.(args as Record<string, unknown>) ?? null;
   });
 });
 
@@ -473,5 +475,161 @@ describe("the download of the sound of a text that is already saved", () => {
     const progress = { phase: "record-audio", message: "Downloading audio for the record…" };
 
     expect(processingOf(item, progress, false)?.stage).toBe("recordAudio");
+  });
+});
+
+const PLAYBACK: RecordMedia = {
+  path: "C:\\data\\records\\rec-1\\playback.mp4",
+  kind: "video",
+  from: "playback",
+};
+const calls = (cmd: string) => invoked.filter((call) => call.cmd === cmd).map((call) => call.args);
+const locate = () => screen.queryByRole("button", { name: "Locate file…" });
+
+describe("media the window cannot play (card 152)", () => {
+  it("asks for a copy of a video that does not play, and plays the copy", async () => {
+    let made = false;
+    media = () => (made ? PLAYBACK : VIDEO);
+    replies.make_playback_copy = () => {
+      made = true;
+      return { soundOnly: false, savedBytes: 3 * 1024 * 1024 };
+    };
+    await open();
+
+    fireEvent.error(player());
+    await settle();
+
+    expect(calls("make_playback_copy")).toEqual([{ recordId: "rec-1", soundOnly: false }]);
+    expect(player().getAttribute("src")).toContain("playback.mp4");
+    expect(screen.getByTestId("record-audio")).toHaveTextContent("3 MB");
+  });
+
+  it("takes only the sound when the picture of the copy does not play either", async () => {
+    let soundOnly = false;
+    media = (only) => (only ? AUDIO : PLAYBACK);
+    replies.make_playback_copy = (args) => {
+      soundOnly = args.soundOnly as boolean;
+      return { soundOnly: true, savedBytes: 1 };
+    };
+    await open();
+
+    fireEvent.error(player());
+    await settle();
+
+    expect(soundOnly).toBe(true);
+    expect(player().tagName).toBe("AUDIO");
+
+    // Sound that fails has nothing to give way to.
+    fireEvent.error(player());
+    await settle();
+    expect(calls("make_playback_copy")).toHaveLength(1);
+    expect(screen.getByText("This file cannot be played here.")).toBeInTheDocument();
+  });
+
+  it("makes the copy of an MP3 before anything is played", async () => {
+    let made = false;
+    media = () =>
+      made
+        ? { ...PLAYBACK, path: "C:\\data\\records\\rec-1\\playback.m4a", kind: "audio" }
+        : { path: "C:\\голос.mp3", kind: "audio", from: "original", wantsCopy: true };
+    let finish: () => void = () => {};
+    replies.make_playback_copy = () =>
+      new Promise((resolve) => {
+        finish = () => {
+          made = true;
+          resolve({ soundOnly: true, savedBytes: 1 });
+        };
+      });
+    await open();
+
+    expect(screen.queryByTestId("record-media")).toBeNull();
+    expect(screen.getByText("Preparing a copy that can be played…")).toBeInTheDocument();
+    await act(async () => finish());
+    await settle();
+
+    expect(player().getAttribute("src")).toContain("playback.m4a");
+    expect(screen.queryByText("Preparing a copy that can be played…")).toBeNull();
+  });
+
+  it("calls the copy off when its record is left, and only then", async () => {
+    stored.push(row("second", "done", "done", { transcriptPath: "C:\\Out\\second.txt" }));
+    media = () => ({ path: "C:\\voice.mp3", kind: "audio", from: "original", wantsCopy: true });
+    replies.make_playback_copy = () => new Promise(() => {});
+    await open();
+    expect(calls("cancel_playback_copy")).toEqual([]);
+
+    const feed = screen.getByRole("complementary", { name: "Records" });
+    fireEvent.click(within(feed).getByRole("button", { name: /second/ }));
+    await settle();
+
+    expect(calls("cancel_playback_copy")).toEqual([{ recordId: "rec-1" }]);
+  });
+
+  it("plays the MP3 itself when no copy could be made", async () => {
+    media = () => ({ path: "C:\\voice.mp3", kind: "audio", from: "original", wantsCopy: true });
+    replies.make_playback_copy = () => {
+      throw "record-copy-failed: ffmpeg not found";
+    };
+    await open();
+    await settle();
+
+    expect(player().getAttribute("src")).toContain("voice.mp3");
+  });
+
+  it("does not make the copy again right after the audio was deleted", async () => {
+    doc = record([12_000], { audioBytes: 1_000_000 });
+    let gone = false;
+    media = () =>
+      gone ? { path: "C:\\voice.mp3", kind: "audio", from: "original", wantsCopy: true } : PLAYBACK;
+    await open();
+
+    gone = true;
+    fireEvent.click(screen.getByRole("button", { name: "Delete audio" }));
+    await settle();
+    await settle();
+    fireEvent.error(player());
+    await settle();
+
+    expect(calls("make_playback_copy")).toEqual([]);
+  });
+
+  it("offers to locate a moved original beside the sound, and takes it", async () => {
+    let found = false;
+    media = () => (found ? VIDEO : { ...AUDIO, originalMissing: true });
+    replies.locate_record_media = () => {
+      found = true;
+      return true;
+    };
+    await open();
+    expect(screen.getByText("The original file is not where it was.")).toBeInTheDocument();
+
+    fireEvent.click(locate()!);
+    await settle();
+
+    expect(calls("locate_record_media")).toEqual([{ recordId: "rec-1" }]);
+    expect(player().tagName).toBe("VIDEO");
+    expect(locate()).toBeNull();
+  });
+
+  it("says that the file picked is a different one, and nothing when none was picked", async () => {
+    media = () => {
+      throw "record-original-missing: the original file is not where it was";
+    };
+    let answer: () => unknown = () => false;
+    replies.locate_record_media = () => answer();
+    await open();
+    expect(screen.queryByTestId("record-media")).toBeNull();
+
+    fireEvent.click(locate()!);
+    await settle();
+    expect(screen.queryByText("This is a different file.")).toBeNull();
+
+    answer = () => {
+      throw "record-different-file: This is a different file";
+    };
+    fireEvent.click(locate()!);
+    await settle();
+    expect(screen.getByText("This is a different file.")).toBeInTheDocument();
+    expect(locate()).toBeEnabled();
   });
 });

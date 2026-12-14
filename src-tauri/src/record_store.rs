@@ -528,6 +528,15 @@ pub(crate) struct MediaFiles {
     pub kept_video: Option<PathBuf>,
     /// The saved audio copy, and the folder of the record it must lie in.
     pub audio: Option<(PathBuf, PathBuf)>,
+    /// The copy made for the window to play (card 152), and that same folder.
+    pub playback: Option<(PathBuf, PathBuf)>,
+}
+
+/// What a file chosen with "Locate file…" must agree with.
+pub(crate) struct OriginalFacts {
+    pub path: PathBuf,
+    pub size: i64,
+    pub duration_ms: Option<u64>,
 }
 
 /// The store of this session, or why there is none. It is opened on first use,
@@ -661,6 +670,8 @@ pub(crate) struct RecordStore {
     media_root: PathBuf,
     /// Text files written anew that the database could not be told about.
     released: Mutex<HashSet<String>>,
+    /// See [`RecordStore::audio_epoch`].
+    audio_deletions: Mutex<HashMap<String, u64>>,
 }
 
 impl std::fmt::Debug for RecordStore {
@@ -693,6 +704,7 @@ impl RecordStore {
             conn: Mutex::new(conn),
             media_root: local_data.join("records"),
             released: Mutex::default(),
+            audio_deletions: Mutex::default(),
         })
     }
 
@@ -924,18 +936,30 @@ impl RecordStore {
             })?
             .collect::<Result<_, _>>()?;
         doc.paragraphs = paragraphs(&doc.phrases);
-        let audio: Option<String> = tx
-            .query_row(
-                "SELECT rel_path FROM media WHERE record_id = ?1 AND role = 'audio'",
-                [id],
-                |row| row.get(0),
-            )
-            .optional()?;
-        // A file that was removed outside the app is not saved audio.
-        doc.audio_bytes = audio
-            .and_then(|name| fs::metadata(self.media_root.join(id).join(name)).ok())
-            .map(|meta| meta.len());
+        doc.audio_bytes = self.kept_bytes(&tx, id)?;
         Ok(doc)
+    }
+
+    /// The size of what the record keeps to be heard: its saved audio and its
+    /// playback copy. A file removed outside the app is not counted.
+    fn kept_bytes(&self, conn: &Connection, id: &str) -> Result<Option<u64>, StoreError> {
+        let folder = self.media_root.join(id);
+        let sizes: Vec<u64> = conn
+            .prepare(
+                "SELECT rel_path FROM media WHERE record_id = ?1 AND role IN ('audio', 'playback')",
+            )?
+            .query_map([id], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter()
+            .filter_map(|name| fs::metadata(folder.join(name)).ok())
+            .map(|meta| meta.len())
+            .collect();
+        Ok((!sizes.is_empty()).then(|| sizes.iter().sum()))
+    }
+
+    /// As in [`RecordDoc::audio_bytes`].
+    pub(crate) fn saved_bytes(&self, id: &str) -> Result<Option<u64>, StoreError> {
+        self.kept_bytes(&self.conn(), id)
     }
 
     /// Moves a finished audio copy into the record's folder.
@@ -946,14 +970,8 @@ impl RecordStore {
         let folder = self.media_root.join(id);
         fs::create_dir_all(&folder).map_err(failed)?;
         let target = folder.join(AUDIO_FILE);
-        // Moved before the lock. A rename does not cross drives: then a copy.
-        if fs::rename(made, &target).is_err() {
-            if let Err(e) = fs::copy(made, &target) {
-                let _ = fs::remove_file(&target);
-                return Err(failed(e));
-            }
-            let _ = fs::remove_file(made);
-        }
+        // Moved before the lock.
+        move_file(made, &target).map_err(failed)?;
         let bytes = fs::metadata(&target).map_err(failed)?.len() as i64;
         let added = self.conn().execute(
             "INSERT OR REPLACE INTO media (record_id, role, rel_path, bytes, created_at)
@@ -972,30 +990,103 @@ impl RecordStore {
         Ok(())
     }
 
+    /// Counts the deletions of a record's audio, so that a copy still being
+    /// made when "Delete audio" was pressed does not come back after it.
+    pub(crate) fn audio_epoch(&self, id: &str) -> u64 {
+        self.deletions().get(id).copied().unwrap_or(0)
+    }
+
+    fn deletions(&self) -> MutexGuard<'_, HashMap<String, u64>> {
+        self.audio_deletions
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Moves a finished playback copy into the record's folder, in place of the
+    /// one before it. `epoch` is [`Self::audio_epoch`] from before the work.
+    pub(crate) fn attach_playback(
+        &self,
+        id: &str,
+        made: &Path,
+        name: &str,
+        epoch: u64,
+    ) -> Result<(), StoreError> {
+        self.exists(id)?;
+        let failed = |e: std::io::Error| StoreError::Failed(format!("save playback copy: {e}"));
+        let folder = self.media_root.join(id);
+        fs::create_dir_all(&folder).map_err(failed)?;
+        // Moved before the lock, under a name no row uses yet.
+        let part = folder.join(format!("{name}.part"));
+        move_file(made, &part).map_err(failed)?;
+        let conn = self.conn();
+        if epoch != self.audio_epoch(id) {
+            let _ = fs::remove_file(&part);
+            return Err(StoreError::Failed("the audio was deleted meanwhile".into()));
+        }
+        let placed = (|| {
+            remove_media(&conn, &folder, id, &["playback"])?;
+            let target = folder.join(name);
+            fs::rename(&part, &target).map_err(failed)?;
+            let bytes = fs::metadata(&target).map_err(failed)?.len() as i64;
+            conn.execute(
+                "INSERT INTO media (record_id, role, rel_path, bytes, created_at)
+                 VALUES (?1, 'playback', ?2, ?3, ?4)",
+                params![
+                    id,
+                    name,
+                    bytes,
+                    Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)
+                ],
+            )?;
+            Ok(())
+        })();
+        let _ = fs::remove_file(&part);
+        placed
+    }
+
+    /// What a file found again must agree with; `None` when the record never
+    /// had an original of its own.
+    pub(crate) fn original_of(&self, id: &str) -> Result<Option<OriginalFacts>, StoreError> {
+        let (path, size, duration) = self
+            .conn()
+            .query_row(
+                "SELECT media_path, media_size, duration_ms FROM records WHERE id = ?1",
+                [id],
+                |row| {
+                    Ok((
+                        row.get::<_, Option<String>>(0)?,
+                        row.get::<_, Option<i64>>(1)?,
+                        row.get::<_, Option<i64>>(2)?,
+                    ))
+                },
+            )
+            .optional()?
+            .ok_or(StoreError::NotFound)?;
+        Ok(path.zip(size).map(|(path, size)| OriginalFacts {
+            path: PathBuf::from(path),
+            size,
+            duration_ms: duration.map(|v| v as u64),
+        }))
+    }
+
+    /// Points the record at its original where it lies now.
+    pub(crate) fn relocate(&self, id: &str, path: &Path) -> Result<(), StoreError> {
+        let (path, size, mtime) = media_facts(path)
+            .ok_or_else(|| StoreError::Failed("the file is gone".to_string()))?;
+        self.conn().execute(
+            "UPDATE records SET media_path = ?1, media_size = ?2, media_mtime = ?3 WHERE id = ?4",
+            params![path, size, mtime, id],
+        )?;
+        Ok(())
+    }
+
     /// Removes the sound the record keeps, the playback copy included. The
     /// text and its times stay.
     pub(crate) fn delete_audio(&self, id: &str) -> Result<(), StoreError> {
         self.exists(id)?;
         let conn = self.conn();
-        let kept: Vec<String> = conn
-            .prepare(
-                "SELECT rel_path FROM media WHERE record_id = ?1 AND role IN ('audio', 'playback')",
-            )?
-            .query_map([id], |row| row.get(0))?
-            .collect::<Result<_, _>>()?;
-        // The files first: a row whose file stayed (held open) can be tried again.
-        for name in kept {
-            match fs::remove_file(self.media_root.join(id).join(name)) {
-                Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(StoreError::Failed(format!("delete audio: {e}"))),
-            }
-        }
-        conn.execute(
-            "DELETE FROM media WHERE record_id = ?1 AND role IN ('audio', 'playback')",
-            [id],
-        )?;
-        Ok(())
+        *self.deletions().entry(id.to_string()).or_default() += 1;
+        remove_media(&conn, &self.media_root.join(id), id, &["audio", "playback"])
     }
 
     /// Where the media of a record lies, as stored. Nothing is checked here:
@@ -1025,6 +1116,13 @@ impl RecordStore {
                 |row| row.get(0),
             )
             .optional()?;
+        let playback: Option<String> = conn
+            .query_row(
+                "SELECT rel_path FROM media WHERE record_id = ?1 AND role = 'playback'",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()?;
         let folder = self.media_root.join(id);
         Ok(MediaFiles {
             original: match (path, size, mtime) {
@@ -1032,7 +1130,8 @@ impl RecordStore {
                 _ => None,
             },
             kept_video: kept.map(PathBuf::from),
-            audio: audio.map(|name| (folder.join(name), folder)),
+            audio: audio.map(|name| (folder.join(name), folder.clone())),
+            playback: playback.map(|name| (folder.join(name), folder)),
         })
     }
 
@@ -1104,6 +1203,47 @@ impl RecordStore {
             Err(e) => Err(StoreError::Failed(format!("delete record files: {e}"))),
         }
     }
+}
+
+/// Moves a file; a rename does not cross drives, then it is copied.
+fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
+    if fs::rename(from, to).is_ok() {
+        return Ok(());
+    }
+    if let Err(e) = fs::copy(from, to) {
+        let _ = fs::remove_file(to);
+        return Err(e);
+    }
+    let _ = fs::remove_file(from);
+    Ok(())
+}
+
+/// Removes the files and rows of these roles. The files first: a row whose file
+/// stayed (held open) can be tried again.
+fn remove_media(
+    conn: &Connection,
+    folder: &Path,
+    id: &str,
+    roles: &[&str],
+) -> Result<(), StoreError> {
+    for role in roles {
+        let kept: Vec<String> = conn
+            .prepare("SELECT rel_path FROM media WHERE record_id = ?1 AND role = ?2")?
+            .query_map([id, role], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
+        for name in kept {
+            match fs::remove_file(folder.join(name)) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(StoreError::Failed(format!("delete audio: {e}"))),
+            }
+        }
+        conn.execute(
+            "DELETE FROM media WHERE record_id = ?1 AND role = ?2",
+            [id, role],
+        )?;
+    }
+    Ok(())
 }
 
 fn holder_of(conn: &Connection, txt_key: &str) -> Result<Option<String>, StoreError> {

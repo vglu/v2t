@@ -3,7 +3,7 @@ use std::path::Path;
 
 /// Audio/video only — used when enqueueing a folder for speech transcription.
 /// Images/PDF/DOCX are vision/OCR inputs and must not block the Whisper queue.
-const MEDIA_EXTENSIONS: &[&str] = &[
+pub(crate) const MEDIA_EXTENSIONS: &[&str] = &[
     "mp4", "mkv", "mov", "webm", "avi", "wmv", "m4v", "mp3", "wav", "m4a", "flac", "ogg", "opus",
     "aac", "wma",
 ];

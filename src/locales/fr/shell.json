@@ -439,6 +439,11 @@
     "hide_video": "Masquer la vidéo",
     "show_video": "Afficher la vidéo",
     "cannot_play": "Ce fichier ne peut pas être lu ici.",
+    "preparing": "Préparation d’une copie lisible…",
+    "moved": "Le fichier d’origine n’est plus à sa place.",
+    "locate": "Retrouver le fichier…",
+    "different": "C’est un autre fichier.",
+    "locate_failed": "Impossible d’utiliser ce fichier.",
     "play_from": "Lire à partir de {{time}}"
   },
   "summary": {

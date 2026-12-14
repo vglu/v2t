@@ -439,6 +439,11 @@
     "hide_video": "Ukryj wideo",
     "show_video": "Pokaż wideo",
     "cannot_play": "Tego pliku nie można tu odtworzyć.",
+    "preparing": "Trwa przygotowanie kopii do odtwarzania…",
+    "moved": "Oryginalnego pliku nie ma w dawnym miejscu.",
+    "locate": "Znajdź plik…",
+    "different": "To inny plik.",
+    "locate_failed": "Nie udało się użyć tego pliku.",
     "play_from": "Odtwórz od {{time}}"
   },
   "summary": {
