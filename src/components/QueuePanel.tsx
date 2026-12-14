@@ -737,7 +737,10 @@ export function QueuePanel({
       await startQueue(only, (ids) => {
         release();
         // With more rows waiting the add screen stays: its list and switches are still of use.
-        const others = queue.getSnapshot().items.filter((it) => !ids.includes(it.id) && hasPendingWork(it));
+        // Records of jobs wait on their own screens.
+        const others = queue
+          .getSnapshot()
+          .items.filter((it) => !it.groupId && !ids.includes(it.id) && hasPendingWork(it));
         const alone = ids.length === 1 && others.length === 0;
         if (!fromAdd || !alone || !queue.getSnapshot().running) return;
         const first = queue.getSnapshot().items.find((it) => it.id === ids[0]);
