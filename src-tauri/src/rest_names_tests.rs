@@ -300,6 +300,7 @@ impl Pipeline {
                 automatic_captions: HashMap::new(),
             },
         )
+        .map(|done| done.0)
     }
 
     /// "Save audio" and "save video" of a URL job. The first yt-dlp pass left one

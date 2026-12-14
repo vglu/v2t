@@ -29,6 +29,7 @@ fn acquired() -> (tempfile::TempDir, AcquiredArtifact) {
         n_tracks: 1,
         bytes_on_disk: 5,
         video_for_brief: None,
+        kept_video: None,
     };
     (work, artifact)
 }

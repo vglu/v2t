@@ -227,6 +227,7 @@ fn ready_uses_the_field_names_typescript_reads() {
         n_tracks: 1,
         bytes_on_disk: 0,
         video_for_brief: None,
+        kept_video: None,
     }))
     .unwrap();
 
@@ -266,6 +267,7 @@ fn every_wire_envelope_is_what_the_adapter_decodes() {
         n_tracks: 1,
         bytes_on_disk: 4,
         video_for_brief: Some("C:\\Temp\\v2t-work-1\\brief_video.mp4".to_string()),
+        kept_video: None,
     });
     let browser = outcome_to_acquire(ProcessQueueItemOutcome::BrowserPrepared {
         tracks: vec![BrowserTrackInfo {

@@ -34,6 +34,9 @@ use crate::transcript_cleanup::{RecordCue, RecordCues};
 /// `PRAGMA user_version` this build writes and reads.
 const VERSION: i64 = 1;
 
+/// The compact audio copy inside a record's folder.
+const AUDIO_FILE: &str = "audio.m4a";
+
 /// A pause this long starts a new paragraph.
 const PARAGRAPH_GAP_MS: u64 = 2_000;
 /// A paragraph longer than this is closed at the next phrase boundary.
@@ -267,6 +270,8 @@ pub(crate) struct NewRecord {
     pub source: String,
     /// The local original, to play it in place.
     pub media_path: Option<PathBuf>,
+    /// The video of a link the "keep video" setting saved.
+    pub kept_video: Option<PathBuf>,
     /// The published `.txt`, already written.
     pub txt: PathBuf,
     pub language: Option<String>,
@@ -282,7 +287,7 @@ pub(crate) struct NewRecord {
 }
 
 /// Everything about a new record that takes time, done before the database is
-/// locked. Card 150 encodes the sound between [`Draft::prepare`] and the commit.
+/// locked.
 pub(crate) struct Draft {
     id: String,
     record: NewRecord,
@@ -387,6 +392,8 @@ pub(crate) struct RecordDoc {
     pub created_at: String,
     pub revision: i64,
     pub has_times: bool,
+    /// Size of the saved audio copy, when its file is there.
+    pub audio_bytes: Option<u64>,
     pub speakers: Vec<Speaker>,
     pub phrases: Vec<Phrase>,
     pub paragraphs: Vec<Paragraph>,
@@ -577,21 +584,37 @@ impl Records {
 
     /// Keeps the record of a finished track. The result files are already
     /// written, so a failure is a journal line and never the job's error.
-    pub(crate) fn save_from_job(&self, sink: &SinkHandle, job_id: &str, record: NewRecord) {
+    /// The id of the record made, when one was.
+    pub(crate) fn save_from_job(
+        &self,
+        sink: &SinkHandle,
+        job_id: &str,
+        record: NewRecord,
+    ) -> Option<String> {
         // A silent track has nothing to keep.
         if record.cues.cues.is_empty() {
-            return;
+            return None;
         }
-        let line = self.unavailable().or_else(|| {
-            off_runtime(|| {
-                let store = self.store().ok()?;
-                let failed = store.create_from_job(record).err()?;
-                Some(format!("This record was not saved: {failed}"))
-            })
-        });
-        if let Some(line) = line {
-            emit_pipeline_text(sink, job_id, "record", &line);
-        }
+        let saved = match self.unavailable() {
+            Some(line) => Err(line),
+            None => off_runtime(|| {
+                let store = self.store().map_err(|e| e.to_string())?;
+                store
+                    .create_from_job(record)
+                    .map_err(|e| format!("This record was not saved: {e}"))
+            }),
+        };
+        saved
+            .map_err(|line| emit_pipeline_text(sink, job_id, "record", &line))
+            .ok()
+    }
+
+    /// As [`RecordStore::attach_audio`], off the async threads.
+    pub(crate) fn attach_audio(&self, id: &str, made: &Path) -> Result<(), String> {
+        off_runtime(|| {
+            let store = self.store().map_err(|e| e.to_string())?;
+            store.attach_audio(id, made).map_err(|e| e.to_string())
+        })
     }
 }
 
@@ -831,6 +854,7 @@ impl RecordStore {
                         created_at: row.get(8)?,
                         revision: row.get(9)?,
                         has_times: row.get::<_, Option<bool>>(10)?.unwrap_or(false),
+                        audio_bytes: None,
                         speakers: Vec::new(),
                         phrases: Vec::new(),
                         paragraphs: Vec::new(),
@@ -888,7 +912,85 @@ impl RecordStore {
             })?
             .collect::<Result<_, _>>()?;
         doc.paragraphs = paragraphs(&doc.phrases);
+        let audio: Option<String> = tx
+            .query_row(
+                "SELECT rel_path FROM media WHERE record_id = ?1 AND role = 'audio'",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        // A file that was removed outside the app is not saved audio.
+        doc.audio_bytes = audio
+            .and_then(|name| fs::metadata(self.media_root.join(id).join(name)).ok())
+            .map(|meta| meta.len());
         Ok(doc)
+    }
+
+    /// Moves a finished audio copy into the record's folder.
+    pub(crate) fn attach_audio(&self, id: &str, made: &Path) -> Result<(), StoreError> {
+        // Only an id that names a record becomes a folder name.
+        self.exists(id)?;
+        let failed = |e: std::io::Error| StoreError::Failed(format!("save audio: {e}"));
+        let folder = self.media_root.join(id);
+        fs::create_dir_all(&folder).map_err(failed)?;
+        let target = folder.join(AUDIO_FILE);
+        // Moved before the lock. A rename does not cross drives: then a copy.
+        if fs::rename(made, &target).is_err() {
+            if let Err(e) = fs::copy(made, &target) {
+                let _ = fs::remove_file(&target);
+                return Err(failed(e));
+            }
+            let _ = fs::remove_file(made);
+        }
+        let bytes = fs::metadata(&target).map_err(failed)?.len() as i64;
+        let added = self.conn().execute(
+            "INSERT OR REPLACE INTO media (record_id, role, rel_path, bytes, created_at)
+             VALUES (?1, 'audio', ?2, ?3, ?4)",
+            params![
+                id,
+                AUDIO_FILE,
+                bytes,
+                Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)
+            ],
+        );
+        if let Err(e) = added {
+            let _ = fs::remove_file(&target);
+            return Err(e.into());
+        }
+        Ok(())
+    }
+
+    /// Removes the sound the record keeps, the playback copy included. The
+    /// text and its times stay.
+    pub(crate) fn delete_audio(&self, id: &str) -> Result<(), StoreError> {
+        self.exists(id)?;
+        let conn = self.conn();
+        let kept: Vec<String> = conn
+            .prepare(
+                "SELECT rel_path FROM media WHERE record_id = ?1 AND role IN ('audio', 'playback')",
+            )?
+            .query_map([id], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
+        // The files first: a row whose file stayed (held open) can be tried again.
+        for name in kept {
+            match fs::remove_file(self.media_root.join(id).join(name)) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(StoreError::Failed(format!("delete audio: {e}"))),
+            }
+        }
+        conn.execute(
+            "DELETE FROM media WHERE record_id = ?1 AND role IN ('audio', 'playback')",
+            [id],
+        )?;
+        Ok(())
+    }
+
+    fn exists(&self, id: &str) -> Result<(), StoreError> {
+        self.conn()
+            .query_row("SELECT 1 FROM records WHERE id = ?1", [id], |_| Ok(()))
+            .optional()?
+            .ok_or(StoreError::NotFound)
     }
 
     /// The record as plain text for the clipboard (design §4).
@@ -1006,8 +1108,8 @@ fn insert(tx: &Transaction<'_>, draft: &Draft) -> Result<(), StoreError> {
     tx.execute(
         "INSERT INTO records (id, queue_item_id, track, title, source_kind, source,
              media_path, media_size, media_mtime, txt_path, txt_sha256, language, made_by,
-             duration_ms, next_phrase_id, next_speaker_id, created_at)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)",
+             duration_ms, next_phrase_id, next_speaker_id, created_at, kept_video_path)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)",
         params![
             id,
             record.queue_item_id,
@@ -1029,6 +1131,7 @@ fn insert(tx: &Transaction<'_>, draft: &Draft) -> Result<(), StoreError> {
             cues.len() as i64 + 1,
             voices.len() as i64 + 1,
             now,
+            record.kept_video.as_deref().map(|p| p.to_string_lossy().into_owned()),
         ],
     )?;
 

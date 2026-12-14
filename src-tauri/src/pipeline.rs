@@ -210,6 +210,35 @@ pub(crate) fn build_yt_dlp_download_args(
     YtDlpArgs::for_source(args, config_files, source)
 }
 
+/// Arguments of the request for the sound of a link whose text came from site
+/// subtitles (card 150): the best audio, one video, no postprocessing.
+pub(crate) fn build_yt_dlp_record_audio_args(
+    url: &str,
+    template: &str,
+    js: Option<&str>,
+    cookies: Option<&str>,
+    config_files: YtDlpConfigFiles,
+) -> YtDlpArgs {
+    let mut args: Vec<String> = Vec::new();
+    push_yt_dlp_js_runtimes(&mut args, js);
+    push_yt_dlp_cookies(&mut args, cookies);
+    args.extend(
+        [
+            "--newline",
+            "--encoding",
+            "utf-8",
+            "--no-mtime",
+            "--no-playlist",
+            "-f",
+            YT_DLP_RETRY_BEST_AUDIO_FORMAT,
+            "-o",
+            template,
+        ]
+        .map(String::from),
+    );
+    YtDlpArgs::for_source(args, config_files, url)
+}
+
 /// Arguments of the "save video" request. `dest` is the `-o` value.
 pub(crate) fn build_yt_dlp_video_args(
     url: &str,

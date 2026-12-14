@@ -41,7 +41,9 @@ which a later run may replace; speakers were a free string on each line.
 - Audio and frames live in the local (not roaming) app data folder. A store that cannot be opened, or
   was written by a newer build, is left untouched and turned off for the session.
 - A compact audio copy (AAC-LC in `.m4a`, made from the same normalized WAV the recognition used) is
-  kept by default, with its size on screen and a delete button. Video is not copied.
+  kept by default, with its size on screen and a delete button. Video is not copied. A window job
+  whose text came from site subtitles downloads the audio of its link for this copy (owner,
+  2026-12-14); a failed download leaves the job done and the record without audio.
 - The player gets a file only through a command that reads the path from the store and allows that one
   file in the asset protocol scope at run time. The static scope does not grow.
 

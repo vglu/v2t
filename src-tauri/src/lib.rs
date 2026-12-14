@@ -81,6 +81,7 @@ mod queue_keep_rows_tests;
 mod queue_persist;
 #[cfg(test)]
 mod queue_state_tests;
+mod record_audio;
 mod record_import;
 mod record_store;
 mod record_text;
@@ -872,6 +873,15 @@ async fn record_clipboard_text(
     .await
 }
 
+/// "Delete audio" of a record: the sound goes, the text and its times stay.
+#[tauri::command]
+async fn delete_record_audio(
+    records: tauri::State<'_, Arc<Records>>,
+    record_id: String,
+) -> Result<(), String> {
+    with_records(records.inner().clone(), move |store| store.delete_audio(&record_id)).await
+}
+
 /// A saved summary (`.brief.json`), to show and copy (see `brief_result`).
 #[tauri::command]
 async fn read_brief_result(
@@ -1157,6 +1167,7 @@ pub fn run() {
             open_record_for_item,
             read_record,
             record_clipboard_text,
+            delete_record_audio,
             read_brief_result,
             brief_result_clipboard,
             find_brief_result,

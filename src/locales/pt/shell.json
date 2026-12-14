@@ -389,6 +389,10 @@
     "place_not_found": "Não foi possível achar este lugar no texto.",
     "language_hint": "O texto não parece estar no idioma escolhido para esta gravação ({{language}}). Confira: é só uma dica.",
     "no_times": "Não há tempos das frases. Crie de novo para ter os tempos, o leitor e os oradores.",
+    "audio_saved": "Áudio salvo · {{size}}",
+    "audio_delete": "Excluir áudio",
+    "audio_deleted": "Áudio salvo excluído. O texto fica.",
+    "audio_delete_failed": "Não foi possível excluir o áudio. Tente de novo.",
     "one_of_many": "Este é só o texto do último vídeo. Os outros estão na pasta.",
     "origin": {
       "local": "A voz foi convertida em texto neste computador: o som não foi enviado para lugar nenhum.",

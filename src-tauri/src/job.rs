@@ -22,6 +22,7 @@ use crate::output_names::{
 };
 use crate::output_template;
 use crate::pipeline;
+use crate::record_audio;
 use crate::record_store::{MadeBy, NewRecord, Records, SourceKindOfRecord, VoicesFrom};
 use crate::transcript_cleanup::{RecordCue, RecordCues};
 use crate::word_log::WordLog;
@@ -150,6 +151,9 @@ pub struct AcquiredArtifact {
     /// `None` when Brief is disabled or the source has no video track.
     #[serde(default)]
     pub video_for_brief: Option<String>,
+    /// The video of a link the "keep video" setting saved, for the record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept_video: Option<String>,
 }
 
 fn select_brief_video(files: &[PathBuf], media_are_audio: bool) -> Option<String> {
@@ -1066,6 +1070,10 @@ async fn finish_acquire(
         n_tracks: prep.wav_paths.len() as u32,
         bytes_on_disk,
         video_for_brief,
+        kept_video: prep
+            .kept_video
+            .as_ref()
+            .map(|p| p.to_string_lossy().into_owned()),
     }))
 }
 
@@ -1501,6 +1509,17 @@ pub async fn run_transcribe_stage(
             decode_plan: decode_plan.as_ref(),
             runs: &outcome.asr_decode_runs,
             duration_ms: wav_duration_ms(wav_path),
+            // With several tracks the one kept path is not known to be this one's.
+            kept_video: artifact
+                .kept_video
+                .as_deref()
+                .filter(|_| artifact.wav_paths.len() == 1),
+            audio: Some(record_audio::AudioSource {
+                input: wav_path,
+                ffmpeg: &ffmpeg_pb,
+                run: &audio_save::SystemFfmpeg,
+                cancel: &cancel,
+            }),
         };
         let stop = decode_plan
             .as_ref()
@@ -2140,7 +2159,33 @@ stop the queue for several hours, or try VPN / another network.",
         &probe,
     );
     let _ = fs::remove_dir_all(&work_dir);
-    outcome.map(Some)
+    let (outcome, record) = outcome?;
+    // Subtitles come without sound: fetch it for the record that was just made
+    // (owner decision 14.12). The text is written, so nothing here fails the job.
+    if let (Some(records), Some(record)) = (law.records(), record) {
+        let ffmpeg = deps::resolve_tool_path(settings.ffmpeg_path.as_deref(), "ffmpeg");
+        let link = record_audio::Link {
+            yt_dlp,
+            url: source,
+            cookies,
+            js,
+            config_files,
+            gate,
+            pacing,
+        };
+        record_audio::keep_from_link(
+            records,
+            sink,
+            job_id,
+            &record,
+            link,
+            ffmpeg.as_deref(),
+            cancel,
+            record_audio::DOWNLOAD_LIMIT,
+        )
+        .await;
+    }
+    Ok(Some(outcome))
 }
 
 /// Write the subtitle transcript (and optional `.srt` / `.info.json`) under the
@@ -2160,7 +2205,8 @@ fn publish_subs_result(
     srt_path: &Path,
     lang: &str,
     probe: &subs::SubsProbe,
-) -> Result<ProcessQueueItemOutcome, String> {
+    // The second value: the record made for this result, when one was.
+) -> Result<(ProcessQueueItemOutcome, Option<String>), String> {
     let track = 1u32;
     let (filename, srt_filename) =
         subs_file_names(settings, display_label, date, job_index, source);
@@ -2175,7 +2221,8 @@ fn publish_subs_result(
         pipeline::emit_pipeline_text(sink, job_id, "names", &line);
     }
     if plan.skip {
-        return subs_already_done(sink, job_id, &plan.names, settings, Some(lang));
+        let done = subs_already_done(sink, job_id, &plan.names, settings, Some(lang))?;
+        return Ok((done, None));
     }
     let dest_path = plan.names.txt.clone();
     if let Err(e) = crate::timed_transcript::write_subtitle_transcript_pair(
@@ -2249,7 +2296,7 @@ fn publish_subs_result(
         saved_info,
     );
 
-    if let Some(records) = law.records() {
+    let record = law.records().and_then(|records| {
         // The row's label, or the title in place of a bare link.
         save_subtitle_record(
             records,
@@ -2260,8 +2307,8 @@ fn publish_subs_result(
             lang,
             srt_path,
             &dest_path,
-        );
-    }
+        )
+    });
 
     emit_subtask_status(
         sink,
@@ -2281,10 +2328,11 @@ fn publish_subs_result(
     let summary = format!("Saved (subs {lang}): {transcript_path}");
     emit_progress(sink, job_id, "done", &summary);
 
-    Ok(ProcessQueueItemOutcome::Done {
+    let done = ProcessQueueItemOutcome::Done {
         transcript_path,
         summary,
-    })
+    };
+    Ok((done, record))
 }
 
 /// Template names of the subtitle transcript and of its optional `.srt` copy.
@@ -2588,6 +2636,10 @@ struct RecognizedTrack<'a> {
     decode_plan: Option<&'a DecodePlan>,
     runs: &'a [crate::timed_transcript::AsrDecodeRun],
     duration_ms: Option<u64>,
+    /// The kept video of this track, when the job saved exactly one.
+    kept_video: Option<&'a str>,
+    /// What the audio copy of the record is made from (card 150).
+    audio: Option<record_audio::AudioSource<'a>>,
 }
 
 /// The step after recognition: speaker labels, the result files, then the record.
@@ -2596,7 +2648,7 @@ async fn publish_recognized_track<L, F>(
     law: &OutputLaw,
     sink: &SinkHandle,
     plan: TranscriptPlan,
-    facts: RecognizedTrack<'_>,
+    mut facts: RecognizedTrack<'_>,
     recognized: Recognized,
     info_doc: Option<&media_info::MediaInfoDocument>,
     stop: Option<&CancellationToken>,
@@ -2655,7 +2707,11 @@ where
         transcript: &transcript,
         voices_from,
     };
-    save_track_record(law, sink, facts, &dest_path, labelled, cues, words);
+    let (job_id, audio) = (facts.queue_item_id, facts.audio.take());
+    let record = save_track_record(law, sink, facts, &dest_path, labelled, cues, words);
+    if let (Some(records), Some(record), Some(audio)) = (law.records(), record, audio) {
+        record_audio::keep(records, sink, job_id, &record, audio).await;
+    }
     Ok(dest_path)
 }
 
@@ -2699,10 +2755,8 @@ fn save_track_record(
     }: Labelled<'_>,
     cues: Option<RecordCues>,
     words: WordLog,
-) {
-    let Some(records) = law.records() else {
-        return;
-    };
+) -> Option<String> {
+    let records = law.records()?;
     let mut cues = match cues {
         Some(cues) => cues,
         // Times were asked for and not given: the record keeps the text.
@@ -2726,7 +2780,7 @@ fn save_track_record(
             if let Some(line) = records.unavailable() {
                 pipeline::emit_pipeline_text(sink, facts.queue_item_id, "record", &line);
             }
-            return;
+            return None;
         }
     };
     // Speaker labels added after recognition, one segment per cue. A lost span
@@ -2758,6 +2812,7 @@ fn save_track_record(
             },
             source: facts.source.to_string(),
             media_path: (!link).then(|| PathBuf::from(facts.source)),
+            kept_video: facts.kept_video.map(PathBuf::from).filter(|p| p.is_file()),
             txt: txt.to_path_buf(),
             // `en` of a speaker-label decode comes with the provenance.
             language: record_language(
@@ -2779,7 +2834,7 @@ fn save_track_record(
             cues,
             words,
         },
-    );
+    )
 }
 
 /// Length of a normalized WAV.
@@ -2800,8 +2855,11 @@ fn save_subtitle_record(
     lang: &str,
     srt_path: &Path,
     txt: &Path,
-) {
-    let journal = |line: &str| pipeline::emit_pipeline_text(sink, job_id, "record", line);
+) -> Option<String> {
+    let journal = |line: &str| {
+        pipeline::emit_pipeline_text(sink, job_id, "record", line);
+        None
+    };
     let srt = match fs::read_to_string(srt_path) {
         Ok(srt) => srt,
         Err(e) => return journal(&format!("This record was not saved: {e}")),
@@ -2823,6 +2881,7 @@ fn save_subtitle_record(
             source_kind: SourceKindOfRecord::Link,
             source: source.to_string(),
             media_path: None,
+            kept_video: None,
             txt: txt.to_path_buf(),
             language: record_language(Some(lang), None),
             made_by: MadeBy::Subtitles,
@@ -2834,7 +2893,7 @@ fn save_subtitle_record(
             cues: RecordCues::all_speech(&timed.segments),
             words: Vec::new(),
         },
-    );
+    )
 }
 
 /// BrowserWhisper: pick every track's transcript name on Acquire; the browser

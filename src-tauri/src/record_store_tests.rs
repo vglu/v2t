@@ -76,6 +76,7 @@ fn record(item: &str, txt: &Path, cues: Vec<RecordCue>) -> NewRecord {
         source_kind: SourceKindOfRecord::Local,
         source: "C:/media/meeting.wav".to_string(),
         media_path: None,
+        kept_video: None,
         txt: txt.to_path_buf(),
         language: Some("en".to_string()),
         made_by: MadeBy::Local,

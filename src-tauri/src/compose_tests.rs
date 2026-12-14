@@ -26,6 +26,7 @@ fn ready(work_dir: &Path) -> AcquireOutcome {
         n_tracks: 1,
         bytes_on_disk: 0,
         video_for_brief: None,
+        kept_video: None,
     })
 }
 
