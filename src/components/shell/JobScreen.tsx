@@ -108,8 +108,9 @@ export function JobScreen({
     const option = SPEECH_LANGUAGE_OPTIONS.find((o) => o.value === code);
     return option ? tQueue(`language.options.${option.key}`) : code;
   };
+  // Nothing ticked: the button says what it does, never "0 records".
   const startLabel =
-    taken.length === 1
+    taken.length <= 1
       ? summarises
         ? tShell("add.make_summary")
         : tQueue("btn.start")
