@@ -461,3 +461,25 @@ async fn a_cue_ends_at_the_next_timing_line_without_a_blank_one() {
         ]
     );
 }
+
+/// Card 151: ffprobe may be missing on the first opening; the next one finds the
+/// source, so the record can be played.
+#[tokio::test]
+async fn a_source_not_probed_at_the_import_is_found_on_a_later_opening() {
+    let env = Env::new();
+    let source = env.path("meeting.wav");
+    fs::write(&source, wav()).unwrap();
+    let txt = env.file("meeting.txt", TXT);
+    let id = env
+        .ask_with(row("row-1", &source, &txt), &txt, None)
+        .await
+        .expect("imported");
+    let media = "SELECT COALESCE(media_path, '') FROM records";
+    assert_eq!(env.column::<String>(media), [""]);
+    assert_eq!(env.read(&id).duration_ms, None);
+
+    assert_eq!(env.ask(row("row-1", &source, &txt), &txt).await, Some(id.clone()));
+    assert_eq!(env.column::<String>(media), std::slice::from_ref(&source));
+    assert_eq!(env.read(&id).duration_ms, Some(1_000));
+    assert_eq!(env.count("records"), 1);
+}

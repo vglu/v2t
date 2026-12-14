@@ -1,17 +1,21 @@
 /**
  * The text of a stored record (card 146): paragraphs with times and speakers,
- * only the part near the view on the page, its own search, and the panel of who
- * spoke when. The video and the player come to that panel later (card 151).
+ * only the part near the view on the page and its own search. Beside it the
+ * left column: the video and who spoke when. The player (card 151) marks the
+ * phrase heard, follows it, and plays what is pressed.
  */
 import {
+  Fragment,
   type KeyboardEvent,
   memo,
+  type MouseEvent,
   type ReactNode,
   useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
@@ -25,12 +29,17 @@ import {
   type Match,
   readingRanges,
 } from "../../lib/record/layout";
+import { createPlayer, type Player } from "../../lib/record/player";
 import type { RecordDoc } from "../../lib/record/record";
+import { PlayerControls, usePlayerKeys } from "./Player";
 import type { Jump } from "./ResultText";
 import "./RecordTranscript.css";
 
 /** Paragraphs that come to the page or leave it together. */
 const CHUNK = 20;
+/** From this width the column stands beside the text (as in the stylesheet). */
+const WIDE = 640;
+const SCROLL_KEYS = new Set(["PageUp", "PageDown", "Home", "End", "ArrowUp", "ArrowDown"]);
 const PANEL_KEY = "v2t.record.sidePanel";
 
 const panelHidden = () => {
@@ -66,7 +75,13 @@ function marked(text: string, from: number, found: Match[], current: Match | und
   return out;
 }
 
+/** What the player may play, as the window addresses it. */
+export type Media = { src: string; kind: "audio" | "video" };
+
 type ParagraphProps = {
+  player: Player;
+  /** Its times can be pressed to play. */
+  playable: boolean;
   block: Block;
   speaker: string | undefined;
   /** 0..3, the colour of the speaker. */
@@ -77,7 +92,14 @@ type ParagraphProps = {
   at: boolean;
 };
 
-const Paragraph = memo(function Paragraph({ block, speaker, tone, found, current, at }: ParagraphProps) {
+const Paragraph = memo(function Paragraph(props: ParagraphProps) {
+  const { player, playable, block, speaker, tone, found, current, at } = props;
+  const { t } = useTranslation("shell");
+  // Only the paragraph that holds the phrase heard, or held it, redraws.
+  const now = useSyncExternalStore(player.subscribe, () => {
+    const id = player.phrase();
+    return block.spans.some(({ phrase }) => phrase.id === id) ? id : null;
+  });
   // A run of speech is one paragraph of text; a lost span has a line of its own.
   const runs: Block["spans"][] = [];
   for (const span of block.spans) {
@@ -87,9 +109,23 @@ const Paragraph = memo(function Paragraph({ block, speaker, tone, found, current
   }
   const start = block.paragraph.startMs;
   return (
-    <div className={at ? "rt-para rt-at" : "rt-para"} tabIndex={at ? -1 : undefined}>
+    <div
+      className={["rt-para", at && "rt-at", now !== null && "rt-live"].filter(Boolean).join(" ")}
+      tabIndex={at ? -1 : undefined}
+      data-block={block.id}
+    >
       <div className="rt-who">
-        {start === null ? null : <span className="rt-time">[{clock(start)}]</span>}
+        {start === null ? null : playable ? (
+          <button
+            type="button"
+            className="rt-time"
+            aria-label={t("player.play_from", { time: clock(start) })}
+          >
+            [{clock(start)}]
+          </button>
+        ) : (
+          <span className="rt-time">[{clock(start)}]</span>
+        )}
         {speaker ? <strong className={`rt-tone-${tone}`}>{speaker}</strong> : null}
       </div>
       {/* A text without times is a paragraph of the file: its lines are kept. */}
@@ -109,16 +145,29 @@ const Paragraph = memo(function Paragraph({ block, speaker, tone, found, current
               className={run[0].phrase.kind === "lost" ? "rt-lost" : undefined}
             >
               {run.map(({ phrase, from }, i) => (
-                <span key={phrase.id}>
+                <Fragment key={phrase.id}>
                   {i > 0 ? marked(" ", from - 1, found ?? [], current) : null}
-                  {found ? marked(phrase.text, from, found, current) : phrase.text}
-                </span>
+                  <span data-phrase={phrase.id} className={phrase.id === now ? "rt-now" : undefined}>
+                    {found ? marked(phrase.text, from, found, current) : phrase.text}
+                  </span>
+                </Fragment>
               ))}
             </p>
           ))}
     </div>
   );
 });
+
+/** Seen whole, under no bar: the scroll margins say how much the bars cover. */
+function inFreeView(element: HTMLElement) {
+  const own = element.getBoundingClientRect();
+  if (!own.height) return false;
+  const area = scrollerOf(element)?.getBoundingClientRect();
+  const style = getComputedStyle(element);
+  const top = (area?.top ?? 0) + (parseFloat(style.scrollMarginTop) || 0);
+  const bottom = (area?.bottom ?? window.innerHeight) - (parseFloat(style.scrollMarginBottom) || 0);
+  return own.top >= top && own.bottom <= bottom;
+}
 
 /** What scrolls the text: the nearest ancestor that does, else the window. */
 function scrollerOf(element: HTMLElement | null) {
@@ -134,9 +183,14 @@ type Props = {
   /** The bar the search goes into; `null` until it is on the page. Without the
    * prop the search stands above the text. */
   toolsSlot?: HTMLElement | null;
+  /** Nothing to play: the screen is the text alone. */
+  media?: Media | null;
+  /** The bar at the foot of the screen for the player; as `toolsSlot`. */
+  playerSlot?: HTMLElement | null;
+  onMediaError?: () => void;
 };
 
-export function RecordTranscript({ doc, jump, toolsSlot }: Props) {
+export function RecordTranscript({ doc, jump, toolsSlot, media, playerSlot, onMediaError }: Props) {
   const { t } = useTranslation("shell");
   // A span that was not recognised reads in the window's words, also to the search.
   const all = useMemo(
@@ -174,7 +228,56 @@ export function RecordTranscript({ doc, jump, toolsSlot }: Props) {
   const current: Match | undefined = matches[step.at];
   const jumped = useMemo(() => (jump ? blockAtTime(all, jump.time) : -1), [all, jump]);
 
+  const [player] = useState(() => createPlayer(doc.phrases));
+  const timed = useMemo(() => doc.phrases.some((phrase) => phrase.startMs !== null), [doc]);
+  const playable = Boolean(media) && timed;
+  usePlayerKeys(player, Boolean(media));
+  const blockOf = useMemo(
+    () => new Map(all.flatMap((block, i) => block.spans.map(({ phrase }) => [phrase.id, i] as const))),
+    [all],
+  );
+  // Following the sound: the phrase heard is kept in view.
+  const [follow, setFollow] = useState(true);
+  const following = useRef(true);
+  following.current = follow;
+  const [spot, setSpot] = useState<{ block: number; phrase: number; turn: number }>();
+  const heard = useRef<{ block: number; phrase: number }>(undefined);
+  const skip = useRef<number>(undefined);
+  useEffect(
+    () =>
+      player.subscribe(() => {
+        const id = player.phrase();
+        const block = id === null ? undefined : blockOf.get(id);
+        if (id === null || block === undefined || id === heard.current?.phrase) return;
+        heard.current = { block, phrase: id };
+        // What was pressed is in view already.
+        if (id === skip.current) skip.current = undefined;
+        else if (following.current) {
+          setSpot((before) => ({ block, phrase: id, turn: before?.turn ?? 0 }));
+        }
+      }),
+    [player, blockOf],
+  );
+  // A video without a picture, or one hidden by its own button.
+  const [sightless, setSightless] = useState<string>();
+  const [videoOff, setVideoOff] = useState(false);
+  const video = media?.kind === "video" && sightless !== media.src;
+
   const [hidden, setHidden] = useState(panelHidden);
+  const root = useRef<HTMLDivElement>(null);
+  const [wide, setWide] = useState(false);
+  useEffect(() => {
+    const own = root.current;
+    if (!own || typeof ResizeObserver === "undefined") return;
+    const area = scrollerOf(own);
+    const observer = new ResizeObserver(() => {
+      setWide(own.clientWidth >= WIDE);
+      own.style.setProperty("--rt-view", `${area?.clientHeight ?? window.innerHeight}px`);
+    });
+    observer.observe(own);
+    if (area) observer.observe(area);
+    return () => observer.disconnect();
+  }, []);
   const scroller = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
 
@@ -212,7 +315,7 @@ export function RecordTranscript({ doc, jump, toolsSlot }: Props) {
   }, [chunks, width]);
 
   // The place asked for is drawn in the same render, then brought into view.
-  const wanted = [current?.block, jumped >= 0 ? jumped : undefined].flatMap((block) =>
+  const wanted = [current?.block, jumped >= 0 ? jumped : undefined, spot?.block].flatMap((block) =>
     block === undefined ? [] : [Math.floor(block / CHUNK)],
   );
   useLayoutEffect(() => {
@@ -223,6 +326,68 @@ export function RecordTranscript({ doc, jump, toolsSlot }: Props) {
     target?.focus({ preventScroll: true });
     target?.scrollIntoView?.({ block: "center" });
   }, [jumped, jump]);
+  useLayoutEffect(() => {
+    if (!spot) return;
+    const phrase = scroller.current?.querySelector<HTMLElement>(`[data-phrase="${spot.phrase}"]`);
+    if (phrase && !inFreeView(phrase)) phrase.scrollIntoView?.({ block: "center" });
+  }, [spot]);
+  // Another place was asked for: the sound does not take the view back.
+  useEffect(() => {
+    if (query.trim() || jump) setFollow(false);
+  }, [query, step, jump]);
+
+  // A scroll by hand ends the following.
+  useEffect(() => {
+    if (!playable) return;
+    const own = (target: EventTarget | null) =>
+      !(target instanceof Element && target.closest(".feed, input, select, textarea"));
+    const onScroll = (event: Event) => {
+      if (own(event.target) && !(event as WheelEvent).ctrlKey) setFollow(false);
+    };
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (SCROLL_KEYS.has(event.code) && own(event.target)) setFollow(false);
+    };
+    // A press on the scrollbar itself.
+    const onPress = (event: PointerEvent) => {
+      const area = scrollerOf(root.current) ?? document.documentElement;
+      if (event.target === area) setFollow(false);
+    };
+    const passive = { capture: true, passive: true };
+    window.addEventListener("wheel", onScroll, passive);
+    window.addEventListener("touchmove", onScroll, passive);
+    window.addEventListener("pointerdown", onPress, passive);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("wheel", onScroll, passive);
+      window.removeEventListener("touchmove", onScroll, passive);
+      window.removeEventListener("pointerdown", onPress, passive);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [playable]);
+
+  function backToCurrent() {
+    setFollow(true);
+    const at = heard.current;
+    if (at) setSpot((before) => ({ ...at, turn: (before?.turn ?? 0) + 1 }));
+  }
+
+  // A press on the text plays from there; selecting words to copy does not.
+  function onTextClick(event: MouseEvent<HTMLDivElement>) {
+    if (!playable || window.getSelection()?.toString()) return;
+    const target = event.target as Element;
+    const para = target.closest<HTMLElement>("[data-block]");
+    if (!para) return;
+    const at = blockOf.get(Number(para.dataset.block));
+    if (at === undefined) return;
+    const { spans } = all[at];
+    const pressed = target.closest<HTMLElement>("[data-phrase]");
+    const { phrase } =
+      spans.find((span) => span.phrase.id === Number(pressed?.dataset.phrase)) ?? spans[0];
+    if (phrase.startMs === null) return;
+    skip.current = phrase.id;
+    setFollow(true);
+    player.playPhrase(phrase.id, phrase.startMs);
+  }
 
   // Ctrl+F searches this text: the browser's own search sees only a part of it.
   useEffect(() => {
@@ -268,6 +433,21 @@ export function RecordTranscript({ doc, jump, toolsSlot }: Props) {
     ]),
   );
   const panel = speakers.size > 0;
+  const column = (panel || video) && !hidden;
+  // Under the video where there is room beside the text, else at the foot.
+  const controls = media ? <PlayerControls player={player} durationMs={doc.durationMs} /> : null;
+  const controlsInColumn = column && video && wide;
+  const foot = media ? (
+    <>
+      {playable && !follow ? (
+        <button type="button" className="rt-back" onClick={backToCurrent}>
+          <span aria-hidden="true">↓ </span>
+          {t("player.back_current")}
+        </button>
+      ) : null}
+      {controlsInColumn ? null : controls}
+    </>
+  ) : null;
 
   const tools = (
     <div className="rt-tools">
@@ -299,12 +479,12 @@ export function RecordTranscript({ doc, jump, toolsSlot }: Props) {
           </button>
         </>
       ) : null}
-      {panel ? (
+      {panel || video ? (
         <button
           type="button"
           className="rt-toggle"
           aria-expanded={!hidden}
-          aria-controls={hidden ? undefined : "rt-panel"}
+          aria-controls="rt-panel"
           onClick={togglePanel}
         >
           {t(hidden ? "transcript.panel_show" : "transcript.panel_hide")}
@@ -314,7 +494,7 @@ export function RecordTranscript({ doc, jump, toolsSlot }: Props) {
   );
 
   return (
-    <div className="rt">
+    <div ref={root} className={video ? "rt rt--video" : "rt"}>
       {toolsSlot === undefined ? tools : toolsSlot && createPortal(tools, toolsSlot)}
       {jump && jumped < 0 ? (
         <p className="record-note record-partial" role="status">
@@ -322,8 +502,48 @@ export function RecordTranscript({ doc, jump, toolsSlot }: Props) {
         </p>
       ) : null}
       <div className="rt-body">
-        {panel && !hidden ? (
-          <aside className="rt-side" id="rt-panel" aria-label={t("transcript.who")} tabIndex={0}>
+        {/* Hidden, not removed: the sound goes on. */}
+        <div className="rt-column" id="rt-panel" hidden={!column}>
+          {media ? (
+            <div className="rt-media">
+              {media.kind === "audio" ? (
+                <audio
+                  key={media.src}
+                  ref={player.attach}
+                  data-testid="record-media"
+                  src={media.src}
+                  preload="metadata"
+                  onError={onMediaError}
+                />
+              ) : (
+                <>
+                  <video
+                    key={media.src}
+                    ref={player.attach}
+                    className="rt-video"
+                    data-testid="record-media"
+                    src={media.src}
+                    preload="metadata"
+                    playsInline
+                    hidden={!video || videoOff}
+                    onClick={player.toggle}
+                    onError={onMediaError}
+                    onLoadedMetadata={(event) => {
+                      if (!event.currentTarget.videoWidth) setSightless(media.src);
+                    }}
+                  />
+                  {video ? (
+                    <button type="button" className="rt-video-toggle" onClick={() => setVideoOff(!videoOff)}>
+                      {t(videoOff ? "player.show_video" : "player.hide_video")}
+                    </button>
+                  ) : null}
+                </>
+              )}
+            </div>
+          ) : null}
+          {controlsInColumn ? controls : null}
+          {panel ? (
+          <aside className="rt-side" aria-label={t("transcript.who")} tabIndex={0}>
             <h3>{t("transcript.who")}</h3>
             <ul>
               {who.map((lane) => {
@@ -344,10 +564,12 @@ export function RecordTranscript({ doc, jump, toolsSlot }: Props) {
               })}
             </ul>
           </aside>
-        ) : null}
+          ) : null}
+        </div>
         <div
           ref={scroller}
-          className="rt-text"
+          className={playable ? "rt-text rt-text--playable" : "rt-text"}
+          onClick={onTextClick}
           data-testid="result-text"
           role="region"
           aria-label={t("result.label")}
@@ -370,6 +592,8 @@ export function RecordTranscript({ doc, jump, toolsSlot }: Props) {
                       return (
                         <Paragraph
                           key={block.id}
+                          player={player}
+                          playable={playable}
                           block={block}
                           speaker={speaker?.name}
                           tone={speaker?.tone ?? 0}
@@ -385,6 +609,11 @@ export function RecordTranscript({ doc, jump, toolsSlot }: Props) {
           })}
         </div>
       </div>
+      {playerSlot === undefined ? (
+        <div className="rt-foot">{foot}</div>
+      ) : (
+        playerSlot && createPortal(foot, playerSlot)
+      )}
     </div>
   );
 }

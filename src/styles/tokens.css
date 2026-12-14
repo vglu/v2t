@@ -10,6 +10,10 @@
   --out: cubic-bezier(0.23, 1, 0.32, 1);
   /* Height of the bar that stays above a long text; the screen sets the real one. */
   --result-bar: 72px;
+  /* Heights of a record with a player: the video above the text in a narrow
+     window, and what scrolls (the screen sets the real one). */
+  --rt-video: min(26vh, 220px);
+  --rt-view: 100vh;
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;

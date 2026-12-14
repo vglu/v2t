@@ -168,19 +168,214 @@
   color: var(--bad);
 }
 
-/* Wide enough for the panel beside the text. */
+/* The player (card 151). Narrow: the column is not a box of its own, so that
+   the video can stay in view above the text while the rest scrolls away. */
+.rt-column {
+  display: contents;
+}
+
+.rt-column[hidden] {
+  display: none;
+}
+
+.rt-media {
+  position: relative;
+}
+
+.rt--video .rt-media {
+  position: sticky;
+  top: var(--result-bar);
+  z-index: 1;
+  background: var(--sheet);
+}
+
+.rt-video {
+  display: block;
+  width: 100%;
+  height: var(--rt-video);
+  border-radius: var(--r-m);
+  background: var(--line);
+  cursor: pointer;
+}
+
+.rt-video[hidden] {
+  display: none;
+}
+
+.rt-video-toggle {
+  font-size: 12.5px;
+}
+
+.rt-video:not([hidden]) + .rt-video-toggle {
+  position: absolute;
+  top: var(--space-1);
+  right: var(--space-1);
+}
+
+.rt-player {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.rt-player button {
+  min-width: 36px;
+}
+
+.rt-clock {
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.rt-position {
+  flex: 1 1 60px;
+  min-width: 0;
+  accent-color: var(--accent);
+}
+
+.rt-player select.rt-rate {
+  width: auto;
+}
+
+/* A phrase brought into view is under neither the bars nor the player. */
+.rt-para span[data-phrase] {
+  scroll-margin-top: var(--result-bar);
+  scroll-margin-bottom: 72px;
+}
+
+/* Narrow: the video stands above the text and covers it too. */
+.rt--video .rt-para span[data-phrase],
+.rt--video .rt-para mark,
+.rt--video .rt-para.rt-at {
+  scroll-margin-top: calc(var(--result-bar) + var(--rt-video));
+}
+
+.result-player:empty,
+.rt-foot:empty {
+  display: none;
+}
+
+/* The narrow bar at the foot of the view. */
+.result-player {
+  position: sticky;
+  bottom: 0;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.result-player .rt-player {
+  align-self: stretch;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+  background: var(--panel);
+}
+
+.rt-back {
+  box-shadow: var(--lift);
+}
+
+.rt-para button.rt-time {
+  min-height: 0;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.rt-text--playable .rt-para p:not(.rt-lost) {
+  cursor: pointer;
+}
+
+.rt-para.rt-live {
+  border-radius: var(--r-s);
+  background: var(--tint);
+}
+
+.rt-para span.rt-now {
+  border-radius: 3px;
+  background: var(--mark);
+  color: var(--on-mark);
+}
+
+/* Wide enough for the column beside the text. */
 @container (min-width: 640px) {
   .rt-body {
     flex-direction: row;
   }
 
   /* Beside the text, it stays in view under the bar. */
-  .rt-side {
+  .rt-column {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
     position: sticky;
     top: var(--result-bar);
     align-self: flex-start;
     width: 38%;
-    max-height: calc(100vh - var(--result-bar) - var(--space-3));
+    max-height: calc(var(--rt-view) - var(--result-bar) - var(--space-3));
     overflow-y: auto;
   }
+
+  .rt--video .rt-column {
+    width: 46%;
+  }
+
+  .rt--video .rt-media {
+    position: relative;
+    top: 0;
+  }
+
+  /* Room stays for the controls under it. */
+  .rt-video {
+    height: auto;
+    max-height: max(120px, min(42vh, var(--rt-view) - var(--result-bar) - 150px));
+  }
+
+  .rt--video .rt-para span[data-phrase],
+  .rt--video .rt-para mark,
+  .rt--video .rt-para.rt-at {
+    scroll-margin-top: var(--result-bar);
+  }
+}
+
+/* A small window with a video: the bar and the video make room for the text. */
+@media (max-height: 700px) {
+  .rt {
+    --rt-video: 120px;
+  }
+
+  .result:has(.rt--video) .result-actions .result-copy {
+    min-width: 0;
+    min-height: 36px;
+    padding-inline: var(--space-3);
+    font-size: 14px;
+  }
+
+  .result:has(.rt--video) .result-stamps-hint {
+    display: none;
+  }
+
+  .result:has(.rt--video) .result-bar {
+    padding-block: var(--space-1);
+  }
+
+  .result:has(.rt--video) .result-bar-find {
+    flex-basis: 240px;
+  }
+}
+
+/* A video beside the text needs more than the column of reading. */
+.shell-main:has(.rt--video .rt-column:not([hidden])) {
+  max-width: 1240px;
 }

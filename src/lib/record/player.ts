@@ -1,0 +1,147 @@
+/**
+ * The state of the player of one record (card 151): a small store over the
+ * media element, so that each part of the screen redraws only for what it shows.
+ */
+import type { RecordPhrase } from "./record";
+
+/** A pressed phrase is heard from a little before it. */
+export const LEAD_SECONDS = 0.5;
+
+export const RATES = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
+const RATE_KEY = "v2t.player.rate";
+
+function storedRate() {
+  try {
+    const rate = Number(localStorage.getItem(RATE_KEY));
+    return RATES.includes(rate) ? rate : 1;
+  } catch {
+    return 1;
+  }
+}
+
+export const seekTarget = (startMs: number) => Math.max(0, startMs / 1000 - LEAD_SECONDS);
+
+type Start = { id: number; ms: number };
+
+/** The last phrase that has started by `ms`; `null` before the first. */
+function startedBy(starts: Start[], ms: number): number | null {
+  let low = 0;
+  let high = starts.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (starts[middle].ms <= ms) low = middle + 1;
+    else high = middle;
+  }
+  return low ? starts[low - 1].id : null;
+}
+
+export type Player = ReturnType<typeof createPlayer>;
+
+export function createPlayer(phrases: readonly RecordPhrase[]) {
+  const starts: Start[] = phrases
+    .flatMap(({ id, startMs }) => (startMs === null ? [] : [{ id, ms: startMs }]))
+    .sort((a, b) => a.ms - b.ms);
+  const listeners = new Set<() => void>();
+  let element: HTMLMediaElement | null = null;
+  let rate = storedRate();
+  // Nothing is marked before the sound was asked for.
+  let used = false;
+  // A pressed phrase stays marked while the sound before it plays.
+  let pressed: Start | null = null;
+  let now: number | null = null;
+
+  function update() {
+    let next: number | null = null;
+    if (element && used) {
+      const ms = element.currentTime * 1000;
+      if (pressed && (ms >= pressed.ms || ms < pressed.ms - LEAD_SECONDS * 1000 - 50)) {
+        pressed = null;
+      }
+      // A time read back may be a hair short of the one set.
+      next = pressed ? pressed.id : startedBy(starts, ms + 1);
+    }
+    now = next;
+    for (const listener of [...listeners]) listener();
+  }
+
+  function play() {
+    used = true;
+    // A refusal shows as the error of the element, or as nothing playing.
+    void element?.play()?.catch(() => {});
+  }
+
+  /** `phrase` is marked from the start, though its sound may not be there yet. */
+  function seek(seconds: number, phrase: Start | null = null) {
+    if (!element) return;
+    used = true;
+    pressed = phrase;
+    const end = element.duration > 0 ? element.duration : Infinity;
+    element.currentTime = Math.min(end, Math.max(0, seconds));
+    update();
+  }
+
+  const EVENTS = ["timeupdate", "seeked", "play", "pause", "ended", "durationchange", "ratechange"];
+  const onPlay = () => {
+    used = true;
+  };
+
+  return {
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    /** The id of the phrase being heard. */
+    phrase: () => now,
+    time: () => element?.currentTime ?? 0,
+    playing: () => element !== null && !element.paused,
+    duration: () => (element && Number.isFinite(element.duration) ? element.duration : 0),
+    rate: () => rate,
+    /** A ref of the media element. */
+    attach(next: HTMLMediaElement | null) {
+      if (!next) return;
+      element = next;
+      next.defaultPlaybackRate = rate;
+      next.playbackRate = rate;
+      next.addEventListener("play", onPlay);
+      for (const name of EVENTS) next.addEventListener(name, update);
+      update();
+      return () => {
+        next.pause();
+        next.removeEventListener("play", onPlay);
+        for (const name of EVENTS) next.removeEventListener(name, update);
+        if (element === next) element = null;
+        update();
+      };
+    },
+    seek: (seconds: number) => seek(seconds),
+    skip(seconds: number) {
+      if (element) seek(element.currentTime + seconds);
+    },
+    /** Plays the phrase that starts at `startMs`. */
+    playPhrase(id: number, startMs: number) {
+      if (!element) return;
+      seek(seekTarget(startMs), { id, ms: startMs });
+      play();
+    },
+    toggle() {
+      if (!element) return;
+      if (element.paused) play();
+      else element.pause();
+    },
+    setRate(next: number) {
+      rate = next;
+      try {
+        localStorage.setItem(RATE_KEY, String(next));
+      } catch {
+        // The choice then lasts until the screen is left.
+      }
+      if (element) {
+        element.defaultPlaybackRate = next;
+        element.playbackRate = next;
+      }
+      update();
+    },
+  };
+}

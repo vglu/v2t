@@ -88,3 +88,16 @@ export function fileSize(bytes: number, language: string) {
     maximumFractionDigits: big && value < 10 ? 1 : 0,
   }).format(value);
 }
+
+/** The file the player may open, as Rust allowed it. */
+export type RecordMedia = {
+  path: string;
+  kind: "audio" | "video";
+  from: "original" | "keptVideo" | "copy";
+};
+
+/** `soundOnly`: the window could not play the picture. Rejects when the record
+ * has nothing to play. */
+export function openRecordMedia(recordId: string, soundOnly: boolean) {
+  return call<RecordMedia | null>("open_record_media", { recordId, soundOnly });
+}
