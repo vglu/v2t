@@ -357,8 +357,8 @@ impl Env {
             export_webvtt: false,
             ..http(Some("en"))
         };
-        let window = records.is_some();
         let law = self.law(records);
+        let window = asks_for_times(&law);
         let sink = self.sink();
         let source = self.source().to_string_lossy().into_owned();
         let plan = plan_transcript_track(
@@ -490,6 +490,95 @@ async fn an_answer_without_usable_times_is_not_asked_for_twice() {
         assert_eq!(doc.phrases[0].text, "Hello there.", "{body}");
         assert_eq!(env.journal.record_lines().len(), 1, "{body}");
     }
+}
+
+/// Runs a window job against one answer; the record's phrases and the `.txt`.
+async fn recorded(body: &str) -> (Env, Arc<Records>, crate::record_store::RecordDoc, String) {
+    let server = MockServer::always(Reply::ok(body));
+    let env = Env::new();
+    let records = env.records();
+    let txt = env.plain_http(&server, Some(records.clone())).await.unwrap();
+    assert_eq!(server.requests().len(), 1);
+    let doc = env.doc(&records);
+    let txt = fs::read_to_string(&txt).unwrap().trim().to_string();
+    (env, records, doc, txt)
+}
+
+fn record_text(doc: &crate::record_store::RecordDoc) -> String {
+    doc.phrases.iter().map(|p| p.text.as_str()).collect::<Vec<_>>().join(" ")
+}
+
+/// Providers give words without punctuation: the record reads the segments.
+#[tokio::test]
+async fn an_http_record_reads_like_the_txt_and_keeps_word_times() {
+    let (env, _records, doc, txt) = recorded(
+        r#"{"text":"Hi, there. Bye!",
+            "segments":[{"text":" Hi, there.","start":0.0,"end":1.0},{"text":" Bye!","start":1.2,"end":2.0}],
+            "words":[{"word":"Hi","start":0.0,"end":0.4},{"word":"there","start":0.5,"end":1.0},
+                     {"word":"Bye","start":1.2,"end":2.0}]}"#,
+    )
+    .await;
+    assert!(doc.has_times);
+    assert_eq!(record_text(&doc), txt);
+    assert_eq!(
+        env.value("SELECT words_json FROM recognition_phrases WHERE seq = 0").as_deref(),
+        Some(r#"[[0,400,"Hi"],[500,1000,"there"]]"#)
+    );
+    assert_eq!(
+        env.value("SELECT words_json FROM recognition_phrases WHERE seq = 1").as_deref(),
+        Some(r#"[[1200,2000,"Bye"]]"#)
+    );
+}
+
+#[tokio::test]
+async fn one_zero_length_word_does_not_lose_the_times() {
+    let words = r#""words":[{"word":"Hi","start":0.0,"end":0.4},{"word":"a","start":0.5,"end":0.5},
+                             {"word":"there.","start":0.6,"end":1.0}]"#;
+    for (body, expected) in [
+        (
+            format!(r#"{{"text":"Hi a there.","segments":[{{"text":"Hi a there.","start":0.0,"end":1.0}}],{words}}}"#),
+            "Hi a there.",
+        ),
+        (format!(r#"{{"text":"Hi a there.",{words}}}"#), "Hi a there."),
+    ] {
+        let (_env, _records, doc, _) = recorded(&body).await;
+        assert!(doc.has_times, "{body}");
+        assert_eq!(record_text(&doc), expected, "{body}");
+    }
+}
+
+/// An empty segment is skipped; one with bad bounds loses its own times only,
+/// its text stays with a neighbour.
+#[tokio::test]
+async fn a_bad_segment_leaves_the_others_timed_and_no_text_behind() {
+    let (_env, _records, doc, txt) = recorded(
+        r#"{"text":"One. Two. Three. Four.",
+            "segments":[{"text":" One.","start":0.0,"end":0.0},
+                        {"text":" Two.","start":0.5,"end":1.0},
+                        {"text":"  ","start":1.0,"end":1.1},
+                        {"text":" Three.","start":2.0,"end":1.5},
+                        {"text":" Four.","start":2.0,"end":900.0}]}"#,
+    )
+    .await;
+    assert!(doc.has_times);
+    assert_eq!(record_text(&doc), txt);
+    let times: Vec<_> = doc.phrases.iter().map(|p| (p.start_ms, p.end_ms)).collect();
+    assert_eq!(times, [(Some(500), Some(1_000))]);
+}
+
+/// A store that did not open keeps no record, so nothing is asked for one.
+#[tokio::test]
+async fn a_store_that_did_not_open_asks_for_no_times() {
+    let env = Env::new();
+    fs::create_dir_all(env.data()).unwrap();
+    fs::write(db_path(&env.data()), b"not a database, not even close to one").unwrap();
+    let server = MockServer::always(Reply::ok(r#"{"text":"Hello."}"#));
+    env.plain_http(&server, Some(env.records())).await.unwrap();
+
+    assert!(!server.requests()[0].body.contains("verbose_json"));
+    let lines = env.journal.record_lines();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].starts_with("Saved records could not be opened."), "{lines:?}");
 }
 
 /// The plain repeat fails as the only request did before.
@@ -680,7 +769,7 @@ fn the_transcribe_stage_publishes_through_the_tested_step() {
     assert!(stage.contains("publish_recognized_track("));
     assert!(stage.contains("cues: outcome.record_cues.take(),"));
     // Card 147: a job with a record asks for times; `law.records()` is `None` for REST.
-    assert!(stage.contains("let keep_timings = law.records().is_some();"));
+    assert!(stage.contains("let keep_timings = asks_for_times(&law);"));
     assert!(stage.contains(".map(|plan| plan.keeping_timings(keep_timings));"));
 }
 

@@ -399,25 +399,92 @@ async fn transcribe_piece(
 
 /// The segments of a `verbose_json` answer whose text is read as a plain one.
 /// An answer with no usable times keeps its text: it is paid for.
-fn record_segments(
-    body: &str,
-    base_url: &str,
-    model: &str,
-    wav_path: &Path,
-    text: &str,
-) -> Vec<TimedSegment> {
-    let parsed = wav_duration_ms(wav_path).and_then(|duration_ms| {
-        parse_verbose_transcription_json(body, base_url, model, Some(duration_ms))
-    });
-    match parsed {
-        Ok(timed) if !timed.segments.is_empty() => timed.segments,
-        _ => {
-            if !text.trim().is_empty() {
-                crate::word_log::note_untimed("the provider answered with no usable times");
-            }
-            Vec::new()
+fn record_segments(body: &str, wav_path: &Path, text: &str) -> Vec<TimedSegment> {
+    let cues = match (serde_json::from_str(body), wav_duration_ms(wav_path)) {
+        (Ok(answer), Ok(duration_ms)) => record_cues_of(
+            answer,
+            duration_ms.saturating_add(SEGMENT_END_DURATION_TOLERANCE_MS),
+        ),
+        _ => Vec::new(),
+    };
+    if cues.is_empty() && !text.trim().is_empty() {
+        crate::word_log::note_untimed("the provider answered with no usable times");
+    }
+    cues
+}
+
+/// The record's phrases of one answer. The segments carry the punctuation of
+/// the text, so they come first and the words only give them their word times;
+/// the words make the phrases where there are no segments. Unlike the WebVTT
+/// parse, a bad item does not fail the rest.
+fn record_cues_of(answer: VerboseTranscriptionResponse, limit_ms: u64) -> Vec<TimedSegment> {
+    let words: Vec<TimedWord> = answer
+        .words
+        .unwrap_or_default()
+        .iter()
+        .filter(|word| word.start.is_finite() && word.end.is_finite())
+        .filter_map(|word| {
+            let text = word.word.as_deref().or(word.text.as_deref())?.trim();
+            let start_ms = secs_to_ms(word.start);
+            (!text.is_empty()).then(|| TimedWord {
+                start_ms,
+                end_ms: secs_to_ms(word.end).max(start_ms),
+                text: text.to_string(),
+                speaker: None,
+            })
+        })
+        .collect();
+
+    let segments = answer.segments.unwrap_or_default();
+    if segments.is_empty() {
+        let cues = build_cues_from_words(&words).unwrap_or_default();
+        let inside = cues.iter().all(|cue| cue.end_ms <= limit_ms);
+        return if inside { cues } else { Vec::new() };
+    }
+
+    let mut cues: Vec<TimedSegment> = Vec::new();
+    // Text of segments with bad bounds before the first good one.
+    let mut unplaced = String::new();
+    for segment in &segments {
+        let text = segment.text.trim();
+        if text.is_empty() {
+            continue;
+        }
+        let (start_ms, end_ms) = (secs_to_ms(segment.start), secs_to_ms(segment.end));
+        let timed = segment.start.is_finite()
+            && segment.end.is_finite()
+            && end_ms > start_ms
+            && end_ms <= limit_ms;
+        if timed {
+            cues.push(TimedSegment {
+                start_ms,
+                end_ms,
+                text: format!("{unplaced}{text}"),
+                speaker: None,
+            });
+            unplaced.clear();
+        } else if let Some(previous) = cues.last_mut() {
+            // Its words stay in the record, without times of their own.
+            previous.text.push(' ');
+            previous.text.push_str(text);
+        } else {
+            unplaced.push_str(text);
+            unplaced.push(' ');
         }
     }
+
+    // A word belongs to the last segment that began before it.
+    let mut spoken: Vec<Vec<TimedWord>> = vec![Vec::new(); cues.len()];
+    for word in words {
+        let at = cues.iter().rposition(|cue| cue.start_ms <= word.start_ms);
+        if let Some(of_cue) = spoken.get_mut(at.unwrap_or(0)) {
+            of_cue.push(word);
+        }
+    }
+    for (cue, of_cue) in cues.iter().zip(&spoken) {
+        crate::word_log::note(cue, of_cue);
+    }
+    cues
 }
 
 #[derive(Debug)]
@@ -610,8 +677,7 @@ async fn transcribe_wav_http_once(
             Ok(t) => {
                 let mut transcript = TimedTranscript::plain_text_only(t);
                 if ask_times {
-                    transcript.segments =
-                        record_segments(&body, base, model, wav_path, &transcript.text);
+                    transcript.segments = record_segments(&body, wav_path, &transcript.text);
                 }
                 TranscribeAttempt::Ok(transcript)
             }

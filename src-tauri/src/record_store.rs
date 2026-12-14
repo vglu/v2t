@@ -544,6 +544,14 @@ impl Records {
             .as_ref()
     }
 
+    /// The journal line of a store that did not open. Opens it on first use.
+    pub(crate) fn unavailable(&self) -> Option<String> {
+        off_runtime(|| {
+            let reason = self.store().err()?;
+            Some(format!("{UNAVAILABLE} ({reason})"))
+        })
+    }
+
     /// The job wrote these files: no earlier record is their text any more.
     pub(crate) fn release(&self, written: &[&Path]) {
         off_runtime(|| {
@@ -561,12 +569,12 @@ impl Records {
         if record.cues.cues.is_empty() {
             return;
         }
-        let line = off_runtime(|| match self.store() {
-            Err(reason) => Some(format!("{UNAVAILABLE} ({reason})")),
-            Ok(store) => store
-                .create_from_job(record)
-                .err()
-                .map(|e| format!("This record was not saved: {e}")),
+        let line = self.unavailable().or_else(|| {
+            off_runtime(|| {
+                let store = self.store().ok()?;
+                let failed = store.create_from_job(record).err()?;
+                Some(format!("This record was not saved: {failed}"))
+            })
         });
         if let Some(line) = line {
             emit_pipeline_text(sink, job_id, "record", &line);

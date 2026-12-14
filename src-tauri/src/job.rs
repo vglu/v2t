@@ -105,6 +105,13 @@ fn detected_language_for_record(
     whisper_local::record_detected_language(runs)
 }
 
+/// Whether a job asks recognition for phrase times: only when there is a store
+/// that can keep a record. REST has none.
+fn asks_for_times(law: &OutputLaw) -> bool {
+    law.records()
+        .is_some_and(|records| records.unavailable().is_none())
+}
+
 /// The decode plan of a track: none for the in-app engine, which the Transcribe
 /// stage answers with an error of its own; for the others an unknown model or a
 /// missing catalog entry fails here.
@@ -1289,7 +1296,7 @@ pub async fn run_transcribe_stage(
         };
         // The key, every launch and the provenance of this track come from one plan.
         // A job with a record also asks for phrase times (card 147).
-        let keep_timings = law.records().is_some();
+        let keep_timings = asks_for_times(&law);
         let decode_plan = decode_plan_for_track(&settings, vad_model.as_deref())?
             .map(|plan| plan.keeping_timings(keep_timings));
 
@@ -2714,7 +2721,13 @@ fn save_track_record(
             );
             RecordCues::untimed(&transcript.text)
         }
-        None => return,
+        None => {
+            // No times were asked of a store that is off: still say it is off.
+            if let Some(line) = records.unavailable() {
+                pipeline::emit_pipeline_text(sink, facts.queue_item_id, "record", &line);
+            }
+            return;
+        }
     };
     // Speaker labels added after recognition, one segment per cue. A lost span
     // keeps none, although its marker line in the files may carry one.
