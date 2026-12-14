@@ -161,7 +161,7 @@ fn describe(outcome: &SplitOutcome) -> (Vec<String>, Vec<String>) {
                         .collect::<Vec<_>>()
                         .join(";")
                 ),
-                ChunkBody::Plain(text) => format!("plain {text}"),
+                ChunkBody::Plain { text, .. } => format!("plain {text}"),
             };
             format!("{} {} {body}", c.start_ms, c.duration_ms)
         })

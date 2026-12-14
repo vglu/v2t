@@ -616,6 +616,7 @@ fn record_cues_are_aligned_with_render_and_keep_lost_spans_as_data() {
                 assert_eq!((*cue_from_ms, *cue_to_ms), (segment.start_ms, segment.end_ms));
                 assert!(!unrecoverable);
             }
+            RecordCue::Untimed { .. } => panic!("a timed track"),
         }
     }
     assert!(matches!(&cues[1], RecordCue::Speech { text, .. } if text == lookalike));
@@ -626,7 +627,10 @@ fn record_cues_are_aligned_with_render_and_keep_lost_spans_as_data() {
 fn a_text_only_track_has_no_record_cues() {
     let cancel = CancellationToken::new();
     let mut request = one_timed_chunk(1_000, Vec::new(), &cancel);
-    request.chunks[0].body = ChunkBody::Plain("only text".to_string());
+    request.chunks[0].body = ChunkBody::Plain {
+        text: "only text".to_string(),
+        shadow: None,
+    };
     let clean = clean_transcript_without_redecode(request, &mut |_| {}).unwrap();
     assert!(clean.record_cues().is_none());
 }

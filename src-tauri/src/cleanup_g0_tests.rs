@@ -222,7 +222,10 @@ async fn run_local_chain(case: &Case) -> String {
         let body = if vtt {
             ChunkBody::Timed(piece)
         } else {
-            ChunkBody::Plain(piece.text)
+            ChunkBody::Plain {
+                text: piece.text,
+                shadow: None,
+            }
         };
         chunks.push(DecodedChunk {
             start_ms: chunk.start_ms,

@@ -61,6 +61,10 @@ test("a link: 2 actions", async ({ page }) => {
 test("dragging in: 2 actions", async ({ page }) => {
   await start(page);
   const user = counter();
+  // The window subscribes after it is drawn; a drop before that goes nowhere.
+  await page.waitForFunction(() =>
+    (window as unknown as { __listening: (e: string) => boolean }).__listening("tauri://drag-drop"),
+  );
   await user.act(() =>
     page.evaluate(() => {
       const emit = (window as unknown as { __emit: (e: string, p: unknown) => void }).__emit;

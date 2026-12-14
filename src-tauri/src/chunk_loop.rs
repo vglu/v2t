@@ -243,7 +243,7 @@ impl CheckpointFormat {
                         chunk: DecodedChunk {
                             start_ms: spec.start_ms,
                             duration_ms: spec.duration_ms,
-                            body: ChunkBody::Plain(text),
+                            body: ChunkBody::Plain { text, shadow: None },
                             samples: Vec::new(),
                         },
                         runs: Vec::new(),

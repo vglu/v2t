@@ -19,9 +19,14 @@ use crate::record_store::Word;
 use crate::timed_transcript::{extract_voice_speaker, TimedSegment, TimedWord};
 use crate::transcript_cleanup::{RecordCue, RecordCues};
 
-/// Word times relative to the start of their cue, by cue text, start and end.
+/// What recognition tells the record besides the transcript.
 #[derive(Debug, Default)]
-pub(crate) struct WordLog(HashMap<Key, Vec<Word>>);
+pub(crate) struct WordLog {
+    /// Word times relative to the start of their cue, by cue text, start and end.
+    words: HashMap<Key, Vec<Word>>,
+    /// Why there are no phrase times, where the recognizer can say (card 147).
+    untimed: Option<String>,
+}
 
 type Key = (String, u64, u64);
 
@@ -55,8 +60,17 @@ pub(crate) fn note(cue: &TimedSegment, words: &[TimedWord]) {
             })
             .collect();
         // A later note of the same cue is a later build of it: it replaces.
-        log.0
+        log.words
             .insert(key(&cue.text, cue.start_ms, cue.end_ms), relative);
+    });
+}
+
+/// Says why this recognition gave no phrase times. The first reason stays.
+pub(crate) fn note_untimed(reason: impl Into<String>) {
+    let _ = LOG.try_with(|log| {
+        if let Ok(mut log) = log.lock() {
+            log.untimed.get_or_insert_with(|| reason.into());
+        }
     });
 }
 
@@ -74,9 +88,12 @@ pub(crate) fn redecoded(pass: WordLog, offset_ms: u64, cues: &[TimedSegment]) {
 fn file(mut pass: WordLog, offset_ms: u64, cues: &[TimedSegment], replaces: bool) {
     let _ = LOG.try_with(|log| {
         let Ok(mut log) = log.lock() else { return };
+        if log.untimed.is_none() {
+            log.untimed = pass.untimed.take();
+        }
         for cue in cues {
             let words = pass
-                .0
+                .words
                 .remove(&key(&cue.text, cue.start_ms, cue.end_ms))
                 .unwrap_or_default();
             let at = key(
@@ -85,9 +102,9 @@ fn file(mut pass: WordLog, offset_ms: u64, cues: &[TimedSegment], replaces: bool
                 cue.end_ms.saturating_add(offset_ms),
             );
             if replaces {
-                log.0.insert(at, words);
+                log.words.insert(at, words);
             } else {
-                log.0.entry(at).or_insert(words);
+                log.words.entry(at).or_insert(words);
             }
         }
     });
@@ -102,6 +119,10 @@ fn key(text: &str, start_ms: u64, end_ms: u64) -> Key {
 }
 
 impl WordLog {
+    pub(crate) fn untimed(&self) -> Option<&str> {
+        self.untimed.as_deref()
+    }
+
     /// The words of each cue on the track timeline, by index; empty where
     /// unknown.
     pub(crate) fn words_for(self, cues: &RecordCues) -> Vec<Vec<Word>> {
@@ -117,7 +138,7 @@ impl WordLog {
                 else {
                     return Vec::new();
                 };
-                self.0
+                self.words
                     .get(&key(text, *start_ms, *end_ms))
                     .into_iter()
                     .flatten()

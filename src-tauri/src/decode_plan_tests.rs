@@ -189,6 +189,29 @@ fn the_key_is_built_only_from_the_key_inputs() {
     }
 }
 
+/// Card 147: asking for times changes no checkpoint key.
+#[test]
+fn keeping_timings_does_not_change_the_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let wav = dir.path().join("audio.wav");
+    let vad = dir.path().join("vad.bin");
+    std::fs::write(&wav, b"test audio").unwrap();
+    std::fs::write(&vad, b"vad model bytes").unwrap();
+    for case in cases() {
+        let plan = plan_of(&case, &vad);
+        let key = plan.checkpoint_key(&wav).unwrap();
+        let kept = plan.keeping_timings(true);
+        assert_eq!(kept.checkpoint_key(&wav).unwrap(), key, "{}", case.name);
+        let webvtt = case.settings.export_webvtt;
+        if let Some(launch) = kept.whisper_launch(dir.path()) {
+            assert_eq!(launch.shadow_timings, !webvtt, "{}", case.name);
+        }
+        if let Some(launch) = kept.http_launch() {
+            assert_eq!(launch.shadow_timings, !webvtt, "{}", case.name);
+        }
+    }
+}
+
 #[test]
 fn an_unknown_local_model_fails_where_the_key_used_to() {
     let settings = AppSettings {
