@@ -221,6 +221,8 @@ pub(crate) enum MadeBy {
     Local,
     Cloud,
     Subtitles,
+    /// Read from the files of a run before 3.0 (card 148).
+    Imported,
 }
 
 impl MadeBy {
@@ -229,6 +231,7 @@ impl MadeBy {
             MadeBy::Local => "local",
             MadeBy::Cloud => "cloud",
             MadeBy::Subtitles => "subtitles",
+            MadeBy::Imported => "imported",
         }
     }
 }
@@ -290,6 +293,12 @@ pub(crate) struct Draft {
 
 impl Draft {
     pub(crate) fn prepare(record: NewRecord) -> Draft {
+        let txt_sha256 = crate::timed_transcript::sha256_file_hex(&record.txt).ok();
+        Draft::of(record, txt_sha256)
+    }
+
+    /// `txt_sha256` is the hash of the text the record was made of.
+    fn of(record: NewRecord, txt_sha256: Option<String>) -> Draft {
         let media_facts = record.media_path.as_deref().and_then(|path| {
             let meta = fs::metadata(path).ok().filter(|m| m.is_file())?;
             let modified = meta
@@ -306,7 +315,7 @@ impl Draft {
         Draft {
             id: uuid::Uuid::new_v4().to_string(),
             txt_key: path_key(&record.txt),
-            txt_sha256: crate::timed_transcript::sha256_file_hex(&record.txt).ok(),
+            txt_sha256,
             media_facts,
             record,
         }
@@ -381,6 +390,9 @@ pub(crate) struct RecordDoc {
     pub speakers: Vec<Speaker>,
     pub phrases: Vec<Phrase>,
     pub paragraphs: Vec<Paragraph>,
+    /// The blank line of an imported text, so that a copy is the file again.
+    #[serde(skip)]
+    pub paragraph_break: Option<String>,
 }
 
 /// The one rule of paragraphs (design I6), for the screen and for TXT: a new one
@@ -474,7 +486,8 @@ fn plain_text(doc: &RecordDoc, stamps: bool, speaker_label: &str, lost_label: &s
         }
         out
     });
-    paragraphs.collect::<Vec<_>>().join("\n\n")
+    let blank_line = doc.paragraph_break.as_deref().unwrap_or("\n\n");
+    paragraphs.collect::<Vec<_>>().join(blank_line)
 }
 
 /// The speakers a source named itself (decoder labels, subtitle voices), in
@@ -671,6 +684,34 @@ impl RecordStore {
         Ok(draft.id)
     }
 
+    /// Whether a record was published to this file, whatever became of it.
+    pub(crate) fn holds_text(&self, txt: &Path) -> Result<bool, StoreError> {
+        let key = path_key(txt);
+        Ok(self.released().contains(&key) || holder_of(&self.conn(), &key)?.is_some())
+    }
+
+    /// Keeps the record of a text made before 3.0, once: a file that already has
+    /// one, also one made meanwhile, keeps that one. `txt_sha256` is of the
+    /// bytes the record was read from: the file may have changed since.
+    pub(crate) fn import_legacy(
+        &self,
+        record: NewRecord,
+        txt_sha256: String,
+    ) -> Result<String, StoreError> {
+        if record.cues.cues.is_empty() {
+            return Err(StoreError::Empty);
+        }
+        let draft = Draft::of(record, Some(txt_sha256));
+        let conn = self.conn();
+        let tx = conn.unchecked_transaction()?;
+        if let Some(id) = holder_of(&tx, &draft.txt_key)? {
+            return Ok(id);
+        }
+        insert(&tx, &draft)?;
+        tx.commit()?;
+        Ok(draft.id)
+    }
+
     /// The records of a queue row, newest first.
     pub(crate) fn list(&self, queue_item_id: &str) -> Result<Vec<RecordSummary>, StoreError> {
         let conn = self.conn();
@@ -771,7 +812,9 @@ impl RecordStore {
             .query_row(
                 "SELECT queue_item_id, track, title, source_kind, source, language, made_by,
                         duration_ms, created_at, revision,
-                        (SELECT has_times FROM recognitions WHERE id = current_recognition_id)
+                        (SELECT has_times FROM recognitions WHERE id = current_recognition_id),
+                        (SELECT json_extract(provenance_json, '$.paragraphBreak')
+                         FROM recognitions WHERE id = current_recognition_id)
                  FROM records WHERE id = ?1",
                 [id],
                 |row| {
@@ -791,6 +834,7 @@ impl RecordStore {
                         speakers: Vec::new(),
                         phrases: Vec::new(),
                         paragraphs: Vec::new(),
+                        paragraph_break: row.get(11)?,
                     })
                 },
             )
@@ -875,6 +919,16 @@ impl RecordStore {
             Err(e) => Err(StoreError::Failed(format!("delete record files: {e}"))),
         }
     }
+}
+
+fn holder_of(conn: &Connection, txt_key: &str) -> Result<Option<String>, StoreError> {
+    Ok(conn
+        .query_row(
+            "SELECT id FROM records WHERE txt_path = ?1",
+            [txt_key],
+            |row| row.get(0),
+        )
+        .optional()?)
 }
 
 /// Looks at an existing database read-only, before anything (journal mode
@@ -979,15 +1033,22 @@ fn insert(tx: &Transaction<'_>, draft: &Draft) -> Result<(), StoreError> {
     )?;
 
     let subtitles = record.made_by == MadeBy::Subtitles;
+    let imported = record.made_by == MadeBy::Imported;
     let has_times = !cues
         .iter()
         .any(|cue| matches!(cue, RecordCue::Untimed { .. }));
+    let kind = match (record.made_by, has_times) {
+        (MadeBy::Subtitles, _) => "subtitles",
+        (MadeBy::Imported, true) => "imported-vtt",
+        (MadeBy::Imported, false) => "imported-text",
+        _ => "asr",
+    };
     tx.execute(
         "INSERT INTO recognitions (record_id, kind, engine, model, language, has_times,
              provenance_json, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
         params![
             id,
-            if subtitles { "subtitles" } else { "asr" },
+            kind,
             record.engine,
             record.model,
             record.language,
@@ -1013,11 +1074,12 @@ fn insert(tx: &Transaction<'_>, draft: &Draft) -> Result<(), StoreError> {
     };
     for (index, label) in voices.iter().enumerate() {
         let number = index as i64 + 1;
-        // Subtitle voices are people's names; decoder labels are not.
+        // Voices of subtitles and of a published `.vtt` are names; decoder
+        // labels are not.
         tx.execute(
             "INSERT INTO speakers (record_id, id, name, ordinal, from_separation, from_label)
              VALUES (?1,?2,?3,?2,?4,?5)",
-            params![id, number, subtitles.then_some(label), separation, label],
+            params![id, number, (subtitles || imported).then_some(label), separation, label],
         )?;
     }
 

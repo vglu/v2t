@@ -388,6 +388,7 @@
     "whole": "O texto inteiro é mostrado",
     "place_not_found": "Não foi possível achar este lugar no texto.",
     "language_hint": "O texto não parece estar no idioma escolhido para esta gravação ({{language}}). Confira: é só uma dica.",
+    "no_times": "Não há tempos das frases. Crie de novo para ter os tempos, o leitor e os oradores.",
     "one_of_many": "Este é só o texto do último vídeo. Os outros estão na pasta.",
     "origin": {
       "local": "A voz foi convertida em texto neste computador: o som não foi enviado para lugar nenhum.",
