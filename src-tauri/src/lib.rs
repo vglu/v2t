@@ -846,6 +846,21 @@ async fn read_record(
     with_records(records.inner().clone(), move |store| store.read(&record_id)).await
 }
 
+/// The text of a record for the clipboard: `stamps` adds the time of each
+/// paragraph; `speaker_word` is the window's word for an unnamed speaker.
+#[tauri::command]
+async fn record_clipboard_text(
+    records: tauri::State<'_, Arc<Records>>,
+    record_id: String,
+    stamps: bool,
+    speaker_word: String,
+) -> Result<String, String> {
+    with_records(records.inner().clone(), move |store| {
+        store.clipboard_text(&record_id, stamps, &speaker_word)
+    })
+    .await
+}
+
 /// A saved summary (`.brief.json`), to show and copy (see `brief_result`).
 #[tauri::command]
 async fn read_brief_result(
@@ -1130,6 +1145,7 @@ pub fn run() {
             list_records,
             open_record_for_item,
             read_record,
+            record_clipboard_text,
             read_brief_result,
             brief_result_clipboard,
             find_brief_result,

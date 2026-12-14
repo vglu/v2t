@@ -2132,7 +2132,7 @@ goto args
 echo {"_type":"playlist","entries":[{"id":"one"},{"id":"two"}]}
 exit /b 0
 :probe
-echo {"id":"one","subtitles":{"en":[{"ext":"srt"}]}}
+echo {"id":"one","title":"First","subtitles":{"en":[{"ext":"srt"}]}}
 echo {"id":"two","subtitles":{"en":[{"ext":"srt"}]}}
 exit /b 0
 :subs
@@ -2153,7 +2153,7 @@ exit /b 0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --flat-playlist) echo '{"_type":"playlist","entries":[{"id":"one"},{"id":"two"}]}'; exit 0 ;;
-    --dump-json) echo '{"id":"one","subtitles":{"en":[{"ext":"srt"}]}}'; echo '{"id":"two","subtitles":{"en":[{"ext":"srt"}]}}'; exit 0 ;;
+    --dump-json) echo '{"id":"one","title":"First","subtitles":{"en":[{"ext":"srt"}]}}'; echo '{"id":"two","subtitles":{"en":[{"ext":"srt"}]}}'; exit 0 ;;
     --write-subs) shift; break ;;
   esac
   shift
@@ -2229,6 +2229,7 @@ async fn resolved_channel_with_two_videos_must_not_finish_from_first_subtitle() 
         let outcome = try_resolved_subs_fast_path(
             &env.window(), &quiet(), "channel", 1, source, "url", "Channel", DATE,
             &settings, &env.out, yt.to_str(), Some(&meta.info), &cancel, None, None,
+            &mut None,
         ).await.unwrap();
         assert!(outcome.is_none(), "{source} incorrectly completed with only the first video: {outcome:?}");
     }
@@ -2246,6 +2247,7 @@ async fn single_video_still_completes_from_manual_subtitles() {
     let outcome = try_resolved_subs_fast_path(
         &env.window(), &quiet(), "single", 1, source, "url", "Video", DATE,
         &settings, &env.out, yt.to_str(), None, &CancellationToken::new(), None, None,
+            &mut None,
     ).await.unwrap();
     let Some(ProcessQueueItemOutcome::Done { transcript_path, .. }) = outcome else {
         panic!("single video did not use subtitles");
@@ -2273,6 +2275,7 @@ async fn unresolved_ambiguous_urls_do_not_use_subtitles() {
         let outcome = try_resolved_subs_fast_path(
             &env.window(), &quiet(), "unresolved", 1, source, "url", "Channel", DATE,
             &settings, &env.out, yt.to_str(), None, &cancel, None, None,
+            &mut None,
         ).await.unwrap();
         assert!(outcome.is_none(), "unresolved {source} completed: {outcome:?}");
     }
@@ -2295,6 +2298,7 @@ async fn resolved_single_entry_and_single_video_metadata_can_use_subtitles() {
         let outcome = try_resolved_subs_fast_path(
             &env.window(), &quiet(), "resolved-one", 1, source, "url", "Video", DATE,
             &settings, &env.out, yt.to_str(), Some(&meta), &CancellationToken::new(), None, None,
+            &mut None,
         ).await.unwrap();
         assert!(matches!(outcome, Some(ProcessQueueItemOutcome::Done { .. })), "{outcome:?}");
     }
@@ -2324,6 +2328,7 @@ async fn subs_fast_path(
         &CancellationToken::new(),
         None,
         None,
+            &mut None,
     )
     .await
 }
@@ -2774,6 +2779,7 @@ async fn subtitles_of_a_window_job_give_a_record() {
         &env.window().recording(Some(records.clone())), &quiet(), "row", 1,
         "https://www.youtube.com/watch?v=one", "url", "Video", DATE,
         &settings, &env.out, yt.to_str(), None, &CancellationToken::new(), None, None,
+            &mut None,
     ).await.unwrap();
     let Some(ProcessQueueItemOutcome::Done { transcript_path, .. }) = outcome else {
         panic!("subtitles were not used");
@@ -2789,4 +2795,22 @@ async fn subtitles_of_a_window_job_give_a_record() {
     assert_eq!(doc.source_kind, "link");
     assert!(doc.phrases[0].start_ms.is_some());
     assert!(doc.phrases[0].text.contains("First video"));
+}
+
+/// Card 146: without subtitles to take, the title the probe saw still names the record.
+#[tokio::test]
+async fn a_probe_without_usable_subtitles_still_tells_the_title() {
+    let env = Env::new("subs-title");
+    let yt = fake_subtitle_yt_dlp(&env, false, false);
+    let mut settings = env.settings("{title}.{ext}");
+    settings.use_subtitles_when_available = true;
+    settings.subtitle_priority_langs = vec!["de".into()];
+    let mut seen = None;
+    let outcome = try_resolved_subs_fast_path(
+        &env.window(), &quiet(), "title", 1, "https://www.youtube.com/watch?v=one", "url",
+        "Video", DATE, &settings, &env.out, yt.to_str(), None, &CancellationToken::new(), None,
+        None, &mut seen,
+    ).await.unwrap();
+    assert!(outcome.is_none(), "{outcome:?}");
+    assert_eq!(seen.as_deref(), Some("First"));
 }

@@ -9,6 +9,7 @@
 //! A store that cannot be opened (broken, or written by a newer build) is left
 //! exactly as it is and stays off until the next start ([`Records`]).
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock};
@@ -418,6 +419,49 @@ pub(crate) fn paragraphs(phrases: &[Phrase]) -> Vec<Paragraph> {
     out
 }
 
+/// Paragraphs apart by a blank line; a lost span is a line of its own. Each
+/// paragraph starts with its time, when asked, and with who spoke, when the
+/// record has speakers. `speaker_word` is the window's word for an unnamed one.
+fn plain_text(doc: &RecordDoc, stamps: bool, speaker_word: &str) -> String {
+    let phrases: HashMap<i64, &Phrase> = doc.phrases.iter().map(|p| (p.id, p)).collect();
+    let paragraphs = doc.paragraphs.iter().map(|paragraph| {
+        let mut out = String::new();
+        if let Some(start) = paragraph.start_ms.filter(|_| stamps) {
+            let seconds = start / 1_000;
+            out = format!(
+                "[{:02}:{:02}:{:02}] ",
+                seconds / 3_600,
+                seconds / 60 % 60,
+                seconds % 60
+            );
+        }
+        let speaker = doc.speakers.iter().find(|s| Some(s.id) == paragraph.speaker_id);
+        if let Some(speaker) = speaker {
+            match &speaker.name {
+                Some(name) => out.push_str(name),
+                None => out.push_str(&format!("{speaker_word} {}", speaker.ordinal)),
+            }
+            out.push_str(": ");
+        }
+        let mut after_speech = false;
+        for (index, phrase) in paragraph
+            .phrase_ids
+            .iter()
+            .filter_map(|id| phrases.get(id))
+            .enumerate()
+        {
+            let speech = phrase.kind == "speech";
+            if index > 0 {
+                out.push(if speech && after_speech { ' ' } else { '\n' });
+            }
+            out.push_str(&phrase.text);
+            after_speech = speech;
+        }
+        out
+    });
+    paragraphs.collect::<Vec<_>>().join("\n\n")
+}
+
 /// The speakers a source named itself (decoder labels, subtitle voices), in
 /// order of first speech. A marker never gets one.
 fn source_voices(cues: &[RecordCue]) -> Vec<String> {
@@ -707,6 +751,16 @@ impl RecordStore {
             .collect::<Result<_, _>>()?;
         doc.paragraphs = paragraphs(&doc.phrases);
         Ok(doc)
+    }
+
+    /// The record as plain text for the clipboard (design §4).
+    pub(crate) fn clipboard_text(
+        &self,
+        id: &str,
+        stamps: bool,
+        speaker_word: &str,
+    ) -> Result<String, StoreError> {
+        Ok(plain_text(&self.read(id)?, stamps, speaker_word))
     }
 
     /// Removes the record, all its rows and its folder. Called by tests until

@@ -479,3 +479,54 @@ fn the_transcribe_stage_publishes_through_the_tested_step() {
     assert!(stage.contains("publish_recognized_track("));
     assert!(stage.contains("cues: outcome.record_cues.take(),"));
 }
+
+/// Card 146: a link's row is named by the shortened link; its record is named by
+/// the title the job saw.
+#[test]
+fn a_link_record_takes_the_site_title_only_in_place_of_the_link() {
+    let label = "https://www.youtube.com/watch?v=abcdefghijklmnopqrstu…";
+    assert_eq!(record_title(label, Some("How to feed a sourdough"), 1), "How to feed a sourdough");
+    assert_eq!(record_title(label, Some("  "), 1), label);
+    assert_eq!(record_title(label, None, 1), label);
+    // A playlist's title is not the title of one of its tracks.
+    assert_eq!(record_title(label, Some("My playlist"), 3), label);
+    // An episode or a file already has a name.
+    assert_eq!(record_title("Episode 12", Some("ep12.mp3"), 1), "Episode 12");
+}
+
+#[tokio::test]
+async fn a_record_of_site_subtitles_is_named_by_the_video_title() {
+    let env = Env::new();
+    let records = env.records();
+    let law = env.law(Some(records.clone()));
+    let srt = env.dir.path().join("x.en.srt");
+    fs::write(&srt, "1\n00:00:00,000 --> 00:00:01,000\nFirst video\n").unwrap();
+    let settings = AppSettings {
+        output_dir: Some(env.out().to_string_lossy().into_owned()),
+        filename_template: "clip.{ext}".into(),
+        ..AppSettings::default()
+    };
+    let timed = subs::srt_to_timed_transcript(&fs::read_to_string(&srt).unwrap(), false).unwrap();
+    let probe = subs::parse_probe(r#"{"id":"one","title":"How to feed a sourdough"}"#).unwrap();
+    let link = "https://www.youtube.com/watch?v=one";
+
+    publish_subs_result(
+        &law,
+        &env.sink(),
+        "row-1",
+        1,
+        link,
+        link,
+        "2026-12-14",
+        &settings,
+        &env.out(),
+        &timed,
+        &srt,
+        "en",
+        &probe,
+    )
+    .unwrap();
+
+    let store = records.store().unwrap();
+    assert_eq!(store.list("row-1").unwrap()[0].title, "How to feed a sourdough");
+}
