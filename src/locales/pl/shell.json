@@ -404,6 +404,21 @@
       "failed": "Praca jest skończona, ale tekstu nie udało się tu pokazać. Otwórz plik tekstowy."
     }
   },
+  "transcript": {
+    "copy_with_times": "Kopiuj z czasem",
+    "speaker": "Mówca {{n}}",
+    "find": "Szukaj w tekście",
+    "found": "{{at}} z {{total}}",
+    "not_found": "Nie znaleziono",
+    "previous": "Poprzednie",
+    "next": "Następne",
+    "panel_hide": "Ukryj „kto kiedy mówił”",
+    "panel_show": "Pokaż „kto kiedy mówił”",
+    "who": "Kto i kiedy mówił",
+    "lost": "[Tego fragmentu nie zamieniono na tekst: {{from}}–{{to}}]",
+    "times_hint": "Dodaje czas przed każdym akapitem.",
+    "times_hint_speakers": "Dodaje czas przed każdym akapitem. Nazwy mówców są kopiowane zawsze."
+  },
   "summary": {
     "copy": "Kopiuj podsumowanie",
     "short": "W skrócie",

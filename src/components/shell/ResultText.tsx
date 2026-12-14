@@ -3,6 +3,13 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 import { useTranslation } from "react-i18next";
 import { sendLines, serviceLabel, type ServiceLabel } from "../../lib/addInput";
 import { paragraphAt } from "../../lib/briefResult";
+import { LazyBoundary, RecordTranscript } from "../../lazyScreens";
+import {
+  findRecord,
+  type FoundRecord,
+  recordClipboardText,
+  type RecordDoc,
+} from "../../lib/record/record";
 import { briefServiceReady } from "../../lib/briefService";
 import { isNoSpeech } from "../../lib/errorCatalog";
 import {
@@ -24,6 +31,15 @@ const BATCH = 60;
 const LONG = 2000;
 /** How long the copy button says it has copied. */
 const TICK_MS = 2000;
+const STAMPS_KEY = "v2t.record.copyWithTimes";
+
+function storedStamps() {
+  try {
+    return localStorage.getItem(STAMPS_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
 
 /** A time mark of the summary that was pressed; `seq` tells two presses apart. */
 export type Jump = { time: string; timed: string; seq: number };
@@ -94,6 +110,8 @@ type Props = {
   jump?: Jump;
   /** Told when the file read has no words in it. */
   onNoSpeech?: () => void;
+  /** Told the stored record of this text. */
+  onRecord?: (doc: RecordDoc) => void;
 };
 
 export function ResultText({
@@ -110,12 +128,21 @@ export function ResultText({
   onSwitchLocal,
   jump,
   onNoSpeech,
+  onRecord,
 }: Props) {
   const { t } = useTranslation("shell");
   const { t: tQueue } = useTranslation("queue");
   const [read, setRead] = useState<{ text?: string; problem?: TextProblem }>({});
   const [copied, setCopied] = useState<"copied" | "copy_failed" | null>(null);
   const asked = useRef(0);
+  // Not known yet: undefined.
+  const [found, setFound] = useState<FoundRecord>();
+  const [stamps, setStamps] = useState(storedStamps);
+  // The record as text, made before it is asked for. `text: null`: it was not made.
+  const [made, setMade] = useState<{ of: string; text: string | null }>();
+  const [again, setAgain] = useState(0);
+  const [findSlot, setFindSlot] = useState<HTMLDivElement | null>(null);
+  const [bar, setBar] = useState<HTMLDivElement | null>(null);
 
   const load = useCallback(() => {
     const ask = ++asked.current;
@@ -135,6 +162,18 @@ export function ResultText({
   }, [load]);
 
   useEffect(() => {
+    let current = true;
+    // The record of another file is not this one's, not even for a moment.
+    setFound(undefined);
+    void findRecord(item.id, path).then((answer) => {
+      if (current) setFound(answer);
+    });
+    return () => {
+      current = false;
+    };
+  }, [item.id, path]);
+
+  useEffect(() => {
     if (copied !== "copied") return;
     const timer = window.setTimeout(() => setCopied(null), TICK_MS);
     return () => window.clearTimeout(timer);
@@ -146,7 +185,42 @@ export function ResultText({
   useEffect(() => {
     if (silent) onNoSpeech?.();
   }, [silent, onNoSpeech]);
-  const gone = problem === "missing";
+  const missing = problem === "missing";
+  // A playlist row is its last video: without that file, no record is surely it.
+  const record = missing && isOneOfMany(item) ? undefined : (found?.doc ?? undefined);
+  const gone = missing && !record && found !== undefined;
+  useEffect(() => {
+    if (record) onRecord?.(record);
+  }, [record, onRecord]);
+
+  // Read ahead: the clipboard is only open while the click is being handled.
+  const speakerLabel = t("transcript.speaker", { n: "{n}" });
+  const lostLabel = t("transcript.lost", { from: "{from}", to: "{to}" });
+  const wantedCopy = record
+    ? JSON.stringify([record.id, stamps, speakerLabel, lostLabel, again])
+    : undefined;
+  useEffect(() => {
+    if (!record || !wantedCopy) return;
+    let current = true;
+    const keep = (made: string | null) => {
+      if (current) setMade({ of: wantedCopy, text: made });
+    };
+    void recordClipboardText(record.id, stamps, speakerLabel, lostLabel).then(keep, () =>
+      keep(null),
+    );
+    return () => {
+      current = false;
+    };
+  }, [record, wantedCopy, stamps, speakerLabel, lostLabel]);
+  // What the panel beside the text must stay under.
+  useEffect(() => {
+    if (!bar || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      bar.parentElement?.style.setProperty("--result-bar", `${bar.offsetHeight}px`);
+    });
+    observer.observe(bar);
+    return () => observer.disconnect();
+  }, [bar]);
   const origin = originOf(item);
   const ticked = copied === "copied";
   const mismatch = useMemo(
@@ -159,21 +233,54 @@ export function ResultText({
     ? sendLines(settings, [], true).find((line) => line.key === "summaryGoes")
     : undefined;
 
-  function copy(words: string) {
+  function copy(words: string | null) {
     setCopied(null);
-    // Called at once, while the click still allows the clipboard.
+    if (words === null) {
+      setCopied("copy_failed");
+      // The next press may have it.
+      setAgain(again + 1);
+      return;
+    }
+    // Written at once, while the click still allows the clipboard.
     new Promise<void>((resolve) => resolve(navigator.clipboard.writeText(words))).then(
       () => setCopied("copied"),
       () => setCopied("copy_failed"),
     );
   }
 
-  const problemNote = problem ? (
+  function chooseStamps(next: boolean) {
+    setStamps(next);
+    try {
+      localStorage.setItem(STAMPS_KEY, next ? "1" : "0");
+    } catch {
+      // The choice then lasts until the screen is left.
+    }
+  }
+
+  // With a record the text is here whatever became of the file; only a gone file matters.
+  const shownProblem = record && !missing ? undefined : problem;
+  const problemNote = shownProblem ? (
     <p className="record-note record-partial" data-testid="text-problem" role="alert">
-      {t(`result.problem.${problem}`)}
+      {t(`result.problem.${shownProblem}`)}
     </p>
   ) : null;
 
+  const redo = (primary: boolean) => (
+    <button
+      type="button"
+      className={primary ? "primary" : undefined}
+      aria-describedby="result-redo-note"
+      disabled={redoDisabled}
+      onClick={onRedo}
+    >
+      {t("record.redo")}
+    </button>
+  );
+  const redoNote = (
+    <p className="record-note" id="result-redo-note">
+      {t(cloudNow ? "result.redo_note_cloud" : "result.redo_note")}
+    </p>
+  );
   if (gone) {
     const { name, folder } = nameAndFolder(plainPath(path));
     return (
@@ -181,15 +288,7 @@ export function ResultText({
         {problemNote}
         <p className="record-note">{t("result.file", { name })}</p>
         <div className="record-actions result-actions">
-          <button
-            type="button"
-            className={main ? "primary" : undefined}
-            aria-describedby="result-redo-note"
-            disabled={redoDisabled}
-            onClick={onRedo}
-          >
-            {t("record.redo")}
-          </button>
+          {redo(main)}
           <button type="button" onClick={() => onReveal(folder)}>
             {tQueue("actions.show_in_folder")}
           </button>
@@ -198,22 +297,27 @@ export function ResultText({
           </button>
           {summaryRunning ? summary : null}
         </div>
-        <p className="record-note" id="result-redo-note">
-          {t(cloudNow ? "result.redo_note_cloud" : "result.redo_note")}
-        </p>
+        {redoNote}
       </div>
     );
   }
 
+  // A record whose file is gone: the text is here, the file is made again.
+  const fileGone = record !== undefined && missing;
+
   return (
     <div className="result">
-      <div className="record-actions result-actions">
-        {problem ? null : (
+      {/* Stays in view while the text is scrolled. */}
+      {problem && !record ? null : (
+        <div ref={setBar} className="record-actions result-actions result-bar" data-testid="result-bar">
           <button
             type="button"
             className={main ? "primary result-copy" : "result-copy"}
-            disabled={text === undefined}
-            onClick={() => text !== undefined && copy(text)}
+            disabled={record ? made?.of !== wantedCopy : found === undefined || text === undefined}
+            onClick={() => {
+              if (record) copy(made?.text ?? null);
+              else if (text !== undefined) copy(text);
+            }}
           >
             {ticked ? (
               <>
@@ -224,18 +328,53 @@ export function ResultText({
               t("result.copy")
             )}
           </button>
+          {record?.hasTimes ? (
+            <div className="result-times">
+              <label className="result-stamps">
+                <input
+                  type="checkbox"
+                  checked={stamps}
+                  aria-describedby="result-stamps-hint"
+                  onChange={(event) => chooseStamps(event.target.checked)}
+                />
+                <span>{t("transcript.copy_with_times")}</span>
+              </label>
+              <span className="result-stamps-hint" id="result-stamps-hint">
+                {t(
+                  record.speakers.length > 0
+                    ? "transcript.times_hint_speakers"
+                    : "transcript.times_hint",
+                )}
+              </span>
+            </div>
+          ) : null}
+          {record ? <div className="result-bar-find" ref={setFindSlot} /> : null}
+        </div>
+      )}
+      <div className="record-actions result-actions">
+        {fileGone ? (
+          <>
+            {redo(false)}
+            <button type="button" className="text-link" onClick={load}>
+              {t("result.check_again")}
+            </button>
+          </>
+        ) : (
+          <>
+            <button
+              type="button"
+              className={main && problem ? "primary" : undefined}
+              onClick={() => onOpenFile(path)}
+            >
+              {tQueue("actions.open_file")}
+            </button>
+            <button type="button" onClick={() => onReveal(path)}>
+              {tQueue("actions.show_in_folder")}
+            </button>
+          </>
         )}
-        <button
-          type="button"
-          className={main && problem ? "primary" : undefined}
-          onClick={() => onOpenFile(path)}
-        >
-          {tQueue("actions.open_file")}
-        </button>
-        <button type="button" onClick={() => onReveal(path)}>
-          {tQueue("actions.show_in_folder")}
-        </button>
       </div>
+      {fileGone ? redoNote : null}
       {/* A success is seen on the button; this line only says it aloud. */}
       <p
         className={ticked || !copied ? "sr-only" : "result-copied"}
@@ -292,9 +431,18 @@ export function ResultText({
           {t("result.one_of_many")}
         </p>
       ) : null}
-      {text !== undefined ? (
+      {found?.unavailable ? (
+        <p className="record-note record-partial" role="status">
+          {t("errors.recordsUnavailable.what")} {t("errors.recordsUnavailable.hint")}
+        </p>
+      ) : null}
+      {record ? (
+        <LazyBoundary>
+          <RecordTranscript key={record.id} doc={record} jump={jump} toolsSlot={findSlot} />
+        </LazyBoundary>
+      ) : found !== undefined && text !== undefined ? (
         <Sheet key={text} text={text} jump={jump} />
-      ) : problem ? null : (
+      ) : found !== undefined && problem ? null : (
         <p className="record-note">{t("result.loading")}</p>
       )}
       <p className="record-note">

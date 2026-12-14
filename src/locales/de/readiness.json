@@ -74,5 +74,16 @@
       "hint_ok": "Im sicheren Speicher des Systems gespeichert — Online-Dienst bereit.",
       "hint_missing": "Fehlt — tragen Sie Ihren Schlüssel in den Einstellungen ein (wird für lokales Whisper nicht gebraucht)."
     }
+  },
+  "go_to_field": "Zum Feld",
+  "go_to_components": "Komponenten öffnen",
+  "component_name": {
+    "yt-dlp": "Herunterladen von Links",
+    "deno": "Helfer für YouTube",
+    "ffmpeg": "Arbeit mit Ton und Video",
+    "whisper-cli": "Umwandlung auf diesem Computer",
+    "whisper-cli-vulkan": "Umwandlung auf diesem Computer, mit der Grafikkarte (Vulkan)",
+    "silero-vad": "Sprache in einer Aufnahme finden",
+    "model": "Sprachmodell"
   }
 }

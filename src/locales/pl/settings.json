@@ -349,7 +349,6 @@
       "summaryAddress": "Adres i model usługi podsumowań będą potrzebne, jeśli włączysz podsumowania.",
       "summaryService": "Usługa podsumowań będzie potrzebna, jeśli włączysz podsumowania."
     },
-    "go_to_field": "Przejdź do pola",
     "more": "Więcej",
     "mode_hint": {
       "local": "Dźwięk nie opuszcza tego komputera.",
@@ -365,7 +364,6 @@
       "fdd": "Funkcjonalny dokument projektowy: reguły biznesowe, pojęcia i wzory."
     },
     "result_blog": "Dla bloga zwykle wystarczy tekst; reszta według uznania.",
-    "go_to_components": "Otwórz komponenty",
     "model_in_components": "Ten sam wybór jest w „Komponenty”, z rozmiarami i pobieraniem.",
     "gpu": {
       "nvidia": "Znaleziono kartę graficzną: {{name}}. „Automatyczne” jej użyje, więc tekst powstanie szybciej.",
@@ -445,14 +443,6 @@
       "sound": "Przetwarzanie dźwięku",
       "speech": "Mowa na tekst",
       "models": "Modele zamiany na tekst"
-    },
-    "name": {
-      "yt-dlp": "Pobieranie z linków",
-      "deno": "Pomocnik dla YouTube",
-      "ffmpeg": "Praca z dźwiękiem i obrazem",
-      "whisper-cli": "Zamiana na tekst na tym komputerze",
-      "whisper-cli-vulkan": "Zamiana na tekst na tym komputerze, na karcie graficznej (Vulkan)",
-      "silero-vad": "Szukanie mowy w nagraniu"
     },
     "state": {
       "ready": "Zainstalowano",

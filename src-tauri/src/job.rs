@@ -672,6 +672,8 @@ pub async fn run_acquire_stage(
     // is stashed for reuse by the media-info step below.
     let mut pre_resolve_single_json: Option<String> = None;
     let mut resolved_info = None;
+    // The title of a single video, when a step saw it; names the record (card 146).
+    let mut seen_title: Option<String> = None;
     if (source_kind == "url" || pipeline::is_http_url(&source))
         && !(yt_dlp_metadata::is_single_item_url(&source) && is_one_video_url(&source))
         && !cancel.is_cancelled()
@@ -714,6 +716,7 @@ pub async fn run_acquire_stage(
                     } else {
                         // Single-video URL: stash raw JSON for media-info reuse.
                         pre_resolve_single_json = Some(result.raw_json);
+                        seen_title.clone_from(&result.info.title);
                     }
                     resolved_info = Some(result.info);
                 }
@@ -765,6 +768,7 @@ pub async fn run_acquire_stage(
         &cancel,
         gate,
         pacing,
+        &mut seen_title,
     )
     .await?
     {
@@ -839,8 +843,14 @@ they cannot be downloaded as a single yt-dlp playlist"
     // When pre-resolve already fetched metadata for this URL (single-video case),
     // reuse that JSON to avoid a redundant --dump-json round-trip.
     let fetch_media_info = async {
-        if !settings.keep_media_info
-            || !(source_kind == "url" || pipeline::is_http_url(&source))
+        if !settings.keep_media_info {
+            // Nothing is asked for this: only what was already seen.
+            return seen_title.map(|title| media_info::RemoteMediaFacts {
+                original_title: Some(title),
+                ..Default::default()
+            });
+        }
+        if !(source_kind == "url" || pipeline::is_http_url(&source))
             || subs::is_pure_playlist_url(&source)
             || cancel.is_cancelled()
         {
@@ -1470,7 +1480,11 @@ pub async fn run_transcribe_stage(
             queue_item_id: &job_id,
             track,
             n_tracks,
-            title: display_label,
+            title: record_title(
+                display_label,
+                remote_media_info.as_ref().and_then(|r| r.original_title.as_deref()),
+                n_tracks,
+            ),
             source: &source,
             source_kind: &source_kind,
             settings: &settings,
@@ -1892,6 +1906,7 @@ async fn try_resolved_subs_fast_path(
     cancel: &CancellationToken,
     gate: Option<&HostGate>,
     pacing: Option<&PacingConfig>,
+    seen_title: &mut Option<String>,
 ) -> Result<Option<ProcessQueueItemOutcome>, String> {
     if (source_kind == "url" || pipeline::is_http_url(source))
         && effective_settings(settings, SourceKind::Url).use_subtitles_when_available
@@ -1920,6 +1935,7 @@ async fn try_resolved_subs_fast_path(
                 cancel,
                 gate,
                 pacing,
+                seen_title,
             )
             .await;
         }
@@ -1946,6 +1962,7 @@ async fn try_subs_fast_path(
     cancel: &CancellationToken,
     gate: Option<&HostGate>,
     pacing: Option<&PacingConfig>,
+    seen_title: &mut Option<String>,
 ) -> Result<Option<ProcessQueueItemOutcome>, String> {
     let cookies = settings.cookies_arg();
     let cookies = cookies.as_deref();
@@ -2017,6 +2034,7 @@ stop the queue for several hours, or try VPN / another network.",
         }
     };
 
+    seen_title.clone_from(&probe.title);
     let Some(lang) = subs::pick_priority_lang(&settings.subtitle_priority_langs, &probe) else {
         pipeline::emit_pipeline_text(
             sink,
@@ -2222,12 +2240,12 @@ fn publish_subs_result(
     );
 
     if let Some(records) = law.records() {
-        // The row's label, as for a recognised track.
+        // The row's label, or the title in place of a bare link.
         save_subtitle_record(
             records,
             sink,
             job_id,
-            display_label,
+            record_title(display_label, probe.title.as_deref(), 1),
             source,
             lang,
             srt_path,
@@ -2635,6 +2653,16 @@ where
 struct Labelled<'a> {
     transcript: &'a TimedTranscript,
     voices_from: VoicesFrom,
+}
+
+/// What a record is called: the row's label, except that a row named by its own
+/// link takes the site's title where the job saw it. A list of tracks keeps the
+/// label: its title is not the title of one of them.
+fn record_title<'a>(label: &'a str, site_title: Option<&'a str>, n_tracks: u32) -> &'a str {
+    match site_title.map(str::trim) {
+        Some(title) if n_tracks == 1 && !title.is_empty() && pipeline::is_http_url(label) => title,
+        _ => label,
+    }
 }
 
 /// The language a record states: what the engine was told, else what it detected.

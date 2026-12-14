@@ -106,6 +106,8 @@ export function SettingBox({
 
 export function SettingControlView({ control, saves }: { control: Control; saves: FieldSaves }) {
   const { t } = useTranslation("settings");
+  // Words the readiness line says too.
+  const { t: tReady } = useTranslation("readiness");
   const inputId = useId();
   const hintId = useId();
   const noteId = useId();
@@ -201,7 +203,7 @@ export function SettingControlView({ control, saves }: { control: Control; saves
               </p>
               {note.go ? (
                 <button type="button" className="link-button" onClick={note.go}>
-                  {t("screen.go_to_field")}
+                  {tReady("go_to_field")}
                 </button>
               ) : null}
             </div>

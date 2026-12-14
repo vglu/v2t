@@ -235,12 +235,12 @@
       "hint": "O trabalho começa do início."
     },
     "recordNotFound": {
-      "what": "Este registo guardado já não existe.",
-      "hint": "Processe novamente o ficheiro ou a ligação para o guardar outra vez."
+      "what": "Esta gravação salva não existe mais.",
+      "hint": "Processe o arquivo ou o link de novo para salvá-la outra vez."
     },
     "recordsUnavailable": {
-      "what": "Não foi possível abrir os registos guardados.",
-      "hint": "Nada foi apagado. Reinicie o programa e tente outra vez."
+      "what": "Não foi possível abrir as gravações salvas.",
+      "hint": "Nada foi apagado. Reinicie o programa e tente mais uma vez."
     },
     "releaseFailed": {
       "hint": "Feche o que está segurando os arquivos e tente mais uma vez."
@@ -403,6 +403,21 @@
       "path_too_long": "O caminho deste arquivo é longo demais para o sistema. Mova o arquivo ou encurte os nomes das pastas.",
       "failed": "O trabalho está feito, mas o texto não pôde ser mostrado aqui. Abra o arquivo de texto."
     }
+  },
+  "transcript": {
+    "copy_with_times": "Copiar com os tempos",
+    "speaker": "Falante {{n}}",
+    "find": "Buscar no texto",
+    "found": "{{at}} de {{total}}",
+    "not_found": "Não encontrado",
+    "previous": "Anterior",
+    "next": "Próximo",
+    "panel_hide": "Ocultar quem falou quando",
+    "panel_show": "Mostrar quem falou quando",
+    "who": "Quem falou e quando",
+    "lost": "[Este trecho não foi convertido em texto: {{from}}–{{to}}]",
+    "times_hint": "Adiciona o tempo antes de cada parágrafo.",
+    "times_hint_speakers": "Adiciona o tempo antes de cada parágrafo. Os nomes dos falantes são sempre copiados."
   },
   "summary": {
     "copy": "Copiar o resumo",

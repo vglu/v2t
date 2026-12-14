@@ -349,7 +349,6 @@
       "summaryAddress": "The summary service address and model will be needed if you switch summaries on.",
       "summaryService": "A summary service will be needed if you switch summaries on."
     },
-    "go_to_field": "Go to the field",
     "more": "More",
     "mode_hint": {
       "local": "The sound does not leave this computer.",
@@ -365,7 +364,6 @@
       "fdd": "A functional design document: business rules, terms and formulas."
     },
     "result_blog": "For a blog the text is usually enough; the rest is as you wish.",
-    "go_to_components": "Open components",
     "model_in_components": "The same choice is in “Components”, with sizes and downloads.",
     "gpu": {
       "nvidia": "Video card found: {{name}}. “Auto” will use it, so the text comes faster.",
@@ -445,14 +443,6 @@
       "sound": "Sound processing",
       "speech": "Speech to text",
       "models": "Transcription models"
-    },
-    "name": {
-      "yt-dlp": "Downloading from links",
-      "deno": "Helper for YouTube",
-      "ffmpeg": "Work with sound and video",
-      "whisper-cli": "Transcription on this computer",
-      "whisper-cli-vulkan": "Transcription on this computer, on the video card (Vulkan)",
-      "silero-vad": "Finding speech in a recording"
     },
     "state": {
       "ready": "Installed",

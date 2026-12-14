@@ -509,3 +509,48 @@ fn a_database_that_is_only_busy_is_not_called_damaged() {
 
     assert!(!error.contains("damaged"), "{error}");
 }
+
+/// Card 146: what "Copy text" puts on the clipboard.
+#[test]
+fn clipboard_text_is_the_paragraphs_with_speakers_and_stamps_only_when_asked() {
+    let env = Env::new();
+    let store = env.store();
+    let cues = vec![
+        speech(0, 1_000, "one", Some("Person 1")),
+        speech(1_000, 2_000, "two", Some("Person 1")),
+        lost(2_000, 4_000),
+        speech(3_723_900, 3_724_000, "three", Some("Person 2")),
+    ];
+    let id = store.create_from_job(record("A", &env.txt("a.txt"), cues)).unwrap();
+    // The window's words stand for the lost span and for a speaker without a name.
+    let lost_words = "[Not recognised: {from}-{to}]";
+    let line = "[Not recognised: 00:00:02-00:00:04]";
+
+    assert_eq!(
+        store.clipboard_text(&id, false, "Speaker {n}", lost_words).unwrap(),
+        format!("Speaker 1: one two\n{line}\n\nSpeaker 2: three")
+    );
+    assert_eq!(
+        store.clipboard_text(&id, true, "{n}. Говорящий", lost_words).unwrap(),
+        format!("[00:00:00] 1. Говорящий: one two\n{line}\n\n[01:02:03] 2. Говорящий: three")
+    );
+}
+
+#[test]
+fn clipboard_text_of_a_record_without_speakers_has_no_labels_and_uses_names_where_given() {
+    let env = Env::new();
+    let store = env.store();
+    let id = store
+        .create_from_job(record("A", &env.txt("a.txt"), two_phrases()))
+        .unwrap();
+    assert_eq!(store.clipboard_text(&id, false, "Speaker {n}", "").unwrap(), "Hello there. Hi.");
+
+    let mut named = record("B", &env.txt("b.txt"), vec![speech(0, 1_000, "Morning", Some("Oleg"))]);
+    named.made_by = MadeBy::Subtitles;
+    let id = store.create_from_job(named).unwrap();
+    assert_eq!(store.clipboard_text(&id, false, "Speaker {n}", "").unwrap(), "Oleg: Morning");
+    assert_eq!(
+        store.clipboard_text("no-such", false, "Speaker {n}", ""),
+        Err(StoreError::NotFound)
+    );
+}

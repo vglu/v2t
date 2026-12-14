@@ -270,6 +270,7 @@ impl Pipeline {
             &run.cancel,
             None,
             None,
+            &mut None,
         )
         .await?
         {

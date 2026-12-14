@@ -14,19 +14,19 @@
 type Catalog = Record<string, unknown>;
 type Resources = Record<string, Record<string, Catalog>>;
 
-const eager = import.meta.glob<Catalog>(["../locales/en/*.json", "!../locales/en/help.json", "!../locales/en/jobs.json"], {
+const eager = import.meta.glob<Catalog>(["../locales/en/*.json", "!../locales/en/help.json", "!../locales/en/jobs.json", "!../locales/en/settings.json"], {
   eager: true,
   import: "default",
 });
 
 /** Namespaces that only a lazily loaded screen uses: not in the start-up chunk, even in English. */
-export const LAZY_NAMESPACES = ["help", "jobs"] as const;
+export const LAZY_NAMESPACES = ["help", "jobs", "settings"] as const;
 
 const lazy = {
   ...import.meta.glob<Catalog>(["../locales/*/*.json", "!../locales/en/*.json"], {
     import: "default",
   }),
-  ...import.meta.glob<Catalog>("../locales/en/{help,jobs}.json", { import: "default" }),
+  ...import.meta.glob<Catalog>("../locales/en/{help,jobs,settings}.json", { import: "default" }),
 };
 
 function key(path: string): { lang: string; ns: string } | null {

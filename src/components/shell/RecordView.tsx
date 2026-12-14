@@ -16,6 +16,7 @@ import { ComponentFix, FixSource, useFixWords } from "./ComponentFix";
 import { DetectedLanguage } from "./DetectedLanguage";
 import { serviceLabel } from "../../lib/addInput";
 import { recordTitle } from "../../lib/queueLifecycle/queue";
+import type { RecordDoc } from "../../lib/record/record";
 import { fieldForError, type SettingKey } from "../../lib/settingsFocus";
 import { SPEECH_LANGUAGE_OPTIONS } from "../../lib/speechLanguages";
 import { itemStatus, type JobProgressSnapshot, type QueueItem } from "../../types/queue";
@@ -157,10 +158,18 @@ export function RecordView({
   const status = itemStatus(item);
   const subtasks = item.subtasks ?? [];
   const title = recordTitle(item);
+  // A link's row is named by the link; its stored record may know the title.
+  const [named, setNamed] = useState<{ of: string; title: string }>();
+  const onRecord = useCallback(
+    (doc: RecordDoc) => setNamed({ of: item.id, title: doc.title }),
+    [item.id],
+  );
   const heading =
     subtasks.length > 0
       ? tQueue("table.playlist_header", { title, count: subtasks.length })
-      : title;
+      : item.kind === "url" && named?.of === item.id
+        ? named.title
+        : title;
 
   const { acquire, transcribe } = item;
   const failedOrStopped = [acquire.status, transcribe.status].some(
@@ -385,6 +394,7 @@ export function RecordView({
       onReveal={onReveal}
       onSwitchLocal={onSwitchLocal}
       onNoSpeech={onNoSpeech}
+      onRecord={onRecord}
       {...more}
     />
   );

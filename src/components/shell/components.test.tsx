@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../../App";
 import { useComponents } from "../../lib/useComponents";
 import enReadiness from "../../locales/en/readiness.json";
+import readiness from "../../locales/en/readiness.json";
 import en from "../../locales/en/settings.json";
 import ru from "../../locales/ru/settings.json";
 import uk from "../../locales/uk/settings.json";
@@ -17,6 +18,7 @@ import { defaultAppSettings, type AppSettings, type DependencyReport } from "../
 
 type Words = Record<string, string>;
 const words = (en as unknown as { components: Record<string, Words> & Words }).components;
+const names = readiness.component_name;
 const say = (text: string, values: Record<string, string | number>) =>
   Object.entries(values).reduce((out, [k, v]) => out.replace(`{{${k}}}`, String(v)), text);
 
@@ -253,7 +255,7 @@ describe("every state of a component has words and an action", () => {
   it("shows version, space taken and the technical name as a note", async () => {
     await openSection();
     const ffmpeg = row("ffmpeg");
-    expect(ffmpeg).toHaveTextContent(words.name.ffmpeg);
+    expect(ffmpeg).toHaveTextContent(names.ffmpeg);
     expect(ffmpeg).toHaveTextContent("ffprobe");
     expect(ffmpeg).toHaveTextContent("1.0");
     expect(ffmpeg).toHaveTextContent("20 ");
@@ -641,7 +643,7 @@ describe("whisper-cli from the manifest", () => {
     withWhisper();
     await openSection();
     expect(row("whisper-cli")).toHaveTextContent(words.state.missing);
-    expect(row("whisper-cli")).toHaveTextContent(words.name["whisper-cli"]);
+    expect(row("whisper-cli")).toHaveTextContent(names["whisper-cli"]);
     await click(button("whisper-cli", "download"));
     await settle();
     expect(called("components_update").map((a) => a.name)).toEqual(["whisper-cli"]);
@@ -651,7 +653,7 @@ describe("whisper-cli from the manifest", () => {
   it("offers the Vulkan build as a download of its own", async () => {
     withWhisper();
     await openSection();
-    expect(row("whisper-cli-vulkan")).toHaveTextContent(words.name["whisper-cli-vulkan"]);
+    expect(row("whisper-cli-vulkan")).toHaveTextContent(names["whisper-cli-vulkan"]);
     await click(button("whisper-cli-vulkan", "download"));
     await settle();
     expect(called("components_update").map((a) => a.name)).toEqual(["whisper-cli-vulkan"]);
@@ -781,7 +783,7 @@ describe("operations that run together", () => {
     world.components = [absent("ffmpeg")];
     await openSection();
     await click(button("ffmpeg", "download"));
-    expect(live()).toHaveTextContent(say(words.done, { name: words.name.ffmpeg }));
+    expect(live()).toHaveTextContent(say(words.done, { name: names.ffmpeg }));
   });
 
   it("explains a main button that cannot be pressed", async () => {
@@ -838,7 +840,7 @@ describe("the notice above the screens", () => {
     await click(screen.getByTestId("settings-back"));
     const simple = enReadiness.simple as unknown as Words;
     expect(screen.getByTestId("readiness-panel")).toHaveTextContent(
-      say(simple.downloading, { names: words.name.ffmpeg }),
+      say(simple.downloading, { names: names.ffmpeg }),
     );
     await act(async () => world.pending["components_update:ffmpeg"].reject({ code: "network", message: "" }));
     await settle();

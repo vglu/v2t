@@ -294,6 +294,7 @@ fn release_queue_job_slot(registry: tauri::State<'_, JobCancelRegistry>, job_id:
 fn begin_browser_queue_job(
     app: tauri::AppHandle,
     registry: tauri::State<'_, JobCancelRegistry>,
+    records: tauri::State<'_, Arc<Records>>,
     job_id: String,
     job_index: u32,
     source: String,
@@ -303,7 +304,9 @@ fn begin_browser_queue_job(
 ) -> Result<Option<Vec<BrowserTrackInfo>>, String> {
     check_window_paths(&app, &settings)?;
     job::begin_browser_queue_job(
-        &output_names::OutputLaw::for_app(&app).redoing(settings.redo_existing),
+        &output_names::OutputLaw::for_app(&app)
+            .redoing(settings.redo_existing)
+            .recording(Some(records.inner().clone())),
         &TauriSink::handle(app),
         &registry,
         &job_id,
@@ -829,11 +832,15 @@ async fn open_record_for_item(
 ) -> Result<Option<String>, String> {
     let results = settings::load(&app)?.output_dir;
     let stored = stored_transcript(app, &item_id);
-    let txt = path.and_then(|path| {
-        record_text::text_file(&path, results.as_deref(), stored.as_deref()).ok()
-    });
     with_records(records.inner().clone(), move |store| {
-        store.open_for_item(&item_id, track, txt.as_deref())
+        record_store::record_to_show(
+            store,
+            &item_id,
+            track,
+            path.as_deref(),
+            results.as_deref(),
+            stored.as_deref(),
+        )
     })
     .await
 }
@@ -844,6 +851,22 @@ async fn read_record(
     record_id: String,
 ) -> Result<RecordDoc, String> {
     with_records(records.inner().clone(), move |store| store.read(&record_id)).await
+}
+
+/// The text of a record for the clipboard: `stamps` adds the time of each
+/// paragraph; the labels are the window's words (see `plain_text`).
+#[tauri::command]
+async fn record_clipboard_text(
+    records: tauri::State<'_, Arc<Records>>,
+    record_id: String,
+    stamps: bool,
+    speaker_label: String,
+    lost_label: String,
+) -> Result<String, String> {
+    with_records(records.inner().clone(), move |store| {
+        store.clipboard_text(&record_id, stamps, &speaker_label, &lost_label)
+    })
+    .await
 }
 
 /// A saved summary (`.brief.json`), to show and copy (see `brief_result`).
@@ -1130,6 +1153,7 @@ pub fn run() {
             list_records,
             open_record_for_item,
             read_record,
+            record_clipboard_text,
             read_brief_result,
             brief_result_clipboard,
             find_brief_result,

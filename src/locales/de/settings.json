@@ -349,7 +349,6 @@
       "summaryAddress": "Adresse und Modell des Zusammenfassungsdienstes werden gebraucht, wenn Sie Zusammenfassungen einschalten.",
       "summaryService": "Ein Zusammenfassungsdienst wird gebraucht, wenn Sie Zusammenfassungen einschalten."
     },
-    "go_to_field": "Zum Feld",
     "more": "Mehr",
     "mode_hint": {
       "local": "Der Ton verlässt diesen Computer nicht.",
@@ -365,7 +364,6 @@
       "fdd": "Ein funktionales Designdokument: Geschäftsregeln, Begriffe und Formeln."
     },
     "result_blog": "Für einen Blog genügt meist der Text; der Rest nach Wunsch.",
-    "go_to_components": "Komponenten öffnen",
     "model_in_components": "Dieselbe Auswahl gibt es unter „Komponenten“, mit Größen und Downloads.",
     "gpu": {
       "nvidia": "Grafikkarte gefunden: {{name}}. „Automatisch“ nutzt sie, so kommt der Text schneller.",
@@ -445,14 +443,6 @@
       "sound": "Tonverarbeitung",
       "speech": "Sprache in Text",
       "models": "Modelle für die Umwandlung"
-    },
-    "name": {
-      "yt-dlp": "Herunterladen von Links",
-      "deno": "Helfer für YouTube",
-      "ffmpeg": "Arbeit mit Ton und Video",
-      "whisper-cli": "Umwandlung auf diesem Computer",
-      "whisper-cli-vulkan": "Umwandlung auf diesem Computer, mit der Grafikkarte (Vulkan)",
-      "silero-vad": "Sprache in einer Aufnahme finden"
     },
     "state": {
       "ready": "Installiert",

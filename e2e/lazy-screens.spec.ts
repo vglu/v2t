@@ -12,7 +12,9 @@ test("start-up loads neither browser Whisper nor another language's catalog", as
   await page.waitForLoadState("networkidle");
   expect(scripts.filter((s) => /transformers-/.test(s))).toEqual([]);
   // English is in the main chunk; no other catalog was fetched.
-  expect(scripts.filter((s) => /\/(common|settings|queue|readiness|shell)-/.test(s))).toEqual([]);
+  expect(scripts.filter((s) => /\/(common|queue|readiness|shell)-/.test(s))).toEqual([]);
+  // The settings texts come after the first paint with their screen: English only.
+  expect(scripts.filter((s) => /\/settings-/.test(s)).length).toBeLessThanOrEqual(1);
 });
 
 test("settings opened at once after the first paint show their heading", async ({ page }) => {
