@@ -24,6 +24,8 @@ export async function installTauriMock(page: Page, state: MockState): Promise<vo
     w.__emit = (event: string, payload: unknown) => {
       for (const id of listeners.get(event) ?? []) callbacks.get(id)?.({ event, id, payload });
     };
+    /** Whether the window listens: an event emitted before that is lost. */
+    w.__listening = (event: string) => (listeners.get(event)?.length ?? 0) > 0;
     w.__TAURI_INTERNALS__ = {
       metadata: {
         currentWindow: { label: "main" },
