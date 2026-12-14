@@ -304,19 +304,7 @@ impl Draft {
 
     /// `txt_sha256` is the hash of the text the record was made of.
     fn of(record: NewRecord, txt_sha256: Option<String>) -> Draft {
-        let media_facts = record.media_path.as_deref().and_then(|path| {
-            let meta = fs::metadata(path).ok().filter(|m| m.is_file())?;
-            let modified = meta
-                .modified()
-                .ok()?
-                .duration_since(std::time::UNIX_EPOCH)
-                .ok()?;
-            Some((
-                path.to_string_lossy().into_owned(),
-                meta.len() as i64,
-                modified.as_millis() as i64,
-            ))
-        });
+        let media_facts = record.media_path.as_deref().and_then(media_facts);
         Draft {
             id: uuid::Uuid::new_v4().to_string(),
             txt_key: path_key(&record.txt),
@@ -325,6 +313,21 @@ impl Draft {
             record,
         }
     }
+}
+
+/// The path, size and modification time a media file is known again by.
+pub(crate) fn media_facts(path: &Path) -> Option<(String, i64, i64)> {
+    let meta = fs::metadata(path).ok().filter(|m| m.is_file())?;
+    let modified = meta
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?;
+    Some((
+        path.to_string_lossy().into_owned(),
+        meta.len() as i64,
+        modified.as_millis() as i64,
+    ))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -516,6 +519,15 @@ fn voice_of(cue: &RecordCue) -> Option<String> {
         return None;
     };
     speaker.clone().or_else(|| extract_voice_speaker(text).0)
+}
+
+/// The media of a record as the store knows it.
+pub(crate) struct MediaFiles {
+    /// The original, with its size and modification time when it was stored.
+    pub original: Option<(PathBuf, i64, i64)>,
+    pub kept_video: Option<PathBuf>,
+    /// The saved audio copy, and the folder of the record it must lie in.
+    pub audio: Option<(PathBuf, PathBuf)>,
 }
 
 /// The store of this session, or why there is none. It is opened on first use,
@@ -982,6 +994,77 @@ impl RecordStore {
         conn.execute(
             "DELETE FROM media WHERE record_id = ?1 AND role IN ('audio', 'playback')",
             [id],
+        )?;
+        Ok(())
+    }
+
+    /// Where the media of a record lies, as stored. Nothing is checked here:
+    /// see `record_media`.
+    pub(crate) fn media_files(&self, id: &str) -> Result<MediaFiles, StoreError> {
+        let conn = self.conn();
+        let (path, size, mtime, kept) = conn
+            .query_row(
+                "SELECT media_path, media_size, media_mtime, kept_video_path
+                 FROM records WHERE id = ?1",
+                [id],
+                |row| {
+                    Ok((
+                        row.get::<_, Option<String>>(0)?,
+                        row.get::<_, Option<i64>>(1)?,
+                        row.get::<_, Option<i64>>(2)?,
+                        row.get::<_, Option<String>>(3)?,
+                    ))
+                },
+            )
+            .optional()?
+            .ok_or(StoreError::NotFound)?;
+        let audio: Option<String> = conn
+            .query_row(
+                "SELECT rel_path FROM media WHERE record_id = ?1 AND role = 'audio'",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let folder = self.media_root.join(id);
+        Ok(MediaFiles {
+            original: match (path, size, mtime) {
+                (Some(path), Some(size), Some(mtime)) => Some((PathBuf::from(path), size, mtime)),
+                _ => None,
+            },
+            kept_video: kept.map(PathBuf::from),
+            audio: audio.map(|name| (folder.join(name), folder)),
+        })
+    }
+
+    /// The local source of an imported record that got no media when it was
+    /// made: ffprobe may have been missing then.
+    pub(crate) fn unprobed_source(&self, id: &str) -> Result<Option<String>, StoreError> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT source FROM records WHERE id = ?1 AND made_by = 'imported'
+                 AND source_kind = 'local' AND media_path IS NULL",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    /// Gives a record the media a later probe found.
+    pub(crate) fn set_media(
+        &self,
+        id: &str,
+        path: &Path,
+        duration_ms: Option<u64>,
+    ) -> Result<(), StoreError> {
+        let Some((path, size, mtime)) = media_facts(path) else {
+            return Ok(());
+        };
+        self.conn().execute(
+            "UPDATE records SET media_path = ?1, media_size = ?2, media_mtime = ?3,
+                 duration_ms = COALESCE(duration_ms, ?4)
+             WHERE id = ?5 AND media_path IS NULL",
+            params![path, size, mtime, duration_ms.map(|v| v as i64), id],
         )?;
         Ok(())
     }

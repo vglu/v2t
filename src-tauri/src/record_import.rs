@@ -45,7 +45,12 @@ pub(crate) async fn record_for_item(
 ) -> Result<Option<String>, String> {
     let looked = blocking(records.clone(), move |store| look(store, &ask)).await?;
     let (record, txt_sha256) = match looked {
-        Looked::Show(id) => return Ok(id),
+        Looked::Show(id) => {
+            if let (Some(id), Some(ffprobe)) = (&id, ffprobe.as_deref()) {
+                probe_again(records, id, ffprobe).await;
+            }
+            return Ok(id);
+        }
         Looked::Import(mut record, txt_sha256, source) => {
             // Outside the store: a probe takes time.
             if let (Some(source), Some(ffprobe)) = (source, ffprobe.as_deref()) {
@@ -61,6 +66,21 @@ pub(crate) async fn record_for_item(
         store.import_legacy(*record, txt_sha256).map(Some)
     })
     .await
+}
+
+/// Probes the source of an imported record that has no media yet, so that one
+/// made without ffprobe can still be played. A failure leaves it as it is.
+async fn probe_again(records: Arc<Records>, id: &str, ffprobe: &Path) {
+    let asked = id.to_string();
+    let source = blocking(records.clone(), move |store| store.unprobed_source(&asked)).await;
+    let Some(source) = source.ok().flatten().as_deref().and_then(media_source) else {
+        return;
+    };
+    let Some(duration_ms) = probe_media(ffprobe, &source).await else {
+        return;
+    };
+    let id = id.to_string();
+    let _ = blocking(records, move |store| store.set_media(&id, &source, duration_ms)).await;
 }
 
 async fn blocking<T: Send + 'static>(

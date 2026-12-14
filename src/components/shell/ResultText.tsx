@@ -9,11 +9,13 @@ import {
 } from "../../lib/addInput";
 import { paragraphAt } from "../../lib/briefResult";
 import { LazyBoundary, RecordTranscript } from "../../lazyScreens";
+import type { Media } from "./RecordTranscript";
 import {
   deleteRecordAudio,
   fileSize,
   findRecord,
   type FoundRecord,
+  openRecordMedia,
   recordClipboardText,
   type RecordDoc,
 } from "../../lib/record/record";
@@ -46,6 +48,66 @@ function storedStamps() {
   } catch {
     return false;
   }
+}
+
+/** What the player of a record was given. */
+type Opened = {
+  of: string;
+  /** `null`: nothing to play. */
+  media: Media | null;
+  /** There was a file, but the window could not play it. */
+  broken?: boolean;
+};
+
+/** Asks Rust what the record may play. A picture that does not play gives way
+ * to the sound alone (card 152 will make a copy that does). */
+function useRecordMedia(recordId: string | undefined) {
+  const [ask, setAsk] = useState({ of: recordId, turn: 0, soundOnly: false });
+  const [opened, setOpened] = useState<Opened>();
+  const soundOnly = ask.of === recordId && ask.soundOnly;
+  const { turn } = ask;
+  // Raised when the sound is let go: an answer asked before then is out of date.
+  const epoch = useRef(0);
+  useEffect(() => {
+    if (!recordId) return;
+    let current = true;
+    const asked = epoch.current;
+    const keep = (media: Media | null) => {
+      if (current && asked === epoch.current) {
+        setOpened({ of: recordId, media, broken: soundOnly && !media });
+      }
+    };
+    void openRecordMedia(recordId, soundOnly)
+      .then(async (found) => {
+        if (!found) return keep(null);
+        const { convertFileSrc } = await import("@tauri-apps/api/core");
+        const src = convertFileSrc(found.path);
+        keep({ src, kind: found.kind, copy: found.from === "copy" });
+      })
+      .catch(() => keep(null));
+    return () => {
+      current = false;
+    };
+  }, [recordId, soundOnly, turn]);
+
+  const own = opened && opened.of === recordId ? opened : undefined;
+  // Sound that failed has nothing to give way to.
+  const picture = own?.media?.kind === "video";
+  const failed = useCallback(() => {
+    if (!recordId) return;
+    if (soundOnly || !picture) setOpened({ of: recordId, media: null, broken: true });
+    else setAsk((before) => ({ of: recordId, turn: before.turn + 1, soundOnly: true }));
+  }, [recordId, soundOnly, picture]);
+  // An original plays on: "Delete audio" removes only the store's copy.
+  const original = own?.media?.copy === false;
+  /** Before the sound is deleted: the element must not hold it. */
+  const release = useCallback(() => {
+    if (!recordId || original) return () => {};
+    epoch.current += 1;
+    setOpened({ of: recordId, media: null });
+    return () => setAsk((before) => ({ of: recordId, turn: before.turn + 1, soundOnly: false }));
+  }, [recordId, original]);
+  return { media: own?.media ?? null, broken: Boolean(own?.broken), failed, release };
 }
 
 /** A time mark of the summary that was pressed; `seq` tells two presses apart. */
@@ -99,7 +161,16 @@ function Sheet({ text, jump }: { text: string; jump?: Jump }) {
 const written = ({ name, host }: ServiceLabel) => (host ? `${name} (${host})` : name);
 
 /** "Audio saved · 52 MB · Delete audio" of a record that keeps its sound. */
-function SavedAudio({ recordId, bytes }: { recordId: string; bytes: number }) {
+function SavedAudio({
+  recordId,
+  bytes,
+  onDelete,
+}: {
+  recordId: string;
+  bytes: number;
+  /** Lets go of the sound; returns how to take it up again. */
+  onDelete: () => () => void;
+}) {
   const { t, i18n } = useTranslation("shell");
   const [state, setState] = useState<"busy" | "deleted" | "failed">();
   const line = useRef<HTMLParagraphElement>(null);
@@ -109,10 +180,13 @@ function SavedAudio({ recordId, bytes }: { recordId: string; bytes: number }) {
   }, [state]);
   function remove() {
     setState("busy");
-    deleteRecordAudio(recordId).then(
-      () => setState("deleted"),
-      () => setState("failed"),
-    );
+    const again = onDelete();
+    deleteRecordAudio(recordId)
+      .then(
+        () => setState("deleted"),
+        () => setState("failed"),
+      )
+      .then(again);
   }
   return (
     <p className="record-note" data-testid="record-audio" role="status" tabIndex={-1} ref={line}>
@@ -183,6 +257,7 @@ export function ResultText({
   const [made, setMade] = useState<{ of: string; text: string | null }>();
   const [again, setAgain] = useState(0);
   const [findSlot, setFindSlot] = useState<HTMLDivElement | null>(null);
+  const [playerSlot, setPlayerSlot] = useState<HTMLDivElement | null>(null);
   const [bar, setBar] = useState<HTMLDivElement | null>(null);
 
   const load = useCallback(() => {
@@ -230,6 +305,7 @@ export function ResultText({
   // A playlist row is its last video: without that file, no record is surely it.
   const record = missing && isOneOfMany(item) ? undefined : (found?.doc ?? undefined);
   const gone = missing && !record && found !== undefined;
+  const sound = useRecordMedia(record?.id);
   useEffect(() => {
     if (record) onRecord?.(record);
   }, [record, onRecord]);
@@ -484,11 +560,29 @@ export function ResultText({
         </p>
       ) : null}
       {record?.audioBytes != null ? (
-        <SavedAudio key={record.id} recordId={record.id} bytes={record.audioBytes} />
+        <SavedAudio
+          key={record.id}
+          recordId={record.id}
+          bytes={record.audioBytes}
+          onDelete={sound.release}
+        />
+      ) : null}
+      {sound.broken ? (
+        <p className="record-note record-partial" role="status">
+          {t("player.cannot_play")}
+        </p>
       ) : null}
       {record ? (
         <LazyBoundary>
-          <RecordTranscript key={record.id} doc={record} jump={jump} toolsSlot={findSlot} />
+          <RecordTranscript
+            key={record.id}
+            doc={record}
+            jump={jump}
+            toolsSlot={findSlot}
+            media={sound.media}
+            playerSlot={playerSlot}
+            onMediaError={sound.failed}
+          />
         </LazyBoundary>
       ) : found !== undefined && text !== undefined ? (
         <Sheet key={text} text={text} jump={jump} />
@@ -498,6 +592,8 @@ export function ResultText({
       <p className="record-note">
         {t("record.saved_as")} <span className="record-path">{plainPath(path)}</span>
       </p>
+      {/* Last, so that it stays at the foot of the view over the whole text. */}
+      <div ref={setPlayerSlot} className="result-player" />
     </div>
   );
 }

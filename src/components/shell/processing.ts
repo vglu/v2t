@@ -29,7 +29,7 @@ export function shownStatus(item: QueueItem): ShownStatus {
 export const partKey = (stage: Stage) =>
   stage === "summarising" ? "processing.part_of_recording" : "processing.part";
 
-export type Stage = "downloading" | "preparing" | "transcribing" | "summarising" | "waitingTurn";
+export type Stage = "downloading" | "preparing" | "transcribing" | "summarising" | "waitingTurn" | "recordAudio";
 
 export type Processing = {
   stage: Stage;
@@ -45,6 +45,8 @@ const isSummary = (phase: string) => phase.startsWith("brief-") && phase !== "br
 function stageOf(item: QueueItem, phase: string, briefRunning: boolean): Stage | null {
   if (briefRunning) return "summarising";
   if (item.acquire.status === "running") {
+    // The text is saved; only the sound for the player is still coming.
+    if (phase === "record-audio") return "recordAudio";
     // "prepare" is said before the download of a link begins.
     if (item.kind !== "url") return "preparing";
     return PREPARING.has(phase) && phase !== "prepare" ? "preparing" : "downloading";

@@ -137,7 +137,8 @@ pub(crate) async fn keep_from_link(
         Ok(dir) => dir,
         Err(e) => return not_saved(sink, job_id, &e.to_string()),
     };
-    emit_pipeline_text(sink, job_id, "record", "Downloading audio for the record…");
+    // Its own phase: the screen says that the text is saved already.
+    emit_pipeline_text(sink, job_id, "record-audio", "Downloading audio for the record…");
     let stop = cancel.child_token();
     let request = download(sink, job_id, &link, dir.path(), &stop);
     tokio::pin!(request);

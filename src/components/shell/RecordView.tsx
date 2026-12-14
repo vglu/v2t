@@ -216,6 +216,8 @@ export function RecordView({
           : null;
   // What a stop leaves, by what is stored on the record.
   const after = keepsWork(item) ? "keeps" : item.kind === "url" ? "restarts" : "restarts_file";
+  // While only the sound for the player is coming, a stop loses nothing else.
+  const stopNote = processing?.stage === "recordAudio" ? "text_saved" : after;
   // A finished "summary" record shows the summary, with the text under it.
   const summaryScreen = Boolean(ready) && item.scenario === "summary";
   // What the disk has of the summary, once the summary screen has asked.
@@ -456,7 +458,7 @@ export function RecordView({
               {t("processing.stop")}
             </button>
             {/* Nothing starts over for a record that has not started yet. */}
-            {working || after === "keeps" ? <span>{t(`processing.stop_${after}`)}</span> : null}
+            {working || after === "keeps" ? <span>{t(`processing.stop_${stopNote}`)}</span> : null}
           </div>
         ) : null}
 

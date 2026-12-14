@@ -126,6 +126,8 @@ export const DOWNLOAD_KIND_CODE: Record<string, ErrorCode> = {
 /** The codes Rust puts in front of a refusal to show a file. */
 export const REFUSAL_CODE: Record<string, ErrorCode> = {
   "record-not-found": "recordNotFound",
+  // Not shown: the screen of the record is then the text alone (card 151).
+  "record-no-media": "fileGone",
   "records-unavailable": "recordsUnavailable",
   "transcript-missing": "fileGone",
   "transcript-too-large": "resultUnreadable",

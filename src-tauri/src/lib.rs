@@ -83,6 +83,7 @@ mod queue_persist;
 mod queue_state_tests;
 mod record_audio;
 mod record_import;
+mod record_media;
 mod record_store;
 mod record_text;
 #[cfg(test)]
@@ -882,6 +883,30 @@ async fn delete_record_audio(
     with_records(records.inner().clone(), move |store| store.delete_audio(&record_id)).await
 }
 
+/// The file the player of a record may open (see `record_media`); it is allowed
+/// to the asset protocol here, on each call. No path comes from the window.
+#[tauri::command]
+async fn open_record_media(
+    app: tauri::AppHandle,
+    records: tauri::State<'_, Arc<Records>>,
+    record_id: String,
+    sound_only: Option<bool>,
+) -> Result<record_media::MediaAccess, String> {
+    let records = records.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let store = records
+            .store()
+            .map_err(|_| format!("records-unavailable: {}", record_store::UNAVAILABLE))?;
+        record_media::open(store, &record_id, sound_only.unwrap_or(false), &|path| {
+            app.asset_protocol_scope()
+                .allow_file(path)
+                .map_err(|e| format!("record media: {e}"))
+        })
+    })
+    .await
+    .map_err(|e| format!("records task: {e}"))?
+}
+
 /// A saved summary (`.brief.json`), to show and copy (see `brief_result`).
 #[tauri::command]
 async fn read_brief_result(
@@ -1168,6 +1193,7 @@ pub fn run() {
             read_record,
             record_clipboard_text,
             delete_record_audio,
+            open_record_media,
             read_brief_result,
             brief_result_clipboard,
             find_brief_result,
