@@ -2617,7 +2617,7 @@ button.feed-item:focus-visible {
   top: 0;
   z-index: 2;
   padding-block: var(--space-2);
-  background: var(--bg);
+  background: var(--sheet);
 }
 
 .result-bar-find {
@@ -2631,8 +2631,9 @@ button.feed-item:focus-visible {
 
 .result-times {
   display: flex;
+  flex: 1 1 200px;
   flex-direction: column;
-  max-width: 30em;
+  min-width: 0;
 }
 
 .result-stamps-hint {

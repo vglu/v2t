@@ -112,6 +112,12 @@
   margin: 0;
 }
 
+/* A place brought into view is not under the bar. */
+.rt-para mark,
+.rt-para.rt-at {
+  scroll-margin-top: var(--result-bar);
+}
+
 .rt-who {
   display: flex;
   flex-wrap: wrap;
