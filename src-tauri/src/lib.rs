@@ -81,6 +81,7 @@ mod queue_keep_rows_tests;
 mod queue_persist;
 #[cfg(test)]
 mod queue_state_tests;
+mod record_store;
 mod record_text;
 #[cfg(test)]
 mod rest_folders_tests;

@@ -290,7 +290,7 @@ fn normalize_text(raw: &str) -> String {
 
 /// Registry key of an output file: absolute, folder resolved, case-folded on
 /// Windows and macOS.
-fn path_key(path: &Path) -> String {
+pub(crate) fn path_key(path: &Path) -> String {
     let abs = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
     let resolved = match (abs.parent(), abs.file_name()) {
         (Some(parent), Some(name)) => parent

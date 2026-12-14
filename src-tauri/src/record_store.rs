@@ -1,0 +1,892 @@
+//! The record store (card 145, ADR 0010): phrase times, speakers and history of
+//! the window's finished records, apart from the result files.
+//!
+//! One SQLite file (`<app_data>/v2t-records.db`) plus a folder per record under
+//! `<app_local_data>/records/`. This module is the only writer of both. What a
+//! recognition and a speaker separation produced is written once (database
+//! triggers); the current document is a separate table. REST jobs write nothing.
+//!
+//! A store that cannot be opened (broken, or written by a newer build) is left
+//! exactly as it is and stays off until the next start ([`Records`]).
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
+use std::time::Duration;
+
+use chrono::{SecondsFormat, Utc};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Transaction};
+use serde::{Deserialize, Serialize};
+
+use crate::output_names::path_key;
+use crate::pipeline::emit_pipeline_text;
+use crate::progress::SinkHandle;
+use crate::subs::clean_inline_tags;
+use crate::timed_transcript::{
+    extract_voice_speaker, lost_loop_marker, unrecoverable_loop_marker,
+};
+use crate::transcript_cleanup::{RecordCue, RecordCues};
+
+/// `PRAGMA user_version` this build writes and reads.
+const VERSION: i64 = 1;
+
+/// A pause this long starts a new paragraph.
+const PARAGRAPH_GAP_MS: u64 = 2_000;
+/// A paragraph longer than this is closed at the next phrase boundary.
+const PARAGRAPH_MAX_MS: u64 = 45_000;
+
+const SCHEMA_V1: &str = "
+CREATE TABLE records (
+    id TEXT PRIMARY KEY,
+    queue_item_id TEXT,
+    track INTEGER NOT NULL DEFAULT 0,
+    title TEXT NOT NULL,
+    source_kind TEXT NOT NULL,
+    source TEXT NOT NULL,
+    media_path TEXT, media_size INTEGER, media_mtime INTEGER,
+    kept_video_path TEXT,
+    txt_path TEXT,
+    txt_sha256 TEXT,
+    language TEXT,
+    made_by TEXT NOT NULL,
+    duration_ms INTEGER,
+    current_recognition_id INTEGER,
+    revision INTEGER NOT NULL DEFAULT 0,
+    next_phrase_id INTEGER NOT NULL DEFAULT 1,
+    next_speaker_id INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX records_by_item ON records(queue_item_id, track, created_at);
+CREATE UNIQUE INDEX records_by_txt ON records(txt_path) WHERE txt_path IS NOT NULL;
+
+CREATE TABLE recognitions (
+    id INTEGER PRIMARY KEY,
+    record_id TEXT NOT NULL REFERENCES records(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    engine TEXT, model TEXT, language TEXT,
+    has_times INTEGER NOT NULL,
+    provenance_json TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX recognitions_by_record ON recognitions(record_id);
+CREATE TABLE recognition_phrases (
+    recognition_id INTEGER NOT NULL REFERENCES recognitions(id) ON DELETE CASCADE,
+    seq INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    start_ms INTEGER, end_ms INTEGER,
+    text TEXT NOT NULL,
+    lost_json TEXT,
+    voice TEXT,
+    words_json TEXT,
+    PRIMARY KEY (recognition_id, seq)
+);
+
+CREATE TABLE separations (
+    id INTEGER PRIMARY KEY,
+    record_id TEXT NOT NULL REFERENCES records(id) ON DELETE CASCADE,
+    method TEXT NOT NULL,
+    method_version TEXT, speaker_count_hint INTEGER, created_at TEXT NOT NULL
+);
+CREATE INDEX separations_by_record ON separations(record_id);
+CREATE TABLE separation_turns (
+    separation_id INTEGER NOT NULL REFERENCES separations(id) ON DELETE CASCADE,
+    start_ms INTEGER NOT NULL, end_ms INTEGER NOT NULL,
+    label TEXT NOT NULL, confidence REAL
+);
+CREATE INDEX separation_turns_by_separation ON separation_turns(separation_id);
+
+CREATE TABLE speakers (
+    record_id TEXT NOT NULL REFERENCES records(id) ON DELETE CASCADE,
+    id INTEGER NOT NULL,
+    name TEXT,
+    ordinal INTEGER NOT NULL,
+    from_separation INTEGER, from_label TEXT,
+    PRIMARY KEY (record_id, id)
+);
+CREATE TABLE phrases (
+    record_id TEXT NOT NULL REFERENCES records(id) ON DELETE CASCADE,
+    id INTEGER NOT NULL,
+    ord REAL NOT NULL,
+    kind TEXT NOT NULL,
+    start_ms INTEGER, end_ms INTEGER,
+    text TEXT NOT NULL,
+    speaker_id INTEGER,
+    speaker_manual INTEGER NOT NULL DEFAULT 0,
+    sources TEXT NOT NULL,
+    time_approx INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (record_id, id)
+);
+
+CREATE TABLE ops (
+    record_id TEXT NOT NULL REFERENCES records(id) ON DELETE CASCADE,
+    seq INTEGER NOT NULL,
+    kind TEXT NOT NULL, forward_json TEXT NOT NULL,
+    inverse_json TEXT NOT NULL,
+    undone INTEGER NOT NULL DEFAULT 0, at TEXT NOT NULL,
+    PRIMARY KEY (record_id, seq)
+);
+CREATE TABLE versions (
+    id INTEGER PRIMARY KEY,
+    record_id TEXT NOT NULL REFERENCES records(id) ON DELETE CASCADE,
+    revision INTEGER NOT NULL, reason TEXT NOT NULL, label TEXT,
+    body_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX versions_by_record ON versions(record_id);
+
+CREATE TABLE media (
+    record_id TEXT NOT NULL REFERENCES records(id) ON DELETE CASCADE,
+    role TEXT NOT NULL,
+    rel_path TEXT NOT NULL, bytes INTEGER NOT NULL, at_ms INTEGER, created_at TEXT NOT NULL,
+    PRIMARY KEY (record_id, role, rel_path)
+);
+
+-- Recognitions and separations never change. A delete is allowed only as part of
+-- deleting the whole record: by then the parent row is already gone.
+CREATE TRIGGER recognitions_no_update BEFORE UPDATE ON recognitions
+BEGIN SELECT RAISE(ABORT, 'recognition is immutable'); END;
+CREATE TRIGGER recognitions_no_delete BEFORE DELETE ON recognitions
+WHEN EXISTS (SELECT 1 FROM records WHERE id = OLD.record_id)
+BEGIN SELECT RAISE(ABORT, 'recognition is immutable'); END;
+CREATE TRIGGER recognition_phrases_no_update BEFORE UPDATE ON recognition_phrases
+BEGIN SELECT RAISE(ABORT, 'recognition is immutable'); END;
+CREATE TRIGGER recognition_phrases_no_delete BEFORE DELETE ON recognition_phrases
+WHEN EXISTS (SELECT 1 FROM recognitions WHERE id = OLD.recognition_id)
+BEGIN SELECT RAISE(ABORT, 'recognition is immutable'); END;
+CREATE TRIGGER separations_no_update BEFORE UPDATE ON separations
+BEGIN SELECT RAISE(ABORT, 'separation is immutable'); END;
+CREATE TRIGGER separations_no_delete BEFORE DELETE ON separations
+WHEN EXISTS (SELECT 1 FROM records WHERE id = OLD.record_id)
+BEGIN SELECT RAISE(ABORT, 'separation is immutable'); END;
+CREATE TRIGGER separation_turns_no_update BEFORE UPDATE ON separation_turns
+BEGIN SELECT RAISE(ABORT, 'separation is immutable'); END;
+CREATE TRIGGER separation_turns_no_delete BEFORE DELETE ON separation_turns
+WHEN EXISTS (SELECT 1 FROM separations WHERE id = OLD.separation_id)
+BEGIN SELECT RAISE(ABORT, 'separation is immutable'); END;
+";
+
+/// `{app_data}/v2t-records.db`, beside the queue database.
+pub(crate) fn db_path(app_data: &Path) -> PathBuf {
+    app_data.join("v2t-records.db")
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum StoreError {
+    /// Written by a newer build (the app was downgraded).
+    Newer { found: i64, known: i64 },
+    /// Not a database, or a damaged one.
+    Broken(String),
+    NotFound,
+    /// A record needs at least one phrase.
+    Empty,
+    Failed(String),
+}
+
+impl std::fmt::Display for StoreError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            StoreError::Newer { found, known } => write!(
+                f,
+                "records database version {found} is newer than this app knows ({known})"
+            ),
+            StoreError::Broken(detail) => write!(f, "records database is damaged: {detail}"),
+            StoreError::NotFound => f.write_str("record-not-found: there is no such record"),
+            StoreError::Empty => f.write_str("a record needs at least one phrase"),
+            StoreError::Failed(detail) => f.write_str(detail),
+        }
+    }
+}
+
+impl From<rusqlite::Error> for StoreError {
+    fn from(error: rusqlite::Error) -> Self {
+        StoreError::Failed(format!("records database: {error}"))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SourceKindOfRecord {
+    Local,
+    Link,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MadeBy {
+    Local,
+    Cloud,
+    Subtitles,
+}
+
+impl MadeBy {
+    fn as_str(self) -> &'static str {
+        match self {
+            MadeBy::Local => "local",
+            MadeBy::Cloud => "cloud",
+            MadeBy::Subtitles => "subtitles",
+        }
+    }
+}
+
+/// A word of a phrase: start, end (track timeline) and text.
+pub(crate) type Word = (u64, u64, String);
+
+/// One published transcript of one track, as a job hands it over.
+pub(crate) struct NewRecord {
+    pub queue_item_id: String,
+    pub track: u32,
+    pub title: String,
+    pub source_kind: SourceKindOfRecord,
+    pub source: String,
+    /// The local original, to play it in place.
+    pub media_path: Option<PathBuf>,
+    /// The published `.txt`, already written.
+    pub txt: PathBuf,
+    pub language: Option<String>,
+    pub made_by: MadeBy,
+    pub duration_ms: Option<u64>,
+    pub engine: Option<String>,
+    pub model: Option<String>,
+    pub provenance_json: Option<String>,
+    pub cues: RecordCues,
+    /// Words of each cue, by index; empty (or short) where the engine gave none.
+    pub words: Vec<Vec<Word>>,
+}
+
+/// Everything about a new record that takes time, done before the database is
+/// locked. Card 150 encodes the sound between [`Draft::prepare`] and the commit.
+pub(crate) struct Draft {
+    id: String,
+    record: NewRecord,
+    txt_key: String,
+    txt_sha256: Option<String>,
+    media_facts: Option<(String, i64, i64)>,
+}
+
+impl Draft {
+    pub(crate) fn prepare(record: NewRecord) -> Draft {
+        let media_facts = record.media_path.as_deref().and_then(|path| {
+            let meta = fs::metadata(path).ok().filter(|m| m.is_file())?;
+            let modified = meta
+                .modified()
+                .ok()?
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()?;
+            Some((
+                path.to_string_lossy().into_owned(),
+                meta.len() as i64,
+                modified.as_millis() as i64,
+            ))
+        });
+        Draft {
+            id: uuid::Uuid::new_v4().to_string(),
+            txt_key: path_key(&record.txt),
+            txt_sha256: crate::timed_transcript::sha256_file_hex(&record.txt).ok(),
+            media_facts,
+            record,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RecordSummary {
+    pub id: String,
+    pub track: u32,
+    pub title: String,
+    pub made_by: String,
+    pub created_at: String,
+    pub revision: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Speaker {
+    pub id: i64,
+    pub name: Option<String>,
+    pub ordinal: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct LostFacts {
+    pub from_ms: u64,
+    pub to_ms: u64,
+    pub unrecoverable: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Phrase {
+    pub id: i64,
+    /// `speech` or `lost`.
+    pub kind: String,
+    pub start_ms: Option<u64>,
+    pub end_ms: Option<u64>,
+    /// For a lost span, the marker drawn from `lost`.
+    pub text: String,
+    pub speaker_id: Option<i64>,
+    pub lost: Option<LostFacts>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Paragraph {
+    pub phrase_ids: Vec<i64>,
+    pub speaker_id: Option<i64>,
+    pub start_ms: Option<u64>,
+    pub end_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RecordDoc {
+    pub id: String,
+    pub queue_item_id: Option<String>,
+    pub track: u32,
+    pub title: String,
+    pub source_kind: String,
+    pub source: String,
+    pub language: Option<String>,
+    pub made_by: String,
+    pub duration_ms: Option<u64>,
+    pub created_at: String,
+    pub revision: i64,
+    pub has_times: bool,
+    pub speakers: Vec<Speaker>,
+    pub phrases: Vec<Phrase>,
+    pub paragraphs: Vec<Paragraph>,
+}
+
+/// The one rule of paragraphs (design I6), for the screen and for TXT: a new one
+/// on another speaker, after a pause of 2 s, after 45 s and after a lost span. A
+/// lost span has no speaker, so it never counts as another one.
+pub(crate) fn paragraphs(phrases: &[Phrase]) -> Vec<Paragraph> {
+    let mut out: Vec<Paragraph> = Vec::new();
+    let mut closed = true;
+    for phrase in phrases {
+        let speech = phrase.kind == "speech";
+        let starts_new = closed
+            || out.last().is_none_or(|last| {
+                let paused = match (last.end_ms, phrase.start_ms) {
+                    (Some(end), Some(start)) => start.saturating_sub(end) >= PARAGRAPH_GAP_MS,
+                    _ => false,
+                };
+                paused || (speech && phrase.speaker_id != last.speaker_id)
+            });
+        if starts_new {
+            out.push(Paragraph {
+                phrase_ids: Vec::new(),
+                speaker_id: phrase.speaker_id,
+                start_ms: phrase.start_ms,
+                end_ms: phrase.end_ms,
+            });
+        }
+        let Some(current) = out.last_mut() else {
+            continue;
+        };
+        current.phrase_ids.push(phrase.id);
+        current.end_ms = phrase.end_ms.or(current.end_ms);
+        let long = match (current.start_ms, current.end_ms) {
+            (Some(start), Some(end)) => end.saturating_sub(start) > PARAGRAPH_MAX_MS,
+            _ => false,
+        };
+        closed = !speech || long;
+    }
+    out
+}
+
+/// The speakers a source named itself (decoder labels, subtitle voices), in
+/// order of first speech. A marker never gets one.
+fn source_voices(cues: &[RecordCue]) -> Vec<String> {
+    let mut labels: Vec<String> = Vec::new();
+    for cue in cues {
+        if let Some(label) = voice_of(cue) {
+            if !labels.contains(&label) {
+                labels.push(label);
+            }
+        }
+    }
+    labels
+}
+
+fn voice_of(cue: &RecordCue) -> Option<String> {
+    let RecordCue::Speech { text, speaker, .. } = cue else {
+        return None;
+    };
+    speaker.clone().or_else(|| extract_voice_speaker(text).0)
+}
+
+/// The store of this session, or why there is none. A store that could not be
+/// opened stays off until the next start; jobs go on without records.
+#[derive(Debug)]
+pub(crate) struct Records(Result<RecordStore, StoreError>);
+
+/// What the window shows and the journal says about a store that stays off.
+pub(crate) const UNAVAILABLE: &str = "Saved records could not be opened. Nothing was deleted.";
+
+impl Records {
+    pub(crate) fn open(app_data: &Path, local_data: &Path) -> Records {
+        Records(RecordStore::open(app_data, local_data))
+    }
+
+    /// No data folder to keep a store in.
+    pub(crate) fn without_folder(detail: String) -> Records {
+        Records(Err(StoreError::Failed(detail)))
+    }
+
+    pub(crate) fn store(&self) -> Result<&RecordStore, &StoreError> {
+        self.0.as_ref()
+    }
+
+    /// Keeps the record of a finished track. The result files are already
+    /// written, so a failure is a journal line and never the job's error.
+    pub(crate) fn save_from_job(&self, sink: &SinkHandle, job_id: &str, record: NewRecord) {
+        // A silent track has nothing to keep.
+        if record.cues.cues.is_empty() {
+            return;
+        }
+        let line = match self.store() {
+            Err(reason) => format!("{UNAVAILABLE} ({reason})"),
+            Ok(store) => match store.create_from_job(record) {
+                Ok(_) => return,
+                Err(e) => format!("This record was not saved: {e}"),
+            },
+        };
+        emit_pipeline_text(sink, job_id, "record", &line);
+    }
+}
+
+pub(crate) struct RecordStore {
+    conn: Mutex<Connection>,
+    media_root: PathBuf,
+}
+
+impl std::fmt::Debug for RecordStore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RecordStore")
+            .field("media_root", &self.media_root)
+            .finish_non_exhaustive()
+    }
+}
+
+impl RecordStore {
+    /// Opens (or creates) the store. A database this build cannot use is not
+    /// written to in any way.
+    pub(crate) fn open(app_data: &Path, local_data: &Path) -> Result<Self, StoreError> {
+        let path = db_path(app_data);
+        if path.exists() {
+            check_usable(&path)?;
+        } else {
+            fs::create_dir_all(app_data)
+                .map_err(|e| StoreError::Failed(format!("create records db dir: {e}")))?;
+        }
+        let conn = Connection::open(&path)?;
+        conn.busy_timeout(Duration::from_secs(5))?;
+        // A database that cannot be written still opens for reading.
+        let _ = conn.pragma_update(None, "journal_mode", "WAL");
+        conn.pragma_update(None, "foreign_keys", true)?;
+        conn.pragma_update(None, "recursive_triggers", true)?;
+        migrate(&conn)?;
+        Ok(RecordStore {
+            conn: Mutex::new(conn),
+            media_root: local_data.join("records"),
+        })
+    }
+
+    fn conn(&self) -> MutexGuard<'_, Connection> {
+        // A poisoned lock left no half-written data: writes are transactions.
+        self.conn.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    pub(crate) fn create_from_job(&self, record: NewRecord) -> Result<String, StoreError> {
+        self.commit(Draft::prepare(record))
+    }
+
+    /// Inserts a prepared record in one transaction. An earlier record of the
+    /// same `.txt` gives up the path and stays (design I8).
+    pub(crate) fn commit(&self, draft: Draft) -> Result<String, StoreError> {
+        if draft.record.cues.cues.is_empty() {
+            return Err(StoreError::Empty);
+        }
+        let conn = self.conn();
+        let tx = conn.unchecked_transaction()?;
+        insert(&tx, &draft)?;
+        tx.commit()?;
+        Ok(draft.id)
+    }
+
+    /// The records of a queue row, newest first.
+    pub(crate) fn list(&self, queue_item_id: &str) -> Result<Vec<RecordSummary>, StoreError> {
+        let conn = self.conn();
+        let mut statement = conn.prepare(
+            "SELECT id, track, title, made_by, created_at, revision FROM records
+             WHERE queue_item_id = ?1 ORDER BY created_at DESC, rowid DESC",
+        )?;
+        let rows = statement.query_map([queue_item_id], |row| {
+            Ok(RecordSummary {
+                id: row.get(0)?,
+                track: row.get(1)?,
+                title: row.get(2)?,
+                made_by: row.get(3)?,
+                created_at: row.get(4)?,
+                revision: row.get(5)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Which record a row shows: its own newest one of the track, else the
+    /// record of its `.txt` (the row was removed and added again, or the result
+    /// was reused), which then belongs to this row.
+    pub(crate) fn open_for_item(
+        &self,
+        queue_item_id: &str,
+        track: u32,
+        txt: Option<&Path>,
+    ) -> Result<Option<String>, StoreError> {
+        // Resolving the path looks at the disk: done before the lock.
+        let txt_key = txt.map(path_key);
+        let conn = self.conn();
+        let own: Option<String> = conn
+            .query_row(
+                "SELECT id FROM records WHERE queue_item_id = ?1 AND track = ?2
+                 ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                params![queue_item_id, track],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if own.is_some() {
+            return Ok(own);
+        }
+        let Some(txt_key) = txt_key else {
+            return Ok(None);
+        };
+        let Some(id) = conn
+            .query_row(
+                "SELECT id FROM records WHERE txt_path = ?1",
+                [&txt_key],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?
+        else {
+            return Ok(None);
+        };
+        // A store that cannot be written still shows the record.
+        let _ = conn.execute(
+            "UPDATE records SET queue_item_id = ?1 WHERE id = ?2",
+            params![queue_item_id, id],
+        );
+        Ok(Some(id))
+    }
+
+    pub(crate) fn read(&self, id: &str) -> Result<RecordDoc, StoreError> {
+        let conn = self.conn();
+        // One snapshot: a second window may write meanwhile.
+        let tx = conn.unchecked_transaction()?;
+        let mut doc = tx
+            .query_row(
+                "SELECT queue_item_id, track, title, source_kind, source, language, made_by,
+                        duration_ms, created_at, revision,
+                        (SELECT has_times FROM recognitions WHERE id = current_recognition_id)
+                 FROM records WHERE id = ?1",
+                [id],
+                |row| {
+                    Ok(RecordDoc {
+                        id: id.to_string(),
+                        queue_item_id: row.get(0)?,
+                        track: row.get(1)?,
+                        title: row.get(2)?,
+                        source_kind: row.get(3)?,
+                        source: row.get(4)?,
+                        language: row.get(5)?,
+                        made_by: row.get(6)?,
+                        duration_ms: row.get::<_, Option<i64>>(7)?.map(|v| v as u64),
+                        created_at: row.get(8)?,
+                        revision: row.get(9)?,
+                        has_times: row.get::<_, Option<bool>>(10)?.unwrap_or(false),
+                        speakers: Vec::new(),
+                        phrases: Vec::new(),
+                        paragraphs: Vec::new(),
+                    })
+                },
+            )
+            .optional()?
+            .ok_or(StoreError::NotFound)?;
+
+        let mut statement = tx.prepare(
+            "SELECT id, name, ordinal FROM speakers WHERE record_id = ?1 ORDER BY ordinal, id",
+        )?;
+        doc.speakers = statement
+            .query_map([id], |row| {
+                Ok(Speaker {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    ordinal: row.get(2)?,
+                })
+            })?
+            .collect::<Result<_, _>>()?;
+
+        // A lost phrase comes from one recognised span; its facts are read there.
+        let mut statement = tx.prepare(
+            "SELECT p.id, p.kind, p.start_ms, p.end_ms, p.text, p.speaker_id,
+                    CASE WHEN p.kind = 'lost' THEN
+                        (SELECT r.lost_json FROM recognition_phrases r
+                         WHERE r.recognition_id = json_extract(p.sources, '$[0][0]')
+                           AND r.seq = json_extract(p.sources, '$[0][1]'))
+                    END
+             FROM phrases p WHERE p.record_id = ?1 ORDER BY p.ord, p.id",
+        )?;
+        doc.phrases = statement
+            .query_map([id], |row| {
+                let lost: Option<LostFacts> = row
+                    .get::<_, Option<String>>(6)?
+                    .and_then(|json| serde_json::from_str(&json).ok());
+                let text = match &lost {
+                    Some(span) if span.unrecoverable => {
+                        unrecoverable_loop_marker(span.from_ms, span.to_ms)
+                    }
+                    Some(span) => lost_loop_marker(span.from_ms, span.to_ms),
+                    None => row.get(4)?,
+                };
+                Ok(Phrase {
+                    id: row.get(0)?,
+                    kind: row.get(1)?,
+                    start_ms: row.get::<_, Option<i64>>(2)?.map(|v| v as u64),
+                    end_ms: row.get::<_, Option<i64>>(3)?.map(|v| v as u64),
+                    text,
+                    speaker_id: row.get(5)?,
+                    lost,
+                })
+            })?
+            .collect::<Result<_, _>>()?;
+        doc.paragraphs = paragraphs(&doc.phrases);
+        Ok(doc)
+    }
+
+    /// Removes the record, all its rows and its folder. Called by tests until
+    /// "Delete record" gets its command (cards 146, 165).
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn delete_record(&self, id: &str) -> Result<(), StoreError> {
+        let removed = self
+            .conn()
+            .execute("DELETE FROM records WHERE id = ?1", [id])?;
+        if removed == 0 {
+            return Err(StoreError::NotFound);
+        }
+        // The id named a row, so it is one the store made.
+        match fs::remove_dir_all(self.media_root.join(id)) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(StoreError::Failed(format!("delete record files: {e}"))),
+        }
+    }
+}
+
+/// Looks at an existing database read-only, so that one this build must not use
+/// stays byte for byte as it was.
+fn check_usable(path: &Path) -> Result<(), StoreError> {
+    let broken = |e: rusqlite::Error| StoreError::Broken(e.to_string());
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(broken)?;
+    let found: i64 = conn
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .map_err(broken)?;
+    if found > VERSION {
+        return Err(StoreError::Newer {
+            found,
+            known: VERSION,
+        });
+    }
+    let verdict: String = conn
+        .query_row("PRAGMA quick_check(1)", [], |row| row.get(0))
+        .map_err(broken)?;
+    if verdict != "ok" {
+        return Err(StoreError::Broken(verdict));
+    }
+    Ok(())
+}
+
+/// Step by step to [`VERSION`], each step in its own transaction.
+fn migrate(conn: &Connection) -> Result<(), StoreError> {
+    let found: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    if found < 1 {
+        let tx = conn.unchecked_transaction()?;
+        tx.execute_batch(SCHEMA_V1)?;
+        tx.pragma_update(None, "user_version", 1)?;
+        tx.commit()?;
+    }
+    Ok(())
+}
+
+fn insert(tx: &Transaction<'_>, draft: &Draft) -> Result<(), StoreError> {
+    let record = &draft.record;
+    let id = &draft.id;
+    let now = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
+    let cues = &record.cues.cues;
+    let voices = source_voices(cues);
+    let (media_path, media_size, media_mtime) = match &draft.media_facts {
+        Some((path, size, mtime)) => (Some(path), Some(size), Some(mtime)),
+        None => (None, None, None),
+    };
+
+    tx.execute(
+        "UPDATE records SET txt_path = NULL WHERE txt_path = ?1",
+        [&draft.txt_key],
+    )?;
+    tx.execute(
+        "INSERT INTO records (id, queue_item_id, track, title, source_kind, source,
+             media_path, media_size, media_mtime, txt_path, txt_sha256, language, made_by,
+             duration_ms, next_phrase_id, next_speaker_id, created_at)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)",
+        params![
+            id,
+            record.queue_item_id,
+            record.track,
+            record.title,
+            match record.source_kind {
+                SourceKindOfRecord::Local => "local",
+                SourceKindOfRecord::Link => "link",
+            },
+            record.source,
+            media_path,
+            media_size,
+            media_mtime,
+            draft.txt_key,
+            draft.txt_sha256,
+            record.language,
+            record.made_by.as_str(),
+            record.duration_ms.map(|v| v as i64),
+            cues.len() as i64 + 1,
+            voices.len() as i64 + 1,
+            now,
+        ],
+    )?;
+
+    let subtitles = record.made_by == MadeBy::Subtitles;
+    tx.execute(
+        "INSERT INTO recognitions (record_id, kind, engine, model, language, has_times,
+             provenance_json, created_at) VALUES (?1,?2,?3,?4,?5,1,?6,?7)",
+        params![
+            id,
+            if subtitles { "subtitles" } else { "asr" },
+            record.engine,
+            record.model,
+            record.language,
+            record.provenance_json,
+            now,
+        ],
+    )?;
+    let recognition = tx.last_insert_rowid();
+    tx.execute(
+        "UPDATE records SET current_recognition_id = ?1 WHERE id = ?2",
+        params![recognition, id],
+    )?;
+
+    let separation = if voices.is_empty() {
+        None
+    } else {
+        tx.execute(
+            "INSERT INTO separations (record_id, method, created_at) VALUES (?1, 'source-voice', ?2)",
+            params![id, now],
+        )?;
+        Some(tx.last_insert_rowid())
+    };
+    for (index, label) in voices.iter().enumerate() {
+        let number = index as i64 + 1;
+        // Subtitle voices are people's names; decoder labels are not.
+        tx.execute(
+            "INSERT INTO speakers (record_id, id, name, ordinal, from_separation, from_label)
+             VALUES (?1,?2,?3,?2,?4,?5)",
+            params![id, number, subtitles.then_some(label), separation, label],
+        )?;
+    }
+
+    for (index, cue) in cues.iter().enumerate() {
+        let seq = index as i64;
+        let number = seq + 1;
+        let voice = voice_of(cue);
+        let (kind, start_ms, end_ms, text, lost) = match cue {
+            RecordCue::Speech {
+                start_ms,
+                end_ms,
+                text,
+                ..
+            } => {
+                let body = extract_voice_speaker(text).1;
+                let body = if subtitles {
+                    clean_inline_tags(&body)
+                } else {
+                    body
+                };
+                ("speech", *start_ms, *end_ms, body.trim().to_string(), None)
+            }
+            RecordCue::Lost {
+                from_ms,
+                to_ms,
+                cue_from_ms,
+                cue_to_ms,
+                unrecoverable,
+            } => {
+                let span = LostFacts {
+                    from_ms: *from_ms,
+                    to_ms: *to_ms,
+                    unrecoverable: *unrecoverable,
+                };
+                let json = serde_json::to_string(&span)
+                    .map_err(|e| StoreError::Failed(format!("lost span: {e}")))?;
+                ("lost", *cue_from_ms, *cue_to_ms, String::new(), Some(json))
+            }
+        };
+        let words = record
+            .words
+            .get(index)
+            .filter(|words| !words.is_empty())
+            .map(serde_json::to_string)
+            .transpose()
+            .map_err(|e| StoreError::Failed(format!("words: {e}")))?;
+        tx.execute(
+            "INSERT INTO recognition_phrases (recognition_id, seq, kind, start_ms, end_ms, text,
+                 lost_json, voice, words_json) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+            params![
+                recognition,
+                seq,
+                kind,
+                start_ms as i64,
+                end_ms as i64,
+                text,
+                lost,
+                voice,
+                words
+            ],
+        )?;
+        let speaker = voice
+            .as_ref()
+            .and_then(|label| voices.iter().position(|v| v == label))
+            .map(|position| position as i64 + 1);
+        tx.execute(
+            "INSERT INTO phrases (record_id, id, ord, kind, start_ms, end_ms, text, speaker_id,
+                 sources) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+            params![
+                id,
+                number,
+                number as f64,
+                kind,
+                start_ms as i64,
+                end_ms as i64,
+                text,
+                speaker,
+                format!("[[{recognition},{seq}]]"),
+            ],
+        )?;
+        if let (Some(separation), Some(label)) = (separation, &voice) {
+            tx.execute(
+                "INSERT INTO separation_turns (separation_id, start_ms, end_ms, label)
+                 VALUES (?1,?2,?3,?4)",
+                params![separation, start_ms as i64, end_ms as i64, label],
+            )?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "record_store_tests.rs"]
+mod tests;
