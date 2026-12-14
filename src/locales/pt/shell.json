@@ -406,15 +406,18 @@
   },
   "transcript": {
     "copy_with_times": "Copiar com os tempos",
-    "speaker": "Falante",
+    "speaker": "Falante {{n}}",
     "find": "Buscar no texto",
     "found": "{{at}} de {{total}}",
     "not_found": "Não encontrado",
     "previous": "Anterior",
     "next": "Próximo",
-    "panel_hide": "Ocultar painel",
-    "panel_show": "Mostrar painel",
-    "who": "Quem falou e quando"
+    "panel_hide": "Ocultar quem falou quando",
+    "panel_show": "Mostrar quem falou quando",
+    "who": "Quem falou e quando",
+    "lost": "[Este trecho não foi convertido em texto: {{from}}–{{to}}]",
+    "times_hint": "Adiciona o tempo antes de cada parágrafo.",
+    "times_hint_speakers": "Adiciona o tempo antes de cada parágrafo. Os nomes dos falantes são sempre copiados."
   },
   "summary": {
     "copy": "Copiar o resumo",

@@ -10,6 +10,8 @@ export type RecordPhrase = {
   /** For a lost span, the marker line. */
   text: string;
   speakerId: number | null;
+  /** The span that was not recognised. */
+  lost?: { fromMs: number; toMs: number; unrecoverable: boolean } | null;
 };
 
 export type RecordParagraph = {
@@ -56,7 +58,13 @@ export async function findRecord(itemId: string, path: string): Promise<FoundRec
   }
 }
 
-/** The record as plain text, made by Rust. */
-export function recordClipboardText(recordId: string, stamps: boolean, speakerWord: string) {
-  return call<string>("record_clipboard_text", { recordId, stamps, speakerWord });
+/** The record as plain text, made by Rust. `speakerLabel` holds `{n}`,
+ * `lostLabel` holds `{from}` and `{to}`: the window's words, filled in there. */
+export function recordClipboardText(
+  recordId: string,
+  stamps: boolean,
+  speakerLabel: string,
+  lostLabel: string,
+) {
+  return call<string>("record_clipboard_text", { recordId, stamps, speakerLabel, lostLabel });
 }

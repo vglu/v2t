@@ -8,6 +8,8 @@
   --read: Charter, "Bitstream Charter", "Sitka Text", Cambria, Georgia, serif;
   --mono: ui-monospace, "Cascadia Mono", SFMono-Regular, Menlo, Consolas, monospace;
   --out: cubic-bezier(0.23, 1, 0.32, 1);
+  /* Height of the bar that stays above a long text; the screen sets the real one. */
+  --result-bar: 72px;
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;

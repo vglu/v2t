@@ -5,7 +5,7 @@
 use super::*;
 use crate::output_names::Reservations;
 use crate::progress::ProgressSink;
-use crate::record_store::{db_path, Records};
+use crate::record_store::{db_path, record_to_show, Records};
 use crate::test_http::{MockServer, Reply};
 use std::sync::{Arc, Mutex};
 
@@ -73,6 +73,12 @@ impl Env {
 
     /// One track from recognition to the record, as `run_transcribe_stage` does it.
     async fn run(&self, law: &OutputLaw, item: &str) -> PathBuf {
+        self.run_with(law, item, true).await
+    }
+
+    /// `timed: false`: recognition gave no phrase times, so no record is made
+    /// (in-app recognition, untimed subtitles).
+    async fn run_with(&self, law: &OutputLaw, item: &str, timed: bool) -> PathBuf {
         let server = MockServer::always(Reply::ok(
             r#"{"text":"Hello there. Hi.",
                 "words":[{"word":"Hello","start":0.0,"end":0.4},
@@ -109,7 +115,7 @@ impl Env {
         .await;
         let mut outcome = outcome.unwrap();
         let recognized = Recognized {
-            cues: outcome.record_cues.take(),
+            cues: outcome.record_cues.take().filter(|_| timed),
             transcript: outcome.transcript,
             words,
         };
@@ -529,4 +535,87 @@ async fn a_record_of_site_subtitles_is_named_by_the_video_title() {
 
     let store = records.store().unwrap();
     assert_eq!(store.list("row-1").unwrap()[0].title, "How to feed a sourdough");
+}
+
+/// The user deletes the text files of one result: the name is free again.
+fn delete_result(txt: &Path) {
+    fs::remove_file(txt).unwrap();
+    fs::remove_file(txt.with_extension("vtt")).unwrap();
+}
+
+/// What the window is told for the file a row shows.
+fn shown(env: &Env, records: &Records, item: &str, txt: &Path) -> Option<String> {
+    record_to_show(
+        records.store().unwrap(),
+        item,
+        1,
+        txt.to_str(),
+        env.out().to_str(),
+        None,
+    )
+    .unwrap()
+}
+
+/// "Make it again" that leaves no record: the new file is not the old record,
+/// neither while it is there nor after it is deleted.
+#[tokio::test]
+async fn a_redo_without_a_record_under_a_new_name_never_shows_the_old_record() {
+    let env = Env::new();
+    let records = env.records();
+    let law = env.law(Some(records.clone())).redoing(true);
+    let first = env.run(&law, "row-1").await;
+    assert!(shown(&env, &records, "row-1", &first).is_some());
+
+    let second = env.run_with(&law, "row-1", false).await;
+    assert_ne!(first, second);
+    assert_eq!(shown(&env, &records, "row-1", &second), None);
+    fs::remove_file(&second).unwrap();
+    assert_eq!(shown(&env, &records, "row-1", &second), None);
+}
+
+#[tokio::test]
+async fn a_redo_without_a_record_into_the_same_path_never_shows_the_old_record() {
+    let env = Env::new();
+    let records = env.records();
+    let law = env.law(Some(records.clone())).redoing(true);
+    let first = env.run(&law, "row-1").await;
+    delete_result(&first);
+    // The file alone went: its record is still shown.
+    assert!(shown(&env, &records, "row-1", &first).is_some());
+
+    let second = env.run_with(&law, "row-1", false).await;
+    assert_eq!(first, second);
+    assert_eq!(shown(&env, &records, "row-1", &second), None);
+    fs::remove_file(&second).unwrap();
+    assert_eq!(shown(&env, &records, "row-1", &second), None);
+}
+
+/// The store is held by another program while the job saves.
+#[tokio::test]
+async fn a_redo_with_a_locked_store_never_shows_the_old_record() {
+    let env = Env::new();
+    let records = env.records();
+    let law = env.law(Some(records.clone())).redoing(true);
+    let first = env.run(&law, "row-1").await;
+    delete_result(&first);
+
+    let other = rusqlite::Connection::open(db_path(&env.data())).unwrap();
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let second = env.run_with(&law, "row-1", false).await;
+    other.execute_batch("ROLLBACK").unwrap();
+
+    assert_eq!(first, second);
+    assert_eq!(shown(&env, &records, "row-1", &second), None);
+    fs::remove_file(&second).unwrap();
+    assert_eq!(shown(&env, &records, "row-1", &second), None);
+}
+
+/// A new run of the app knows nothing of the locked store; the file's bytes do.
+#[tokio::test]
+async fn a_text_that_is_not_the_published_one_is_shown_as_the_file() {
+    let env = Env::new();
+    let records = env.records();
+    let txt = env.run(&env.law(Some(records.clone())), "row-1").await;
+    fs::write(&txt, "Changed since.").unwrap();
+    assert_eq!(shown(&env, &records, "row-1", &txt), None);
 }

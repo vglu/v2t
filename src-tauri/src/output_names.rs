@@ -656,6 +656,8 @@ pub struct Claim {
     files: Vec<(String, PathBuf)>,
     /// Keys this claim counted in the reservation set.
     held: Vec<String>,
+    /// The store whose records may name a claimed file.
+    records: Option<Arc<Records>>,
 }
 
 impl Claim {
@@ -668,6 +670,7 @@ impl Claim {
             language: None,
             files: Vec::new(),
             held: Vec::new(),
+            records: None,
         }
     }
 
@@ -695,6 +698,17 @@ impl Claim {
         let Some(reserved) = self.reserved.take() else {
             return;
         };
+        // What the files hold now is not what an earlier record was made of; a
+        // record of this job is saved after this.
+        if let Some(records) = &self.records {
+            let written: Vec<&Path> = self
+                .files
+                .iter()
+                .map(|(_, path)| path.as_path())
+                .filter(|path| exists(path))
+                .collect();
+            records.release(&written);
+        }
         let mut map = reserved.lock();
         let entries: Vec<(String, String)> = self
             .files
@@ -965,6 +979,7 @@ impl OutputLaw {
             language,
             files: claimed,
             held,
+            records: self.records.clone(),
         }
     }
 

@@ -9,7 +9,7 @@
 //! A store that cannot be opened (broken, or written by a newer build) is left
 //! exactly as it is and stays off until the next start ([`Records`]).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock};
@@ -20,9 +20,11 @@ use rusqlite::{params, Connection, ErrorCode, OpenFlags, OptionalExtension, Tran
 use serde::{Deserialize, Serialize};
 use tokio::runtime::RuntimeFlavor;
 
+use crate::api_folders::plain_path;
 use crate::output_names::path_key;
 use crate::pipeline::emit_pipeline_text;
 use crate::progress::SinkHandle;
+use crate::record_text::{text_file, Refusal};
 use crate::subs::clean_inline_tags;
 use crate::timed_transcript::{
     extract_voice_speaker, lost_loop_marker, unrecoverable_loop_marker,
@@ -421,25 +423,29 @@ pub(crate) fn paragraphs(phrases: &[Phrase]) -> Vec<Paragraph> {
 
 /// Paragraphs apart by a blank line; a lost span is a line of its own. Each
 /// paragraph starts with its time, when asked, and with who spoke, when the
-/// record has speakers. `speaker_word` is the window's word for an unnamed one.
-fn plain_text(doc: &RecordDoc, stamps: bool, speaker_word: &str) -> String {
+/// record has speakers. The window's words are filled in: `speaker_label` holds
+/// `{n}` for an unnamed speaker, `lost_label` `{from}` and `{to}` of a lost span.
+fn plain_text(doc: &RecordDoc, stamps: bool, speaker_label: &str, lost_label: &str) -> String {
+    let clock = |ms: u64| {
+        let seconds = ms / 1_000;
+        format!(
+            "{:02}:{:02}:{:02}",
+            seconds / 3_600,
+            seconds / 60 % 60,
+            seconds % 60
+        )
+    };
     let phrases: HashMap<i64, &Phrase> = doc.phrases.iter().map(|p| (p.id, p)).collect();
     let paragraphs = doc.paragraphs.iter().map(|paragraph| {
         let mut out = String::new();
         if let Some(start) = paragraph.start_ms.filter(|_| stamps) {
-            let seconds = start / 1_000;
-            out = format!(
-                "[{:02}:{:02}:{:02}] ",
-                seconds / 3_600,
-                seconds / 60 % 60,
-                seconds % 60
-            );
+            out = format!("[{}] ", clock(start));
         }
         let speaker = doc.speakers.iter().find(|s| Some(s.id) == paragraph.speaker_id);
         if let Some(speaker) = speaker {
             match &speaker.name {
                 Some(name) => out.push_str(name),
-                None => out.push_str(&format!("{speaker_word} {}", speaker.ordinal)),
+                None => out.push_str(&speaker_label.replace("{n}", &speaker.ordinal.to_string())),
             }
             out.push_str(": ");
         }
@@ -454,7 +460,14 @@ fn plain_text(doc: &RecordDoc, stamps: bool, speaker_word: &str) -> String {
             if index > 0 {
                 out.push(if speech && after_speech { ' ' } else { '\n' });
             }
-            out.push_str(&phrase.text);
+            match &phrase.lost {
+                Some(lost) => out.push_str(
+                    &lost_label
+                        .replace("{from}", &clock(lost.from_ms))
+                        .replace("{to}", &clock(lost.to_ms)),
+                ),
+                None => out.push_str(&phrase.text),
+            }
             after_speech = speech;
         }
         out
@@ -529,6 +542,16 @@ impl Records {
             .as_ref()
     }
 
+    /// The job wrote these files: no earlier record is their text any more.
+    pub(crate) fn release(&self, written: &[&Path]) {
+        off_runtime(|| {
+            // A store that did not open shows no record.
+            if let Ok(store) = self.store() {
+                store.release(written);
+            }
+        });
+    }
+
     /// Keeps the record of a finished track. The result files are already
     /// written, so a failure is a journal line and never the job's error.
     pub(crate) fn save_from_job(&self, sink: &SinkHandle, job_id: &str, record: NewRecord) {
@@ -549,9 +572,37 @@ impl Records {
     }
 }
 
+/// What `open_record_for_item` answers: the record of the `.txt` a finished row
+/// shows. `path` comes from the window, so only the `.txt` of a record is looked up.
+pub(crate) fn record_to_show(
+    store: &RecordStore,
+    item_id: &str,
+    track: u32,
+    path: Option<&str>,
+    results: Option<&str>,
+    stored: Option<&str>,
+) -> Result<Option<String>, StoreError> {
+    let Some(path) = path else {
+        return store.open_for_item(item_id, track, None);
+    };
+    // A file that is gone is still looked up by its name; a path that is not
+    // the text of a record shows none.
+    let shown = match text_file(path, results, stored) {
+        Ok(real) => Some(real),
+        Err(Refusal::Missing) => plain_path(path).ok(),
+        Err(_) => None,
+    };
+    match shown {
+        Some(txt) => store.open_for_item(item_id, track, Some(&txt)),
+        None => Ok(None),
+    }
+}
+
 pub(crate) struct RecordStore {
     conn: Mutex<Connection>,
     media_root: PathBuf,
+    /// Text files written anew that the database could not be told about.
+    released: Mutex<HashSet<String>>,
 }
 
 impl std::fmt::Debug for RecordStore {
@@ -583,6 +634,7 @@ impl RecordStore {
         Ok(RecordStore {
             conn: Mutex::new(conn),
             media_root: local_data.join("records"),
+            released: Mutex::default(),
         })
     }
 
@@ -605,6 +657,7 @@ impl RecordStore {
         let tx = conn.unchecked_transaction()?;
         insert(&tx, &draft)?;
         tx.commit()?;
+        self.released().remove(&draft.txt_key);
         Ok(draft.id)
     }
 
@@ -628,45 +681,76 @@ impl RecordStore {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// Which record a row shows: its own newest one of the track, else the
-    /// record of its `.txt` (the row was removed and added again, or the result
-    /// was reused), which then belongs to this row.
+    fn released(&self) -> std::sync::MutexGuard<'_, HashSet<String>> {
+        self.released
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// The records of these files give up their paths and stay (design I8).
+    pub(crate) fn release(&self, written: &[&Path]) {
+        for path in written {
+            let txt_key = path_key(path);
+            let told = self.conn().execute(
+                "UPDATE records SET txt_path = NULL WHERE txt_path = ?1",
+                [&txt_key],
+            );
+            // Kept in memory for this run; after a restart the hash of the
+            // bytes still tells a changed file (see `open_for_item`).
+            if told.is_err() {
+                self.released().insert(txt_key);
+            }
+        }
+    }
+
+    /// Which record a row shows. With a file, only the record of that `.txt`,
+    /// which then belongs to this row (the row was removed and added again, or
+    /// the result was reused), and only while the file is the one the record
+    /// published: a row's older record is never the text of another file.
+    /// Without a file, the row's own newest one of the track.
     pub(crate) fn open_for_item(
         &self,
         queue_item_id: &str,
         track: u32,
         txt: Option<&Path>,
     ) -> Result<Option<String>, StoreError> {
-        // Resolving the path looks at the disk: done before the lock.
-        let txt_key = txt.map(path_key);
-        let conn = self.conn();
-        // The file the row shows decides: another row may have written it since
-        // this one made its own record.
-        if let Some(txt_key) = txt_key {
-            let holder = conn
+        let Some(txt) = txt else {
+            return Ok(self
+                .conn()
                 .query_row(
-                    "SELECT id FROM records WHERE txt_path = ?1",
-                    [&txt_key],
-                    |row| row.get::<_, String>(0),
+                    "SELECT id FROM records WHERE queue_item_id = ?1 AND track = ?2
+                     ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                    params![queue_item_id, track],
+                    |row| row.get(0),
                 )
-                .optional()?;
-            if let Some(id) = holder {
-                // A store that cannot be written still shows the record.
-                let _ = conn.execute(
-                    "UPDATE records SET queue_item_id = ?1 WHERE id = ?2",
-                    params![queue_item_id, id],
-                );
-                return Ok(Some(id));
-            }
+                .optional()?);
+        };
+        // Both look at the disk: done before the lock. No hash: the file is gone.
+        let txt_key = path_key(txt);
+        let now = crate::timed_transcript::sha256_file_hex(txt).ok();
+        if self.released().contains(&txt_key) {
+            return Ok(None);
         }
-        Ok(conn
+        let conn = self.conn();
+        let holder = conn
             .query_row(
-                "SELECT id FROM records WHERE queue_item_id = ?1 AND track = ?2
-                 ORDER BY created_at DESC, rowid DESC LIMIT 1",
-                params![queue_item_id, track],
-                |row| row.get(0),
+                "SELECT id, txt_sha256 FROM records WHERE txt_path = ?1",
+                [&txt_key],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
             )
-            .optional()?)
+            .optional()?;
+        let Some((id, published)) = holder else {
+            return Ok(None);
+        };
+        if now.is_some() && published.is_some() && now != published {
+            return Ok(None);
+        }
+        // A store that cannot be written still shows the record.
+        let _ = conn.execute(
+            "UPDATE records SET queue_item_id = ?1 WHERE id = ?2",
+            params![queue_item_id, id],
+        );
+        Ok(Some(id))
     }
 
     pub(crate) fn read(&self, id: &str) -> Result<RecordDoc, StoreError> {
@@ -758,9 +842,10 @@ impl RecordStore {
         &self,
         id: &str,
         stamps: bool,
-        speaker_word: &str,
+        speaker_label: &str,
+        lost_label: &str,
     ) -> Result<String, StoreError> {
-        Ok(plain_text(&self.read(id)?, stamps, speaker_word))
+        Ok(plain_text(&self.read(id)?, stamps, speaker_label, lost_label))
     }
 
     /// Removes the record, all its rows and its folder. Called by tests until

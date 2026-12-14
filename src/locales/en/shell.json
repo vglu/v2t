@@ -406,15 +406,18 @@
   },
   "transcript": {
     "copy_with_times": "Copy with times",
-    "speaker": "Speaker",
+    "speaker": "Speaker {{n}}",
     "find": "Find in text",
     "found": "{{at}} of {{total}}",
     "not_found": "Not found",
     "previous": "Previous",
     "next": "Next",
-    "panel_hide": "Hide panel",
-    "panel_show": "Show panel",
-    "who": "Who spoke when"
+    "panel_hide": "Hide who spoke when",
+    "panel_show": "Show who spoke when",
+    "who": "Who spoke when",
+    "lost": "[This part was not transcribed: {{from}}–{{to}}]",
+    "times_hint": "Adds the time before each paragraph.",
+    "times_hint_speakers": "Adds the time before each paragraph. Speaker names are always copied."
   },
   "summary": {
     "copy": "Copy summary",

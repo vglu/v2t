@@ -406,15 +406,18 @@
   },
   "transcript": {
     "copy_with_times": "Mit Zeitangaben kopieren",
-    "speaker": "Sprecher",
+    "speaker": "Sprecher {{n}}",
     "find": "Im Text suchen",
     "found": "{{at}} von {{total}}",
     "not_found": "Nicht gefunden",
     "previous": "Zurück",
     "next": "Weiter",
-    "panel_hide": "Seitenleiste ausblenden",
-    "panel_show": "Seitenleiste einblenden",
-    "who": "Wer wann gesprochen hat"
+    "panel_hide": "„Wer wann sprach“ ausblenden",
+    "panel_show": "„Wer wann sprach“ einblenden",
+    "who": "Wer wann gesprochen hat",
+    "lost": "[Dieser Teil wurde nicht in Text umgewandelt: {{from}}–{{to}}]",
+    "times_hint": "Setzt die Zeit vor jeden Absatz.",
+    "times_hint_speakers": "Setzt die Zeit vor jeden Absatz. Die Namen der Sprecher werden immer mitkopiert."
   },
   "summary": {
     "copy": "Zusammenfassung kopieren",

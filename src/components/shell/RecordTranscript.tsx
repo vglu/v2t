@@ -13,6 +13,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import {
   type Block,
@@ -104,9 +105,43 @@ const Paragraph = memo(function Paragraph({ block, speaker, tone, found, current
   );
 });
 
-export function RecordTranscript({ doc, jump }: { doc: RecordDoc; jump?: Jump }) {
+/** What scrolls the text: the nearest ancestor that does, else the window. */
+function scrollerOf(element: HTMLElement | null) {
+  for (let at = element?.parentElement; at; at = at.parentElement) {
+    if (/auto|scroll/.test(getComputedStyle(at).overflowY)) return at;
+  }
+  return null;
+}
+
+type Props = {
+  doc: RecordDoc;
+  jump?: Jump;
+  /** The bar the search goes into; `null` until it is on the page. Without the
+   * prop the search stands above the text. */
+  toolsSlot?: HTMLElement | null;
+};
+
+export function RecordTranscript({ doc, jump, toolsSlot }: Props) {
   const { t } = useTranslation("shell");
-  const all = useMemo(() => blocks(doc), [doc]);
+  // A span that was not recognised reads in the window's words, also to the search.
+  const all = useMemo(
+    () =>
+      blocks({
+        ...doc,
+        phrases: doc.phrases.map((phrase) =>
+          phrase.kind === "lost" && phrase.lost
+            ? {
+                ...phrase,
+                text: t("transcript.lost", {
+                  from: clock(phrase.lost.fromMs),
+                  to: clock(phrase.lost.toMs),
+                }),
+              }
+            : phrase,
+        ),
+      }),
+    [doc, t],
+  );
   const who = useMemo(() => lanes(doc), [doc]);
   const [query, setQuery] = useState("");
   const matches = useMemo(() => findMatches(all, query), [all, query]);
@@ -132,9 +167,16 @@ export function RecordTranscript({ doc, jump }: { doc: RecordDoc; jump?: Jump })
   const [near, setNear] = useState<ReadonlySet<number>>(() => new Set([0]));
   const heights = useRef(new Map<number, number>());
   const chunks = Math.ceil(all.length / CHUNK);
+  // The window changes what scrolls when it gets narrow.
+  const [width, setWidth] = useState(() => window.innerWidth);
   useEffect(() => {
-    const root = scroller.current;
-    if (!root || typeof IntersectionObserver === "undefined") return;
+    const onResize = () => setWidth(window.innerWidth);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+  useEffect(() => {
+    const text = scroller.current;
+    if (!text || typeof IntersectionObserver === "undefined") return;
     const observer = new IntersectionObserver(
       (entries) => {
         setNear((before) => {
@@ -148,11 +190,11 @@ export function RecordTranscript({ doc, jump }: { doc: RecordDoc; jump?: Jump })
           return next;
         });
       },
-      { root, rootMargin: "800px 0px" },
+      { root: scrollerOf(text), rootMargin: "800px 0px" },
     );
-    for (const chunk of root.querySelectorAll("[data-chunk]")) observer.observe(chunk);
+    for (const chunk of text.querySelectorAll("[data-chunk]")) observer.observe(chunk);
     return () => observer.disconnect();
-  }, [chunks]);
+  }, [chunks, width]);
 
   // The place asked for is drawn in the same render, then brought into view.
   const wanted = [current?.block, jumped >= 0 ? jumped : undefined].flatMap((block) =>
@@ -173,6 +215,8 @@ export function RecordTranscript({ doc, jump }: { doc: RecordDoc; jump?: Jump })
       if (!(event.ctrlKey || event.metaKey) || event.altKey || event.code !== "KeyF") return;
       // Under the settings screen this one is not to be seen.
       if (input.current?.closest('[data-view="settings"]')) return;
+      // The keyboard belongs to an open window.
+      if (document.querySelector('[aria-modal="true"]')) return;
       event.preventDefault();
       input.current?.focus();
       input.current?.select();
@@ -205,54 +249,58 @@ export function RecordTranscript({ doc, jump }: { doc: RecordDoc; jump?: Jump })
   const speakers = new Map(
     doc.speakers.map((speaker, i) => [
       speaker.id,
-      { name: speaker.name ?? `${t("transcript.speaker")} ${speaker.ordinal}`, tone: i % 4 },
+      { name: speaker.name ?? t("transcript.speaker", { n: speaker.ordinal }), tone: i % 4 },
     ]),
   );
   const panel = speakers.size > 0;
 
-  return (
-    <div className={panel && !hidden ? "rt rt--panel" : "rt"}>
-      <div className="rt-tools">
-        <input
-          ref={input}
-          type="search"
-          className="rt-find"
-          aria-label={t("transcript.find")}
-          placeholder={t("transcript.find")}
-          value={query}
-          onChange={(event) => {
-            setQuery(event.target.value);
-            setStep(({ turn }) => ({ at: 0, turn }));
-          }}
-          onKeyDown={onSearchKey}
-        />
-        {query.trim() ? (
-          <>
-            <span className="rt-count" data-testid="find-count" role="status">
-              {matches.length
-                ? t("transcript.found", { at: step.at + 1, total: matches.length })
-                : t("transcript.not_found")}
-            </span>
-            <button type="button" disabled={!matches.length} onClick={() => go(-1)}>
-              {t("transcript.previous")}
-            </button>
-            <button type="button" disabled={!matches.length} onClick={() => go(1)}>
-              {t("transcript.next")}
-            </button>
-          </>
-        ) : null}
-        {panel ? (
-          <button
-            type="button"
-            className="rt-toggle"
-            aria-expanded={!hidden}
-            aria-controls={hidden ? undefined : "rt-panel"}
-            onClick={togglePanel}
-          >
-            {t(hidden ? "transcript.panel_show" : "transcript.panel_hide")}
+  const tools = (
+    <div className="rt-tools">
+      <input
+        ref={input}
+        type="search"
+        className="rt-find"
+        aria-label={t("transcript.find")}
+        placeholder={t("transcript.find")}
+        value={query}
+        onChange={(event) => {
+          setQuery(event.target.value);
+          setStep(({ turn }) => ({ at: 0, turn }));
+        }}
+        onKeyDown={onSearchKey}
+      />
+      {query.trim() ? (
+        <>
+          <span className="rt-count" data-testid="find-count" role="status">
+            {matches.length
+              ? t("transcript.found", { at: step.at + 1, total: matches.length })
+              : t("transcript.not_found")}
+          </span>
+          <button type="button" disabled={!matches.length} onClick={() => go(-1)}>
+            {t("transcript.previous")}
           </button>
-        ) : null}
-      </div>
+          <button type="button" disabled={!matches.length} onClick={() => go(1)}>
+            {t("transcript.next")}
+          </button>
+        </>
+      ) : null}
+      {panel ? (
+        <button
+          type="button"
+          className="rt-toggle"
+          aria-expanded={!hidden}
+          aria-controls={hidden ? undefined : "rt-panel"}
+          onClick={togglePanel}
+        >
+          {t(hidden ? "transcript.panel_show" : "transcript.panel_hide")}
+        </button>
+      ) : null}
+    </div>
+  );
+
+  return (
+    <div className="rt">
+      {toolsSlot === undefined ? tools : toolsSlot && createPortal(tools, toolsSlot)}
       {jump && jumped < 0 ? (
         <p className="record-note record-partial" role="status">
           {t("result.place_not_found")}
@@ -284,10 +332,11 @@ export function RecordTranscript({ doc, jump }: { doc: RecordDoc; jump?: Jump })
         ) : null}
         <div
           ref={scroller}
-          className="rt-scroll"
+          className="rt-text"
           data-testid="result-text"
           role="region"
           aria-label={t("result.label")}
+          // Focused after the search, the arrows and Page keys move through it.
           tabIndex={0}
         >
           {Array.from({ length: chunks }, (_, chunk) => {

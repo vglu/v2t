@@ -1,10 +1,13 @@
 /** Card 146: the screen of a record with timed text, read from the record store. */
 import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import i18n from "i18next";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { row, settings as base } from "../../lib/queueLifecycle/testPorts";
 import type { RecordDoc } from "../../lib/record/record";
 import type { QueueItem } from "../../types/queue";
+import { HelpSheet } from "../HelpSheet";
+import { Dialog } from "../Modal";
 import { QueuePanel } from "../QueuePanel";
 import { RecordTranscript } from "./RecordTranscript";
 
@@ -45,6 +48,7 @@ let fileReply: () => unknown = () => "The text of the file.";
 let lookup: () => unknown = () => "rec-1";
 let writeText = vi.fn(async (_text: string) => {});
 let scrolled: Element[] = [];
+let refused = false;
 
 const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 30)));
 
@@ -56,6 +60,7 @@ beforeEach(() => {
   lookup = () => (doc ? doc.id : null);
   writeText = vi.fn(async (_text: string) => {});
   scrolled = [];
+  refused = false;
   localStorage.clear();
   Element.prototype.scrollIntoView = function (this: Element) {
     scrolled.push(this);
@@ -69,6 +74,7 @@ beforeEach(() => {
     if (cmd === "open_record_for_item") return lookup();
     if (cmd === "read_record") return doc;
     if (cmd === "record_clipboard_text") {
+      if (refused) throw "Saved records could not be opened.";
       return (args as { stamps: boolean }).stamps ? "[00:00:00] stamped" : "plain";
     }
     return null;
@@ -117,11 +123,17 @@ describe("a finished record with a stored record", () => {
     await settle();
     expect(invoked).toContainEqual({
       cmd: "record_clipboard_text",
-      args: { recordId: "rec-1", stamps: false, speakerWord: "Speaker" },
+      args: {
+        recordId: "rec-1",
+        stamps: false,
+        speakerLabel: "Speaker {n}",
+        lostLabel: "[This part was not transcribed: {from}–{to}]",
+      },
     });
     expect(writeText).toHaveBeenLastCalledWith("plain");
 
     fireEvent.click(times());
+    await settle();
     fireEvent.click(screen.getByRole("button", { name: /Copy text|Copied/ }));
     await settle();
     expect(writeText).toHaveBeenLastCalledWith("[00:00:00] stamped");
@@ -143,14 +155,26 @@ describe("a finished record with a stored record", () => {
     expect(sheet()).toHaveTextContent("Speaker 2");
   });
 
-  it("shows a span that was not recognised on a line of its own", async () => {
+  it("shows a span that was not recognised in plain words on a line of its own", async () => {
     doc = record(2);
-    doc.phrases[1] = { ...doc.phrases[1], kind: "lost", text: "[lost span]" };
+    doc.phrases[1] = {
+      ...doc.phrases[1],
+      kind: "lost",
+      text: "[lost 00:00:25-00:00:28 — ASR loop collapsed]",
+      lost: { fromMs: 25_000, toMs: 28_000, unrecoverable: false },
+    };
     doc.paragraphs = [{ phraseIds: [1, 2], speakerId: null, startMs: 0, endMs: 90_000 }];
     await open();
 
-    const line = within(sheet()).getByText("[lost span]", { selector: "p, p *" }).closest("p")!;
-    expect(line.textContent).toBe("[lost span]");
+    const plain = "[This part was not transcribed: 00:00:25–00:00:28]";
+    const line = within(sheet()).getByText(plain, { selector: "p, p *" }).closest("p")!;
+    expect(line.textContent).toBe(plain);
+    expect(sheet()).not.toHaveTextContent("ASR loop");
+    // The search reads what is on the screen.
+    fireEvent.change(screen.getByRole("searchbox", { name: "Find in text" }), {
+      target: { value: "not transcribed" },
+    });
+    expect(screen.getByTestId("find-count")).toHaveTextContent("1 of 1");
   });
 
   it("shows the record when its file is gone, and says so", async () => {
@@ -163,6 +187,54 @@ describe("a finished record with a stored record", () => {
     expect(copy()).toBeEnabled();
     expect(screen.getByTestId("text-problem")).toHaveTextContent("The file with this text is gone");
     expect(screen.queryByRole("button", { name: "Open text file" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Make it again" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Make it again" })).toHaveAccessibleDescription(
+      /./,
+    );
+    expect(screen.getByRole("button", { name: "Check again" })).toBeInTheDocument();
+  });
+
+  it("writes to the clipboard during the click itself", async () => {
+    await open();
+    expect(invoked.map((call) => call.cmd)).toContain("record_clipboard_text");
+
+    fireEvent.click(copy());
+    // No waiting: WebKit allows the clipboard only while the click is handled.
+    expect(writeText).toHaveBeenCalledWith("plain");
+    await settle();
+  });
+
+  it("says copying failed when the text could not be made", async () => {
+    refused = true;
+    await open();
+
+    fireEvent.click(copy());
+    await settle();
+    expect(writeText).not.toHaveBeenCalled();
+    expect(screen.getByTestId("copy-status")).not.toBeEmptyDOMElement();
+  });
+
+  it("keeps copying and searching together in one bar", async () => {
+    doc = record(3, 2);
+    await open();
+
+    const bar = screen.getByTestId("result-bar");
+    expect(within(bar).getByRole("button", { name: "Copy text" })).toBeInTheDocument();
+    expect(within(bar).getByRole("checkbox", { name: "Copy with times" })).toBeInTheDocument();
+    expect(within(bar).getByRole("searchbox", { name: "Find in text" })).toBeInTheDocument();
+    expect(within(bar).getByRole("button", { name: "Hide who spoke when" })).toBeInTheDocument();
+  });
+
+  it("says what copying with times changes", async () => {
+    await open();
+    expect(times()).toHaveAccessibleDescription("Adds the time before each paragraph.");
+    cleanup();
+
+    doc = record(2, 2);
+    await open();
+    expect(times()).toHaveAccessibleDescription(
+      "Adds the time before each paragraph. Speaker names are always copied.",
+    );
   });
 
   it("shows the file as before when there is no record", async () => {
@@ -266,7 +338,7 @@ describe("the text of a long record", () => {
 
   it("has no panel without speakers", () => {
     render(<RecordTranscript doc={record(3)} />);
-    expect(screen.queryByRole("button", { name: /panel/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /who spoke/i })).toBeNull();
     expect(screen.queryByRole("complementary", { name: "Who spoke when" })).toBeNull();
   });
 
@@ -276,18 +348,107 @@ describe("the text of a long record", () => {
     expect(panel()).toHaveTextContent("Speaker 1");
     expect(panel()).toHaveTextContent("50%");
 
-    const button = screen.getByRole("button", { name: "Hide panel" });
+    const button = screen.getByRole("button", { name: "Hide who spoke when" });
     button.focus();
     fireEvent.click(button);
     expect(panel()).toBeNull();
     expect(button).toHaveFocus();
-    expect(button).toHaveAccessibleName("Show panel");
+    expect(button).toHaveAccessibleName("Show who spoke when");
     expect(button).toHaveAttribute("aria-expanded", "false");
 
     cleanup();
     render(<RecordTranscript doc={record(4, 2)} />);
     expect(panel()).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Show panel" }));
+    fireEvent.click(screen.getByRole("button", { name: "Show who spoke when" }));
     expect(panel()).not.toBeNull();
+  });
+});
+
+describe("Ctrl+F on a record", () => {
+  const find = () => screen.getByRole("searchbox", { name: "Find in text" });
+  /** False when something took the key. */
+  const press = (target: Element = document.body) =>
+    fireEvent.keyDown(target, { key: "f", code: "KeyF", ctrlKey: true });
+
+  it("goes to the search of the text", () => {
+    render(<RecordTranscript doc={record(3)} />);
+
+    expect(press()).toBe(false);
+    expect(find()).toHaveFocus();
+  });
+
+  it("leaves an open dialog alone", () => {
+    render(
+      <>
+        <RecordTranscript doc={record(3)} />
+        <Dialog title="A question" onClose={() => {}}>
+          <button type="button">Answer</button>
+        </Dialog>
+      </>,
+    );
+    const answer = screen.getByRole("button", { name: "Answer" });
+    answer.focus();
+
+    expect(press(answer)).toBe(true);
+    expect(answer).toHaveFocus();
+  });
+
+  it("leaves the open help alone", () => {
+    render(
+      <>
+        <RecordTranscript doc={record(3)} />
+        <HelpSheet open onClose={() => {}} />
+      </>,
+    );
+    const inside = document.activeElement!;
+    expect(screen.getByRole("dialog")).toContainElement(inside as HTMLElement);
+
+    expect(press(inside)).toBe(true);
+    expect(inside).toHaveFocus();
+  });
+
+  it("leaves the key to the screen over the record", () => {
+    render(
+      <div data-view="settings">
+        <RecordTranscript doc={record(3)} />
+      </div>,
+    );
+
+    expect(press()).toBe(true);
+    expect(find()).not.toHaveFocus();
+  });
+
+  it("leaves other keys alone", () => {
+    render(<RecordTranscript doc={record(3)} />);
+
+    expect(fireEvent.keyDown(document.body, { key: "f", code: "KeyF" })).toBe(true);
+    expect(
+      fireEvent.keyDown(document.body, { key: "f", code: "KeyF", ctrlKey: true, altKey: true }),
+    ).toBe(true);
+    expect(find()).not.toHaveFocus();
+  });
+});
+
+describe("the word for a speaker without a name", () => {
+  afterEach(async () => {
+    await act(async () => {
+      await i18n.changeLanguage("en");
+    });
+  });
+
+  it("is one phrase of the language, here and in the copied text", async () => {
+    await act(async () => {
+      await i18n.changeLanguage("ru");
+    });
+    doc = record(2, 2);
+    render(<QueuePanel settings={settings} readinessComplete={true} />);
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: /first/ }));
+    await settle();
+    await settle();
+
+    expect(sheet()).toHaveTextContent("Говорящий 2");
+    const asked = invoked.find((call) => call.cmd === "record_clipboard_text")!;
+    expect(asked.args).toMatchObject({ speakerLabel: "Говорящий {n}" });
   });
 });

@@ -2611,6 +2611,35 @@ button.feed-item:focus-visible {
   font-size: 16px;
 }
 
+/* Copying and searching stay in view while the text is scrolled. */
+.result-bar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding-block: var(--space-2);
+  background: var(--bg);
+}
+
+.result-bar-find {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.result-bar-find:empty {
+  display: none;
+}
+
+.result-times {
+  display: flex;
+  flex-direction: column;
+  max-width: 30em;
+}
+
+.result-stamps-hint {
+  font-size: 12px;
+  color: var(--muted);
+}
+
 .result-stamps {
   display: inline-flex;
   align-items: center;

@@ -138,6 +138,11 @@ export function ResultText({
   // Not known yet: undefined.
   const [found, setFound] = useState<FoundRecord>();
   const [stamps, setStamps] = useState(storedStamps);
+  // The record as text, made before it is asked for. `text: null`: it was not made.
+  const [made, setMade] = useState<{ of: string; text: string | null }>();
+  const [again, setAgain] = useState(0);
+  const [findSlot, setFindSlot] = useState<HTMLDivElement | null>(null);
+  const [bar, setBar] = useState<HTMLDivElement | null>(null);
 
   const load = useCallback(() => {
     const ask = ++asked.current;
@@ -158,6 +163,8 @@ export function ResultText({
 
   useEffect(() => {
     let current = true;
+    // The record of another file is not this one's, not even for a moment.
+    setFound(undefined);
     void findRecord(item.id, path).then((answer) => {
       if (current) setFound(answer);
     });
@@ -185,6 +192,35 @@ export function ResultText({
   useEffect(() => {
     if (record) onRecord?.(record);
   }, [record, onRecord]);
+
+  // Read ahead: the clipboard is only open while the click is being handled.
+  const speakerLabel = t("transcript.speaker", { n: "{n}" });
+  const lostLabel = t("transcript.lost", { from: "{from}", to: "{to}" });
+  const wantedCopy = record
+    ? JSON.stringify([record.id, stamps, speakerLabel, lostLabel, again])
+    : undefined;
+  useEffect(() => {
+    if (!record || !wantedCopy) return;
+    let current = true;
+    const keep = (made: string | null) => {
+      if (current) setMade({ of: wantedCopy, text: made });
+    };
+    void recordClipboardText(record.id, stamps, speakerLabel, lostLabel).then(keep, () =>
+      keep(null),
+    );
+    return () => {
+      current = false;
+    };
+  }, [record, wantedCopy, stamps, speakerLabel, lostLabel]);
+  // What the panel beside the text must stay under.
+  useEffect(() => {
+    if (!bar || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      bar.parentElement?.style.setProperty("--result-bar", `${bar.offsetHeight}px`);
+    });
+    observer.observe(bar);
+    return () => observer.disconnect();
+  }, [bar]);
   const origin = originOf(item);
   const ticked = copied === "copied";
   const mismatch = useMemo(
@@ -197,16 +233,16 @@ export function ResultText({
     ? sendLines(settings, [], true).find((line) => line.key === "summaryGoes")
     : undefined;
 
-  function copy(words: string | Promise<string>) {
+  function copy(words: string | null) {
     setCopied(null);
-    // Words already there are written at once, while the click still allows the clipboard.
-    new Promise<void>((resolve) =>
-      resolve(
-        typeof words === "string"
-          ? navigator.clipboard.writeText(words)
-          : words.then((made) => navigator.clipboard.writeText(made)),
-      ),
-    ).then(
+    if (words === null) {
+      setCopied("copy_failed");
+      // The next press may have it.
+      setAgain(again + 1);
+      return;
+    }
+    // Written at once, while the click still allows the clipboard.
+    new Promise<void>((resolve) => resolve(navigator.clipboard.writeText(words))).then(
       () => setCopied("copied"),
       () => setCopied("copy_failed"),
     );
@@ -229,6 +265,22 @@ export function ResultText({
     </p>
   ) : null;
 
+  const redo = (primary: boolean) => (
+    <button
+      type="button"
+      className={primary ? "primary" : undefined}
+      aria-describedby="result-redo-note"
+      disabled={redoDisabled}
+      onClick={onRedo}
+    >
+      {t("record.redo")}
+    </button>
+  );
+  const redoNote = (
+    <p className="record-note" id="result-redo-note">
+      {t(cloudNow ? "result.redo_note_cloud" : "result.redo_note")}
+    </p>
+  );
   if (gone) {
     const { name, folder } = nameAndFolder(plainPath(path));
     return (
@@ -236,15 +288,7 @@ export function ResultText({
         {problemNote}
         <p className="record-note">{t("result.file", { name })}</p>
         <div className="record-actions result-actions">
-          <button
-            type="button"
-            className={main ? "primary" : undefined}
-            aria-describedby="result-redo-note"
-            disabled={redoDisabled}
-            onClick={onRedo}
-          >
-            {t("record.redo")}
-          </button>
+          {redo(main)}
           <button type="button" onClick={() => onReveal(folder)}>
             {tQueue("actions.show_in_folder")}
           </button>
@@ -253,23 +297,25 @@ export function ResultText({
           </button>
           {summaryRunning ? summary : null}
         </div>
-        <p className="record-note" id="result-redo-note">
-          {t(cloudNow ? "result.redo_note_cloud" : "result.redo_note")}
-        </p>
+        {redoNote}
       </div>
     );
   }
 
+  // A record whose file is gone: the text is here, the file is made again.
+  const fileGone = record !== undefined && missing;
+
   return (
     <div className="result">
-      <div className="record-actions result-actions">
-        {problem && !record ? null : (
+      {/* Stays in view while the text is scrolled. */}
+      {problem && !record ? null : (
+        <div ref={setBar} className="record-actions result-actions result-bar" data-testid="result-bar">
           <button
             type="button"
             className={main ? "primary result-copy" : "result-copy"}
-            disabled={found === undefined || (!record && text === undefined)}
+            disabled={record ? made?.of !== wantedCopy : found === undefined || text === undefined}
             onClick={() => {
-              if (record) copy(recordClipboardText(record.id, stamps, t("transcript.speaker")));
+              if (record) copy(made?.text ?? null);
               else if (text !== undefined) copy(text);
             }}
           >
@@ -282,21 +328,37 @@ export function ResultText({
               t("result.copy")
             )}
           </button>
-        )}
-        {record?.hasTimes ? (
-          <label className="result-stamps">
-            <input
-              type="checkbox"
-              checked={stamps}
-              onChange={(event) => chooseStamps(event.target.checked)}
-            />
-            <span>{t("transcript.copy_with_times")}</span>
-          </label>
-        ) : null}
-        {record && missing ? (
-          <button type="button" className="text-link" onClick={load}>
-            {t("result.check_again")}
-          </button>
+          {record?.hasTimes ? (
+            <div className="result-times">
+              <label className="result-stamps">
+                <input
+                  type="checkbox"
+                  checked={stamps}
+                  aria-describedby="result-stamps-hint"
+                  onChange={(event) => chooseStamps(event.target.checked)}
+                />
+                <span>{t("transcript.copy_with_times")}</span>
+              </label>
+              <span className="result-stamps-hint" id="result-stamps-hint">
+                {t(
+                  record.speakers.length > 0
+                    ? "transcript.times_hint_speakers"
+                    : "transcript.times_hint",
+                )}
+              </span>
+            </div>
+          ) : null}
+          {record ? <div className="result-bar-find" ref={setFindSlot} /> : null}
+        </div>
+      )}
+      <div className="record-actions result-actions">
+        {fileGone ? (
+          <>
+            {redo(false)}
+            <button type="button" className="text-link" onClick={load}>
+              {t("result.check_again")}
+            </button>
+          </>
         ) : (
           <>
             <button
@@ -312,6 +374,7 @@ export function ResultText({
           </>
         )}
       </div>
+      {fileGone ? redoNote : null}
       {/* A success is seen on the button; this line only says it aloud. */}
       <p
         className={ticked || !copied ? "sr-only" : "result-copied"}
@@ -375,7 +438,7 @@ export function ResultText({
       ) : null}
       {record ? (
         <LazyBoundary>
-          <RecordTranscript key={record.id} doc={record} jump={jump} />
+          <RecordTranscript key={record.id} doc={record} jump={jump} toolsSlot={findSlot} />
         </LazyBoundary>
       ) : found !== undefined && text !== undefined ? (
         <Sheet key={text} text={text} jump={jump} />

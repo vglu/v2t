@@ -4,8 +4,7 @@
   flex-direction: column;
   gap: var(--space-2);
   min-width: 0;
-  /* It scrolls inside, so only the part near the view has to be drawn. */
-  height: clamp(320px, calc(100vh - 220px), 960px);
+  /* The screen scrolls the text: there is no second scroll area here. */
   container-type: inline-size;
 }
 
@@ -34,17 +33,12 @@
 
 .rt-body {
   display: flex;
-  flex: 1;
   flex-direction: column;
   gap: var(--space-3);
-  min-height: 0;
 }
 
 .rt-side {
-  flex: none;
-  max-height: 96px;
   padding: var(--space-2) var(--space-3);
-  overflow-y: auto;
   border: 1px solid var(--line);
   border-radius: var(--r-m);
   background: var(--panel);
@@ -98,12 +92,10 @@
   text-align: right;
 }
 
-.rt-scroll {
+.rt-text {
   flex: 1;
   min-width: 0;
-  min-height: 0;
   padding: var(--space-2);
-  overflow-y: auto;
   border: 1px solid var(--line);
   border-radius: var(--r-m);
   font: 17px / 1.6 var(--read);
@@ -176,9 +168,13 @@
     flex-direction: row;
   }
 
+  /* Beside the text, it stays in view under the bar. */
   .rt-side {
+    position: sticky;
+    top: var(--result-bar);
     align-self: flex-start;
     width: 38%;
-    max-height: 100%;
+    max-height: calc(100vh - var(--result-bar) - var(--space-3));
+    overflow-y: auto;
   }
 }
