@@ -1288,7 +1288,10 @@ pub async fn run_transcribe_stage(
             None
         };
         // The key, every launch and the provenance of this track come from one plan.
-        let decode_plan = decode_plan_for_track(&settings, vad_model.as_deref())?;
+        // A job with a record also asks for phrase times (card 147).
+        let keep_timings = law.records().is_some();
+        let decode_plan = decode_plan_for_track(&settings, vad_model.as_deref())?
+            .map(|plan| plan.keeping_timings(keep_timings));
 
         // Words of the cues built below, for the record.
         let mut words = WordLog::default();
@@ -2561,7 +2564,7 @@ fn write_planned_track(
 /// What recognition gave for one track.
 struct Recognized {
     transcript: TimedTranscript,
-    /// `None` without phrase times: such a track gets no record yet.
+    /// `None` without phrase times.
     cues: Option<RecordCues>,
     words: WordLog,
 }
@@ -2690,8 +2693,28 @@ fn save_track_record(
     cues: Option<RecordCues>,
     words: WordLog,
 ) {
-    let (Some(records), Some(mut cues)) = (law.records(), cues) else {
+    let Some(records) = law.records() else {
         return;
+    };
+    let mut cues = match cues {
+        Some(cues) => cues,
+        // Times were asked for and not given: the record keeps the text.
+        None if facts.decode_plan.is_some_and(DecodePlan::keeps_timings)
+            && !transcript.text.trim().is_empty() =>
+        {
+            let reason = words.untimed().unwrap_or(
+                "there are none for some part of the track, or a part was \
+                 restored from an earlier run",
+            );
+            pipeline::emit_pipeline_text(
+                sink,
+                facts.queue_item_id,
+                "record",
+                &format!("This record has no phrase times: {reason}."),
+            );
+            RecordCues::untimed(&transcript.text)
+        }
+        None => return,
     };
     // Speaker labels added after recognition, one segment per cue. A lost span
     // keeps none, although its marker line in the files may carry one.

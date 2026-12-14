@@ -391,7 +391,9 @@ pub(crate) fn paragraphs(phrases: &[Phrase]) -> Vec<Paragraph> {
     let mut closed = true;
     for phrase in phrases {
         let speech = phrase.kind == "speech";
+        // Without times a stored phrase is already a paragraph of the text.
         let starts_new = closed
+            || phrase.start_ms.is_none()
             || out.last().is_none_or(|last| {
                 let paused = match (last.end_ms, phrase.start_ms) {
                     (Some(end), Some(start)) => start.saturating_sub(end) >= PARAGRAPH_GAP_MS,
@@ -969,15 +971,19 @@ fn insert(tx: &Transaction<'_>, draft: &Draft) -> Result<(), StoreError> {
     )?;
 
     let subtitles = record.made_by == MadeBy::Subtitles;
+    let has_times = !cues
+        .iter()
+        .any(|cue| matches!(cue, RecordCue::Untimed { .. }));
     tx.execute(
         "INSERT INTO recognitions (record_id, kind, engine, model, language, has_times,
-             provenance_json, created_at) VALUES (?1,?2,?3,?4,?5,1,?6,?7)",
+             provenance_json, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
         params![
             id,
             if subtitles { "subtitles" } else { "asr" },
             record.engine,
             record.model,
             record.language,
+            has_times,
             record.provenance_json,
             now,
         ],
@@ -1024,8 +1030,10 @@ fn insert(tx: &Transaction<'_>, draft: &Draft) -> Result<(), StoreError> {
                 } else {
                     body
                 };
-                ("speech", *start_ms, *end_ms, body.trim().to_string(), None)
+                let text = body.trim().to_string();
+                ("speech", Some(*start_ms), Some(*end_ms), text, None)
             }
+            RecordCue::Untimed { text } => ("speech", None, None, text.clone(), None),
             RecordCue::Lost {
                 from_ms,
                 to_ms,
@@ -1040,9 +1048,11 @@ fn insert(tx: &Transaction<'_>, draft: &Draft) -> Result<(), StoreError> {
                 };
                 let json = serde_json::to_string(&span)
                     .map_err(|e| StoreError::Failed(format!("lost span: {e}")))?;
-                ("lost", *cue_from_ms, *cue_to_ms, String::new(), Some(json))
+                let (start, end) = (Some(*cue_from_ms), Some(*cue_to_ms));
+                ("lost", start, end, String::new(), Some(json))
             }
         };
+        let (start_ms, end_ms) = (start_ms.map(|v| v as i64), end_ms.map(|v| v as i64));
         let words = record
             .words
             .get(index)
@@ -1057,8 +1067,8 @@ fn insert(tx: &Transaction<'_>, draft: &Draft) -> Result<(), StoreError> {
                 recognition,
                 seq,
                 kind,
-                start_ms as i64,
-                end_ms as i64,
+                start_ms,
+                end_ms,
                 text,
                 lost,
                 voice,
@@ -1077,8 +1087,8 @@ fn insert(tx: &Transaction<'_>, draft: &Draft) -> Result<(), StoreError> {
                 number,
                 number as f64,
                 kind,
-                start_ms as i64,
-                end_ms as i64,
+                start_ms,
+                end_ms,
                 text,
                 speaker,
                 format!("[[{recognition},{seq}]]"),
@@ -1088,7 +1098,7 @@ fn insert(tx: &Transaction<'_>, draft: &Draft) -> Result<(), StoreError> {
             tx.execute(
                 "INSERT INTO separation_turns (separation_id, start_ms, end_ms, label)
                  VALUES (?1,?2,?3,?4)",
-                params![separation, start_ms as i64, end_ms as i64, label],
+                params![separation, start_ms, end_ms, label],
             )?;
         }
     }

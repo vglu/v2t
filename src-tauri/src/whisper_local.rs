@@ -551,6 +551,10 @@ pub(crate) fn build_whisper_args(
     } else {
         args.push("-otxt".into());
         args.push("--suppress-nst".into());
+        // Output only: the JSON of the same decode, for the record's times.
+        if launch.shadow_timings {
+            args.push("-ojf".into());
+        }
     }
     args
 }
@@ -598,14 +602,12 @@ async fn transcribe_one_wav_opts(
     }
     note_detected_language(runs, primary_run, &args, &out.stderr);
 
-    let (transcript, quality_samples) =
-        read_whisper_transcript(out_base, export_webvtt, launch.tdrz)?;
-
     let retry_run = Mutex::new(None);
-    let (transcript, quality_samples, retried) = finish_whisper_decode(
-        transcript,
-        quality_samples,
+    let (transcript, quality_samples, retried) = finish_whisper_run(
+        out_base,
         export_webvtt,
+        launch.shadow_timings,
+        launch.tdrz,
         cancel,
         sink,
         job_id,
@@ -668,6 +670,50 @@ async fn transcribe_one_wav_opts(
         .ok_or_else(|| "Missing selected decode provenance".to_string())?
         .selected = true;
     Ok((transcript, quality_samples))
+}
+
+/// Reads what one run wrote and repairs it. The shadow stays apart until the
+/// repair is over, so its repeats start no retry; then it becomes the segments
+/// of the otherwise text-only result.
+#[allow(clippy::too_many_arguments)]
+async fn finish_whisper_run<F, Fut>(
+    out_base: &Path,
+    export_webvtt: bool,
+    shadow_timings: bool,
+    tdrz: bool,
+    cancel: &CancellationToken,
+    sink: &SinkHandle,
+    job_id: &str,
+    retry: F,
+) -> Result<(TimedTranscript, Vec<SegmentQualitySample>, bool), String>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<
+        Output = Result<Option<(TimedTranscript, Vec<SegmentQualitySample>)>, String>,
+    >,
+{
+    let (transcript, samples) = read_whisper_transcript(out_base, export_webvtt, tdrz)?;
+    let shadow = (shadow_timings && !export_webvtt)
+        .then(|| read_shadow(out_base, tdrz))
+        .flatten();
+    let (mut transcript, samples, retried) =
+        finish_whisper_decode(transcript, samples, export_webvtt, cancel, sink, job_id, retry)
+            .await?;
+    if let Some(segments) = shadow {
+        transcript.segments = segments;
+    }
+    Ok((transcript, samples, retried))
+}
+
+/// The times in the `-ojf` file of a plain run. A file that is missing or cannot
+/// be read gives none and fails nothing: the text is already read.
+fn read_shadow(out_base: &Path, tdrz: bool) -> Option<Vec<TimedSegment>> {
+    let json_path = out_base.with_extension("json");
+    let parsed = read_text_file_lossy(&json_path)
+        .ok()
+        .and_then(|body| parse_whisper(&body, tdrz, true).ok());
+    let _ = std::fs::remove_file(&json_path);
+    parsed.map(|(transcript, _)| transcript.segments)
 }
 
 async fn finish_whisper_decode<F, Fut>(
@@ -961,6 +1007,17 @@ pub fn parse_whisper_json_with_quality(
     body: &str,
     label_speakers: bool,
 ) -> Result<(TimedTranscript, Vec<SegmentQualitySample>), String> {
+    parse_whisper(body, label_speakers, false)
+}
+
+/// `keep_instant`: tokens of no length count too. The record's shadow needs
+/// them, as its words must be those of the text file; the WebVTT parse drops
+/// them, as it always has.
+fn parse_whisper(
+    body: &str,
+    label_speakers: bool,
+    keep_instant: bool,
+) -> Result<(TimedTranscript, Vec<SegmentQualitySample>), String> {
     let root: WhisperJsonRoot = serde_json::from_str(body)
         .map_err(|e| format!("Local Whisper WebVTT export failed: invalid JSON ({e})"))?;
 
@@ -973,7 +1030,7 @@ pub fn parse_whisper_json_with_quality(
     let words = if label_speakers {
         words_from_whisper_segments_labeled(raw_segments)?
     } else {
-        words_from_whisper_segments(raw_segments)
+        words_from_whisper_segments(raw_segments, keep_instant)
     };
 
     let segments = if !words.is_empty() {
@@ -1108,10 +1165,13 @@ fn strip_speaker_turn_markers(text: &str) -> String {
     cleaned.trim().to_string()
 }
 
-fn words_from_whisper_segments(raw_segments: &[WhisperJsonSegment]) -> Vec<TimedWord> {
+fn words_from_whisper_segments(
+    raw_segments: &[WhisperJsonSegment],
+    keep_instant: bool,
+) -> Vec<TimedWord> {
     let mut token_timings: Vec<(String, u64, u64)> = Vec::new();
     for (index, segment) in raw_segments.iter().enumerate() {
-        token_timings.extend(segment_token_timings(segment, index));
+        token_timings.extend(segment_token_timings(segment, index, keep_instant));
     }
     merge_whisper_tokens_into_words(&token_timings)
 }
@@ -1127,7 +1187,11 @@ const TOKEN_OUTSIDE_SEGMENT_TOLERANCE_MS: u64 = 250;
 /// tokens can sit minutes before their segment. When the tokens do not fit the
 /// segment span, see [`fit_token_timings_to_segment`]. Tokens that already fit
 /// (no VAD) are returned unchanged.
-fn segment_token_timings(segment: &WhisperJsonSegment, index: usize) -> Vec<(String, u64, u64)> {
+fn segment_token_timings(
+    segment: &WhisperJsonSegment,
+    index: usize,
+    keep_instant: bool,
+) -> Vec<(String, u64, u64)> {
     let Some(tokens) = segment.tokens.as_ref() else {
         return Vec::new();
     };
@@ -1137,12 +1201,14 @@ fn segment_token_timings(segment: &WhisperJsonSegment, index: usize) -> Vec<(Str
         if raw_text.is_empty() || is_whisper_special_token(raw_text) {
             continue;
         }
-        let Some((start_ms, end_ms)) = token_bounds_ms(token) else {
+        let instant = || {
+            let offsets = token.offsets.as_ref().filter(|o| keep_instant && o.to == o.from)?;
+            let at = offsets.from.max(0) as u64;
+            Some((at, at))
+        };
+        let Some((start_ms, end_ms)) = token_bounds_ms(token).or_else(instant) else {
             continue;
         };
-        if end_ms <= start_ms {
-            continue;
-        }
         token_timings.push((raw_text.to_string(), start_ms, end_ms));
     }
     if let Ok((seg_from, seg_to)) = segment_bounds_ms(segment, index) {
@@ -1200,7 +1266,7 @@ fn words_from_whisper_segments_labeled(
         let speaker = Some(format!("Person {person}"));
         let cleaned = strip_speaker_turn_markers(segment.text.as_deref().unwrap_or(""));
         let mut from_tokens =
-            merge_whisper_tokens_into_words(&segment_token_timings(segment, index));
+            merge_whisper_tokens_into_words(&segment_token_timings(segment, index, false));
         for word in &mut from_tokens {
             word.speaker = speaker.clone();
         }
@@ -1539,11 +1605,7 @@ pub async fn transcribe_wav_maybe_split_whisper(
                 acceleration,
             )
             .await?;
-            let body = if export_webvtt {
-                ChunkBody::Timed(transcript)
-            } else {
-                ChunkBody::Plain(transcript.text)
-            };
+            let body = chunk_body(transcript, export_webvtt);
             let request = cleanup_request(
                 vec![DecodedChunk {
                     start_ms: 0,
@@ -1689,7 +1751,11 @@ pub(crate) fn chunk_body(transcript: TimedTranscript, export_webvtt: bool) -> Ch
     if export_webvtt {
         ChunkBody::Timed(transcript)
     } else {
-        ChunkBody::Plain(transcript.text)
+        let silent = transcript.text.trim().is_empty();
+        ChunkBody::Plain {
+            shadow: (silent || !transcript.segments.is_empty()).then_some(transcript.segments),
+            text: transcript.text,
+        }
     }
 }
 
@@ -2021,6 +2087,10 @@ mod report_tests;
 mod cleanup_g0_tests;
 
 #[cfg(test)]
+#[path = "whisper_shadow_tests.rs"]
+pub(crate) mod shadow_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::timed_transcript::{
@@ -2037,6 +2107,7 @@ mod tests {
             tdrz: false,
             vad_model: vad.map(PathBuf::from),
             export_webvtt: webvtt,
+            shadow_timings: false,
         }
     }
 
@@ -3040,7 +3111,7 @@ mod tests {
         if labeled {
             words_from_whisper_segments_labeled(raw).unwrap()
         } else {
-            words_from_whisper_segments(raw)
+            words_from_whisper_segments(raw, false)
         }
     }
 

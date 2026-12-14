@@ -109,7 +109,7 @@ fn by_cue(clean: &CleanTranscript, log: crate::word_log::WordLog) -> Vec<(u64, V
         .zip(words)
         .filter_map(|(cue, words)| match cue {
             RecordCue::Speech { start_ms, .. } => Some((*start_ms, words)),
-            RecordCue::Lost { .. } => None,
+            _ => None,
         })
         .collect()
 }

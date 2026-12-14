@@ -41,8 +41,13 @@ pub(crate) struct DecodedChunk {
 pub(crate) enum ChunkBody {
     /// WebVTT export: timed cues (or text only, when the decoder gave no usable times).
     Timed(TimedTranscript),
-    /// No WebVTT export: text only, collapsed line by line.
-    Plain(String),
+    /// No WebVTT export: text only, collapsed line by line. `shadow` holds the
+    /// chunk-relative times of the same decode, for the record only (card 147):
+    /// `None` when the decoder gave none.
+    Plain {
+        text: String,
+        shadow: Option<Vec<TimedSegment>>,
+    },
 }
 
 pub(crate) struct CleanupRequest<'a> {
@@ -146,9 +151,26 @@ pub(crate) enum RecordCue {
         cue_to_ms: u64,
         unrecoverable: bool,
     },
+    /// A paragraph of a text whose phrase times are not known (card 147).
+    Untimed { text: String },
 }
 
 impl RecordCues {
+    /// A text without times: one cue for each paragraph, at its blank lines.
+    pub(crate) fn untimed(text: &str) -> Self {
+        RecordCues {
+            cues: text
+                .replace("\r\n", "\n")
+                .split("\n\n")
+                .map(str::trim)
+                .filter(|paragraph| !paragraph.is_empty())
+                .map(|paragraph| RecordCue::Untimed {
+                    text: paragraph.to_string(),
+                })
+                .collect(),
+        }
+    }
+
     /// Every segment is speech: the HTTP and subtitle paths write no markers.
     pub(crate) fn all_speech(segments: &[TimedSegment]) -> Self {
         RecordCues {
@@ -318,6 +340,8 @@ pub(crate) struct QualityReport {
 pub(crate) struct CleanTranscript {
     track: Track,
     report: QualityReport,
+    /// The times of a text-only track, for the record and nothing else.
+    shadow: Option<Vec<Cue>>,
 }
 
 impl CleanTranscript {
@@ -330,10 +354,11 @@ impl CleanTranscript {
         }
     }
 
-    /// The cues of a timed track; `None` on the text-only path.
+    /// The cues of a timed track, or the shadow of a text-only one (card 147).
     pub(crate) fn record_cues(&self) -> Option<RecordCues> {
-        let Track::Cues(cues) = &self.track else {
-            return None;
+        let cues = match &self.track {
+            Track::Cues(cues) => cues,
+            Track::Text(_) => self.shadow.as_ref()?,
         };
         let cues = cues
             .iter()
@@ -507,9 +532,10 @@ pub(crate) fn clean_transcript_without_redecode(
     request: CleanupRequest<'_>,
     note: NoteSink<'_>,
 ) -> Result<CleanTranscript, CleanupError> {
+    let shadow = shadow_cues(&request.chunks, request.media_end_ms);
     let (track, samples) = assemble(request.chunks, note)?;
     let track = merge_losses(losses_within(track, request.media_end_ms));
-    report(
+    let mut clean = report(
         track,
         AsrLoopQuality::default(),
         &samples,
@@ -517,7 +543,35 @@ pub(crate) fn clean_transcript_without_redecode(
         request.vad_enabled,
         request.vad_model_file,
         request.cancel,
-    )
+    )?;
+    clean.shadow = shadow;
+    Ok(clean)
+}
+
+/// The shadows of the chunks put through the same cleanup as timed chunks,
+/// silently. All or nothing: one chunk without a shadow, or times that cannot
+/// be put together, leave the whole track without them.
+fn shadow_cues(chunks: &[DecodedChunk], media_end_ms: u64) -> Option<Vec<Cue>> {
+    let timed = chunks
+        .iter()
+        .map(|chunk| match &chunk.body {
+            ChunkBody::Plain {
+                shadow: Some(segments),
+                ..
+            } => Some(DecodedChunk {
+                start_ms: chunk.start_ms,
+                duration_ms: chunk.duration_ms,
+                body: ChunkBody::Timed(TimedTranscript::from_segments(segments.clone())),
+                samples: Vec::new(),
+            }),
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let (track, _) = assemble(timed, &mut |_| {}).ok()?;
+    match merge_losses(losses_within(track, media_end_ms)) {
+        Track::Cues(cues) => Some(cues),
+        Track::Text(_) => None,
+    }
 }
 
 fn shift_quality_samples(
@@ -610,7 +664,7 @@ fn constrain_to_duration(cues: Vec<Cue>, duration_ms: u64) -> Result<Vec<Cue>, S
 fn chunk_track(chunk: DecodedChunk, note: NoteSink<'_>) -> Result<Track, CleanupError> {
     let transcript = match chunk.body {
         ChunkBody::Timed(transcript) => transcript,
-        ChunkBody::Plain(text) => TimedTranscript::plain_text_only(text),
+        ChunkBody::Plain { text, .. } => TimedTranscript::plain_text_only(text),
     };
     if transcript.segments.is_empty() {
         return Ok(Track::Text(collapse_text(transcript.text, note, chunk_collapsed)));
@@ -640,7 +694,7 @@ fn assemble(
 
     let all_plain = chunks
         .iter()
-        .all(|chunk| matches!(chunk.body, ChunkBody::Plain(_)));
+        .all(|chunk| matches!(chunk.body, ChunkBody::Plain { .. }));
     let mut placed = Vec::with_capacity(chunks.len());
     for chunk in chunks {
         let start_ms = chunk.start_ms;
@@ -798,6 +852,7 @@ fn report(
         return Err(CleanupError::Cancelled);
     }
     Ok(CleanTranscript {
+        shadow: None,
         track,
         report: QualityReport {
             loops,

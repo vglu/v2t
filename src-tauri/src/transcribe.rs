@@ -325,18 +325,98 @@ pub async fn transcribe_wav_file(
     export_webvtt: bool,
     cancel: &CancellationToken,
 ) -> Result<TimedTranscript, String> {
+    let request = transcribe_wav_file_inner(
+        wav_path,
+        base_url,
+        model,
+        api_key,
+        language,
+        export_webvtt,
+        false,
+        cancel,
+    );
     tokio::select! {
         biased;
         _ = cancel.cancelled() => Err(JOB_CANCELLED_MSG.to_string()),
-        r = transcribe_wav_file_inner(
+        r = request => r.map_err(|failure| match failure {
+            RequestFailure::Error(message) => message,
+            // Only a request for the record's times is refused.
+            RequestFailure::Refused(status) => format!("Transcription API error {status}"),
+        }),
+    }
+}
+
+/// One piece of a track, as the launch asks. With `shadow_timings` (card 147)
+/// the text is that of a plain request and the segments are for the record
+/// only. A provider that refuses is asked once more the plain way, and `refused`
+/// keeps the rest of the track plain.
+async fn transcribe_piece(
+    wav_path: &Path,
+    launch: &HttpLaunch,
+    api_key: &str,
+    refused: &mut bool,
+    cancel: &CancellationToken,
+) -> Result<TimedTranscript, String> {
+    let language = launch.language.as_deref();
+    if launch.shadow_timings && !*refused {
+        let request = transcribe_wav_file_inner(
             wav_path,
-            base_url,
-            model,
+            &launch.base_url,
+            &launch.model,
             api_key,
             language,
-            export_webvtt,
+            false,
+            true,
             cancel,
-        ) => r,
+        );
+        let answer = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return Err(JOB_CANCELLED_MSG.to_string()),
+            r = request => r,
+        };
+        match answer {
+            Ok(transcript) => return Ok(transcript),
+            Err(RequestFailure::Error(message)) => return Err(message),
+            Err(RequestFailure::Refused(status)) => {
+                *refused = true;
+                crate::word_log::note_untimed(format!(
+                    "the provider refused the request for times (HTTP {status})"
+                ));
+            }
+        }
+    }
+    transcribe_wav_file(
+        wav_path,
+        &launch.base_url,
+        &launch.model,
+        api_key,
+        language,
+        launch.export_webvtt,
+        cancel,
+    )
+    .await
+}
+
+/// The segments of a `verbose_json` answer whose text is read as a plain one.
+/// An answer with no usable times keeps its text: it is paid for.
+fn record_segments(
+    body: &str,
+    base_url: &str,
+    model: &str,
+    wav_path: &Path,
+    text: &str,
+) -> Vec<TimedSegment> {
+    let parsed = wav_duration_ms(wav_path).and_then(|duration_ms| {
+        parse_verbose_transcription_json(body, base_url, model, Some(duration_ms))
+    });
+    match parsed {
+        Ok(timed) if !timed.segments.is_empty() => timed.segments,
+        _ => {
+            if !text.trim().is_empty() {
+                crate::word_log::note_untimed("the provider answered with no usable times");
+            }
+            Vec::new()
+        }
     }
 }
 
@@ -348,6 +428,16 @@ enum TranscribeAttempt {
     /// A 429 or a response with `Retry-After`: retry later than usual. Holds
     /// the wait the server asked for, if it named one.
     Throttled(String, Option<Duration>),
+    /// A 4xx to the request for times (card 147).
+    Refused(u16),
+}
+
+/// Why a request gave no transcript.
+#[derive(Debug)]
+enum RequestFailure {
+    Error(String),
+    /// The provider refused the request for times; a plain one may still work.
+    Refused(u16),
 }
 
 /// Waits after a 429 that names no `Retry-After`.
@@ -417,6 +507,7 @@ async fn transcribe_wav_http_once(
     api_key: &str,
     language: Option<&str>,
     export_webvtt: bool,
+    ask_times: bool,
 ) -> TranscribeAttempt {
     let key = api_key.trim();
     if key.is_empty() {
@@ -446,7 +537,7 @@ async fn transcribe_wav_http_once(
         .part("file", part)
         .text("model", model.to_string());
 
-    if export_webvtt {
+    if export_webvtt || ask_times {
         form = form
             .text("response_format", "verbose_json".to_string())
             .text("timestamp_granularities[]", "segment".to_string())
@@ -498,6 +589,9 @@ async fn transcribe_wav_http_once(
             }
             return TranscribeAttempt::Retry(msg);
         }
+        if ask_times && status.is_client_error() {
+            return TranscribeAttempt::Refused(status.as_u16());
+        }
         return TranscribeAttempt::Fatal(msg);
     }
 
@@ -513,7 +607,14 @@ async fn transcribe_wav_http_once(
         }
     } else {
         match parse_transcription_json(&body) {
-            Ok(t) => TranscribeAttempt::Ok(TimedTranscript::plain_text_only(t)),
+            Ok(t) => {
+                let mut transcript = TimedTranscript::plain_text_only(t);
+                if ask_times {
+                    transcript.segments =
+                        record_segments(&body, base, model, wav_path, &transcript.text);
+                }
+                TranscribeAttempt::Ok(transcript)
+            }
             Err(e) => TranscribeAttempt::Fatal(e),
         }
     }
@@ -526,20 +627,32 @@ async fn transcribe_wav_file_inner(
     api_key: &str,
     language: Option<&str>,
     export_webvtt: bool,
+    ask_times: bool,
     cancel: &CancellationToken,
-) -> Result<TimedTranscript, String> {
+) -> Result<TimedTranscript, RequestFailure> {
     let mut last_err = String::new();
     let mut next_wait = Duration::ZERO;
     for attempt in 0..3 {
         if attempt > 0 {
-            sleep_or_cancel(next_wait, cancel).await?;
+            sleep_or_cancel(next_wait, cancel)
+                .await
+                .map_err(RequestFailure::Error)?;
         }
         let usual_wait = HTTP_RETRY_DELAYS.get(attempt).copied().unwrap_or_default();
-        match transcribe_wav_http_once(wav_path, base_url, model, api_key, language, export_webvtt)
-            .await
+        match transcribe_wav_http_once(
+            wav_path,
+            base_url,
+            model,
+            api_key,
+            language,
+            export_webvtt,
+            ask_times,
+        )
+        .await
         {
             TranscribeAttempt::Ok(s) => return Ok(s),
-            TranscribeAttempt::Fatal(e) => return Err(e),
+            TranscribeAttempt::Fatal(e) => return Err(RequestFailure::Error(e)),
+            TranscribeAttempt::Refused(status) => return Err(RequestFailure::Refused(status)),
             TranscribeAttempt::Retry(msg) => {
                 last_err = msg;
                 next_wait = usual_wait;
@@ -553,7 +666,7 @@ async fn transcribe_wav_file_inner(
             }
         }
     }
-    Err(last_err)
+    Err(RequestFailure::Error(last_err))
 }
 
 pub(crate) fn pcm_payload_bytes(path: &Path) -> Result<u64, String> {
@@ -652,17 +765,14 @@ async fn transcribe_wav_maybe_split_with<C: ChunkCutter>(
     let layout = chunk_layout(payload, export_webvtt);
     let duration_sec = layout.duration_sec;
     if !layout.split {
-        let transcript = transcribe_wav_file(
-            wav_path,
-            &launch.base_url,
-            &launch.model,
-            api_key,
-            launch.language.as_deref(),
-            export_webvtt,
-            cancel,
-        )
-        .await?;
+        let mut transcript =
+            transcribe_piece(wav_path, launch, api_key, &mut false, cancel).await?;
         require_timed_segments_for_export(&transcript, export_webvtt, "HTTP API")?;
+        // Taken out first: the files and the report see a plain transcript.
+        let shadow = launch
+            .shadow_timings
+            .then(|| std::mem::take(&mut transcript.segments))
+            .filter(|segments| !segments.is_empty());
         let total_ms = secs_to_ms(duration_sec);
         let asr_vad = Some(crate::timed_transcript::compute_asr_vad_quality(
             &transcript,
@@ -674,7 +784,10 @@ async fn transcribe_wav_maybe_split_with<C: ChunkCutter>(
         // HTTP verbose_json metrics are optional; compression_ratio still comes from cue text.
         let asr_cue_quality = Some(summarize_cue_quality(&transcript, &[]))
             .filter(|q| !q.is_empty());
-        let record_cues = http_record_cues(&transcript, export_webvtt);
+        let record_cues = match shadow {
+            Some(segments) => Some(RecordCues::all_speech(&segments)),
+            None => http_record_cues(&transcript, export_webvtt),
+        };
         return Ok(TimedTranscribeOutcome {
             record_cues,
             transcript,
@@ -690,6 +803,7 @@ async fn transcribe_wav_maybe_split_with<C: ChunkCutter>(
         launch,
         api_key,
         cancel,
+        refused: false,
     };
     let split = run_split(
         SplitRun {
@@ -718,17 +832,17 @@ struct HttpChunkDecoder<'a> {
     launch: &'a HttpLaunch,
     api_key: &'a str,
     cancel: &'a CancellationToken,
+    /// The provider refused the request for times once.
+    refused: bool,
 }
 
 impl ChunkDecoder for HttpChunkDecoder<'_> {
     async fn decode_chunk(&mut self, wav: &Path, _spec: &ChunkSpec) -> Result<ChunkDecode, String> {
-        let piece = transcribe_wav_file(
+        let piece = transcribe_piece(
             wav,
-            &self.launch.base_url,
-            &self.launch.model,
+            self.launch,
             self.api_key,
-            self.launch.language.as_deref(),
-            self.launch.export_webvtt,
+            &mut self.refused,
             self.cancel,
         )
         .await?;
@@ -749,12 +863,13 @@ fn finish_http_chunks(
     duration_sec: f64,
     checkpoint_dir: &Path,
 ) -> Result<TimedTranscribeOutcome, String> {
+    let shadow = shadow_of(&chunks);
     let chunks: Vec<(u64, TimedTranscript)> = chunks
         .into_iter()
         .map(|chunk| {
             let transcript = match chunk.body {
                 ChunkBody::Timed(transcript) => transcript,
-                ChunkBody::Plain(text) => TimedTranscript::plain_text_only(text),
+                ChunkBody::Plain { text, .. } => TimedTranscript::plain_text_only(text),
             };
             (chunk.start_ms, transcript)
         })
@@ -782,7 +897,10 @@ fn finish_http_chunks(
     .filter(|q| !q.is_empty());
     let asr_cue_quality = Some(summarize_cue_quality(&transcript, &[]))
         .filter(|q| !q.is_empty());
-    let record_cues = http_record_cues(&transcript, export_webvtt);
+    let record_cues = match shadow {
+        Some(segments) => Some(RecordCues::all_speech(&segments)),
+        None => http_record_cues(&transcript, export_webvtt),
+    };
     Ok(TimedTranscribeOutcome {
         record_cues,
         transcript,
@@ -794,6 +912,27 @@ fn finish_http_chunks(
     })
 }
 
+/// The record's times of plain chunks on the track timeline; chunks without
+/// WebVTT do not overlap. All or nothing. The HTTP path keeps loops as they are.
+fn shadow_of(chunks: &[DecodedChunk]) -> Option<Vec<TimedSegment>> {
+    let mut out = Vec::new();
+    for chunk in chunks {
+        let ChunkBody::Plain {
+            shadow: Some(segments),
+            ..
+        } = &chunk.body
+        else {
+            return None;
+        };
+        out.extend(segments.iter().map(|segment| TimedSegment {
+            start_ms: segment.start_ms.saturating_add(chunk.start_ms),
+            end_ms: segment.end_ms.saturating_add(chunk.start_ms),
+            ..segment.clone()
+        }));
+    }
+    Some(out).filter(|segments| !segments.is_empty())
+}
+
 #[cfg(test)]
 #[path = "http_g0_tests.rs"]
 mod http_g0_tests;
@@ -801,6 +940,10 @@ mod http_g0_tests;
 #[cfg(test)]
 #[path = "http_wire_g0_tests.rs"]
 mod http_wire_g0_tests;
+
+#[cfg(test)]
+#[path = "http_times_tests.rs"]
+mod http_times_tests;
 
 #[cfg(test)]
 mod tests {

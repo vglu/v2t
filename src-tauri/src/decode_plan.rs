@@ -31,6 +31,9 @@ pub(crate) struct DecodePlan {
     /// the keys of running jobs stay valid.
     saved_language: Option<String>,
     export_webvtt: bool,
+    /// The job keeps a record, so it wants phrase times (card 147). Not part
+    /// of the checkpoint key: what is decoded and written stays the same.
+    keep_timings: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -77,6 +80,8 @@ pub(crate) struct WhisperLaunch {
     pub tdrz: bool,
     pub vad_model: Option<PathBuf>,
     pub export_webvtt: bool,
+    /// Without WebVTT, ask for times as well, for the record only.
+    pub shadow_timings: bool,
 }
 
 /// The fields of the HTTP request: the raw settings (P6).
@@ -87,6 +92,8 @@ pub(crate) struct HttpLaunch {
     /// Trimmed; `None` when empty.
     pub language: Option<String>,
     pub export_webvtt: bool,
+    /// Without WebVTT, ask for times as well, for the record only.
+    pub shadow_timings: bool,
 }
 
 impl DecodePlan {
@@ -115,7 +122,22 @@ impl DecodePlan {
             engine,
             saved_language: settings.language.clone(),
             export_webvtt: settings.export_webvtt,
+            keep_timings: false,
         })
+    }
+
+    /// `keep`: the window keeps a record of the result; REST does not.
+    pub(crate) fn keeping_timings(mut self, keep: bool) -> Self {
+        self.keep_timings = keep;
+        self
+    }
+
+    pub(crate) fn keeps_timings(&self) -> bool {
+        self.keep_timings
+    }
+
+    fn shadow_timings(&self) -> bool {
+        self.keep_timings && !self.export_webvtt
     }
 
     pub(crate) fn kind(&self) -> EngineKind {
@@ -216,6 +238,7 @@ impl DecodePlan {
             tdrz: *tdrz,
             vad_model: vad_model.clone(),
             export_webvtt: self.export_webvtt,
+            shadow_timings: self.shadow_timings(),
         })
     }
 
@@ -229,6 +252,7 @@ impl DecodePlan {
             model: model.clone(),
             language: self.trimmed_language(),
             export_webvtt: self.export_webvtt,
+            shadow_timings: self.shadow_timings(),
         })
     }
 

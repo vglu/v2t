@@ -34,6 +34,7 @@ fn http_launch(base_url: &str, export_webvtt: bool) -> HttpLaunch {
         model: "whisper-1".to_string(),
         language: None,
         export_webvtt,
+        shadow_timings: false,
     }
 }
 

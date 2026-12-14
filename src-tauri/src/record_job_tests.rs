@@ -343,6 +343,201 @@ impl Env {
     }
 }
 
+/// Card 147: a window job over HTTP with WebVTT off.
+impl Env {
+    /// `window`: the job keeps a record, so its plan asks for times.
+    async fn plain_http(
+        &self,
+        server: &MockServer,
+        records: Option<Arc<Records>>,
+    ) -> Result<PathBuf, String> {
+        let settings = AppSettings {
+            api_base_url: server.url.clone(),
+            api_key: "test-key".to_string(),
+            export_webvtt: false,
+            ..http(Some("en"))
+        };
+        let window = records.is_some();
+        let law = self.law(records);
+        let sink = self.sink();
+        let source = self.source().to_string_lossy().into_owned();
+        let plan = plan_transcript_track(
+            &law, &sink, "row-1", &settings, &self.out(), "meeting", "2026-12-14", 1, 1, 1,
+            &source, false,
+        )
+        .unwrap();
+        let txt = plan.names.txt.clone();
+        let decode_plan = DecodePlan::from_settings(&settings, None)
+            .unwrap()
+            .keeping_timings(window);
+        let (outcome, words) = crate::word_log::capture(transcribe::transcribe_wav_maybe_split(
+            &self.wav(),
+            Path::new("ffmpeg-not-needed"),
+            self.dir.path(),
+            &self.dir.path().join("checkpoints"),
+            &decode_plan.http_launch().unwrap(),
+            &settings.api_key,
+            &CancellationToken::new(),
+        ))
+        .await;
+        let mut outcome = outcome?;
+        let recognized = Recognized {
+            cues: outcome.record_cues.take(),
+            transcript: outcome.transcript,
+            words,
+        };
+        let facts = RecognizedTrack {
+            queue_item_id: "row-1",
+            track: 1,
+            n_tracks: 1,
+            title: "meeting",
+            source: &source,
+            source_kind: "file",
+            settings: &settings,
+            decode_plan: Some(&decode_plan),
+            runs: &outcome.asr_decode_runs,
+            duration_ms: wav_duration_ms(&self.wav()),
+        };
+        publish_recognized_track(&law, &sink, plan, facts, recognized, None, None, |t| async {
+            Ok(t)
+        })
+        .await?;
+        Ok(txt)
+    }
+
+    fn doc(&self, records: &Records) -> crate::record_store::RecordDoc {
+        let store = records.store().unwrap();
+        let id = store.list("row-1").unwrap()[0].id.clone();
+        store.read(&id).unwrap()
+    }
+}
+
+const TIMED_ANSWER: &str = r#"{"text":"  Hello there.\nHi. ",
+    "segments":[{"text":" Hello there.","start":0.0,"end":1.0},{"text":" Hi.","start":1.2,"end":2.0}]}"#;
+
+#[tokio::test]
+async fn an_http_window_job_writes_the_text_of_a_plain_request_and_keeps_times() {
+    let server = MockServer::always(Reply::ok(TIMED_ANSWER));
+    let rest = Env::new();
+    let plain = rest.plain_http(&server, None).await.unwrap();
+    let env = Env::new();
+    let records = env.records();
+    let window = env.plain_http(&server, Some(records.clone())).await.unwrap();
+
+    let bytes = fs::read(&window).unwrap();
+    assert_eq!(bytes, fs::read(&plain).unwrap());
+    assert!(!window.with_extension("vtt").exists());
+    let requests = server.requests();
+    assert_eq!(requests.len(), 2);
+    assert!(!requests[0].body.contains("verbose_json"), "a job without a record");
+    for field in ["verbose_json", "\r\nsegment\r\n", "\r\nword\r\n"] {
+        assert!(requests[1].body.contains(field), "{field}");
+    }
+    let doc = env.doc(&records);
+    assert!(doc.has_times);
+    let phrases: Vec<_> =
+        doc.phrases.iter().map(|p| (p.start_ms, p.end_ms, p.text.as_str())).collect();
+    assert_eq!(
+        phrases,
+        [(Some(0), Some(1_000), "Hello there."), (Some(1_200), Some(2_000), "Hi.")]
+    );
+    assert!(env.journal.record_lines().is_empty());
+}
+
+#[tokio::test]
+async fn a_provider_that_refuses_times_still_gives_the_text_and_a_record_without_them() {
+    let server = MockServer::start(|request, _| {
+        if request.body.contains("verbose_json") {
+            Reply::status(400, "unsupported response_format")
+        } else {
+            Reply::ok(r#"{"text":"Hello there.\n\nHi."}"#)
+        }
+    });
+    let env = Env::new();
+    let records = env.records();
+    let txt = env.plain_http(&server, Some(records.clone())).await.unwrap();
+
+    assert_eq!(server.requests().len(), 2);
+    assert_eq!(fs::read_to_string(&txt).unwrap().trim(), "Hello there.\n\nHi.");
+    let doc = env.doc(&records);
+    assert!(!doc.has_times);
+    let phrases: Vec<_> =
+        doc.phrases.iter().map(|p| (p.start_ms, p.end_ms, p.text.as_str())).collect();
+    assert_eq!(phrases, [(None, None, "Hello there."), (None, None, "Hi.")]);
+    assert_eq!(doc.paragraphs.len(), 2);
+    let lines = env.journal.record_lines();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("no phrase times"), "{lines:?}");
+    assert!(lines[0].contains("HTTP 400"), "{lines:?}");
+}
+
+#[tokio::test]
+async fn an_answer_without_usable_times_is_not_asked_for_twice() {
+    for body in [
+        r#"{"text":"Hello there."}"#,
+        r#"{"text":"Hello there.","segments":[{"text":"Hello there.","start":2.0,"end":1.0}]}"#,
+        r#"{"text":"Hello there.","segments":[{"text":"Hello there.","start":0.0,"end":900.0}]}"#,
+    ] {
+        let server = MockServer::always(Reply::ok(body));
+        let env = Env::new();
+        let records = env.records();
+        let txt = env.plain_http(&server, Some(records.clone())).await.unwrap();
+
+        assert_eq!(server.requests().len(), 1, "{body}");
+        assert_eq!(fs::read_to_string(&txt).unwrap().trim(), "Hello there.", "{body}");
+        let doc = env.doc(&records);
+        assert!(!doc.has_times, "{body}");
+        assert_eq!(doc.phrases[0].text, "Hello there.", "{body}");
+        assert_eq!(env.journal.record_lines().len(), 1, "{body}");
+    }
+}
+
+/// The plain repeat fails as the only request did before.
+#[tokio::test]
+async fn a_refusal_of_both_requests_fails_the_job_with_the_plain_answer() {
+    let server = MockServer::always(Reply::status(401, "bad key"));
+    let env = Env::new();
+    let error = env.plain_http(&server, Some(env.records())).await.unwrap_err();
+    assert_eq!(error, "Transcription API error 401: bad key");
+    assert_eq!(server.requests().len(), 2);
+}
+
+/// Without WebVTT the files never carried times; the record now does, from
+/// the shadow of the same whisper run.
+#[tokio::test]
+async fn a_local_plain_job_writes_the_same_txt_and_a_record_with_times() {
+    use crate::whisper_local::shadow_tests::{local_run, set_12};
+    let scratch = tempfile::tempdir().unwrap();
+    let settings = AppSettings {
+        transcription_mode: TranscriptionMode::LocalWhisper,
+        export_webvtt: false,
+        ..http(Some("en"))
+    };
+    let mut written = Vec::new();
+    for window in [false, true] {
+        let outcome = local_run(scratch.path(), set_12(window), window).await.outcome;
+        let env = Env::new();
+        let records = env.records();
+        env.publish(&records, &settings, None, (outcome.transcript, outcome.record_cues), None)
+            .await;
+        let txt = fs::read_dir(env.out())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| path.extension().is_some_and(|e| e == "txt"));
+        written.push(txt.map(|path| fs::read(path).unwrap()));
+        let doc = records.store().unwrap().list("row-1").unwrap();
+        if window {
+            let doc = env.doc(&records);
+            assert!(doc.has_times);
+            assert!(doc.phrases.iter().all(|p| p.start_ms.is_some() && p.end_ms.is_some()));
+        } else {
+            assert!(doc.is_empty(), "a plan that did not ask gets no untimed record");
+        }
+    }
+    assert!(written[0].is_some());
+    assert_eq!(written[0], written[1]);
+}
+
 fn http(language: Option<&str>) -> AppSettings {
     AppSettings {
         transcription_mode: TranscriptionMode::HttpApi,
@@ -484,6 +679,9 @@ fn the_transcribe_stage_publishes_through_the_tested_step() {
     let stage = &stage[..stage.find("\npub async fn ").unwrap()];
     assert!(stage.contains("publish_recognized_track("));
     assert!(stage.contains("cues: outcome.record_cues.take(),"));
+    // Card 147: a job with a record asks for times; `law.records()` is `None` for REST.
+    assert!(stage.contains("let keep_timings = law.records().is_some();"));
+    assert!(stage.contains(".map(|plan| plan.keeping_timings(keep_timings));"));
 }
 
 /// Card 146: a link's row is named by the shortened link; its record is named by
