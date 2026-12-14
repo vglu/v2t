@@ -11,12 +11,13 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
 use chrono::{SecondsFormat, Utc};
-use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Transaction};
+use rusqlite::{params, Connection, ErrorCode, OpenFlags, OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
+use tokio::runtime::RuntimeFlavor;
 
 use crate::output_names::path_key;
 use crate::pipeline::emit_pipeline_text;
@@ -176,6 +177,8 @@ pub(crate) enum StoreError {
     Newer { found: i64, known: i64 },
     /// Not a database, or a damaged one.
     Broken(String),
+    /// A database of something else under our name.
+    Foreign,
     NotFound,
     /// A record needs at least one phrase.
     Empty,
@@ -190,6 +193,7 @@ impl std::fmt::Display for StoreError {
                 "records database version {found} is newer than this app knows ({known})"
             ),
             StoreError::Broken(detail) => write!(f, "records database is damaged: {detail}"),
+            StoreError::Foreign => f.write_str("the file is not a records database"),
             StoreError::NotFound => f.write_str("record-not-found: there is no such record"),
             StoreError::Empty => f.write_str("a record needs at least one phrase"),
             StoreError::Failed(detail) => f.write_str(detail),
@@ -226,6 +230,25 @@ impl MadeBy {
     }
 }
 
+/// Who told the speakers apart. A separation is immutable, so it is recorded as
+/// it was.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum VoicesFrom {
+    /// The recognition or the subtitles named them.
+    Source,
+    /// pyannote, after recognition.
+    Pyannote,
+}
+
+impl VoicesFrom {
+    fn method(self) -> &'static str {
+        match self {
+            VoicesFrom::Source => "source-voice",
+            VoicesFrom::Pyannote => "pyannote",
+        }
+    }
+}
+
 /// A word of a phrase: start, end (track timeline) and text.
 pub(crate) type Word = (u64, u64, String);
 
@@ -242,6 +265,7 @@ pub(crate) struct NewRecord {
     pub txt: PathBuf,
     pub language: Option<String>,
     pub made_by: MadeBy,
+    pub voices_from: VoicesFrom,
     pub duration_ms: Option<u64>,
     pub engine: Option<String>,
     pub model: Option<String>,
@@ -415,26 +439,50 @@ fn voice_of(cue: &RecordCue) -> Option<String> {
     speaker.clone().or_else(|| extract_voice_speaker(text).0)
 }
 
-/// The store of this session, or why there is none. A store that could not be
-/// opened stays off until the next start; jobs go on without records.
+/// The store of this session, or why there is none. It is opened on first use,
+/// which checks the whole database: never on the main thread. A store that could
+/// not be opened stays off until the next start; jobs go on without records.
 #[derive(Debug)]
-pub(crate) struct Records(Result<RecordStore, StoreError>);
+pub(crate) struct Records {
+    /// App data and local data.
+    folders: (PathBuf, PathBuf),
+    store: OnceLock<Result<RecordStore, StoreError>>,
+}
 
-/// What the window shows and the journal says about a store that stays off.
 pub(crate) const UNAVAILABLE: &str = "Saved records could not be opened. Nothing was deleted.";
+
+/// Blocking work reached from async code: a multi-thread runtime moves its other
+/// tasks off this thread meanwhile.
+fn off_runtime<T>(work: impl FnOnce() -> T) -> T {
+    match tokio::runtime::Handle::try_current() {
+        Ok(runtime) if runtime.runtime_flavor() == RuntimeFlavor::MultiThread => {
+            tokio::task::block_in_place(work)
+        }
+        _ => work(),
+    }
+}
 
 impl Records {
     pub(crate) fn open(app_data: &Path, local_data: &Path) -> Records {
-        Records(RecordStore::open(app_data, local_data))
+        Records {
+            folders: (app_data.to_path_buf(), local_data.to_path_buf()),
+            store: OnceLock::new(),
+        }
     }
 
     /// No data folder to keep a store in.
     pub(crate) fn without_folder(detail: String) -> Records {
-        Records(Err(StoreError::Failed(detail)))
+        Records {
+            folders: Default::default(),
+            store: OnceLock::from(Err(StoreError::Failed(detail))),
+        }
     }
 
     pub(crate) fn store(&self) -> Result<&RecordStore, &StoreError> {
-        self.0.as_ref()
+        let (app_data, local_data) = &self.folders;
+        self.store
+            .get_or_init(|| RecordStore::open(app_data, local_data))
+            .as_ref()
     }
 
     /// Keeps the record of a finished track. The result files are already
@@ -444,14 +492,16 @@ impl Records {
         if record.cues.cues.is_empty() {
             return;
         }
-        let line = match self.store() {
-            Err(reason) => format!("{UNAVAILABLE} ({reason})"),
-            Ok(store) => match store.create_from_job(record) {
-                Ok(_) => return,
-                Err(e) => format!("This record was not saved: {e}"),
-            },
-        };
-        emit_pipeline_text(sink, job_id, "record", &line);
+        let line = off_runtime(|| match self.store() {
+            Err(reason) => Some(format!("{UNAVAILABLE} ({reason})")),
+            Ok(store) => store
+                .create_from_job(record)
+                .err()
+                .map(|e| format!("This record was not saved: {e}")),
+        });
+        if let Some(line) = line {
+            emit_pipeline_text(sink, job_id, "record", &line);
+        }
     }
 }
 
@@ -546,36 +596,33 @@ impl RecordStore {
         // Resolving the path looks at the disk: done before the lock.
         let txt_key = txt.map(path_key);
         let conn = self.conn();
-        let own: Option<String> = conn
+        // The file the row shows decides: another row may have written it since
+        // this one made its own record.
+        if let Some(txt_key) = txt_key {
+            let holder = conn
+                .query_row(
+                    "SELECT id FROM records WHERE txt_path = ?1",
+                    [&txt_key],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()?;
+            if let Some(id) = holder {
+                // A store that cannot be written still shows the record.
+                let _ = conn.execute(
+                    "UPDATE records SET queue_item_id = ?1 WHERE id = ?2",
+                    params![queue_item_id, id],
+                );
+                return Ok(Some(id));
+            }
+        }
+        Ok(conn
             .query_row(
                 "SELECT id FROM records WHERE queue_item_id = ?1 AND track = ?2
                  ORDER BY created_at DESC, rowid DESC LIMIT 1",
                 params![queue_item_id, track],
                 |row| row.get(0),
             )
-            .optional()?;
-        if own.is_some() {
-            return Ok(own);
-        }
-        let Some(txt_key) = txt_key else {
-            return Ok(None);
-        };
-        let Some(id) = conn
-            .query_row(
-                "SELECT id FROM records WHERE txt_path = ?1",
-                [&txt_key],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()?
-        else {
-            return Ok(None);
-        };
-        // A store that cannot be written still shows the record.
-        let _ = conn.execute(
-            "UPDATE records SET queue_item_id = ?1 WHERE id = ?2",
-            params![queue_item_id, id],
-        );
-        Ok(Some(id))
+            .optional()?)
     }
 
     pub(crate) fn read(&self, id: &str) -> Result<RecordDoc, StoreError> {
@@ -681,23 +728,45 @@ impl RecordStore {
     }
 }
 
-/// Looks at an existing database read-only, so that one this build must not use
-/// stays byte for byte as it was.
+/// Looks at an existing database read-only, before anything (journal mode
+/// included) is changed, so that one this build must not use stays byte for
+/// byte as it was.
 fn check_usable(path: &Path) -> Result<(), StoreError> {
-    let broken = |e: rusqlite::Error| StoreError::Broken(e.to_string());
-    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(broken)?;
+    // Only what SQLite itself calls damage is damage: a locked or unreachable
+    // file may well be whole.
+    let failed = |e: rusqlite::Error| match e.sqlite_error_code() {
+        Some(ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt) => {
+            StoreError::Broken(e.to_string())
+        }
+        _ => StoreError::from(e),
+    };
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(failed)?;
+    conn.busy_timeout(Duration::from_secs(5)).map_err(failed)?;
     let found: i64 = conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
-        .map_err(broken)?;
+        .map_err(failed)?;
     if found > VERSION {
         return Err(StoreError::Newer {
             found,
             known: VERSION,
         });
     }
+    let (tables, ours): (i64, i64) = conn
+        .query_row(
+            "SELECT COUNT(*), COUNT(CASE WHEN name = 'records' THEN 1 END)
+             FROM sqlite_master WHERE type = 'table'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .map_err(failed)?;
+    // Version 0 is a file we have not written yet, so it must hold nothing.
+    let foreign = if found == 0 { tables > 0 } else { ours == 0 };
+    if foreign {
+        return Err(StoreError::Foreign);
+    }
     let verdict: String = conn
         .query_row("PRAGMA quick_check(1)", [], |row| row.get(0))
-        .map_err(broken)?;
+        .map_err(failed)?;
     if verdict != "ok" {
         return Err(StoreError::Broken(verdict));
     }
@@ -784,8 +853,8 @@ fn insert(tx: &Transaction<'_>, draft: &Draft) -> Result<(), StoreError> {
         None
     } else {
         tx.execute(
-            "INSERT INTO separations (record_id, method, created_at) VALUES (?1, 'source-voice', ?2)",
-            params![id, now],
+            "INSERT INTO separations (record_id, method, created_at) VALUES (?1, ?2, ?3)",
+            params![id, record.voices_from.method(), now],
         )?;
         Some(tx.last_insert_rowid())
     };

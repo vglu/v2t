@@ -1,10 +1,10 @@
 //! Card 145: the record store. Real database files in a temporary folder.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use super::*;
 use crate::transcript_cleanup::{RecordCue, RecordCues};
 use std::fs;
 use std::path::PathBuf;
-use std::sync::mpsc;
 use std::time::Duration;
 
 struct Env {
@@ -79,6 +79,7 @@ fn record(item: &str, txt: &Path, cues: Vec<RecordCue>) -> NewRecord {
         txt: txt.to_path_buf(),
         language: Some("en".to_string()),
         made_by: MadeBy::Local,
+        voices_from: VoicesFrom::Source,
         duration_ms: Some(60_000),
         engine: Some("local".to_string()),
         model: Some("base".to_string()),
@@ -327,21 +328,95 @@ fn a_broken_database_is_left_untouched() {
     assert!(matches!(left_as_it_is(&env), StoreError::Broken(_)));
 }
 
+/// The long work of a record (reading its text file now, encoding the sound in
+/// card 150) is done before the database is locked. Seen through the real call:
+/// the file changes while the call waits for the lock, and the record still
+/// holds what was read before that.
 #[test]
-fn a_record_being_prepared_does_not_hold_the_database() {
+fn creating_a_record_prepares_it_before_it_locks_the_database() {
+    let env = Env::new();
+    let store = env.store();
+    let txt = env.txt("a.txt");
+
+    std::thread::scope(|scope| {
+        let held = store.conn();
+        let creating = scope.spawn(|| store.create_from_job(record("A", &txt, two_phrases())));
+        std::thread::sleep(Duration::from_secs(1));
+        fs::write(&txt, "changed while the database was locked").unwrap();
+        drop(held);
+        creating.join().unwrap().unwrap();
+    });
+
+    let stored: String = env
+        .sql()
+        .query_row("SELECT txt_sha256 FROM records", [], |r| r.get(0))
+        .unwrap();
+    fs::write(&txt, "published text").unwrap();
+    assert_eq!(stored, crate::timed_transcript::sha256_file_hex(&txt).unwrap());
+}
+
+#[test]
+fn a_record_can_be_read_while_another_is_being_prepared() {
     let env = Env::new();
     let store = env.store();
     let id = store.create_from_job(record("A", &env.txt("a.txt"), two_phrases())).unwrap();
-    // The long work (card 150: encoding the sound) happens between these two.
     let draft = Draft::prepare(record("B", &env.txt("b.txt"), two_phrases()));
 
-    std::thread::scope(|scope| {
-        let (done, wait) = mpsc::channel();
-        let (store, id) = (&store, &id);
-        scope.spawn(move || done.send(store.read(id).is_ok()));
-        assert_eq!(wait.recv_timeout(Duration::from_secs(5)), Ok(true));
-    });
+    assert!(store.read(&id).is_ok());
     store.commit(draft).unwrap();
+}
+
+#[test]
+fn opening_the_records_touches_no_database_until_they_are_used() {
+    let env = Env::new();
+    let records = Records::open(&env.data(), &env.local());
+    assert!(!db_path(&env.data()).exists(), "the check of the database belongs off the main thread");
+    assert!(records.store().is_ok());
+    assert!(db_path(&env.data()).exists());
+}
+
+struct Quiet;
+
+impl crate::progress::ProgressSink for Quiet {
+    fn emit(&self, _: crate::progress::JobEvent) {}
+}
+
+/// A save that waits for the database must not stop the other work of the runtime.
+#[test]
+fn saving_a_record_does_not_stall_the_async_runtime() {
+    let env = Env::new();
+    let records = std::sync::Arc::new(Records::open(&env.data(), &env.local()));
+    assert!(records.store().is_ok());
+    let txt = env.txt("a.txt");
+    let other = env.sql();
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+
+    let ticks = std::sync::Arc::new(AtomicUsize::new(0));
+    let counted = ticks.clone();
+    runtime.spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            counted.fetch_add(1, Ordering::SeqCst);
+        }
+    });
+    let saving = runtime.spawn(async move {
+        let sink: crate::progress::SinkHandle = std::sync::Arc::new(Quiet);
+        records.save_from_job(&sink, "job", record("A", &txt, two_phrases()));
+    });
+    std::thread::sleep(Duration::from_millis(200));
+    let before = ticks.load(Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(500));
+    let during = ticks.load(Ordering::SeqCst) - before;
+    other.execute_batch("COMMIT").unwrap();
+    runtime.block_on(saving).unwrap();
+
+    assert!(during > 5, "the runtime made {during} steps while the save waited");
+    assert_eq!(env.count("records"), 1);
 }
 
 #[test]
@@ -380,4 +455,57 @@ fn size_of_an_hour_of_speech() {
     let bytes = fs::metadata(db_path(&env.data())).unwrap().len();
     println!("records db with one hour: {bytes} bytes");
     assert!(bytes < 2_000_000, "{bytes}");
+}
+
+#[test]
+fn the_record_of_the_rows_text_file_wins_over_the_rows_older_record() {
+    let env = Env::new();
+    let store = env.store();
+    let txt = env.txt("a.txt");
+    let first = store.create_from_job(record("A", &txt, two_phrases())).unwrap();
+    // Another row wrote the same file again: it shows the second record's text.
+    let second = store.create_from_job(record("B", &txt, two_phrases())).unwrap();
+
+    assert_eq!(store.open_for_item("B", 1, Some(&txt)).unwrap(), Some(second.clone()));
+    assert_eq!(store.open_for_item("A", 1, Some(&txt)).unwrap(), Some(second.clone()));
+    assert_eq!(env.count("records"), 2);
+    // Without a file the row still finds what it has.
+    assert_eq!(store.open_for_item("A", 1, None).unwrap(), Some(second));
+    assert!(store.read(&first).is_ok());
+}
+
+/// A database of some other program (or a damaged install) under our name.
+fn foreign_database(env: &Env, user_version: i64) {
+    fs::create_dir_all(env.data()).unwrap();
+    let sql = env.sql();
+    sql.execute_batch("CREATE TABLE notes (body TEXT); INSERT INTO notes VALUES ('mine');")
+        .unwrap();
+    sql.pragma_update(None, "user_version", user_version).unwrap();
+}
+
+#[test]
+fn a_foreign_database_is_left_untouched() {
+    for user_version in [0, 1] {
+        let env = Env::new();
+        foreign_database(&env, user_version);
+        let error = left_as_it_is(&env).to_string();
+        assert!(error.contains("not a records database"), "{user_version}: {error}");
+    }
+}
+
+#[test]
+fn a_database_that_is_only_busy_is_not_called_damaged() {
+    let env = Env::new();
+    drop(env.store());
+    let holder = env.sql();
+    holder
+        .execute_batch(
+            "PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE;
+             CREATE TABLE held (x); COMMIT;",
+        )
+        .unwrap();
+
+    let error = env.open().expect_err("locked by another process").to_string();
+
+    assert!(!error.contains("damaged"), "{error}");
 }

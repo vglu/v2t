@@ -998,11 +998,16 @@ pub fn run() {
                 (Ok(data), Ok(local)) => Records::open(&data, &local),
                 (Err(e), _) | (_, Err(e)) => Records::without_folder(e.to_string()),
             };
-            if let Err(reason) = records.store() {
-                let line = format!("{} ({reason})", record_store::UNAVAILABLE);
-                session_log::try_append(app.handle(), None, "record", &line);
-            }
-            app.manage(Arc::new(records));
+            let records = Arc::new(records);
+            app.manage(records.clone());
+            // Opening checks the whole database: not on the main thread.
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                if let Err(reason) = records.store() {
+                    let line = format!("{} ({reason})", record_store::UNAVAILABLE);
+                    session_log::try_append(&handle, None, "record", &line);
+                }
+            });
             // Temp folders of a crashed component update (card 111).
             components_commands::sweep_on_start(app.handle());
             // Restore a whisper folder whose replacement was interrupted (card 41).
