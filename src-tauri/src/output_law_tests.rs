@@ -2756,3 +2756,37 @@ fn same_audio_is_not_reused_across_languages_by_the_registry() {
     forget_languages(&env);
     assert_eq!(find(Some("ru")), Some(first.clone()));
 }
+
+// Card 145: a site's subtitles give a record with their times.
+#[tokio::test]
+async fn subtitles_of_a_window_job_give_a_record() {
+    let env = Env::new("subs-record");
+    let yt = fake_subtitle_yt_dlp(&env, false, false);
+    let mut settings = env.settings("{title}.{ext}");
+    settings.use_subtitles_when_available = true;
+    settings.subtitle_priority_langs = vec!["en".into()];
+    let data = tempfile::tempdir().unwrap();
+    let records = std::sync::Arc::new(crate::record_store::Records::open(
+        data.path(),
+        data.path(),
+    ));
+    let outcome = try_resolved_subs_fast_path(
+        &env.window().recording(Some(records.clone())), &quiet(), "row", 1,
+        "https://www.youtube.com/watch?v=one", "url", "Video", DATE,
+        &settings, &env.out, yt.to_str(), None, &CancellationToken::new(), None, None,
+    ).await.unwrap();
+    let Some(ProcessQueueItemOutcome::Done { transcript_path, .. }) = outcome else {
+        panic!("subtitles were not used");
+    };
+
+    let store = records.store().unwrap();
+    let id = store
+        .open_for_item("row", 1, Some(Path::new(&transcript_path)))
+        .unwrap()
+        .expect("a record");
+    let doc = store.read(&id).unwrap();
+    assert_eq!(doc.made_by, "subtitles");
+    assert_eq!(doc.source_kind, "link");
+    assert!(doc.phrases[0].start_ms.is_some());
+    assert!(doc.phrases[0].text.contains("First video"));
+}

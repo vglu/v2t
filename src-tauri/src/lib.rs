@@ -139,6 +139,8 @@ mod yt_dlp_progress;
 
 use api_server::ApiServerSupervisor;
 use cancel_registry::JobCancelRegistry;
+use record_store::{RecordDoc, RecordStore, RecordSummary, Records, StoreError};
+use std::sync::Arc;
 use close_guard::{CloseAction, CloseEvent, CloseGuard};
 use net_pacing::HostGate;
 use job::{AcquiredArtifact, AcquireOutcome, BrowserTrackInfo, ProcessQueueItemResult};
@@ -378,6 +380,7 @@ async fn acquire_media_item(
     app: tauri::AppHandle,
     registry: tauri::State<'_, JobCancelRegistry>,
     gate: tauri::State<'_, HostGate>,
+    records: tauri::State<'_, Arc<Records>>,
     job_id: String,
     job_index: u32,
     source: String,
@@ -406,6 +409,7 @@ async fn acquire_media_item(
         cancel,
         Some(&gate),
         Some(&pacing_cfg),
+        Some(records.inner().clone()),
     )
     .await;
     finish_acquire_job(slot, &registry, &job_id_for_slot, &result);
@@ -431,6 +435,7 @@ fn finish_acquire_job(
 async fn transcribe_artifact(
     app: tauri::AppHandle,
     registry: tauri::State<'_, JobCancelRegistry>,
+    records: tauri::State<'_, Arc<Records>>,
     job_id: String,
     job_index: u32,
     source: String,
@@ -466,6 +471,7 @@ async fn transcribe_artifact(
         settings.ffmpeg_path.clone(),
         cancel,
         &mut completed_transcript,
+        Some(records.inner().clone()),
     )
     .await;
     drop(slot);
@@ -771,16 +777,73 @@ async fn read_record_text(
     path: String,
 ) -> Result<String, String> {
     let settings = settings::load(&app)?;
-    // The row may not be saved yet, or the queue not readable: then only the
-    // results folder allows the file.
-    let stored = load_ui_queue_state(app).ok().and_then(|state| {
+    let stored = stored_transcript(app, &item_id);
+    record_text::read(&path, settings.output_dir.as_deref(), stored.as_deref())
+}
+
+/// The transcript the stored row of `item_id` names. The row may not be saved
+/// yet, or the queue not readable: then only the results folder allows a file.
+fn stored_transcript(app: tauri::AppHandle, item_id: &str) -> Option<String> {
+    load_ui_queue_state(app).ok().and_then(|state| {
         state
             .items
             .iter()
-            .find(|item| item["id"].as_str() == Some(item_id.as_str()))
+            .find(|item| item["id"].as_str() == Some(item_id))
             .and_then(|item| item["transcriptPath"].as_str().map(str::to_string))
+    })
+}
+
+/// Runs one reading of the record store off the async threads.
+async fn with_records<T: Send + 'static>(
+    records: Arc<Records>,
+    read: impl FnOnce(&RecordStore) -> Result<T, StoreError> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let store = records
+            .store()
+            .map_err(|_| format!("records-unavailable: {}", record_store::UNAVAILABLE))?;
+        read(store).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("records task: {e}"))?
+}
+
+/// The records of a queue row, newest first.
+#[tauri::command]
+async fn list_records(
+    records: tauri::State<'_, Arc<Records>>,
+    item_id: String,
+) -> Result<Vec<RecordSummary>, String> {
+    with_records(records.inner().clone(), move |store| store.list(&item_id)).await
+}
+
+/// Which record a finished row shows (see `RecordStore::open_for_item`). The
+/// path comes from the window, so only the `.txt` of a record is looked up.
+#[tauri::command]
+async fn open_record_for_item(
+    app: tauri::AppHandle,
+    records: tauri::State<'_, Arc<Records>>,
+    item_id: String,
+    track: u32,
+    path: Option<String>,
+) -> Result<Option<String>, String> {
+    let results = settings::load(&app)?.output_dir;
+    let stored = stored_transcript(app, &item_id);
+    let txt = path.and_then(|path| {
+        record_text::text_file(&path, results.as_deref(), stored.as_deref()).ok()
     });
-    record_text::read(&path, settings.output_dir.as_deref(), stored.as_deref())
+    with_records(records.inner().clone(), move |store| {
+        store.open_for_item(&item_id, track, txt.as_deref())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn read_record(
+    records: tauri::State<'_, Arc<Records>>,
+    record_id: String,
+) -> Result<RecordDoc, String> {
+    with_records(records.inner().clone(), move |store| store.read(&record_id)).await
 }
 
 /// A saved summary (`.brief.json`), to show and copy (see `brief_result`).
@@ -930,6 +993,16 @@ pub fn run() {
             if let Some(log) = SessionLog::try_init(app.handle()) {
                 app.manage(log);
             }
+            // The record store (card 145). One that cannot be opened stays off.
+            let records = match (app.path().app_data_dir(), app.path().app_local_data_dir()) {
+                (Ok(data), Ok(local)) => Records::open(&data, &local),
+                (Err(e), _) | (_, Err(e)) => Records::without_folder(e.to_string()),
+            };
+            if let Err(reason) = records.store() {
+                let line = format!("{} ({reason})", record_store::UNAVAILABLE);
+                session_log::try_append(app.handle(), None, "record", &line);
+            }
+            app.manage(Arc::new(records));
             // Temp folders of a crashed component update (card 111).
             components_commands::sweep_on_start(app.handle());
             // Restore a whisper folder whose replacement was interrupted (card 41).
@@ -1049,6 +1122,9 @@ pub fn run() {
             resolve_castbox_channel,
             run_brief_for_item,
             read_record_text,
+            list_records,
+            open_record_for_item,
+            read_record,
             read_brief_result,
             brief_result_clipboard,
             find_brief_result,
