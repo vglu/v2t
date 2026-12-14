@@ -1979,9 +1979,12 @@ async fn normalize_prepared_media(
         }
         if !tools.has_audio(ffmpeg, ffmpeg_override_ref, input_media, cancel).await? {
             let _ = fs::remove_dir_all(work_dir);
-            return Err(
-                "Downloaded media has no audio track. The source may be video-only, or yt-dlp could not fetch the audio stream. Try updating yt-dlp or use a different URL.".to_string(),
-            );
+            // A file of the computer has nothing to do with the downloader.
+            return Err(if is_remote {
+                "Downloaded media has no audio track. The source may be video-only, or yt-dlp could not fetch the audio stream. Try updating yt-dlp or use a different URL.".to_string()
+            } else {
+                "The file has no audio track.".to_string()
+            });
         }
         let normalized = normalized_wav_path(work_dir, i, is_remote.then_some(input_media.as_path()));
         let ff_args = build_ffmpeg_normalize_args(input_media, &normalized);

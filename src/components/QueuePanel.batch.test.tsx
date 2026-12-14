@@ -84,6 +84,18 @@ async function open(settings: AppSettings = local, props: Record<string, unknown
   return view;
 }
 
+describe("a start from the add screen", () => {
+  it("opens the record it started, so the work is seen", async () => {
+    stored = [record("one")];
+    await open();
+    expect(screen.queryByTestId("record-title")).toBeNull();
+
+    await click(startButton());
+
+    expect(screen.getByTestId("record-title")).toHaveTextContent("one");
+  });
+});
+
 describe("1: the button says how many records it takes", () => {
   it("counts on the add screen and on the record screen", async () => {
     await open();
