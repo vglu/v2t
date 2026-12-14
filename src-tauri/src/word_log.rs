@@ -26,6 +26,8 @@ pub(crate) struct WordLog {
     words: HashMap<Key, Vec<Word>>,
     /// Why there are no phrase times, where the recognizer can say (card 147).
     untimed: Option<String>,
+    /// Spans the decoder gave to several pieces at once (card 153).
+    collapsed: Vec<(u64, u64)>,
 }
 
 type Key = (String, u64, u64);
@@ -65,6 +67,15 @@ pub(crate) fn note(cue: &TimedSegment, words: &[TimedWord]) {
     });
 }
 
+/// Called where a decode is read: the spans its pieces collapsed into.
+pub(crate) fn note_collapsed(spans: Vec<(u64, u64)>) {
+    let _ = LOG.try_with(|log| {
+        if let Ok(mut log) = log.lock() {
+            log.collapsed.extend(spans);
+        }
+    });
+}
+
 /// Says why this recognition gave no phrase times. The first reason stays.
 pub(crate) fn note_untimed(reason: impl Into<String>) {
     let _ = LOG.try_with(|log| {
@@ -91,6 +102,18 @@ fn file(mut pass: WordLog, offset_ms: u64, cues: &[TimedSegment], replaces: bool
         if log.untimed.is_none() {
             log.untimed = pass.untimed.take();
         }
+        if replaces {
+            // What was said of the replaced decode goes with it.
+            let from = cues.iter().map(|c| c.start_ms).min();
+            let to = cues.iter().map(|c| c.end_ms).max();
+            if let (Some(from), Some(to)) = (from, to) {
+                let replaced = from.saturating_add(offset_ms)..to.saturating_add(offset_ms);
+                log.collapsed.retain(|span| !replaced.contains(&span.0));
+            }
+        }
+        log.collapsed.extend(pass.collapsed.iter().map(|(from, to)| {
+            (from.saturating_add(offset_ms), to.saturating_add(offset_ms))
+        }));
         for cue in cues {
             let words = pass
                 .words
@@ -121,6 +144,10 @@ fn key(text: &str, start_ms: u64, end_ms: u64) -> Key {
 impl WordLog {
     pub(crate) fn untimed(&self) -> Option<&str> {
         self.untimed.as_deref()
+    }
+
+    pub(crate) fn collapsed(&self) -> &[(u64, u64)] {
+        &self.collapsed
     }
 
     /// The words of each cue on the track timeline, by index; empty where

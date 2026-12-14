@@ -391,6 +391,29 @@ async fn probe_packets(ffprobe: &Path, source: &Path) -> Option<u64> {
     first.map(|first| ((end - first) * 1_000.0).round() as u64)
 }
 
+/// Where the sound starts on the file's own clock, which the window's player
+/// counts by; phrase times count from the first sample. Not zero for a video
+/// cut out of a stream (TS, some MKV), and probed on each opening, as a record
+/// may play any of three files. 0 where it cannot be told.
+pub(crate) async fn sound_start_ms(ffprobe: &Path, source: &Path) -> u64 {
+    let ask = [
+        "-select_streams",
+        "a:0",
+        "-show_entries",
+        "stream=start_time",
+        "-of",
+        "csv=p=0",
+    ];
+    let Ok(out) = probe(ffprobe, source, &ask, &CancellationToken::new()).await else {
+        return 0;
+    };
+    let said = String::from_utf8_lossy(&out);
+    // A negative start (the lead-in of an encoder) rounds to 0.
+    said.split([',', '\n', '\r'])
+        .find_map(|field| milliseconds(field.trim()))
+        .unwrap_or(0)
+}
+
 fn milliseconds(seconds: &str) -> Option<u64> {
     let seconds = seconds.parse::<f64>().ok()?;
     Some((seconds * 1_000.0).round() as u64)

@@ -149,7 +149,13 @@ function useRecordMedia(recordId: string | undefined) {
       const { convertFileSrc } = await import("@tauri-apps/api/core");
       const copy = found.from === "copy" || found.from === "playback";
       show({
-        media: { src: convertFileSrc(found.path), kind: found.kind, copy, from: found.from },
+        media: {
+          src: convertFileSrc(found.path),
+          kind: found.kind,
+          copy,
+          from: found.from,
+          soundStartMs: found.soundStartMs,
+        },
         moved,
       });
     })().catch((e) => {

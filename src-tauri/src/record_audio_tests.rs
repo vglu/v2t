@@ -82,6 +82,7 @@ impl Env {
                         }],
                     },
                     words: Vec::new(),
+                    collapsed: Vec::new(),
                 },
             )
             .expect("a record")

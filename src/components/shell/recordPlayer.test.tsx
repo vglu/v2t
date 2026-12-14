@@ -164,6 +164,33 @@ describe("the player of a record", () => {
     expect(player().currentTime).toBe(39.5);
   });
 
+  // Card 153: a video cut from a stream, whose clock starts at 9.94 s.
+  it("counts from the first sound of a file whose clock does not start at zero", async () => {
+    media = () => ({ ...VIDEO, soundStartMs: 9_940 });
+    await open();
+
+    fireEvent.click(phrase(2));
+    await waited();
+    expect(player().currentTime).toBeCloseTo(21.44, 3);
+    expect(phrase(2)).toHaveClass("rt-now");
+
+    fireEvent.click(phrase(1));
+    await waited();
+    expect(player().currentTime).toBeCloseTo(9.94, 3);
+
+    // The place of the file at 22 s is 12.06 s of the recording.
+    fireEvent.play(player());
+    at(22);
+    expect(phrase(2)).toHaveClass("rt-now");
+    expect(document.querySelector(".rt-clock")).toHaveTextContent(/^00:00:12 \//);
+
+    // Five seconds back from there, and never before the first sound.
+    key("ArrowLeft");
+    expect(player().currentTime).toBeCloseTo(17, 3);
+    for (let i = 0; i < 3; i++) key("ArrowLeft");
+    expect(player().currentTime).toBeCloseTo(9.94, 3);
+  });
+
   it("marks the phrase being played", async () => {
     await open();
     expect(sheet().querySelector(".rt-now")).toBeNull();

@@ -87,6 +87,7 @@ fn record(item: &str, txt: &Path, cues: Vec<RecordCue>) -> NewRecord {
         provenance_json: None,
         cues: RecordCues { cues },
         words: Vec::new(),
+        collapsed: Vec::new(),
     }
 }
 

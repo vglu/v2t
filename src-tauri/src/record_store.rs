@@ -284,6 +284,8 @@ pub(crate) struct NewRecord {
     pub cues: RecordCues,
     /// Words of each cue, by index; empty (or short) where the engine gave none.
     pub words: Vec<Vec<Word>>,
+    /// Spans the decoder gave to several pieces at once (card 153).
+    pub collapsed: Vec<(u64, u64)>,
 }
 
 /// Everything about a new record that takes time, done before the database is
@@ -1317,7 +1319,10 @@ fn insert(tx: &Transaction<'_>, draft: &Draft) -> Result<(), StoreError> {
     let record = &draft.record;
     let id = &draft.id;
     let now = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
-    let cues = &record.cues.cues;
+    // Card 153: a phrase keeps no time that cannot be true.
+    let mut cues = record.cues.cues.clone();
+    let approx = crate::phrase_times::guard(&mut cues, &record.collapsed, record.duration_ms);
+    let cues = &cues;
     let voices = source_voices(cues);
     let (media_path, media_size, media_mtime) = match &draft.media_facts {
         Some((path, size, mtime)) => (Some(path), Some(size), Some(mtime)),
@@ -1449,10 +1454,11 @@ fn insert(tx: &Transaction<'_>, draft: &Draft) -> Result<(), StoreError> {
             }
         };
         let (start_ms, end_ms) = (start_ms.map(|v| v as i64), end_ms.map(|v| v as i64));
+        // The words of a phrase whose time was made up have no true times.
         let words = record
             .words
             .get(index)
-            .filter(|words| !words.is_empty())
+            .filter(|words| !words.is_empty() && !approx[index])
             .map(serde_json::to_string)
             .transpose()
             .map_err(|e| StoreError::Failed(format!("words: {e}")))?;
@@ -1477,7 +1483,7 @@ fn insert(tx: &Transaction<'_>, draft: &Draft) -> Result<(), StoreError> {
             .map(|position| position as i64 + 1);
         tx.execute(
             "INSERT INTO phrases (record_id, id, ord, kind, start_ms, end_ms, text, speaker_id,
-                 sources) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+                 sources, time_approx) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
             params![
                 id,
                 number,
@@ -1488,6 +1494,7 @@ fn insert(tx: &Transaction<'_>, draft: &Draft) -> Result<(), StoreError> {
                 text,
                 speaker,
                 format!("[[{recognition},{seq}]]"),
+                approx[index],
             ],
         )?;
         if let (Some(separation), Some(label)) = (separation, &voice) {

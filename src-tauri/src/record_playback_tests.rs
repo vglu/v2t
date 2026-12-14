@@ -93,6 +93,7 @@ impl Env {
                     }],
                 },
                 words: Vec::new(),
+                collapsed: Vec::new(),
             })
             .unwrap()
     }
@@ -541,4 +542,28 @@ fn the_commands_take_no_path_from_the_window() {
     let token = exit.find("state::<CancellationToken>().cancel()").unwrap();
     let wait = exit.find("record_playback::wait_idle(").expect("the wait");
     assert!(token < wait, "cancel first, then wait");
+}
+
+/// Card 153: a video whose clock does not start at zero (OBS, TS). The window's
+/// player counts from the file's clock, the phrases from the first sample.
+#[tokio::test]
+async fn the_start_of_the_sound_is_read_from_the_file_that_is_played() {
+    let Some(tools) = tools() else { return };
+    let env = Env::new();
+    let plain = env.made(&tools, "plain.mkv", 2, Some("libx264"), "aac");
+    let shifted = env.path("shifted.mkv");
+    let status = Command::new(&tools.ffmpeg)
+        .args(["-v", "error", "-y", "-i"])
+        .arg(&plain)
+        .args(["-c", "copy", "-output_ts_offset", "10"])
+        .arg(&shifted)
+        .status()
+        .unwrap();
+    assert!(status.success());
+
+    let at = sound_start_ms(&tools.ffprobe, &shifted).await;
+    assert!((9_900..=10_100).contains(&at), "{at}");
+    // The encoder's lead-in before zero is not a shift of the clock.
+    assert!(sound_start_ms(&tools.ffprobe, &plain).await < 100);
+    assert_eq!(sound_start_ms(&tools.ffprobe, &env.path("absent.mkv")).await, 0);
 }

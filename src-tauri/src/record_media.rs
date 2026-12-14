@@ -33,6 +33,8 @@ pub(crate) struct MediaAccess {
     pub wants_copy: bool,
     /// The original was moved or changed: "Locate file…" can point at it again.
     pub original_missing: bool,
+    /// Where the sound starts on this file's clock (card 153).
+    pub sound_start_ms: u64,
 }
 
 /// The file to play: the video (the playback copy, else the original where it
@@ -71,6 +73,7 @@ pub(crate) fn open(
         from,
         wants_copy: from == "original" && has_extension(&plain, SEEKS_BY_ESTIMATE),
         original_missing,
+        sound_start_ms: 0,
     })
 }
 

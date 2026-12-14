@@ -44,6 +44,10 @@ export function createPlayer(phrases: readonly RecordPhrase[]) {
   const listeners = new Set<() => void>();
   let element: HTMLMediaElement | null = null;
   let rate = storedRate();
+  // Where the sound starts on the file's clock. Everything told and asked here
+  // counts from the first sound, as the phrase times do.
+  let start = 0;
+  const at = (media: HTMLMediaElement) => Math.max(0, media.currentTime - start);
   // Nothing is marked before the sound was asked for.
   let used = false;
   // A pressed phrase stays marked while the sound before it plays.
@@ -56,7 +60,7 @@ export function createPlayer(phrases: readonly RecordPhrase[]) {
   function update() {
     let next: number | null = null;
     if (element && used) {
-      const ms = element.currentTime * 1000;
+      const ms = at(element) * 1000;
       if (pressed && (ms >= pressed.ms || ms < pressed.ms - LEAD_SECONDS * 1000 - 50)) {
         pressed = null;
       }
@@ -79,7 +83,7 @@ export function createPlayer(phrases: readonly RecordPhrase[]) {
     used = true;
     pressed = phrase;
     const end = element.duration > 0 ? element.duration : Infinity;
-    element.currentTime = Math.min(end, Math.max(0, seconds));
+    element.currentTime = Math.min(end, start + Math.max(0, seconds));
     update();
   }
 
@@ -97,10 +101,16 @@ export function createPlayer(phrases: readonly RecordPhrase[]) {
     },
     /** The id of the phrase being heard. */
     phrase: () => now,
-    time: () => element?.currentTime ?? 0,
+    time: () => (element ? at(element) : 0),
     playing: () => element !== null && !element.paused,
-    duration: () => (element && Number.isFinite(element.duration) ? element.duration : 0),
+    duration: () =>
+      element && Number.isFinite(element.duration) ? Math.max(0, element.duration - start) : 0,
     rate: () => rate,
+    /** For the file about to be played; 0 for one whose clock starts with it. */
+    setSoundStart(seconds: number) {
+      start = seconds;
+      update();
+    },
     /** A ref of the media element. */
     attach(next: HTMLMediaElement | null) {
       if (!next) return;
@@ -129,12 +139,12 @@ export function createPlayer(phrases: readonly RecordPhrase[]) {
     },
     seek: (seconds: number) => seek(seconds),
     skip(seconds: number) {
-      if (element) seek(element.currentTime + seconds);
+      if (element) seek(at(element) + seconds);
     },
     /** Plays the phrase that starts at `startMs`; returns how to take that back. */
     playPhrase(id: number, startMs: number) {
       if (!element) return () => {};
-      const from = element.currentTime;
+      const from = at(element);
       const paused = element.paused;
       seek(seekTarget(startMs), { id, ms: startMs });
       play();

@@ -2803,6 +2803,7 @@ fn save_track_record(
     let local_engine = provenance
         .as_ref()
         .is_some_and(|p| p.mode == "localWhisper");
+    let collapsed = words.collapsed().to_vec();
     let words = words.words_for(&cues);
     records.save_from_job(
         sink,
@@ -2839,6 +2840,7 @@ fn save_track_record(
                 .and_then(|p| serde_json::to_string(p).ok()),
             cues,
             words,
+            collapsed,
         },
     )
 }
@@ -2898,6 +2900,7 @@ fn save_subtitle_record(
             provenance_json: None,
             cues: RecordCues::all_speech(&timed.segments),
             words: Vec::new(),
+            collapsed: Vec::new(),
         },
     )
 }

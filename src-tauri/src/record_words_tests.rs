@@ -200,3 +200,28 @@ async fn a_re_decoded_clip_gives_words_only_to_what_it_replaced() {
     let kept = at(50_000).expect("the cue outside the lost span stays");
     assert_ne!(kept, words(50_000, 50_700), "the words of the discarded margin cue");
 }
+
+/// Card 153: a span of collapsed pieces is told on the track's timeline, and
+/// goes with its decode when another one replaces it.
+#[tokio::test]
+async fn a_collapsed_span_moves_with_its_chunk_and_goes_with_its_decode() {
+    let dir = tempfile::tempdir().unwrap();
+    let pieces = json(&[
+        r#"{"offsets":{"from":5000,"to":5100},"text":" Yes."}"#.to_string(),
+        r#"{"offsets":{"from":5000,"to":9000},"text":" Sir."}"#.to_string(),
+    ]);
+    let (_, log) = crate::word_log::capture(async {
+        split(dir.path(), [json(&[said(1_000, 1_300)]), pieces.clone()]).await
+    })
+    .await;
+    assert_eq!(log.collapsed(), [(260_000, 264_000)]);
+
+    let (_, log) = crate::word_log::capture(async {
+        let (_, first) = crate::word_log::capture(async { parse_whisper_json(&pieces, false) }).await;
+        crate::word_log::heard(first, 0, &[]);
+        let better = parse_whisper_json(&json(&[said(5_000, 5_600)]), false).unwrap();
+        crate::word_log::redecoded(Default::default(), 0, &better.segments);
+    })
+    .await;
+    assert!(log.collapsed().is_empty(), "{:?}", log.collapsed());
+}
