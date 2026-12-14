@@ -234,6 +234,14 @@
       "what": "Los archivos temporales de esta grabación ya no están.",
       "hint": "El trabajo empieza desde el principio."
     },
+    "recordNotFound": {
+      "what": "Este registro guardado ya no existe.",
+      "hint": "Vuelve a procesar el archivo o el enlace para guardarlo otra vez."
+    },
+    "recordsUnavailable": {
+      "what": "No se pudieron abrir los registros guardados.",
+      "hint": "No se ha borrado nada. Reinicia el programa e inténtalo otra vez."
+    },
     "releaseFailed": {
       "hint": "Cierra lo que retiene los archivos e inténtalo otra vez."
     },

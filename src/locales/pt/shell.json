@@ -234,6 +234,14 @@
       "what": "Os arquivos temporários desta gravação sumiram.",
       "hint": "O trabalho começa do início."
     },
+    "recordNotFound": {
+      "what": "Este registo guardado já não existe.",
+      "hint": "Processe novamente o ficheiro ou a ligação para o guardar outra vez."
+    },
+    "recordsUnavailable": {
+      "what": "Não foi possível abrir os registos guardados.",
+      "hint": "Nada foi apagado. Reinicie o programa e tente outra vez."
+    },
     "releaseFailed": {
       "hint": "Feche o que está segurando os arquivos e tente mais uma vez."
     },

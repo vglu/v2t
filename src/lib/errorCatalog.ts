@@ -62,6 +62,8 @@ export const ERROR_CATALOG = {
   },
   resultUnreadable: { action: "retry", keys: { what: "shell:result.problem.failed" } },
   workFilesGone: { action: "retry" },
+  recordNotFound: { action: "retry" },
+  recordsUnavailable: { action: "retry" },
   releaseFailed: { action: "retry", keys: { what: "queue:error.release_failed" } },
   settingsUnread: {
     action: "reload",
@@ -123,6 +125,8 @@ export const DOWNLOAD_KIND_CODE: Record<string, ErrorCode> = {
 
 /** The codes Rust puts in front of a refusal to show a file. */
 export const REFUSAL_CODE: Record<string, ErrorCode> = {
+  "record-not-found": "recordNotFound",
+  "records-unavailable": "recordsUnavailable",
   "transcript-missing": "fileGone",
   "transcript-too-large": "resultUnreadable",
   "transcript-not-utf8": "resultUnreadable",
