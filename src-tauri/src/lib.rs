@@ -120,6 +120,7 @@ mod whisper_build_workflow_tests;
 mod release_workflow_tests;
 mod whisper_catalog;
 mod whisper_local;
+mod word_log;
 mod net_pacing;
 mod hardening;
 #[cfg(test)]

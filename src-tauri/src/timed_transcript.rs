@@ -464,12 +464,14 @@ fn cue_from_words(words: &[TimedWord]) -> TimedSegment {
             None
         }
     };
-    TimedSegment {
+    let cue = TimedSegment {
         start_ms,
         end_ms,
         text,
         speaker,
-    }
+    };
+    crate::word_log::note(&cue, words);
+    cue
 }
 
 fn escape_cue_payload(text: &str) -> String {
