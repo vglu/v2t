@@ -74,7 +74,7 @@ fn words(text: &str) -> HashSet<String> {
 
 /// Whether a WebVTT says what the text says: four words of five, both ways.
 /// A file that only shares the name (other subtitles, another take) does not.
-fn is_pair_of(vtt: &str, text: &str) -> bool {
+pub(crate) fn is_pair_of(vtt: &str, text: &str) -> bool {
     let mut in_cue = false;
     let mut said = String::new();
     for line in vtt.lines() {

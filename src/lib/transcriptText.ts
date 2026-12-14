@@ -33,7 +33,7 @@ export async function readRecordText(
 }
 
 /** About a screenful of reading. */
-const PARAGRAPH = 600;
+export const PARAGRAPH = 600;
 /** `Name: …` or `[SPEAKER_00] …` starts a paragraph of its own. */
 const SPEAKER = /^(\[|[^\s:.!?][^:.!?]{0,30}:\s)/;
 

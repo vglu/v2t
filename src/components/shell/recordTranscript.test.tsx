@@ -20,6 +20,7 @@ function record(count: number, speakers = 0, extra: Partial<RecordDoc> = {}): Re
   return {
     id: "rec-1",
     title: "Spring market planning",
+    madeBy: "local",
     hasTimes: true,
     durationMs: count * 60_000,
     speakers: Array.from({ length: speakers }, (_, i) => ({ id: i + 1, name: null, ordinal: i + 1 })),
@@ -426,6 +427,64 @@ describe("Ctrl+F on a record", () => {
       fireEvent.keyDown(document.body, { key: "f", code: "KeyF", ctrlKey: true, altKey: true }),
     ).toBe(true);
     expect(find()).not.toHaveFocus();
+  });
+});
+
+/** Card 148: a text made before 3.0 that had no times. */
+describe("an old record without phrase times", () => {
+  const NOTE = "No phrase times. Make again to get times, the player and speakers.";
+  const old = (text: string, extra: Partial<RecordDoc> = {}): RecordDoc => ({
+    ...record(1),
+    madeBy: "imported",
+    hasTimes: false,
+    durationMs: null,
+    phrases: [{ id: 1, kind: "speech", startMs: null, endMs: null, text, speakerId: null }],
+    paragraphs: [{ phraseIds: [1], speakerId: null, startMs: null, endMs: null }],
+    ...extra,
+  });
+  const shown = () => [...sheet().querySelectorAll("p")].map((p) => p.textContent);
+
+  it("says why there are no times and offers none", async () => {
+    doc = old("Just the words.");
+    await open();
+
+    expect(screen.getByText(NOTE)).toBeInTheDocument();
+    expect(sheet()).toHaveTextContent("Just the words.");
+    expect(sheet()).not.toHaveTextContent("[00:");
+    expect(screen.queryByRole("checkbox", { name: "Copy with times" })).toBeNull();
+  });
+
+  it("says nothing of it for a new record, or for a picture", async () => {
+    doc = old("Just the words.", { madeBy: "cloud" });
+    await open();
+    expect(screen.queryByText(NOTE)).toBeNull();
+    cleanup();
+
+    doc = old("Read from a scan.");
+    stored = [row("first", "done", "done", { transcriptPath: PATH, source: "C:\\scan.pdf" })];
+    await open();
+    expect(screen.queryByText(NOTE)).toBeNull();
+  });
+
+  it("keeps the lines of the file and breaks a very long one at a sentence", async () => {
+    const sentence = `${"word ".repeat(60).trim()}. `;
+    doc = old(`[SPEAKER 1]: hello\r\n[SPEAKER 2]: hi\n${sentence.repeat(5).trim()}`);
+    await open();
+
+    const paragraphs = shown();
+    expect(paragraphs.slice(0, 2)).toEqual(["[SPEAKER 1]: hello", "[SPEAKER 2]: hi"]);
+    expect(paragraphs).toHaveLength(5);
+    expect(paragraphs.slice(2).join(" ")).toBe(sentence.repeat(5).trim());
+  });
+
+  it("finds words in a text shown that way", async () => {
+    doc = old("First line\nsecond line with a needle.");
+    await open();
+
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "needle" } });
+    await settle();
+
+    expect(sheet().querySelector("mark.cur")?.textContent).toBe("needle");
   });
 });
 

@@ -1,7 +1,12 @@
 /** The finished text itself and what to do with it (card 98). */
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { sendLines, serviceLabel, type ServiceLabel } from "../../lib/addInput";
+import {
+  isImageOrDocument,
+  sendLines,
+  serviceLabel,
+  type ServiceLabel,
+} from "../../lib/addInput";
 import { paragraphAt } from "../../lib/briefResult";
 import { LazyBoundary, RecordTranscript } from "../../lazyScreens";
 import {
@@ -434,6 +439,12 @@ export function ResultText({
       {found?.unavailable ? (
         <p className="record-note record-partial" role="status">
           {t("errors.recordsUnavailable.what")} {t("errors.recordsUnavailable.hint")}
+        </p>
+      ) : null}
+      {/* A picture or a document has nothing to hear: no times to promise. */}
+      {record && !record.hasTimes && record.madeBy === "imported" && !isImageOrDocument(item.source) ? (
+        <p className="record-note" data-testid="text-no-times">
+          {t("result.no_times")}
         </p>
       ) : null}
       {record ? (

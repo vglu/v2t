@@ -1,4 +1,5 @@
 /** Pure layout of a record for its screen: paragraphs, search and who spoke when. */
+import { PARAGRAPH } from "../transcriptText";
 import type { RecordDoc, RecordParagraph, RecordPhrase } from "./record";
 
 export type Span = { phrase: RecordPhrase; from: number };
@@ -27,6 +28,24 @@ export function blocks(doc: RecordDoc): Block[] {
     }
     return { id: paragraph.phraseIds[0], paragraph, text, spans };
   });
+}
+
+/** Where a text without times breaks into paragraphs on screen, as places of
+ * `text`: at its lines, and a very long line at a sentence end. */
+export function readingRanges(text: string): Array<[number, number]> {
+  const out: Array<[number, number]> = [];
+  for (const line of text.matchAll(/[^\r\n]+/g)) {
+    let from = line.index;
+    for (const end of line[0].matchAll(/[.!?…。]\s+/g)) {
+      const after = line.index + end.index + 1;
+      if (after - from < PARAGRAPH) continue;
+      out.push([from, after]);
+      from = line.index + end.index + end[0].length;
+    }
+    const rest = line.index + line[0].length;
+    if (text.slice(from, rest).trim()) out.push([from, rest]);
+  }
+  return out;
 }
 
 export type Match = { block: number; from: number; to: number };

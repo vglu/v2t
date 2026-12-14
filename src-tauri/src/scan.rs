@@ -8,7 +8,7 @@ const MEDIA_EXTENSIONS: &[&str] = &[
     "aac", "wma",
 ];
 
-fn is_media_file(path: &Path) -> bool {
+pub(crate) fn is_media_file(path: &Path) -> bool {
     path.file_name()
         .and_then(|n| n.to_str())
         .and_then(|name| Path::new(name).extension())

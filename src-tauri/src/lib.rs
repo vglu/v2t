@@ -81,6 +81,7 @@ mod queue_keep_rows_tests;
 mod queue_persist;
 #[cfg(test)]
 mod queue_state_tests;
+mod record_import;
 mod record_store;
 mod record_text;
 #[cfg(test)]
@@ -787,12 +788,15 @@ async fn read_record_text(
 /// The transcript the stored row of `item_id` names. The row may not be saved
 /// yet, or the queue not readable: then only the results folder allows a file.
 fn stored_transcript(app: tauri::AppHandle, item_id: &str) -> Option<String> {
+    stored_row(app, item_id).and_then(|row| row["transcriptPath"].as_str().map(str::to_string))
+}
+
+fn stored_row(app: tauri::AppHandle, item_id: &str) -> Option<JsonValue> {
     load_ui_queue_state(app).ok().and_then(|state| {
         state
             .items
-            .iter()
+            .into_iter()
             .find(|item| item["id"].as_str() == Some(item_id))
-            .and_then(|item| item["transcriptPath"].as_str().map(str::to_string))
     })
 }
 
@@ -830,19 +834,18 @@ async fn open_record_for_item(
     track: u32,
     path: Option<String>,
 ) -> Result<Option<String>, String> {
-    let results = settings::load(&app)?.output_dir;
-    let stored = stored_transcript(app, &item_id);
-    with_records(records.inner().clone(), move |store| {
-        record_store::record_to_show(
-            store,
-            &item_id,
-            track,
-            path.as_deref(),
-            results.as_deref(),
-            stored.as_deref(),
-        )
-    })
-    .await
+    let settings = settings::load(&app)?;
+    // The probe of the source of a text made before 3.0.
+    let ffprobe = deps::resolve_tool_path(settings.ffmpeg_path.as_deref(), "ffprobe");
+    let row = stored_row(app, &item_id);
+    let ask = record_import::Ask {
+        item_id,
+        track,
+        path,
+        results: settings.output_dir,
+        row,
+    };
+    record_import::record_for_item(records.inner().clone(), ask, ffprobe).await
 }
 
 #[tauri::command]

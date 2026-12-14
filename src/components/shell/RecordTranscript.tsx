@@ -23,6 +23,7 @@ import {
   findMatches,
   lanes,
   type Match,
+  readingRanges,
 } from "../../lib/record/layout";
 import type { RecordDoc } from "../../lib/record/record";
 import type { Jump } from "./ResultText";
@@ -91,16 +92,30 @@ const Paragraph = memo(function Paragraph({ block, speaker, tone, found, current
         {start === null ? null : <span className="rt-time">[{clock(start)}]</span>}
         {speaker ? <strong className={`rt-tone-${tone}`}>{speaker}</strong> : null}
       </div>
-      {runs.map((run) => (
-        <p key={run[0].phrase.id} className={run[0].phrase.kind === "lost" ? "rt-lost" : undefined}>
-          {run.map(({ phrase, from }, i) => (
-            <span key={phrase.id}>
-              {i > 0 ? marked(" ", from - 1, found ?? [], current) : null}
-              {found ? marked(phrase.text, from, found, current) : phrase.text}
-            </span>
+      {/* A text without times is a paragraph of the file: its lines are kept. */}
+      {start === null
+        ? block.spans.flatMap(({ phrase, from }) =>
+            readingRanges(phrase.text).map(([a, b]) => (
+              <p key={`${phrase.id}:${a}`}>
+                {found
+                  ? marked(phrase.text.slice(a, b), from + a, found, current)
+                  : phrase.text.slice(a, b)}
+              </p>
+            )),
+          )
+        : runs.map((run) => (
+            <p
+              key={run[0].phrase.id}
+              className={run[0].phrase.kind === "lost" ? "rt-lost" : undefined}
+            >
+              {run.map(({ phrase, from }, i) => (
+                <span key={phrase.id}>
+                  {i > 0 ? marked(" ", from - 1, found ?? [], current) : null}
+                  {found ? marked(phrase.text, from, found, current) : phrase.text}
+                </span>
+              ))}
+            </p>
           ))}
-        </p>
-      ))}
     </div>
   );
 });

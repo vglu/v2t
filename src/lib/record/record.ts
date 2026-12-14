@@ -25,6 +25,8 @@ export type RecordParagraph = {
 export type RecordDoc = {
   id: string;
   title: string;
+  /** "local", "cloud", "subtitles", or "imported" from the files of an earlier run. */
+  madeBy: string;
   hasTimes: boolean;
   durationMs: number | null;
   speakers: RecordSpeaker[];
