@@ -10,6 +10,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::*;
 use crate::audio_save::SystemFfmpeg;
+use crate::net_pacing::{HostGate, PacingConfig, PacingOutcome};
 use crate::progress::{JobEvent, ProgressSink};
 use crate::record_store::{db_path, MadeBy, NewRecord, SourceKindOfRecord, VoicesFrom};
 use crate::transcript_cleanup::{RecordCue, RecordCues};
@@ -329,4 +330,139 @@ async fn a_slow_or_stopped_download_is_given_up() {
         assert!(lines.contains(said), "{lines}");
     }
     assert_eq!(env.media_rows(), 0);
+}
+
+/// A yt-dlp that is told to go away by the site, and counts how often it was asked.
+fn refusing_yt_dlp(dir: &Path, said: &str) -> PathBuf {
+    #[cfg(windows)]
+    let (name, script) = (
+        "refused.cmd",
+        format!("@echo off\r\n>>\"%~dp0asked.txt\" echo asked\r\n>&2 echo {said}\r\nexit /b 1\r\n"),
+    );
+    #[cfg(unix)]
+    let (name, script) = (
+        "refused",
+        format!("#!/bin/sh\necho asked >> \"$(dirname \"$0\")/asked.txt\"\necho \"{said}\" >&2\nexit 1\n"),
+    );
+    let path = dir.join(name);
+    fs::write(&path, script).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    path
+}
+
+fn asked(env: &Env) -> usize {
+    fs::read_to_string(env.dir.path().join("asked.txt")).map_or(0, |t| t.lines().count())
+}
+
+fn pacing() -> PacingConfig {
+    PacingConfig {
+        min_interval: Duration::ZERO,
+        jitter: Duration::ZERO,
+        cooldown_on_429: Duration::from_secs(600),
+        backoff_base: Duration::from_secs(1),
+        backoff_max: Duration::from_secs(600),
+        max_attempts: 3,
+    }
+}
+
+async fn ask(env: &Env, id: &str, yt: &Path, url: &str, gate: &HostGate, limit: Duration) {
+    let pacing = pacing();
+    let link = Link {
+        yt_dlp: yt,
+        url,
+        cookies: None,
+        js: None,
+        config_files: YtDlpConfigFiles::Ignore,
+        gate: Some(gate),
+        pacing: Some(&pacing),
+    };
+    keep_from_link(
+        &env.records,
+        &env.sink(),
+        "row-1",
+        id,
+        link,
+        Some(Path::new("ffmpeg-not-reached")),
+        &CancellationToken::new(),
+        limit,
+    )
+    .await;
+}
+
+/// The optional download makes nothing worse for later jobs: no cooldown of the
+/// host, and after a refusal it does not ask that host again.
+#[tokio::test]
+async fn a_refused_audio_download_is_not_repeated_and_costs_the_host_nothing() {
+    for said in [
+        "ERROR: HTTP Error 429: Too Many Requests",
+        "ERROR: Sign in to confirm you are not a bot",
+    ] {
+        let env = Env::new();
+        let id = env.record();
+        let yt = refusing_yt_dlp(env.dir.path(), said);
+        let gate = HostGate::new();
+
+        ask(
+            &env,
+            &id,
+            &yt,
+            "https://www.youtube.com/watch?v=a",
+            &gate,
+            DOWNLOAD_LIMIT,
+        )
+        .await;
+        assert_eq!(asked(&env), 1, "{}", env.lines());
+        // A later job of this host is not held back.
+        let cancel = CancellationToken::new();
+        let cfg = pacing();
+        let next = gate.acquire("youtube.com", &cfg, &cancel);
+        assert!(
+            tokio::time::timeout(Duration::from_secs(1), next)
+                .await
+                .is_ok(),
+            "{said}"
+        );
+
+        ask(&env, &id, &yt, "https://youtu.be/b", &gate, DOWNLOAD_LIMIT).await;
+        assert_eq!(asked(&env), 1, "{}", env.lines());
+        let lines = env.lines();
+        assert!(lines.contains("not asked: youtube.com refused"), "{lines}");
+
+        ask(&env, &id, &yt, "https://vimeo.com/1", &gate, DOWNLOAD_LIMIT).await;
+        assert_eq!(asked(&env), 2, "another host is still asked");
+    }
+}
+
+/// A cooldown another request earned is still waited out.
+#[tokio::test]
+async fn the_audio_download_waits_for_the_gate() {
+    let env = Env::new();
+    let id = env.record();
+    let yt = refusing_yt_dlp(env.dir.path(), "ERROR: nothing");
+    let gate = HostGate::new();
+    gate.report("youtube.com", PacingOutcome::RateLimited, &pacing());
+
+    let url = "https://www.youtube.com/watch?v=a";
+    ask(&env, &id, &yt, url, &gate, Duration::from_millis(300)).await;
+
+    assert_eq!(asked(&env), 0, "{}", env.lines());
+}
+
+/// Without an audio-only stream the smallest one with sound is taken, not the
+/// biggest video.
+#[test]
+fn the_audio_request_never_asks_for_the_best_video() {
+    let args = crate::pipeline::build_yt_dlp_record_audio_args(
+        "https://example.com/v",
+        "audio.%(ext)s",
+        None,
+        None,
+        YtDlpConfigFiles::Ignore,
+    );
+    let at = args.iter().position(|a| a == "-f").unwrap();
+    assert_eq!(args[at + 1], "ba/wa*/w");
 }

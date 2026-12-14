@@ -10,14 +10,15 @@ use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
 use crate::audio_save::{FfmpegRun, SystemFfmpeg};
-use crate::net_pacing::{HostGate, PacingConfig};
+use crate::net_pacing::{extract_host, HostGate, PacingConfig};
 use crate::pipeline::{
-    build_yt_dlp_record_audio_args, emit_pipeline_text, format_yt_dlp_fail, run_yt_dlp_maybe_paced,
+    build_yt_dlp_record_audio_args, emit_pipeline_text, format_yt_dlp_fail, run_yt_dlp_streaming,
     yt_dlp_cookie_db_failure,
 };
 use crate::progress::SinkHandle;
 use crate::record_store::Records;
 use crate::yt_dlp_args::YtDlpConfigFiles;
+use crate::yt_dlp_error::{classify, DownloadFailureKind};
 
 const DOWNLOAD_HEARTBEAT: Duration = Duration::from_secs(120);
 
@@ -123,6 +124,14 @@ pub(crate) async fn keep_from_link(
     let Some(ffmpeg) = ffmpeg else {
         return not_saved(sink, job_id, "ffmpeg not found");
     };
+    let host = extract_host(link.url);
+    if let Some(said) = link.gate.and_then(|gate| gate.optional_refused(&host)) {
+        let reason = format!(
+            "not asked: {host} refused an earlier audio download [{said}]; \
+             skipped until the app is restarted"
+        );
+        return not_saved(sink, job_id, &reason);
+    }
     // Removed on drop; the start-up cleanup takes what a crash leaves.
     let dir = match tempfile::Builder::new().prefix("v2t-subs-").tempdir() {
         Ok(dir) => dir,
@@ -171,11 +180,14 @@ async fn download(
     let ask = |cookies| {
         build_yt_dlp_record_audio_args(link.url, &template, link.js, cookies, link.config_files)
     };
-    let run = |args| async move {
-        run_yt_dlp_maybe_paced(
-            link.gate,
-            link.pacing,
-            link.url,
+    let host = &extract_host(link.url);
+    // The gate is waited for, but the result of this optional request is not
+    // reported to it: a refusal must not slow down the jobs that follow.
+    let run = |args: crate::yt_dlp_args::YtDlpArgs| async move {
+        if let (Some(gate), Some(pacing)) = (link.gate, link.pacing) {
+            gate.acquire(host, pacing, cancel).await?;
+        }
+        run_yt_dlp_streaming(
             link.yt_dlp,
             &args,
             DOWNLOAD_HEARTBEAT,
@@ -190,10 +202,21 @@ async fn download(
         out = run(ask(None)).await?;
     }
     if !out.status.success() {
-        return Err(format_yt_dlp_fail(
-            out.status.code().unwrap_or(-1),
-            &out.stderr,
-        ));
+        let failed = format_yt_dlp_fail(out.status.code().unwrap_or(-1), &out.stderr);
+        let kind = classify(&out.stderr);
+        if let (
+            Some(gate),
+            DownloadFailureKind::RateLimited
+            | DownloadFailureKind::BotCheck
+            | DownloadFailureKind::IpBlocked,
+        ) = (link.gate, &kind)
+        {
+            gate.refuse_optional(host, kind.label());
+            return Err(format!(
+                "{failed}\nAudio downloads from {host} are skipped until the app is restarted."
+            ));
+        }
+        return Err(failed);
     }
     fs::read_dir(dir)
         .map_err(|e| e.to_string())?

@@ -210,8 +210,12 @@ pub(crate) fn build_yt_dlp_download_args(
     YtDlpArgs::for_source(args, config_files, source)
 }
 
+/// The best audio-only stream; without one the smallest that has sound (`ba/b`
+/// would take the biggest video).
+const YT_DLP_RECORD_AUDIO_FORMAT: &str = "ba/wa*/w";
+
 /// Arguments of the request for the sound of a link whose text came from site
-/// subtitles (card 150): the best audio, one video, no postprocessing.
+/// subtitles (card 150): one video, no postprocessing.
 pub(crate) fn build_yt_dlp_record_audio_args(
     url: &str,
     template: &str,
@@ -230,7 +234,7 @@ pub(crate) fn build_yt_dlp_record_audio_args(
             "--no-mtime",
             "--no-playlist",
             "-f",
-            YT_DLP_RETRY_BEST_AUDIO_FORMAT,
+            YT_DLP_RECORD_AUDIO_FORMAT,
             "-o",
             template,
         ]

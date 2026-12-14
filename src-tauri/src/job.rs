@@ -2159,9 +2159,10 @@ stop the queue for several hours, or try VPN / another network.",
         &probe,
     );
     let _ = fs::remove_dir_all(&work_dir);
-    let (outcome, record) = outcome?;
+    let (outcome, written) = outcome?;
     // Subtitles come without sound: fetch it for the record that was just made
     // (owner decision 14.12). The text is written, so nothing here fails the job.
+    let record = written.as_ref().and_then(Option::as_ref);
     if let (Some(records), Some(record)) = (law.records(), record) {
         let ffmpeg = deps::resolve_tool_path(settings.ffmpeg_path.as_deref(), "ffmpeg");
         let link = record_audio::Link {
@@ -2177,13 +2178,17 @@ stop the queue for several hours, or try VPN / another network.",
             records,
             sink,
             job_id,
-            &record,
+            record,
             link,
             ffmpeg.as_deref(),
             cancel,
             record_audio::DOWNLOAD_LIMIT,
         )
         .await;
+    }
+    // Not for an "already done" result: that one has said so itself.
+    if let (Some(_), ProcessQueueItemOutcome::Done { summary, .. }) = (&written, &outcome) {
+        emit_progress(sink, job_id, "done", summary);
     }
     Ok(Some(outcome))
 }
@@ -2205,8 +2210,9 @@ fn publish_subs_result(
     srt_path: &Path,
     lang: &str,
     probe: &subs::SubsProbe,
-    // The second value: the record made for this result, when one was.
-) -> Result<(ProcessQueueItemOutcome, Option<String>), String> {
+    // The second value: `None` when the result was already there, else the
+    // record made for what was written, when one was.
+) -> Result<(ProcessQueueItemOutcome, Option<Option<String>>), String> {
     let track = 1u32;
     let (filename, srt_filename) =
         subs_file_names(settings, display_label, date, job_index, source);
@@ -2325,14 +2331,14 @@ fn publish_subs_result(
         .ok_or("Transcript path UTF-8")?
         .to_string();
 
+    // "done" is said by the caller, after the last step of the job.
     let summary = format!("Saved (subs {lang}): {transcript_path}");
-    emit_progress(sink, job_id, "done", &summary);
 
     let done = ProcessQueueItemOutcome::Done {
         transcript_path,
         summary,
     };
-    Ok((done, record))
+    Ok((done, Some(record)))
 }
 
 /// Template names of the subtitle transcript and of its optional `.srt` copy.
