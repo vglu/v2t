@@ -74,5 +74,16 @@
       "hint_ok": "Zapisano w bezpiecznym magazynie systemu — usługa online gotowa.",
       "hint_missing": "Brak — dodaj swój klucz w ustawieniach (nie jest używany z lokalnym Whisper)."
     }
+  },
+  "go_to_field": "Przejdź do pola",
+  "go_to_components": "Otwórz komponenty",
+  "component_name": {
+    "yt-dlp": "Pobieranie z linków",
+    "deno": "Pomocnik dla YouTube",
+    "ffmpeg": "Praca z dźwiękiem i obrazem",
+    "whisper-cli": "Zamiana na tekst na tym komputerze",
+    "whisper-cli-vulkan": "Zamiana na tekst na tym komputerze, na karcie graficznej (Vulkan)",
+    "silero-vad": "Szukanie mowy w nagraniu",
+    "model": "Model mowy"
   }
 }

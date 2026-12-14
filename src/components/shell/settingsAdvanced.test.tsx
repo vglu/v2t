@@ -6,6 +6,7 @@ import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../../App";
+import readiness from "../../locales/en/readiness.json";
 import en from "../../locales/en/settings.json";
 import ru from "../../locales/ru/settings.json";
 import uk from "../../locales/uk/settings.json";
@@ -416,7 +417,6 @@ describe("the groups", () => {
 // ── Notes of QA and of two personas ─────────────────────────────────────────
 
 const more = en.screen as unknown as {
-  go_to_field: string;
   result_blog: string;
   mode_hint: Words;
   doc_mode: Words;
@@ -425,7 +425,7 @@ const more = en.screen as unknown as {
 };
 
 const goButton = (key: string) =>
-  within(setting(key)).getByRole("button", { name: more.go_to_field });
+  within(setting(key)).getByRole("button", { name: readiness.go_to_field });
 
 describe("pauses are stored in milliseconds and shown in seconds", () => {
   it.each([
@@ -542,7 +542,7 @@ describe("the setup notice on the settings screen", () => {
     await settle();
     await click(screen.getByTestId("open-preferences-header"));
     const button = screen.getByTestId("readiness-open-settings");
-    expect(button).toHaveTextContent(more.go_to_field);
+    expect(button).toHaveTextContent(readiness.go_to_field);
     expect(screen.getByTestId("readiness-panel").querySelector("summary")).toHaveTextContent(
       /^Details$/,
     );

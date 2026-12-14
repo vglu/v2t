@@ -122,6 +122,8 @@ export function ComponentsSection({
 }: Props) {
   const { t, i18n } = useTranslation("settings");
   const { t: tQueue } = useTranslation("queue");
+  // The names are also said by the readiness line, so they live with it.
+  const { t: tReady } = useTranslation("readiness");
   const titleId = useId();
   const taskNoteId = useId();
   const runNoteId = useId();
@@ -349,7 +351,7 @@ export function ComponentsSection({
 
   const plainHead = (id: Named) => (
     <div className="component-name">
-      <span>{t(`components.name.${id}`)}</span>
+      <span>{tReady(`component_name.${id}`)}</span>
       <small>{TECHNICAL[id]}</small>
       {id === "deno" ? <small>{t("components.only_youtube")}</small> : null}
     </div>
@@ -358,7 +360,7 @@ export function ComponentsSection({
   const componentRow = (c: ComponentStatus) => {
     const key = keyOf("component", c.name);
     const id = c.name as Named;
-    const name = t(`components.name.${id}`);
+    const name = tReady(`component_name.${id}`);
     const operation = running[key];
     const downloading = operation === "download";
     const state = componentState(c, windows);
@@ -443,10 +445,10 @@ export function ComponentsSection({
   /** whisper-cli of the manifest; without it (a platform with no build) the row below says why. */
   const speechBuilds = SPEECH.flatMap((name) => components.filter((c) => c.name === name));
   const cliState = !deps?.whisperCliFound ? "unavailable" : settings.whisperCliPath ? "manual" : "ready";
-  const cliName = t("components.name.whisper-cli");
+  const cliName = tReady("component_name.whisper-cli");
 
   const modelName = (m: ModelStatus) => {
-    if (m.id === VAD_ID) return t("components.name.silero-vad");
+    if (m.id === VAD_ID) return tReady("component_name.silero-vad");
     const purpose = purposeKey(m.purposeKey);
     return purpose ? t(purpose) : m.fileName;
   };
@@ -566,7 +568,7 @@ export function ComponentsSection({
 
   const nameOfKey = (key: string) => {
     const [kind, id] = key.split(":");
-    if (kind === "component") return t(`components.name.${id as Named}`);
+    if (kind === "component") return tReady(`component_name.${id as Named}`);
     const model = models.find((m) => m.id === id);
     return model ? modelName(model) : id;
   };

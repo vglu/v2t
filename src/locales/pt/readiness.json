@@ -74,5 +74,16 @@
       "hint_ok": "Guardada no cofre seguro do sistema — serviço online pronto.",
       "hint_missing": "Ausente — adicione a sua chave nas Configurações (não é usada com o Whisper local)."
     }
+  },
+  "go_to_field": "Ir ao campo",
+  "go_to_components": "Abrir componentes",
+  "component_name": {
+    "yt-dlp": "Download por links",
+    "deno": "Ajudante para o YouTube",
+    "ffmpeg": "Trabalho com som e vídeo",
+    "whisper-cli": "Conversão em texto neste computador",
+    "whisper-cli-vulkan": "Conversão em texto neste computador, na placa de vídeo (Vulkan)",
+    "silero-vad": "Busca de voz em uma gravação",
+    "model": "Modelo de voz"
   }
 }

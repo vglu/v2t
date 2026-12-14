@@ -74,7 +74,7 @@ export async function withLazyNamespaces<T>(
 }
 
 export const SettingsScreen = preloadable(() =>
-  import("./components/shell/SettingsScreen").then((m) => m.SettingsScreen),
+  withLazyNamespaces(import("./components/shell/SettingsScreen")).then((m) => m.SettingsScreen),
 );
 
 // The help catalog comes with the help chunk, so the sheet never shows raw keys.

@@ -349,7 +349,6 @@
       "summaryAddress": "Harán falta la dirección y el modelo del servicio de resúmenes si activas los resúmenes.",
       "summaryService": "Hará falta un servicio de resúmenes si activas los resúmenes."
     },
-    "go_to_field": "Ir al campo",
     "more": "Más",
     "mode_hint": {
       "local": "El sonido no sale de este ordenador.",
@@ -365,7 +364,6 @@
       "fdd": "Un documento de diseño funcional: reglas de negocio, términos y fórmulas."
     },
     "result_blog": "Para un blog suele bastar el texto; lo demás, como prefieras.",
-    "go_to_components": "Abrir componentes",
     "model_in_components": "La misma elección está en «Componentes», con tamaños y descargas.",
     "gpu": {
       "nvidia": "Se encontró la tarjeta de vídeo: {{name}}. «Automático» la usará, así el texto llega antes.",
@@ -445,14 +443,6 @@
       "sound": "Procesamiento de sonido",
       "speech": "Voz a texto",
       "models": "Modelos de conversión a texto"
-    },
-    "name": {
-      "yt-dlp": "Descarga desde enlaces",
-      "deno": "Ayudante para YouTube",
-      "ffmpeg": "Trabajo con sonido y vídeo",
-      "whisper-cli": "Conversión a texto en este ordenador",
-      "whisper-cli-vulkan": "Conversión a texto en este ordenador, con la tarjeta gráfica (Vulkan)",
-      "silero-vad": "Búsqueda de voz en una grabación"
     },
     "state": {
       "ready": "Instalado",

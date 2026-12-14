@@ -74,5 +74,16 @@
       "hint_ok": "Enregistrée dans le coffre sécurisé du système — service en ligne prêt.",
       "hint_missing": "Manquante — ajoutez votre clé dans les réglages (inutile pour Whisper local)."
     }
+  },
+  "go_to_field": "Aller au champ",
+  "go_to_components": "Ouvrir les composants",
+  "component_name": {
+    "yt-dlp": "Téléchargement depuis des liens",
+    "deno": "Assistant pour YouTube",
+    "ffmpeg": "Travail avec le son et la vidéo",
+    "whisper-cli": "Conversion en texte sur cet ordinateur",
+    "whisper-cli-vulkan": "Conversion en texte sur cet ordinateur, avec la carte graphique (Vulkan)",
+    "silero-vad": "Recherche de voix dans un enregistrement",
+    "model": "Modèle de voix"
   }
 }

@@ -46,7 +46,6 @@ export function ReadinessPanel({
   downloads: manager,
 }: Props) {
   const { t } = useTranslation("readiness");
-  const { t: tSettings } = useTranslation("settings");
   const toolsUnknown = report === null;
   const ffmpegOk = report?.ffmpegFound ?? false;
   const ytDlpOk = report?.ytDlpFound ?? false;
@@ -222,9 +221,9 @@ export function ReadinessPanel({
   const action = !onGoToField
     ? { label: t("open_settings_btn"), run: () => onOpenPreferences(fixTarget()) }
     : field
-      ? { label: tSettings("screen.go_to_field"), run: () => onGoToField(field) }
+      ? { label: t("go_to_field"), run: () => onGoToField(field) }
       : {
-          label: downloads ? tSettings("screen.go_to_components") : t("open_settings_btn"),
+          label: downloads ? t("go_to_components") : t("open_settings_btn"),
           run: () => onOpenPreferences(fixTarget()),
         };
 
@@ -234,9 +233,9 @@ export function ReadinessPanel({
     .map(([key]) => {
       const [kind, id] = key.split(":");
       return kind === "model"
-        ? tSettings("catalog.whisperModel.label")
-        : tSettings(
-            `components.name.${id as "yt-dlp" | "deno" | "ffmpeg" | "whisper-cli" | "whisper-cli-vulkan"}`,
+        ? t("component_name.model")
+        : t(
+            `component_name.${id as "yt-dlp" | "deno" | "ffmpeg" | "whisper-cli" | "whisper-cli-vulkan"}`,
           );
     });
   const failed = Object.values(manager?.problems ?? {});

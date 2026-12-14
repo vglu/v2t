@@ -74,5 +74,16 @@
       "hint_ok": "Saved in OS secure storage — cloud transcription ready.",
       "hint_missing": "Missing — add your key in Settings (not used for Local Whisper)."
     }
+  },
+  "go_to_field": "Go to the field",
+  "go_to_components": "Open components",
+  "component_name": {
+    "yt-dlp": "Downloading from links",
+    "deno": "Helper for YouTube",
+    "ffmpeg": "Work with sound and video",
+    "whisper-cli": "Transcription on this computer",
+    "whisper-cli-vulkan": "Transcription on this computer, on the video card (Vulkan)",
+    "silero-vad": "Finding speech in a recording",
+    "model": "Speech model"
   }
 }
