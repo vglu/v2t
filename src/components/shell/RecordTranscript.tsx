@@ -39,6 +39,8 @@ import "./RecordTranscript.css";
 const CHUNK = 20;
 /** From this width the column stands beside the text (as in the stylesheet). */
 const WIDE = 640;
+/** A press on the text waits this long for a second one that selects a word. */
+const PRESS_MS = 300;
 const SCROLL_KEYS = new Set(["PageUp", "PageDown", "Home", "End", "ArrowUp", "ArrowDown"]);
 const PANEL_KEY = "v2t.record.sidePanel";
 
@@ -76,7 +78,12 @@ function marked(text: string, from: number, found: Match[], current: Match | und
 }
 
 /** What the player may play, as the window addresses it. */
-export type Media = { src: string; kind: "audio" | "video" };
+export type Media = {
+  src: string;
+  kind: "audio" | "video";
+  /** The store's own copy, which "Delete audio" removes. */
+  copy: boolean;
+};
 
 type ParagraphProps = {
   player: Player;
@@ -369,11 +376,44 @@ export function RecordTranscript({ doc, jump, toolsSlot, media, playerSlot, onMe
     setFollow(true);
     const at = heard.current;
     if (at) setSpot((before) => ({ ...at, turn: (before?.turn ?? 0) + 1 }));
+    // The button leaves with the press: the keyboard stays with the text.
+    scroller.current?.focus({ preventScroll: true });
   }
 
   // A press on the text plays from there; selecting words to copy does not.
+  const waiting = useRef<number>(undefined);
+  const undo = useRef<() => void>(undefined);
+  const hadSelection = useRef(false);
+  useEffect(() => () => window.clearTimeout(waiting.current), []);
+
+  function playFrom(at: number, id: number, startMs: number) {
+    setFollow(true);
+    // What was pressed is in view already: the change it brings does not scroll.
+    skip.current = id;
+    const back = player.playPhrase(id, startMs);
+    skip.current = undefined;
+    heard.current = { block: at, phrase: id };
+    return back;
+  }
+
+  function onTextMouseDown(event: MouseEvent) {
+    if (event.detail <= 1) hadSelection.current = Boolean(window.getSelection()?.toString());
+  }
+
   function onTextClick(event: MouseEvent<HTMLDivElement>) {
-    if (!playable || window.getSelection()?.toString()) return;
+    if (!playable) return;
+    window.clearTimeout(waiting.current);
+    // The second press of a double click selects a word; a first one that was
+    // already played is taken back.
+    if (event.detail > 1) {
+      undo.current?.();
+      undo.current = undefined;
+      return;
+    }
+    undo.current = undefined;
+    const cleared = hadSelection.current;
+    hadSelection.current = false;
+    if (cleared || window.getSelection()?.toString()) return;
     const target = event.target as Element;
     const para = target.closest<HTMLElement>("[data-block]");
     if (!para) return;
@@ -383,10 +423,16 @@ export function RecordTranscript({ doc, jump, toolsSlot, media, playerSlot, onMe
     const pressed = target.closest<HTMLElement>("[data-phrase]");
     const { phrase } =
       spans.find((span) => span.phrase.id === Number(pressed?.dataset.phrase)) ?? spans[0];
-    if (phrase.startMs === null) return;
-    skip.current = phrase.id;
-    setFollow(true);
-    player.playPhrase(phrase.id, phrase.startMs);
+    const { id, startMs } = phrase;
+    if (startMs === null) return;
+    // A time is a button: there is no word to select.
+    if (target.closest("button")) {
+      playFrom(at, id, startMs);
+      return;
+    }
+    waiting.current = window.setTimeout(() => {
+      if (!window.getSelection()?.toString()) undo.current = playFrom(at, id, startMs);
+    }, PRESS_MS);
   }
 
   // Ctrl+F searches this text: the browser's own search sees only a part of it.
@@ -570,6 +616,7 @@ export function RecordTranscript({ doc, jump, toolsSlot, media, playerSlot, onMe
           ref={scroller}
           className={playable ? "rt-text rt-text--playable" : "rt-text"}
           onClick={onTextClick}
+          onMouseDown={onTextMouseDown}
           data-testid="result-text"
           role="region"
           aria-label={t("result.label")}

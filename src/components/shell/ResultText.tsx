@@ -66,17 +66,23 @@ function useRecordMedia(recordId: string | undefined) {
   const [opened, setOpened] = useState<Opened>();
   const soundOnly = ask.of === recordId && ask.soundOnly;
   const { turn } = ask;
+  // Raised when the sound is let go: an answer asked before then is out of date.
+  const epoch = useRef(0);
   useEffect(() => {
     if (!recordId) return;
     let current = true;
+    const asked = epoch.current;
     const keep = (media: Media | null) => {
-      if (current) setOpened({ of: recordId, media, broken: soundOnly && !media });
+      if (current && asked === epoch.current) {
+        setOpened({ of: recordId, media, broken: soundOnly && !media });
+      }
     };
     void openRecordMedia(recordId, soundOnly)
       .then(async (found) => {
         if (!found) return keep(null);
         const { convertFileSrc } = await import("@tauri-apps/api/core");
-        keep({ src: convertFileSrc(found.path), kind: found.kind });
+        const src = convertFileSrc(found.path);
+        keep({ src, kind: found.kind, copy: found.from === "copy" });
       })
       .catch(() => keep(null));
     return () => {
@@ -92,12 +98,15 @@ function useRecordMedia(recordId: string | undefined) {
     if (soundOnly || !picture) setOpened({ of: recordId, media: null, broken: true });
     else setAsk((before) => ({ of: recordId, turn: before.turn + 1, soundOnly: true }));
   }, [recordId, soundOnly, picture]);
+  // An original plays on: "Delete audio" removes only the store's copy.
+  const original = own?.media?.copy === false;
   /** Before the sound is deleted: the element must not hold it. */
   const release = useCallback(() => {
-    if (!recordId) return () => {};
+    if (!recordId || original) return () => {};
+    epoch.current += 1;
     setOpened({ of: recordId, media: null });
     return () => setAsk((before) => ({ of: recordId, turn: before.turn + 1, soundOnly: false }));
-  }, [recordId]);
+  }, [recordId, original]);
   return { media: own?.media ?? null, broken: Boolean(own?.broken), failed, release };
 }
 

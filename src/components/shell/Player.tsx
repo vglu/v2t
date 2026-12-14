@@ -76,8 +76,12 @@ export function usePlayerKeys(player: Player, on: boolean) {
         event.preventDefault();
         run();
       };
+      // A held key must not flip play and pause; seeking goes on with it.
+      const toggle = () => {
+        if (!event.repeat) player.toggle();
+      };
       if (event.ctrlKey) {
-        if (event.code === "Space") act(player.toggle);
+        if (event.code === "Space") act(toggle);
         return;
       }
       if (event.shiftKey || target.closest(FIELD) || target.closest(ARROWS)) return;
@@ -85,7 +89,7 @@ export function usePlayerKeys(player: Player, on: boolean) {
       // focus stays after a press, it pauses (Enter presses the time).
       const presses = target.closest("button:not(.rt-time), a, summary, input");
       if (event.code === "Space" && presses) return;
-      if (event.code === "Space" || event.code === "KeyK") act(player.toggle);
+      if (event.code === "Space" || event.code === "KeyK") act(toggle);
       else if (event.code === "ArrowLeft") act(() => player.skip(-5));
       else if (event.code === "ArrowRight") act(() => player.skip(5));
       else if (event.code === "KeyJ") act(() => player.skip(-10));

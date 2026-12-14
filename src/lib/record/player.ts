@@ -49,6 +49,9 @@ export function createPlayer(phrases: readonly RecordPhrase[]) {
   // A pressed phrase stays marked while the sound before it plays.
   let pressed: Start | null = null;
   let now: number | null = null;
+  // The source taken from an element that left, to give back if it returns
+  // (React's StrictMode takes a ref away and gives it again).
+  const taken = new WeakMap<HTMLMediaElement, string>();
 
   function update() {
     let next: number | null = null;
@@ -102,6 +105,8 @@ export function createPlayer(phrases: readonly RecordPhrase[]) {
     attach(next: HTMLMediaElement | null) {
       if (!next) return;
       element = next;
+      const source = taken.get(next);
+      if (source && !next.getAttribute("src")) next.setAttribute("src", source);
       next.defaultPlaybackRate = rate;
       next.playbackRate = rate;
       next.addEventListener("play", onPlay);
@@ -111,6 +116,13 @@ export function createPlayer(phrases: readonly RecordPhrase[]) {
         next.pause();
         next.removeEventListener("play", onPlay);
         for (const name of EVENTS) next.removeEventListener(name, update);
+        // An element that left the screen must not keep its file open.
+        const source = next.getAttribute("src");
+        if (source) {
+          taken.set(next, source);
+          next.removeAttribute("src");
+          next.load();
+        }
         if (element === next) element = null;
         update();
       };
@@ -119,11 +131,17 @@ export function createPlayer(phrases: readonly RecordPhrase[]) {
     skip(seconds: number) {
       if (element) seek(element.currentTime + seconds);
     },
-    /** Plays the phrase that starts at `startMs`. */
+    /** Plays the phrase that starts at `startMs`; returns how to take that back. */
     playPhrase(id: number, startMs: number) {
-      if (!element) return;
+      if (!element) return () => {};
+      const from = element.currentTime;
+      const paused = element.paused;
       seek(seekTarget(startMs), { id, ms: startMs });
       play();
+      return () => {
+        seek(from);
+        if (paused) element?.pause();
+      };
     },
     toggle() {
       if (!element) return;

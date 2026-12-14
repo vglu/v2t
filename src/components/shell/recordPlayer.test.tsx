@@ -1,12 +1,14 @@
 /** Card 151: the player of a record. Click the text, hear that place. */
 import { clearMocks, mockConvertFileSrc, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { StrictMode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { row, settings as base } from "../../lib/queueLifecycle/testPorts";
 import type { RecordDoc, RecordMedia } from "../../lib/record/record";
 import type { QueueItem } from "../../types/queue";
 import { processingOf } from "./processing";
 import { QueuePanel } from "../QueuePanel";
+import { RecordTranscript } from "./RecordTranscript";
 
 const settings = { ...base, geminiApiKey: "" };
 const PATH = "C:\\Out\\first.txt";
@@ -44,14 +46,16 @@ const VIDEO: RecordMedia = { path: "C:\\Видео\\созвон.mp4", kind: "vi
 let invoked: Array<{ cmd: string; args: unknown }> = [];
 let stored: QueueItem[] = [];
 let doc: RecordDoc;
-let media: (soundOnly: boolean) => RecordMedia;
+let media: (soundOnly: boolean) => RecordMedia | Promise<RecordMedia>;
 let scrolled: Element[] = [];
 let pauses = 0;
 
 const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 30)));
+/** A press on the text waits to see that it is not the first of two. */
+const waited = () => act(() => new Promise<void>((r) => setTimeout(r, 350)));
 
 const proto = window.HTMLMediaElement.prototype;
-const original = { play: proto.play, pause: proto.pause };
+const original = { play: proto.play, pause: proto.pause, load: proto.load };
 const playing = new WeakSet<HTMLMediaElement>();
 
 beforeEach(() => {
@@ -75,6 +79,7 @@ beforeEach(() => {
     playing.delete(this);
     this.dispatchEvent(new Event("pause"));
   };
+  proto.load = () => {};
   Object.defineProperty(proto, "paused", {
     configurable: true,
     get(this: HTMLMediaElement) {
@@ -101,6 +106,8 @@ afterEach(async () => {
   clearMocks();
   proto.play = original.play;
   proto.pause = original.pause;
+  proto.load = original.load;
+  vi.restoreAllMocks();
 });
 
 async function open() {
@@ -140,12 +147,14 @@ describe("the player of a record", () => {
     await open();
 
     fireEvent.click(phrase(2));
+    await waited();
     expect(player().currentTime).toBe(11.5);
     expect(player().paused).toBe(false);
     // The pressed phrase is the one marked, though its sound is not there yet.
     expect(phrase(2)).toHaveClass("rt-now");
 
     fireEvent.click(phrase(1));
+    await waited();
     expect(player().currentTime).toBe(0);
 
     // The time of a paragraph does the same, also from the keyboard.
@@ -193,6 +202,7 @@ describe("the player of a record", () => {
     expect(player().paused).toBe(false);
     expect(sheet().querySelector(".rt-now")).toBeNull();
     fireEvent.click(phrase(2));
+    await waited();
     expect(player().currentTime).toBe(13);
   });
 
@@ -321,6 +331,129 @@ describe("the player of a record", () => {
     expect(screen.queryByTestId("record-media")).toBeNull();
     await settle();
     expect(screen.queryByRole("button", { name: "Play" })).toBeNull();
+  });
+});
+
+describe("the player, after the review", () => {
+  const selected = (words: string) =>
+    vi.spyOn(window, "getSelection").mockReturnValue({ toString: () => words } as Selection);
+
+  it("does not play on a double click that selects a word", async () => {
+    await open();
+    at(100);
+
+    fireEvent.click(phrase(2), { detail: 1 });
+    fireEvent.click(phrase(2), { detail: 2 });
+    await waited();
+    expect(player().currentTime).toBe(100);
+    expect(player().paused).toBe(true);
+  });
+
+  it("goes back when the second click of a double click comes late", async () => {
+    await open();
+    at(100);
+
+    fireEvent.click(phrase(2), { detail: 1 });
+    await waited();
+    fireEvent.click(phrase(2), { detail: 2 });
+    expect(player().currentTime).toBe(100);
+    expect(player().paused).toBe(true);
+  });
+
+  it("does not play on a click that only clears a selection", async () => {
+    await open();
+    at(100);
+
+    const selection = selected("Phrase");
+    fireEvent.mouseDown(phrase(2), { detail: 1 });
+    selection.mockReturnValue({ toString: () => "" } as Selection);
+    fireEvent.click(phrase(2), { detail: 1 });
+    await waited();
+    expect(player().currentTime).toBe(100);
+    expect(player().paused).toBe(true);
+  });
+
+  it("keeps the focus in the record after Back to current", async () => {
+    await open();
+    fireEvent.click(screen.getByRole("button", { name: "Play" }));
+    at(13);
+    fireEvent.wheel(sheet());
+
+    back()!.focus();
+    fireEvent.click(back()!);
+    expect(sheet()).toHaveFocus();
+  });
+
+  it("does not flip play and pause while a key is held, and still seeks", async () => {
+    await open();
+    at(100);
+
+    key("Space");
+    key("Space", { repeat: true });
+    key("KeyK", { repeat: true });
+    key("Space", { ctrlKey: true, repeat: true });
+    expect(player().paused).toBe(false);
+    key("ArrowRight", { repeat: true });
+    expect(player().currentTime).toBe(105);
+  });
+
+  it("follows again after the phrase being played was pressed", async () => {
+    await open();
+    fireEvent.click(screen.getByRole("button", { name: "Play" }));
+    at(13);
+    fireEvent.click(phrase(2));
+    await waited();
+
+    at(41);
+    scrolled = [];
+    at(13);
+    expect(scrolled[scrolled.length - 1]).toBe(phrase(2));
+  });
+
+  it("keeps the player when the sound is deleted while the original video plays", async () => {
+    doc = record([12_000], { audioBytes: 1_000_000 });
+    media = () => VIDEO;
+    await open();
+    const video = player();
+    fireEvent.click(screen.getByRole("button", { name: "Play" }));
+    pauses = 0;
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete audio" }));
+    expect(player()).toBe(video);
+    await settle();
+    expect(player()).toBe(video);
+    expect(pauses).toBe(0);
+  });
+
+  it("does not bring the deleted sound back with a late answer", async () => {
+    doc = record([12_000], { audioBytes: 1_000_000 });
+    let answer: (media: RecordMedia) => void = () => {};
+    let asked = 0;
+    media = () => {
+      asked += 1;
+      if (asked > 1) throw "record-no-media: this record has nothing to play";
+      return new Promise<RecordMedia>((resolve) => (answer = resolve));
+    };
+    await open();
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete audio" }));
+    await settle();
+    await act(async () => answer(AUDIO));
+    await settle();
+    expect(screen.queryByTestId("record-media")).toBeNull();
+  });
+
+  it("lets the file go when the player leaves the screen, also under StrictMode", () => {
+    const view = render(
+      <StrictMode>
+        <RecordTranscript doc={record([0])} media={{ src: "asset://a.m4a", kind: "audio", copy: true }} />
+      </StrictMode>,
+    );
+    const element = player();
+    expect(element.getAttribute("src")).toBe("asset://a.m4a");
+
+    view.unmount();
+    expect(element.getAttribute("src")).toBeNull();
   });
 });
 
