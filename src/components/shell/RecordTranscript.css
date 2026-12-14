@@ -1,0 +1,184 @@
+/* The text of a stored record (card 146). Loaded with its own chunk. */
+.rt {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  /* It scrolls inside, so only the part near the view has to be drawn. */
+  height: clamp(320px, calc(100vh - 220px), 960px);
+  container-type: inline-size;
+}
+
+.rt-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.rt-find {
+  flex: 1 1 160px;
+  max-width: 320px;
+  min-width: 0;
+}
+
+.rt-count {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.rt-toggle {
+  margin-left: auto;
+}
+
+.rt-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-height: 0;
+}
+
+.rt-side {
+  flex: none;
+  max-height: 96px;
+  padding: var(--space-2) var(--space-3);
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+  background: var(--panel);
+}
+
+.rt-side h3 {
+  margin: 0 0 var(--space-1);
+  font-size: 13px;
+}
+
+.rt-side ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rt-side li {
+  display: grid;
+  grid-template-columns: minmax(0, 7.5em) minmax(0, 1fr) 3em;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 20px;
+  font-size: 12.5px;
+}
+
+.rt-name {
+  overflow: hidden;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rt-strip {
+  position: relative;
+  height: 12px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--line);
+}
+
+.rt-strip i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  min-width: 2px;
+  background: currentColor;
+}
+
+.rt-share {
+  color: var(--muted);
+  text-align: right;
+}
+
+.rt-scroll {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  padding: var(--space-2);
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+  font: 17px / 1.6 var(--read);
+  overflow-wrap: anywhere;
+}
+
+.rt-para {
+  max-width: 68ch;
+  margin: 0 auto;
+  padding: var(--space-1) var(--space-2) var(--space-2);
+}
+
+.rt-para p {
+  margin: 0;
+}
+
+.rt-who {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  font: 13px var(--ui);
+}
+
+.rt-time {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.rt-para p.rt-lost {
+  font: italic 14px var(--ui);
+  color: var(--warn);
+}
+
+.rt-para mark {
+  border-radius: 3px;
+  background: var(--mark);
+  color: var(--on-mark);
+}
+
+.rt-para mark.cur {
+  outline: 2px solid var(--accent);
+}
+
+/* The paragraph a time mark of the summary points at. */
+.rt-para.rt-at {
+  background: var(--tint);
+  outline: 2px solid var(--accent);
+}
+
+.rt-tone-0 {
+  color: var(--accent);
+}
+
+.rt-tone-1 {
+  color: var(--warn);
+}
+
+.rt-tone-2 {
+  color: var(--ok);
+}
+
+.rt-tone-3 {
+  color: var(--bad);
+}
+
+/* Wide enough for the panel beside the text. */
+@container (min-width: 640px) {
+  .rt-body {
+    flex-direction: row;
+  }
+
+  .rt-side {
+    align-self: flex-start;
+    width: 38%;
+    max-height: 100%;
+  }
+}

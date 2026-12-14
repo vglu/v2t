@@ -404,6 +404,18 @@
       "failed": "El trabajo está hecho, pero el texto no se pudo mostrar aquí. Abre el archivo de texto."
     }
   },
+  "transcript": {
+    "copy_with_times": "Copiar con tiempos",
+    "speaker": "Hablante",
+    "find": "Buscar en el texto",
+    "found": "{{at}} de {{total}}",
+    "not_found": "No encontrado",
+    "previous": "Anterior",
+    "next": "Siguiente",
+    "panel_hide": "Ocultar panel",
+    "panel_show": "Mostrar panel",
+    "who": "Quién habló y cuándo"
+  },
   "summary": {
     "copy": "Copiar el resumen",
     "short": "En breve",

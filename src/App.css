@@ -127,6 +127,7 @@ input[type="text"],
 input[type="url"],
 input[type="password"],
 input[type="number"],
+input[type="search"],
 select,
 textarea {
   min-height: 38px;
@@ -2608,6 +2609,21 @@ button.feed-item:focus-visible {
   min-height: 48px;
   padding-inline: var(--space-5);
   font-size: 16px;
+}
+
+.result-stamps {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+@media (max-width: 759px) {
+  .result-stamps {
+    min-height: 44px;
+  }
 }
 
 /* Seen only when the clipboard refuses; a success is on the button itself. */

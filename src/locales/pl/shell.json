@@ -404,6 +404,18 @@
       "failed": "Praca jest skończona, ale tekstu nie udało się tu pokazać. Otwórz plik tekstowy."
     }
   },
+  "transcript": {
+    "copy_with_times": "Kopiuj z czasem",
+    "speaker": "Mówca",
+    "find": "Szukaj w tekście",
+    "found": "{{at}} z {{total}}",
+    "not_found": "Nie znaleziono",
+    "previous": "Poprzednie",
+    "next": "Następne",
+    "panel_hide": "Ukryj panel",
+    "panel_show": "Pokaż panel",
+    "who": "Kto i kiedy mówił"
+  },
   "summary": {
     "copy": "Kopiuj podsumowanie",
     "short": "W skrócie",

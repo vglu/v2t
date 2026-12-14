@@ -404,6 +404,18 @@
       "failed": "Die Arbeit ist getan, aber der Text konnte hier nicht angezeigt werden. Öffnen Sie die Textdatei."
     }
   },
+  "transcript": {
+    "copy_with_times": "Mit Zeitangaben kopieren",
+    "speaker": "Sprecher",
+    "find": "Im Text suchen",
+    "found": "{{at}} von {{total}}",
+    "not_found": "Nicht gefunden",
+    "previous": "Zurück",
+    "next": "Weiter",
+    "panel_hide": "Seitenleiste ausblenden",
+    "panel_show": "Seitenleiste einblenden",
+    "who": "Wer wann gesprochen hat"
+  },
   "summary": {
     "copy": "Zusammenfassung kopieren",
     "short": "Kurz gesagt",

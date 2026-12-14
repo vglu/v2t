@@ -94,6 +94,10 @@ export const SummaryView = preloadable(() =>
   import("./components/shell/SummaryView").then((m) => m.SummaryView),
 );
 
+export const RecordTranscript = preloadable(() =>
+  import("./components/shell/RecordTranscript").then((m) => m.RecordTranscript),
+);
+
 /** Load the chunks after the first paint, so opening them does not wait. */
 export function preloadScreens() {
   return Promise.all([
@@ -102,6 +106,7 @@ export function preloadScreens() {
     JobScreen.preload(),
     ServiceSetup.preload(),
     SummaryView.preload(),
+    RecordTranscript.preload(),
   ]);
 }
 
