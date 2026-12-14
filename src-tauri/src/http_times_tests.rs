@@ -111,6 +111,23 @@ async fn one_chunk_without_segments_leaves_no_times_and_costs_no_second_request(
     assert!(words.untimed().unwrap().contains("no usable times"), "{:?}", words.untimed());
 }
 
+#[tokio::test]
+async fn after_a_server_error_the_other_chunks_are_not_asked_for_times() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = MockServer::start(|request, _| {
+        if request.body.contains("verbose_json") {
+            Reply::status(503, "no")
+        } else {
+            Reply::ok(r#"{"text":"part"}"#)
+        }
+    });
+    let (outcome, _) = split(dir.path(), &server, true).await;
+
+    assert_eq!(asked_for_times(&server), [true, true, true, false, false, false]);
+    assert_eq!(outcome.transcript.text, "part\n\npart\n\npart");
+    assert_eq!(outcome.record_cues, None);
+}
+
 /// The provider refused once: the rest of the track is not asked again.
 #[tokio::test]
 async fn a_refusal_is_repeated_plain_and_the_other_chunks_go_plain() {

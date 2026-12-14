@@ -581,6 +581,43 @@ async fn a_store_that_did_not_open_asks_for_no_times() {
     assert!(lines[0].starts_with("Saved records could not be opened."), "{lines:?}");
 }
 
+/// QA of card 147: a provider that breaks on `verbose_json` but answers a plain
+/// request worked before times were asked for.
+#[tokio::test]
+async fn a_server_error_on_the_request_for_times_falls_back_to_one_plain_request() {
+    let server = MockServer::start(|request, _| {
+        if request.body.contains("verbose_json") {
+            Reply::status(500, "boom")
+        } else {
+            Reply::ok(r#"{"text":"Hello there."}"#)
+        }
+    });
+    let env = Env::new();
+    let records = env.records();
+    let txt = env.plain_http(&server, Some(records.clone())).await.unwrap();
+
+    let asked: Vec<bool> =
+        server.requests().iter().map(|r| r.body.contains("verbose_json")).collect();
+    assert_eq!(asked, [true, true, true, false]);
+    assert_eq!(fs::read_to_string(&txt).unwrap().trim(), "Hello there.");
+    assert!(!env.doc(&records).has_times);
+    let lines = env.journal.record_lines();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("HTTP 500"), "{lines:?}");
+}
+
+#[tokio::test]
+async fn a_server_error_on_both_fails_with_the_plain_answer() {
+    let server = MockServer::start(|request, _| {
+        let which = if request.body.contains("verbose_json") { "timed" } else { "plain" };
+        Reply::status(500, which)
+    });
+    let env = Env::new();
+    let error = env.plain_http(&server, Some(env.records())).await.unwrap_err();
+    assert_eq!(error, "Transcription API error 500: plain");
+    assert_eq!(server.requests().len(), 4);
+}
+
 /// The plain repeat fails as the only request did before.
 #[tokio::test]
 async fn a_refusal_of_both_requests_fails_the_job_with_the_plain_answer() {

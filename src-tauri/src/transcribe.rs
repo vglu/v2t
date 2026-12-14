@@ -349,7 +349,8 @@ pub async fn transcribe_wav_file(
 /// One piece of a track, as the launch asks. With `shadow_timings` (card 147)
 /// the text is that of a plain request and the segments are for the record
 /// only. A provider that refuses is asked once more the plain way, and `refused`
-/// keeps the rest of the track plain.
+/// keeps the rest of the track plain. After a 5xx that plain request is sent
+/// once, with no retries: its error is the job's.
 async fn transcribe_piece(
     wav_path: &Path,
     launch: &HttpLaunch,
@@ -382,6 +383,9 @@ async fn transcribe_piece(
                 crate::word_log::note_untimed(format!(
                     "the provider refused the request for times (HTTP {status})"
                 ));
+                if status >= 500 {
+                    return transcribe_once_plain(wav_path, launch, api_key, cancel).await;
+                }
             }
         }
     }
@@ -395,6 +399,37 @@ async fn transcribe_piece(
         cancel,
     )
     .await
+}
+
+/// One plain request, never retried.
+async fn transcribe_once_plain(
+    wav_path: &Path,
+    launch: &HttpLaunch,
+    api_key: &str,
+    cancel: &CancellationToken,
+) -> Result<TimedTranscript, String> {
+    let request = transcribe_wav_http_once(
+        wav_path,
+        &launch.base_url,
+        &launch.model,
+        api_key,
+        launch.language.as_deref(),
+        false,
+        false,
+    );
+    let answer = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => return Err(JOB_CANCELLED_MSG.to_string()),
+        r = request => r,
+    };
+    match answer {
+        TranscribeAttempt::Ok(transcript) => Ok(transcript),
+        TranscribeAttempt::Fatal(message)
+        | TranscribeAttempt::Retry(message)
+        | TranscribeAttempt::Throttled(message, _)
+        | TranscribeAttempt::ServerError(_, message, _) => Err(message),
+        TranscribeAttempt::Refused(status) => Err(format!("Transcription API error {status}")),
+    }
 }
 
 /// The segments of a `verbose_json` answer whose text is read as a plain one.
@@ -497,13 +532,17 @@ enum TranscribeAttempt {
     Throttled(String, Option<Duration>),
     /// A 4xx to the request for times (card 147).
     Refused(u16),
+    /// A 5xx to the request for times: retried like any other, and when the
+    /// retries are spent the provider is asked once the plain way.
+    ServerError(u16, String, Option<Duration>),
 }
 
 /// Why a request gave no transcript.
 #[derive(Debug)]
 enum RequestFailure {
     Error(String),
-    /// The provider refused the request for times; a plain one may still work.
+    /// The provider refused the request for times, or kept failing on it
+    /// (a 5xx status); a plain one may still work.
     Refused(u16),
 }
 
@@ -650,6 +689,9 @@ async fn transcribe_wav_http_once(
     if !status.is_success() {
         let tail: String = body.chars().take(800).collect();
         let msg = format!("Transcription API error {}: {}", status.as_u16(), tail);
+        if ask_times && status.is_server_error() {
+            return TranscribeAttempt::ServerError(status.as_u16(), msg, asked_wait);
+        }
         if http_status_is_retryable(status.as_u16()) {
             if status.as_u16() == 429 || asked_wait.is_some() {
                 return TranscribeAttempt::Throttled(msg, asked_wait);
@@ -697,6 +739,8 @@ async fn transcribe_wav_file_inner(
     cancel: &CancellationToken,
 ) -> Result<TimedTranscript, RequestFailure> {
     let mut last_err = String::new();
+    // The status of the last attempt, when it was a 5xx to a request for times.
+    let mut server_error = None;
     let mut next_wait = Duration::ZERO;
     for attempt in 0..3 {
         if attempt > 0 {
@@ -705,7 +749,7 @@ async fn transcribe_wav_file_inner(
                 .map_err(RequestFailure::Error)?;
         }
         let usual_wait = HTTP_RETRY_DELAYS.get(attempt).copied().unwrap_or_default();
-        match transcribe_wav_http_once(
+        let answer = transcribe_wav_http_once(
             wav_path,
             base_url,
             model,
@@ -714,14 +758,20 @@ async fn transcribe_wav_file_inner(
             export_webvtt,
             ask_times,
         )
-        .await
-        {
+        .await;
+        server_error = None;
+        match answer {
             TranscribeAttempt::Ok(s) => return Ok(s),
             TranscribeAttempt::Fatal(e) => return Err(RequestFailure::Error(e)),
             TranscribeAttempt::Refused(status) => return Err(RequestFailure::Refused(status)),
             TranscribeAttempt::Retry(msg) => {
                 last_err = msg;
                 next_wait = usual_wait;
+            }
+            TranscribeAttempt::ServerError(status, msg, asked) => {
+                server_error = Some(status);
+                last_err = msg;
+                next_wait = asked.map_or(usual_wait, |wait| wait.max(usual_wait));
             }
             TranscribeAttempt::Throttled(msg, asked) => {
                 last_err = msg;
@@ -732,7 +782,10 @@ async fn transcribe_wav_file_inner(
             }
         }
     }
-    Err(RequestFailure::Error(last_err))
+    Err(match server_error {
+        Some(status) => RequestFailure::Refused(status),
+        None => RequestFailure::Error(last_err),
+    })
 }
 
 pub(crate) fn pcm_payload_bytes(path: &Path) -> Result<u64, String> {
