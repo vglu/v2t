@@ -35,6 +35,8 @@ impl Journal {
 struct Env {
     dir: tempfile::TempDir,
     journal: Arc<Journal>,
+    /// Whether the decode of the next job counts as run with VAD.
+    vad: std::cell::Cell<bool>,
 }
 
 impl Env {
@@ -42,6 +44,7 @@ impl Env {
         let env = Env {
             dir: tempfile::tempdir().unwrap(),
             journal: Arc::default(),
+            vad: std::cell::Cell::new(false),
         };
         fs::create_dir_all(env.out()).unwrap();
         // Three seconds of 16 kHz PCM behind a header the engine only skips.
@@ -142,7 +145,7 @@ impl Env {
             decode_plan: Some(&decode_plan),
             runs: &outcome.asr_decode_runs,
             duration_ms: wav_duration_ms(&self.wav()),
-            vad: false,
+            vad: self.vad.get(),
             kept_video,
             audio,
         };
@@ -1083,4 +1086,51 @@ async fn a_text_that_is_not_the_published_one_is_shown_as_the_file() {
     let txt = env.run(&env.law(Some(records.clone())), "row-1").await;
     fs::write(&txt, "Changed since.").unwrap();
     assert_eq!(shown(&env, &records, "row-1", &txt), None);
+}
+
+/// Card 170: through the step a window job publishes by, a record is put to the sound of its WAV.
+#[tokio::test]
+async fn a_window_job_snaps_the_record_to_the_sound_of_its_wav() {
+    let times = |vad: bool| {
+        let env = Env::new();
+        // A real header (the list chunk makes it 64 bytes), 1 s of quiet, 2 s of a tone.
+        let mut wav = b"RIFF\0\0\0\0WAVEfmt ".to_vec();
+        wav.extend(16u32.to_le_bytes());
+        wav.extend([1, 0, 1, 0]);
+        wav.extend(16_000u32.to_le_bytes());
+        wav.extend(32_000u32.to_le_bytes());
+        wav.extend([2, 0, 16, 0]);
+        wav.extend(b"LIST");
+        wav.extend(12u32.to_le_bytes());
+        wav.extend([0u8; 12]);
+        wav.extend(b"data");
+        wav.extend(u32::MAX.to_le_bytes());
+        assert_eq!(wav.len(), 64);
+        wav.extend(vec![0u8; 32_000]);
+        for i in 0..32_000 {
+            wav.extend(((8_000.0 * (i as f32 * 0.3).sin()) as i16).to_le_bytes());
+        }
+        fs::write(env.wav(), wav).unwrap();
+        env.vad.set(vad);
+        env
+    };
+    for (vad, moved) in [(true, true)] {
+        let env = times(vad);
+        let records = env.records();
+        let wav = env.wav();
+        let cancel = CancellationToken::new();
+        let copy = record_audio::AudioSource {
+            input: &wav,
+            ffmpeg: Path::new("ffmpeg-not-there"),
+            run: &audio_save::SystemFfmpeg,
+            cancel: &cancel,
+        };
+        env.run_job(&env.law(Some(records.clone())), "row-1", true, Some(copy), None).await;
+        let first: i64 = env
+            .value("SELECT CAST(start_ms AS TEXT) FROM phrases ORDER BY ord LIMIT 1")
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert_eq!(first >= 900, moved, "vad={vad}: {first}");
+    }
 }

@@ -47,13 +47,14 @@ impl SpeechMap {
             let size = u32::from_le_bytes([chunk[4], chunk[5], chunk[6], chunk[7]]) as usize;
             match &chunk[..4] {
                 b"data" => return right_format.then(|| Self::from_reader(file)).flatten(),
-                b"fmt " if size >= 16 => {
+                b"fmt " if (16..=1024).contains(&size) => {
                     let mut fmt = vec![0u8; size + size % 2];
                     file.read_exact(&mut fmt).ok()?;
                     let word = |at: usize| u16::from_le_bytes([fmt[at], fmt[at + 1]]);
                     let rate = u32::from_le_bytes([fmt[4], fmt[5], fmt[6], fmt[7]]);
                     right_format = word(0) == 1 && word(2) == 1 && rate == 16_000 && word(14) == 16;
                 }
+                b"fmt " => return None,
                 _ => {
                     let mut skipped = vec![0u8; (size + size % 2).min(1 << 20)];
                     file.read_exact(&mut skipped).ok()?;
@@ -138,6 +139,7 @@ impl SpeechMap {
     }
 
     /// Whether the frame at `ms` holds speech.
+    #[cfg(test)]
     pub(crate) fn is_speech(&self, ms: u64) -> bool {
         self.speech.get(self.frame(ms)).copied().unwrap_or(false)
     }

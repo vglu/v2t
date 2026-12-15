@@ -283,7 +283,7 @@ async fn a_record_keeps_the_times_the_sound_gives_and_the_cues_stay() {
     let map = crate::speech_edges::SpeechMap::from_spans(&[(3_000, 6_000)], 7_000);
     let kept = keep(|txt| {
         let mut record = new_record(txt, cues.clone(), log);
-        record.sound = Some(crate::phrase_snap::Sound { map, vad: true });
+        record.sound = Some(crate::phrase_snap::Sound { map, vad: true, real: vec![] });
         record
     });
     assert_eq!(kept.phrases[0].0, 2_960);

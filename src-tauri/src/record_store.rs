@@ -1407,7 +1407,7 @@ fn insert(tx: &Transaction<'_>, draft: &Draft) -> Result<(), StoreError> {
     // Card 170: and the times are moved to the sound, where there is a map of it.
     let mut words = record.words.clone();
     if let Some(sound) = &record.sound {
-        crate::phrase_snap::snap(&mut cues, &mut words, &approx, &sound.map, sound.vad);
+        crate::phrase_snap::snap(&mut cues, &mut words, &approx, &sound.map, sound.vad, &sound.real);
     }
     let cues = &cues;
     let voices = source_voices(cues);

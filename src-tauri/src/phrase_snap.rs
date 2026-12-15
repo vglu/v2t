@@ -6,7 +6,7 @@
 //! Result files are not touched.
 
 use crate::record_store::Word;
-use crate::speech_edges::SpeechMap;
+use crate::speech_edges::{SpeechMap, FRAME_MS};
 use crate::transcript_cleanup::RecordCue;
 
 /// What the record needs to put its times right by.
@@ -15,7 +15,16 @@ pub(crate) struct Sound {
     pub map: SpeechMap,
     /// Whether the words were timed on a timeline with the silence cut out (`--vad`).
     pub vad: bool,
+    /// Cues that were decoded again without VAD, by index: real timeline whatever `vad` says.
+    pub real: Vec<bool>,
 }
+
+/// The farthest a phrase is carried past its end to its speech. Whisper's error measured 4-6 s;
+/// 5 s cost 0.2-4 points of right speakers on the synthetic files, 8 s none worth the name.
+const MAX_MOVE_MS: u64 = 8_000;
+
+/// A phrase is not carried to speech that begins less than this before the next one.
+const ROOM_MS: u64 = 200;
 
 /// Kept before the first sound of a phrase, so a click does not cut its first letter.
 const LEAD_MS: u64 = 40;
@@ -41,6 +50,7 @@ pub(crate) fn snap(
     approx: &[bool],
     speech: &SpeechMap,
     vad: bool,
+    real: &[bool],
 ) {
     let starts: Vec<Option<u64>> = cues.iter().map(start_of).collect();
     // Where the speech claimed by the phrases so far ends: the next phrase begins after it.
@@ -57,6 +67,7 @@ pub(crate) fn snap(
             continue;
         }
         let (from, to) = (*start_ms, *end_ms);
+        let vad = vad && !real.get(at).copied().unwrap_or(false);
         // Without VAD the times are on the real timeline and only too early or late at the edges;
         // with it whisper has them on a timeline without silence and puts whole phrases astray.
         let after = if vad { from.max(claimed) } else { from };
@@ -69,14 +80,23 @@ pub(crate) fn snap(
         // long: the tail of what was said before, and the phrase itself is heard further on.
         if let Some(stub) = inside.filter(|at| vad && *at == after) {
             let end = speech.run_end(stub);
-            if (end - stub) * 2 < to - after
+            // A tail began before what the phrases before it had claimed; a sound that begins
+            // there is the phrase's own.
+            let tail = speech.run_start(stub, 0) + FRAME_MS < claimed;
+            if tail
+                && (end - stub) * 2 < to - after
                 && speech.first_in(end, to).is_none()
                 && speech.first_in(to, next.max(to)).is_some()
             {
                 inside = None;
             }
         }
-        let ahead = || speech.first_in(to.max(after), next.max(to));
+        // Speech that begins right where the next phrase does is that phrase's.
+        let ahead = || {
+            speech
+                .first_in(to.max(after), next.max(to).min(to.max(after) + MAX_MOVE_MS))
+                .filter(|at| at.saturating_add(ROOM_MS) <= next)
+        };
         let Some(first) = inside.or_else(|| if vad { ahead() } else { None }) else {
             claimed = claimed.max(to);
             continue;

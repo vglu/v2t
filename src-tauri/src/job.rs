@@ -2727,7 +2727,7 @@ where
             let wav = audio.input.to_path_buf();
             let vad = facts.vad;
             tokio::task::spawn_blocking(move || {
-                speech_edges::SpeechMap::from_wav(&wav).map(|map| phrase_snap::Sound { map, vad })
+                speech_edges::SpeechMap::from_wav(&wav).map(|map| phrase_snap::Sound { map, vad, real: Vec::new() })
             })
             .await
             .ok()
@@ -2827,6 +2827,7 @@ fn save_track_record(
         .as_ref()
         .is_some_and(|p| p.mode == "localWhisper");
     let collapsed = words.collapsed_for(&cues);
+    let sound = sound.map(|sound| phrase_snap::Sound { real: words.real_for(&cues), ..sound });
     let words = words.words_for(&cues);
     records.save_from_job(
         sink,

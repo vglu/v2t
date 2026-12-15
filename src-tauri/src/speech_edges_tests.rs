@@ -106,5 +106,8 @@ fn only_the_normalized_wav_is_read() {
     assert!((950..=1_050).contains(&map.first_in(0, 2_500).unwrap()));
     assert_eq!(SpeechMap::from_wav(&write("b.wav", wav(44_100, 1, &body))), None);
     assert_eq!(SpeechMap::from_wav(&write("c.wav", wav(16_000, 2, &body))), None);
+    let mut huge = wav(16_000, 1, &body);
+    huge[16..20].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert_eq!(SpeechMap::from_wav(&write("e.wav", huge)), None);
     assert_eq!(SpeechMap::from_wav(&write("d.m4a", b"not a wav at all".to_vec())), None);
 }

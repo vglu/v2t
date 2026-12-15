@@ -72,7 +72,7 @@ async fn measure_phrase_times() {
         }
     }
     if snapped {
-        snap(&mut cues.cues, &mut words, &approx, &speech, var("V2T_VAD").as_deref() != Some("0"));
+        snap(&mut cues.cues, &mut words, &approx, &speech, var("V2T_VAD").as_deref() != Some("0"), &[]);
     }
 
     // Where the phrases stand against the sound.

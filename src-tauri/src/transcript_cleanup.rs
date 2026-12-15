@@ -1001,7 +1001,7 @@ async fn recover_lost_spans<D: RangeDecoder>(
                         Cue::Lost(_) => None,
                     })
                     .collect();
-                word_log::redecoded(words, clip_from, &given);
+                word_log::redecoded_clip(words, clip_from, &given);
                 recovered = Some(accepted);
                 break;
             }
