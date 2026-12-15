@@ -191,6 +191,21 @@ describe("the player of a record", () => {
     expect(player().currentTime).toBeCloseTo(9.94, 3);
   });
 
+  // WebView2 on an MP4 whose clock starts late gives the length of the file as
+  // its duration, though the file's clock runs on past it.
+  it("keeps the whole recording within reach when the duration leaves the late start out", async () => {
+    doc = record([300, 55_000], { durationMs: 60_000 });
+    media = () => ({ ...VIDEO, soundStartMs: 9_940 });
+    await open();
+    Object.defineProperty(player(), "duration", { configurable: true, value: 60.064 });
+    fireEvent(player(), new Event("durationchange"));
+
+    expect(document.querySelector(".rt-clock")).toHaveTextContent(/\/ 00:01:00$/);
+    fireEvent.click(phrase(2));
+    await waited();
+    expect(player().currentTime).toBeCloseTo(64.44, 3);
+  });
+
   it("marks the phrase being played", async () => {
     await open();
     expect(sheet().querySelector(".rt-now")).toBeNull();

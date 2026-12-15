@@ -47,6 +47,10 @@ export function createPlayer(phrases: readonly RecordPhrase[]) {
   // Where the sound starts on the file's clock. Everything told and asked here
   // counts from the first sound, as the phrase times do.
   let start = 0;
+  // Then the element's duration cannot be trusted: WebView2 gives an MKV's end
+  // on its clock, but an MP4's length alone. `length` is the recording's.
+  let length = 0;
+  const late = () => start > 0 && length > 0;
   const at = (media: HTMLMediaElement) => Math.max(0, media.currentTime - start);
   // Nothing is marked before the sound was asked for.
   let used = false;
@@ -82,7 +86,8 @@ export function createPlayer(phrases: readonly RecordPhrase[]) {
     if (!element) return;
     used = true;
     pressed = phrase;
-    const end = element.duration > 0 ? element.duration : Infinity;
+    const known = element.duration > 0 ? element.duration : Infinity;
+    const end = late() ? Math.max(known, start + length) : known;
     element.currentTime = Math.min(end, start + Math.max(0, seconds));
     update();
   }
@@ -103,12 +108,18 @@ export function createPlayer(phrases: readonly RecordPhrase[]) {
     phrase: () => now,
     time: () => (element ? at(element) : 0),
     playing: () => element !== null && !element.paused,
-    duration: () =>
-      element && Number.isFinite(element.duration) ? Math.max(0, element.duration - start) : 0,
+    duration: () => {
+      if (late()) return length;
+      return element && Number.isFinite(element.duration)
+        ? Math.max(0, element.duration - start)
+        : 0;
+    },
     rate: () => rate,
-    /** For the file about to be played; 0 for one whose clock starts with it. */
-    setSoundStart(seconds: number) {
+    /** For the file about to be played: where its sound starts, 0 for one whose
+     * clock starts with it, and how long the recording is, 0 if not known. */
+    setSoundStart(seconds: number, lengthSeconds: number) {
       start = seconds;
+      length = lengthSeconds;
       update();
     },
     /** A ref of the media element. */

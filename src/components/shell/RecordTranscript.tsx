@@ -278,7 +278,11 @@ export function RecordTranscript({ doc, jump, toolsSlot, media, playerSlot, onMe
   const playable = Boolean(media) && timed;
   usePlayerKeys(player, Boolean(media));
   const soundStart = (media?.soundStartMs ?? 0) / 1000;
-  useLayoutEffect(() => player.setSoundStart(soundStart), [player, soundStart]);
+  const soundLength = (doc.durationMs ?? 0) / 1000;
+  useLayoutEffect(
+    () => player.setSoundStart(soundStart, soundLength),
+    [player, soundStart, soundLength],
+  );
   const blockOf = useMemo(
     () => new Map(all.flatMap((block, i) => block.spans.map(({ phrase }) => [phrase.id, i] as const))),
     [all],
