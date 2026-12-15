@@ -109,6 +109,7 @@ impl Env {
                 cues: RecordCues { cues },
                 words,
                 collapsed: Vec::new(),
+                sound: None,
             })
             .unwrap();
         if !silent {

@@ -142,22 +142,29 @@ fn put_in_order(phrases: &mut [Timed], starts: &[Option<u64>], end_ms: Option<u6
         let mut last = next;
         let mut from = phrases[first..=last].iter().map(|p| p.from).min().unwrap_or(0);
         let mut to = phrases[first..=last].iter().map(|p| p.to).max().unwrap_or(0);
-        while first > 0 && phrases[first - 1].from > from {
-            first -= 1;
-            to = to.max(phrases[first].to);
-        }
-        while let Some(phrase) = phrases.get(last + 1) {
-            let members = (last + 1 - first) as u64;
-            let cramped = to - from.min(to) < members * SHORT_MS;
-            let shares = back(phrases, last + 1)
-                || phrase.from < to
-                || (phrase.from == to && (phrase.short() || (members > 1 && cramped)));
-            if !shares {
+        // Taking in a phrase later in the list can lower `from`: look back again until it settles.
+        loop {
+            let settled = (first, last);
+            while first > 0 && phrases[first - 1].from > from {
+                first -= 1;
+                to = to.max(phrases[first].to);
+            }
+            while let Some(phrase) = phrases.get(last + 1) {
+                let members = (last + 1 - first) as u64;
+                let cramped = to - from.min(to) < members * SHORT_MS;
+                let shares = back(phrases, last + 1)
+                    || phrase.from < to
+                    || (phrase.from == to && (phrase.short() || (members > 1 && cramped)));
+                if !shares {
+                    break;
+                }
+                last += 1;
+                from = from.min(phrase.from);
+                to = to.max(phrase.to);
+            }
+            if (first, last) == settled {
                 break;
             }
-            last += 1;
-            from = from.min(phrase.from);
-            to = to.max(phrase.to);
         }
         let members = (last + 1 - first) as u64;
         if to.saturating_sub(from) < members * SHORT_MS {

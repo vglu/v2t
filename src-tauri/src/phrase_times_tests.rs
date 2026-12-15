@@ -74,6 +74,7 @@ fn new_record(txt: &Path, cues: RecordCues, log: WordLog) -> NewRecord {
         cues,
         words,
         collapsed: log_collapsed,
+        sound: None,
     }
 }
 
@@ -213,6 +214,20 @@ fn a_start_that_steps_back_is_put_in_order() {
     );
 }
 
+/// QA 153: a hand-reordered file can step back more than once.
+#[test]
+fn starts_that_step_back_twice_still_come_out_in_order() {
+    let phrases = from_cues(vec![
+        speech(1_000, 3_000, "ten chars."),
+        speech(5_000, 5_050, "ten chars."),
+        speech(500, 2_500, "ten chars."),
+        speech(9_000, 10_000, "Next."),
+    ]);
+    let t = times(&phrases);
+    assert!(t.windows(2).all(|w| w[0].0 <= w[1].0), "{t:?}");
+    assert!(t.iter().all(|x| x.0 < x.1), "{t:?}");
+}
+
 #[test]
 fn times_that_can_be_true_are_left_alone() {
     let cues = vec![
@@ -253,4 +268,25 @@ fn a_lost_span_bounds_what_is_spread() {
         times(&phrases),
         vec![(1_000, 1_250, true), (1_250, 1_500, true), (1_500, 9_000, false), (9_000, 10_000, false)]
     );
+}
+
+/// Card 170: the record keeps times put to the sound; the cues it was given are what the
+/// result files were written from, and they are not touched.
+#[tokio::test]
+async fn a_record_keeps_the_times_the_sound_gives_and_the_cues_stay() {
+    let json = format!(
+        r#"{{"transcription":[{}]}}"#,
+        segment(0, 6_200, 0, 400, "Three seconds of nothing then this.")
+    );
+    let (cues, log) = decoded(&json).await;
+    let before = cues.cues.clone();
+    let map = crate::speech_edges::SpeechMap::from_spans(&[(3_000, 6_000)], 7_000);
+    let kept = keep(|txt| {
+        let mut record = new_record(txt, cues.clone(), log);
+        record.sound = Some(crate::phrase_snap::Sound { map, vad: true });
+        record
+    });
+    assert_eq!(kept.phrases[0].0, 2_960);
+    assert_eq!(kept.recognised[0].0, 2_960);
+    assert_eq!(cues.cues, before);
 }

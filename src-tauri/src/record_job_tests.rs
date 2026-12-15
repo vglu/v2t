@@ -142,6 +142,7 @@ impl Env {
             decode_plan: Some(&decode_plan),
             runs: &outcome.asr_decode_runs,
             duration_ms: wav_duration_ms(&self.wav()),
+            vad: false,
             kept_video,
             audio,
         };
@@ -382,6 +383,7 @@ impl Env {
             decode_plan: Some(&decode_plan),
             runs: &runs,
             duration_ms: Some(30_000),
+            vad: false,
             kept_video: None,
             audio: None,
         };
@@ -473,6 +475,7 @@ impl Env {
             decode_plan: Some(&decode_plan),
             runs: &outcome.asr_decode_runs,
             duration_ms: wav_duration_ms(&self.wav()),
+            vad: false,
             kept_video: None,
             audio: None,
         };

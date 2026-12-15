@@ -10,6 +10,8 @@ use crate::audio_save;
 use crate::brief_pipeline;
 use crate::cancel_registry::JobCancelRegistry;
 use crate::castbox;
+use crate::phrase_snap;
+use crate::speech_edges;
 use crate::decode_plan::{DecodePlan, EngineKind};
 use crate::deps;
 use crate::diarize;
@@ -1514,6 +1516,7 @@ pub async fn run_transcribe_stage(
                 .kept_video
                 .as_deref()
                 .filter(|_| artifact.wav_paths.len() == 1),
+            vad: outcome.asr_vad.as_ref().is_some_and(|vad| vad.enabled),
             audio: Some(record_audio::AudioSource {
                 input: wav_path,
                 ffmpeg: &ffmpeg_pb,
@@ -2649,6 +2652,8 @@ struct RecognizedTrack<'a> {
     kept_video: Option<&'a str>,
     /// What the audio copy of the record is made from (card 150).
     audio: Option<record_audio::AudioSource<'a>>,
+    /// Whether the decode ran with VAD (card 170).
+    vad: bool,
 }
 
 /// The step after recognition: speaker labels, the result files, then the record.
@@ -2716,8 +2721,22 @@ where
         transcript: &transcript,
         voices_from,
     };
+    // Card 170: the sound the times are put right by, read before the copy is made of it.
+    let sound = match (law.records(), facts.audio.as_ref()) {
+        (Some(_), Some(audio)) => {
+            let wav = audio.input.to_path_buf();
+            let vad = facts.vad;
+            tokio::task::spawn_blocking(move || {
+                speech_edges::SpeechMap::from_wav(&wav).map(|map| phrase_snap::Sound { map, vad })
+            })
+            .await
+            .ok()
+            .flatten()
+        }
+        _ => None,
+    };
     let (job_id, audio) = (facts.queue_item_id, facts.audio.take());
-    let record = save_track_record(law, sink, facts, &dest_path, labelled, cues, words);
+    let record = save_track_record(law, sink, facts, &dest_path, labelled, cues, words, sound);
     if let (Some(records), Some(record), Some(audio)) = (law.records(), record, audio) {
         record_audio::keep(records, sink, job_id, &record, audio).await;
     }
@@ -2764,6 +2783,7 @@ fn save_track_record(
     }: Labelled<'_>,
     cues: Option<RecordCues>,
     words: WordLog,
+    sound: Option<phrase_snap::Sound>,
 ) -> Option<String> {
     let records = law.records()?;
     let mut cues = match cues {
@@ -2844,6 +2864,7 @@ fn save_track_record(
             cues,
             words,
             collapsed,
+            sound,
         },
     )
 }
@@ -2904,6 +2925,7 @@ fn save_subtitle_record(
             cues: RecordCues::all_speech(&timed.segments),
             words: Vec::new(),
             collapsed: Vec::new(),
+            sound: None,
         },
     )
 }
