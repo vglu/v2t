@@ -439,7 +439,11 @@
     "undo": "Cofnij",
     "redo": "Ponów",
     "undo_keys": "Cofnij (Ctrl+Z)",
-    "redo_keys": "Ponów (Ctrl+Y)"
+    "redo_keys": "Ponów (Ctrl+Y)",
+    "held_title": "Okno nie zostało zamknięte",
+    "held_text": "Nie udało się zapisać zmiany, dlatego okno pozostało otwarte. Jeśli teraz zamkniesz je ponownie, zmiana przepadnie.",
+    "held_retry": "Spróbuj zapisać ponownie",
+    "held_keep": "Zostaw okno otwarte"
   },
   "player": {
     "label": "Odtwarzacz",

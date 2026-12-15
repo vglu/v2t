@@ -4489,3 +4489,17 @@ summary,
     position: static;
   }
 }
+
+/* Card 154: what a held close could not save. */
+.held-edit {
+  display: grid;
+  gap: 4px;
+  margin-bottom: 12px;
+}
+
+.held-edit textarea {
+  width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+  resize: vertical;
+}

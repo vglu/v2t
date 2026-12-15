@@ -279,4 +279,74 @@ describe("the editor of a record", () => {
     editor.type("Hello there. How are you now?");
     expect(rust.pending).toEqual([true]);
   });
+
+  describe("what is typed is never lost", () => {
+    const broken = () => Promise.reject("records database: disk is full");
+
+    /** One stored edit behind, so that there is something to undo. */
+    async function withHistory() {
+      const made = opened();
+      made.editor.type("Hello there. How are you?");
+      await run(1_100);
+      return { ...made, apply: made.rust.ports.apply };
+    }
+
+    it.each([
+      ["with the failure on the screen", 1_100],
+      ["before the autosave", 0],
+    ])("does not undo or redo over a text that cannot be saved, %s", async (_, wait) => {
+      const { rust, editor, apply } = await withHistory();
+      rust.ports.apply = broken;
+      const walked: string[] = [];
+      const undo = rust.ports.undo;
+      rust.ports.undo = (id) => (walked.push("undo"), undo(id));
+      rust.ports.redo = (id) => (walked.push("redo"), undo(id));
+      editor.type("Hello there. How are you today?");
+      await run(wait);
+
+      for (const walk of ["undo", "redo"] as const) {
+        expect(await editor[walk]()).toBe(false);
+        expect(editor.snapshot().session?.text).toBe("Hello there. How are you today?");
+        expect(editor.snapshot().failed).toBe(true);
+      }
+      expect(walked).toEqual([]);
+      expect(rust.texts()).toEqual(["Hello there.", "How are you?"]);
+
+      rust.ports.apply = apply;
+      const closed = editor.close();
+      await run(200);
+      expect(await closed).toBe(true);
+      expect(rust.texts()).toEqual(["Hello there.", "How are you today?"]);
+    });
+
+    it.each(["close", "flush"] as const)("%s stores the keys pressed while it saves", async (how) => {
+      const { rust, editor } = opened();
+      editor.type("Hello there. How are you?");
+      const done = editor[how]();
+      await run(10);
+      editor.type("Hello there. How are you now?");
+      await run(300);
+
+      expect(await done).toBe(true);
+      expect(rust.texts()).toEqual(["Hello there.", "How are you now?"]);
+      expect(editor.unsaved()).toBe(false);
+    });
+
+    it("stores the keys pressed while another paragraph is being opened", async () => {
+      const two = record("First.", "Second.");
+      two.paragraphs = [1, 2].map((id) => ({ ...two.paragraphs[0], phraseIds: [id] }));
+      const rust = store(two);
+      const editor = createEditor(two, rust.ports);
+      await editor.open(1, [1]);
+      editor.type("First, typed.");
+      const moved = editor.open(2, [2]);
+      await run(10);
+      editor.type("First, typed again.");
+      await run(300);
+      await moved;
+
+      expect(rust.texts()).toEqual(["First, typed again.", "Second."]);
+      expect(editor.snapshot().session?.block).toBe(2);
+    });
+  });
 });

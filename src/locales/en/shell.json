@@ -439,7 +439,11 @@
     "undo": "Undo",
     "redo": "Redo",
     "undo_keys": "Undo (Ctrl+Z)",
-    "redo_keys": "Redo (Ctrl+Y)"
+    "redo_keys": "Redo (Ctrl+Y)",
+    "held_title": "The window was not closed",
+    "held_text": "The change could not be saved, so the window stayed open. If you close it again now, it will be lost.",
+    "held_retry": "Try to save again",
+    "held_keep": "Keep the window open"
   },
   "player": {
     "label": "Player",

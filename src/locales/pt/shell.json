@@ -439,7 +439,11 @@
     "undo": "Desfazer",
     "redo": "Refazer",
     "undo_keys": "Desfazer (Ctrl+Z)",
-    "redo_keys": "Refazer (Ctrl+Y)"
+    "redo_keys": "Refazer (Ctrl+Y)",
+    "held_title": "A janela não foi fechada",
+    "held_text": "Não foi possível salvar a alteração, por isso a janela continuou aberta. Se você fechá-la de novo agora, a alteração será perdida.",
+    "held_retry": "Tentar salvar novamente",
+    "held_keep": "Manter a janela aberta"
   },
   "player": {
     "label": "Reprodutor",

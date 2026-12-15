@@ -439,7 +439,11 @@
     "undo": "Deshacer",
     "redo": "Rehacer",
     "undo_keys": "Deshacer (Ctrl+Z)",
-    "redo_keys": "Rehacer (Ctrl+Y)"
+    "redo_keys": "Rehacer (Ctrl+Y)",
+    "held_title": "La ventana no se ha cerrado",
+    "held_text": "No se pudo guardar el cambio, por eso la ventana sigue abierta. Si la cierra ahora otra vez, se perderá.",
+    "held_retry": "Intentar guardar de nuevo",
+    "held_keep": "Dejar la ventana abierta"
   },
   "player": {
     "label": "Reproductor",

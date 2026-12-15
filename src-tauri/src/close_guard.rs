@@ -90,6 +90,8 @@ struct Edits {
     /// The hold that is on now; `None` when nothing is held.
     held: Option<Held>,
     holds: u64,
+    /// When the page last could not save.
+    failed: Option<Instant>,
 }
 
 struct Held {
@@ -97,6 +99,9 @@ struct Held {
     /// The exit code when the app is to exit, not only the window to close.
     exit: Option<i32>,
 }
+
+/// A close this soon after a failed save is the second press of a double click.
+const DOUBLE_CLICK: Duration = Duration::from_secs(1);
 
 /// What to do with a close or an exit that was asked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -130,18 +135,24 @@ impl EditsGuard {
     }
 
     pub fn on_close(&self) -> Hold {
-        self.ask(None)
+        self.ask(None, Instant::now())
     }
 
     /// The app is asked to exit, with or without its window being closed.
     pub fn on_exit(&self, code: i32) -> Hold {
-        self.ask(Some(code))
+        self.ask(Some(code), Instant::now())
     }
 
-    fn ask(&self, exit: Option<i32>) -> Hold {
+    fn ask(&self, exit: Option<i32>, now: Instant) -> Hold {
         let mut edits = self.edits();
         if let Some(held) = &mut edits.held {
             held.exit = held.exit.or(exit);
+            return Hold::Wait;
+        }
+        if edits
+            .failed
+            .is_some_and(|at| now.saturating_duration_since(at) < DOUBLE_CLICK)
+        {
             return Hold::Wait;
         }
         if !edits.pending {
@@ -164,6 +175,7 @@ impl EditsGuard {
         if saved {
             held.release()
         } else {
+            edits.failed = Some(Instant::now());
             Release::Stay
         }
     }
@@ -291,7 +303,14 @@ mod tests {
         started(edits.on_close());
         assert_eq!(edits.on_close(), Hold::Wait);
         assert_eq!(edits.on_saved(false), Release::Stay);
-        assert_eq!(edits.on_close(), Hold::Pass, "the next close is not held");
+        let failed = Instant::now();
+        // The second press of a double click is not a second close.
+        assert_eq!(edits.ask(None, failed), Hold::Wait);
+        assert_eq!(
+            edits.ask(None, failed + DOUBLE_CLICK),
+            Hold::Pass,
+            "a deliberate close is not held"
+        );
     }
 
     #[test]

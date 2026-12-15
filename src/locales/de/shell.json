@@ -439,7 +439,11 @@
     "undo": "Rückgängig",
     "redo": "Wiederholen",
     "undo_keys": "Rückgängig (Strg+Z)",
-    "redo_keys": "Wiederholen (Strg+Y)"
+    "redo_keys": "Wiederholen (Strg+Y)",
+    "held_title": "Das Fenster wurde nicht geschlossen",
+    "held_text": "Die Änderung konnte nicht gespeichert werden, deshalb blieb das Fenster offen. Wenn Sie es jetzt noch einmal schließen, geht sie verloren.",
+    "held_retry": "Erneut speichern",
+    "held_keep": "Fenster offen lassen"
   },
   "player": {
     "label": "Wiedergabe",

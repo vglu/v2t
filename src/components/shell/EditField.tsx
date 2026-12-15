@@ -51,9 +51,10 @@ export function EditField({ editor, onDone }: Props) {
       event.preventDefault();
       event.stopPropagation();
       close();
-    } else if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+    } else if (event.key === "Enter") {
+      // A paragraph is one line: a break would not be stored.
       event.preventDefault();
-      close();
+      if (event.ctrlKey || event.metaKey) close();
     } else if (walk) {
       // What is not saved yet is taken back by the field itself.
       if (editor.unsaved()) return;
@@ -78,7 +79,7 @@ export function EditField({ editor, onDone }: Props) {
         aria-describedby="rt-edit-note"
         rows={2}
         value={text}
-        onChange={(event) => editor.type(event.target.value)}
+        onChange={(event) => editor.type(event.target.value.replace(/[\r\n]+/g, " "))}
         onKeyDown={onKeyDown}
       />
       {failed ? (

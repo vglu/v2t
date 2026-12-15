@@ -8,6 +8,7 @@ import type { Blocker, FixTarget } from "./lib/addInput";
 import { useFieldSaves, type SettingsChange } from "./lib/fieldSaves";
 import { useComponents } from "./lib/useComponents";
 import { ReadinessPanel } from "./components/ReadinessPanel";
+import { HeldCloseNotice } from "./components/HeldCloseNotice";
 import { CookiesAutoNotice, SettingsLoadError, UnreadSecretsNotice } from "./components/SettingsNotices";
 import { SUPPORTED_LANGUAGES, type SupportedLanguage } from "./i18n";
 import {
@@ -570,6 +571,8 @@ export default function App() {
           onPersistSettings={persistSettings}
         />
       </main>
+
+      <HeldCloseNotice />
 
       {helpOpen || helpUsed ? (
         <LazyBoundary>

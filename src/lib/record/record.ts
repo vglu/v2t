@@ -61,6 +61,29 @@ export const editing = {
   store: (_recordId: string): Promise<boolean> | null => null,
 };
 
+/** A close that was held because typed text could not be saved. */
+export type HeldClose = {
+  edits: { title: string; text: string }[];
+  retry(): void;
+  keep(): void;
+};
+
+let held: HeldClose | null = null;
+const heldListeners = new Set<() => void>();
+export const heldClose = {
+  get: () => held,
+  set(next: HeldClose | null) {
+    held = next;
+    for (const listener of [...heldListeners]) listener();
+  },
+  subscribe(listener: () => void) {
+    heldListeners.add(listener);
+    return () => {
+      heldListeners.delete(listener);
+    };
+  },
+};
+
 /** The record of the text a queue row shows, if it has one. Never fails. */
 export async function findRecord(itemId: string, path: string): Promise<FoundRecord> {
   try {

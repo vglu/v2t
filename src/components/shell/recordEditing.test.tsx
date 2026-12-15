@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { row, settings as base } from "../../lib/queueLifecycle/testPorts";
 import type { RecordDoc, RecordPhrase } from "../../lib/record/record";
+import { HeldCloseNotice } from "../HeldCloseNotice";
 import { QueuePanel } from "../QueuePanel";
 
 const settings = { ...base, geminiApiKey: "" };
@@ -136,7 +137,12 @@ afterEach(async () => {
 });
 
 async function open() {
-  render(<QueuePanel settings={settings} readinessComplete={true} />);
+  render(
+    <>
+      <QueuePanel settings={settings} readinessComplete={true} />
+      <HeldCloseNotice />
+    </>,
+  );
   await settle();
   const feed = screen.getByRole("complementary", { name: "Records" });
   fireEvent.click(within(feed).getByRole("button", { name: /first/ }));
@@ -172,6 +178,44 @@ describe("editing the text of a record", () => {
 
     expect(calls("apply_record_op")).toHaveLength(1);
     expect(calls("record_edits_flushed")).toEqual([{ saved: true }]);
+
+    // A save that fails: the window stays and says what would be lost.
+    const real = window.__TAURI_INTERNALS__.invoke;
+    window.__TAURI_INTERNALS__.invoke = (cmd: string, args: any, options: any) =>
+      cmd === "apply_record_op"
+        ? Promise.reject("records database: disk is full")
+        : real(cmd, args, options);
+    const held = () => screen.queryByRole("dialog", { name: "The window was not closed" });
+    const closeAsked = async () => {
+      await act(() => emit("flush-edits"));
+      await settle();
+    };
+    type("Hello there. How are we?");
+    await closeAsked();
+    expect(calls("record_edits_flushed")[1]).toEqual({ saved: false });
+    const shown = within(held()!).getByRole<HTMLTextAreaElement>("textbox");
+    expect(shown.value).toBe("Hello there. How are we?");
+    expect(held()!.textContent).toContain("Spring market planning");
+    expect(held()!.textContent).toMatch(/close it again.*lost/i);
+
+    // Put away: the next close is held, and says it, again.
+    const marks = calls("record_edits_pending").length;
+    fireEvent.click(within(held()!).getByRole("button", { name: "Keep the window open" }));
+    await settle();
+    expect(held()).toBeNull();
+    expect(calls("record_edits_pending").slice(marks)).toEqual([{ pending: true }]);
+    await closeAsked();
+    expect(held()).toBeTruthy();
+
+    // Saving once more, when it can be done, takes the message away.
+    fireEvent.click(within(held()!).getByRole("button", { name: "Try to save again" }));
+    await settle();
+    expect(held()).toBeTruthy();
+    window.__TAURI_INTERNALS__.invoke = real;
+    fireEvent.click(within(held()!).getByRole("button", { name: "Try to save again" }));
+    await settle();
+    expect(held()).toBeNull();
+    expect(doc.phrases[1].text).toBe("How are we?");
   });
 
   it("opens the field by the button or F2; a press on the text still only listens", async () => {
@@ -291,6 +335,15 @@ describe("editing the text of a record", () => {
     await settle();
     expect(noField()).toBeNull();
     expect(within(text()).getByText("Helo there.")).toBeTruthy();
+  });
+
+  it("lets no line break into the field", async () => {
+    await open();
+    await edit();
+    expect(key("Enter")).toBe(false);
+    expect(key("Enter", { shiftKey: true })).toBe(false);
+    type("Hello there.\r\nHow are\nyou?");
+    expect(field().value).toBe("Hello there. How are you?");
   });
 
   it("leaves Esc to the input method while it composes", async () => {

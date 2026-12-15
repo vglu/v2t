@@ -5,7 +5,7 @@
  * a screen that is left does not take it along.
  */
 import { mapEdit, paragraphText, type PhraseText } from "./editMapping";
-import { editing, type RecordDoc } from "./record";
+import { editing, heldClose, type RecordDoc } from "./record";
 
 /** From the last key to the save. */
 export const SAVE_AFTER_MS = 1_000;
@@ -44,8 +44,10 @@ export function createEditor(first: RecordDoc, ports: EditPorts) {
   const listeners = new Set<() => void>();
   // The phrases of the paragraph when its editing began.
   let baseline: Phrase[] = [];
-  /** The text last given to be saved. */
-  let queued = "";
+  /** The text the store has or is being given; `null` after a save failed. */
+  let queued: string | null = "";
+  /** The latest save and the text it was given. */
+  let sent: { text: string; done: Promise<boolean> } | null = null;
   let running = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let tail: Promise<boolean> = Promise.resolve(true);
@@ -127,35 +129,51 @@ export function createEditor(first: RecordDoc, ports: EditPorts) {
     clearTimeout(timer);
     const { session } = state;
     // Nothing new to store: a failed undo or revert before does not count.
-    if (!session || session.text === queued) return tail.then(() => !unsaved());
+    if (!session || session.text === queued) {
+      return sent && sent.text === queued ? sent.done : tail.then(() => true);
+    }
     const { block, text } = session;
     const from = baseline;
-    const before = queued;
     queued = text;
-    return enqueue(async () => {
+    const done = enqueue(async () => {
       try {
         await store(() => mapEdit(from, text, phrasesOf(from.map((p) => p.id))), block);
       } catch (e) {
         // Still to be saved.
-        if (queued === text) queued = before;
+        if (queued === text) queued = null;
         throw e;
       }
     });
+    sent = { text, done };
+    return done;
+  }
+
+  /** Saves until nothing typed is left, also what is typed while it saves. */
+  async function storeAll() {
+    const block = state.session?.block;
+    do {
+      if (!(await save())) return false;
+    } while (state.session?.block === block && unsaved());
+    return true;
   }
 
   /** Both fields start anew from what the store holds. */
   function rebase(block: number) {
     const paragraph = state.doc.paragraphs.find((p) => p.phraseIds[0] === block);
     baseline = phrasesOf(paragraph?.phraseIds ?? []);
-    queued = paragraphText(baseline);
-    set({ session: paragraph ? { block, text: queued } : null });
+    const text = paragraphText(baseline);
+    queued = text;
+    sent = null;
+    set({ session: paragraph ? { block, text } : null });
   }
 
   function step(walk: "undo" | "redo") {
-    void save();
+    const saving = save();
     // What the field holds when the key is pressed, not when the store gets to it.
     const typed = state.session?.text;
     return enqueue(async () => {
+      // The history is not walked over a text that is only in the field.
+      if (!(await saving)) throw new Error("not saved");
       await ports[walk](state.doc.id);
       set({ doc: await ports.read(state.doc.id), saved: null });
       // Keys pressed meanwhile are not thrown away.
@@ -166,6 +184,7 @@ export function createEditor(first: RecordDoc, ports: EditPorts) {
   function end() {
     baseline = [];
     queued = "";
+    sent = null;
     set({ session: null });
     tell();
   }
@@ -192,10 +211,12 @@ export function createEditor(first: RecordDoc, ports: EditPorts) {
     async open(block: number, phraseIds: readonly number[]) {
       if (state.session?.block === block) return;
       // Nothing to wait for without a field: the new one is there at once.
-      if (state.session && !(await save())) return;
+      if (state.session && !(await storeAll())) return;
       baseline = phrasesOf(phraseIds);
-      queued = paragraphText(baseline);
-      set({ session: { block, text: queued }, saved: null, failed: false });
+      const text = paragraphText(baseline);
+      queued = text;
+      sent = null;
+      set({ session: { block, text }, saved: null, failed: false });
     },
     type(text: string) {
       if (!state.session) return;
@@ -207,11 +228,11 @@ export function createEditor(first: RecordDoc, ports: EditPorts) {
       if (state.failed) ports.pending(true);
     },
     /** Saves what is typed now. */
-    flush: save,
+    flush: storeAll,
     /** Saves and leaves the field; a text that could not be saved stays in it. */
     async close() {
       const block = state.session?.block;
-      if (!(await save())) return false;
+      if (!(await storeAll())) return false;
       if (state.session?.block === block) end();
       return true;
     },
@@ -277,6 +298,27 @@ editing.store = (recordId) => {
   return editor?.busy() ? editor.flush() : null;
 };
 
+/** What a held close could not save is put on the screen. */
+function showHeld() {
+  const edits = [...editors.values()].flatMap((editor) => {
+    const { doc, session } = editor.snapshot();
+    return session && editor.unsaved() ? [{ title: doc.title, text: session.text }] : [];
+  });
+  heldClose.set(edits.length ? { edits, retry, keep } : null);
+}
+
+async function retry() {
+  await flushAllEdits();
+  showHeld();
+}
+
+/** The message is put away: the next close is held, and says it, again. */
+function keep() {
+  heldClose.set(null);
+  reported = false;
+  report();
+}
+
 let listening = false;
 
 /** The window is closing: Rust waits for what is typed to be stored. */
@@ -289,6 +331,7 @@ function answerClose() {
         const saved = await flushAllEdits();
         // Rust has let go of the mark either way: the next key sets it anew.
         reported = false;
+        if (!saved) showHeld();
         await call("record_edits_flushed", { saved });
       }),
     )
