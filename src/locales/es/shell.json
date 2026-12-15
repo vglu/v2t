@@ -424,6 +424,23 @@
     "times_hint": "Añade la hora antes de cada párrafo.",
     "times_hint_speakers": "Añade la hora antes de cada párrafo. Los nombres de los hablantes se copian siempre."
   },
+  "edit": {
+    "edit": "Editar",
+    "edit_at": "Editar el párrafo en {{time}}",
+    "edit_hint": "Editar (F2)",
+    "field": "Texto del párrafo",
+    "save": "Guardar",
+    "cancel": "Cancelar",
+    "keys": "Ctrl+Intro guarda, Esc cancela.",
+    "kept": "Los cambios se guardan en el programa. El archivo de texto de la carpeta no cambia.",
+    "saved": "Guardado",
+    "failed": "No se ha guardado. Su texto sigue aquí: pulse «Guardar» para volver a intentarlo.",
+    "failed_change": "El último cambio no se ha guardado.",
+    "undo": "Deshacer",
+    "redo": "Rehacer",
+    "undo_keys": "Deshacer (Ctrl+Z)",
+    "redo_keys": "Rehacer (Ctrl+Y)"
+  },
   "player": {
     "label": "Reproductor",
     "play": "Reproducir",

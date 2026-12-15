@@ -134,6 +134,9 @@ export const REFUSAL_CODE: Record<string, ErrorCode> = {
   "record-different-file": "fileGone",
   "record-not-media": "fileGone",
   "record-no-original": "fileGone",
+  // Card 154; the editor of the record says it in its own words.
+  "record-revision-conflict": "unknown",
+  "record-op-invalid": "unknown",
   "records-unavailable": "recordsUnavailable",
   "transcript-missing": "fileGone",
   "transcript-too-large": "resultUnreadable",

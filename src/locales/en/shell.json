@@ -424,6 +424,23 @@
     "times_hint": "Adds the time before each paragraph.",
     "times_hint_speakers": "Adds the time before each paragraph. Speaker names are always copied."
   },
+  "edit": {
+    "edit": "Edit",
+    "edit_at": "Edit the paragraph at {{time}}",
+    "edit_hint": "Edit (F2)",
+    "field": "Text of the paragraph",
+    "save": "Save",
+    "cancel": "Cancel",
+    "keys": "Ctrl+Enter saves, Esc cancels.",
+    "kept": "Edits are kept in the app. The text file in the folder does not change.",
+    "saved": "Saved",
+    "failed": "Not saved. Your text is still here — press Save to try again.",
+    "failed_change": "The last change was not saved.",
+    "undo": "Undo",
+    "redo": "Redo",
+    "undo_keys": "Undo (Ctrl+Z)",
+    "redo_keys": "Redo (Ctrl+Y)"
+  },
   "player": {
     "label": "Player",
     "play": "Play",

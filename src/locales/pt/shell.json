@@ -424,6 +424,23 @@
     "times_hint": "Adiciona o tempo antes de cada parágrafo.",
     "times_hint_speakers": "Adiciona o tempo antes de cada parágrafo. Os nomes dos falantes são sempre copiados."
   },
+  "edit": {
+    "edit": "Editar",
+    "edit_at": "Editar o parágrafo em {{time}}",
+    "edit_hint": "Editar (F2)",
+    "field": "Texto do parágrafo",
+    "save": "Salvar",
+    "cancel": "Cancelar",
+    "keys": "Ctrl+Enter salva, Esc cancela.",
+    "kept": "As alterações ficam no programa. O arquivo de texto na pasta não muda.",
+    "saved": "Salvo",
+    "failed": "Não foi salvo. Seu texto continua aqui — pressione “Salvar” para tentar de novo.",
+    "failed_change": "A última alteração não foi salva.",
+    "undo": "Desfazer",
+    "redo": "Refazer",
+    "undo_keys": "Desfazer (Ctrl+Z)",
+    "redo_keys": "Refazer (Ctrl+Y)"
+  },
   "player": {
     "label": "Reprodutor",
     "play": "Reproduzir",

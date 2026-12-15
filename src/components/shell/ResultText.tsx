@@ -447,11 +447,16 @@ export function ResultText({
     if (record) onRecord?.(record);
   }, [record, onRecord]);
 
+  // The text of the record was changed on this screen.
+  const changed = useCallback((doc: RecordDoc) => {
+    setFound((before) => (before?.doc?.id === doc.id ? { ...before, doc } : before));
+  }, []);
+
   // Read ahead: the clipboard is only open while the click is being handled.
   const speakerLabel = t("transcript.speaker", { n: "{n}" });
   const lostLabel = t("transcript.lost", { from: "{from}", to: "{to}" });
   const wantedCopy = record
-    ? JSON.stringify([record.id, stamps, speakerLabel, lostLabel, again])
+    ? JSON.stringify([record.id, record.revision, stamps, speakerLabel, lostLabel, again])
     : undefined;
   useEffect(() => {
     if (!record || !wantedCopy) return;
@@ -722,6 +727,7 @@ export function ResultText({
           <RecordTranscript
             key={record.id}
             doc={record}
+            onChange={changed}
             jump={jump}
             toolsSlot={findSlot}
             media={sound.media}
@@ -737,6 +743,7 @@ export function ResultText({
       <p className="record-note">
         {t("record.saved_as")} <span className="record-path">{plainPath(path)}</span>
       </p>
+      {record?.revision ? <p className="record-note">{t("edit.kept")}</p> : null}
       {/* Last, so that it stays at the foot of the view over the whole text. */}
       <div ref={setPlayerSlot} className="result-player" />
     </div>

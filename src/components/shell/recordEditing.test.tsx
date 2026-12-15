@@ -1,0 +1,373 @@
+/** Card 154: fix a typo right in the text. A press still listens; "Edit" or F2 types. */
+import { clearMocks, mockConvertFileSrc, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
+import { emit } from "@tauri-apps/api/event";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { row, settings as base } from "../../lib/queueLifecycle/testPorts";
+import type { RecordDoc, RecordPhrase } from "../../lib/record/record";
+import { QueuePanel } from "../QueuePanel";
+
+const settings = { ...base, geminiApiKey: "" };
+const PATH = "C:\\Out\\first.txt";
+
+let number = 0;
+/** A new record each time: the window keeps one editor per record. */
+function record(phrases: Array<Partial<RecordPhrase> & { text: string }>): RecordDoc {
+  number += 1;
+  return {
+    id: `edit-${number}`,
+    title: "Spring market planning",
+    madeBy: "local",
+    hasTimes: true,
+    durationMs: 60_000,
+    revision: 0,
+    canUndo: false,
+    canRedo: false,
+    speakers: [],
+    phrases: phrases.map((phrase, i) => ({
+      id: i + 1,
+      kind: "speech",
+      startMs: i * 10_000,
+      endMs: i * 10_000 + 3_000,
+      speakerId: null,
+      ...phrase,
+    })),
+    paragraphs: [
+      { phraseIds: [1, 2], speakerId: null, startMs: 0, endMs: 13_000 },
+      { phraseIds: [3], speakerId: null, startMs: 20_000, endMs: 23_000 },
+    ],
+  };
+}
+
+let doc: RecordDoc;
+let history: RecordPhrase[][];
+let future: RecordPhrase[][];
+let invoked: Array<{ cmd: string; args: any }> = [];
+
+const calls = (cmd: string) => invoked.filter((call) => call.cmd === cmd).map((call) => call.args);
+const settle = (ms = 30) => act(() => new Promise<void>((r) => setTimeout(r, ms)));
+const proto = window.HTMLMediaElement.prototype;
+const original = { play: proto.play, pause: proto.pause, load: proto.load };
+const playing = new WeakSet<HTMLMediaElement>();
+
+function change(phrases: RecordPhrase[]) {
+  doc = {
+    ...doc,
+    phrases,
+    revision: doc.revision! + 1,
+    canUndo: history.length > 0,
+    canRedo: future.length > 0,
+  };
+  return doc.revision;
+}
+
+beforeEach(() => {
+  doc = record([{ text: "Helo there." }, { text: "How are you?" }, { text: "Fine." }]);
+  history = [];
+  future = [];
+  invoked = [];
+  localStorage.clear();
+  Element.prototype.scrollIntoView = () => {};
+  proto.play = function (this: HTMLMediaElement) {
+    playing.add(this);
+    this.dispatchEvent(new Event("play"));
+    return Promise.resolve();
+  };
+  proto.pause = function (this: HTMLMediaElement) {
+    playing.delete(this);
+    this.dispatchEvent(new Event("pause"));
+  };
+  proto.load = () => {};
+  Object.defineProperty(proto, "paused", {
+    configurable: true,
+    get(this: HTMLMediaElement) {
+      return !playing.has(this);
+    },
+  });
+  mockWindows("main");
+  mockConvertFileSrc("windows");
+  mockIPC(
+    (cmd, args: any) => {
+      invoked.push({ cmd, args });
+      if (cmd === "load_ui_queue_state") {
+        return { items: [row("first", "done", "done", { transcriptPath: PATH })], disk: {} };
+      }
+      if (cmd === "read_record_text") return "The text of the file.";
+      if (cmd === "open_record_for_item") return doc.id;
+      if (cmd === "read_record") return structuredClone(doc);
+      if (cmd === "record_clipboard_text") return doc.phrases.map((p) => p.text).join(" ");
+      if (cmd === "open_record_media") {
+        return { path: "C:\\data\\audio.m4a", kind: "audio", from: "copy" };
+      }
+      if (cmd === "apply_record_op") {
+        if (args.baseRevision !== doc.revision) throw "record-revision-conflict: changed";
+        history.push(doc.phrases);
+        future = [];
+        return change(
+          doc.phrases.map((p) => {
+            const by = args.op.texts.find((t: any) => t.phraseId === p.id);
+            return by ? { ...p, text: by.text } : p;
+          }),
+        );
+      }
+      if (cmd === "undo_record" && history.length) {
+        const before = history.pop()!;
+        future.push(doc.phrases);
+        return change(before);
+      }
+      if (cmd === "redo_record" && future.length) {
+        const next = future.pop()!;
+        history.push(doc.phrases);
+        return change(next);
+      }
+      return null;
+    },
+    { shouldMockEvents: true },
+  );
+});
+
+afterEach(async () => {
+  cleanup();
+  await new Promise((r) => setTimeout(r, 30));
+  clearMocks();
+  proto.play = original.play;
+  proto.pause = original.pause;
+  proto.load = original.load;
+});
+
+async function open() {
+  render(<QueuePanel settings={settings} readinessComplete={true} />);
+  await settle();
+  const feed = screen.getByRole("complementary", { name: "Records" });
+  fireEvent.click(within(feed).getByRole("button", { name: /first/ }));
+  await settle();
+}
+
+const text = () => screen.getByTestId("result-text");
+const paragraph = (start: string) =>
+  within(text()).getByRole("button", { name: `Play from ${start}` }).closest<HTMLElement>(".rt-para")!;
+const editButton = (start: string) =>
+  within(paragraph(start)).getByRole("button", { name: `Edit the paragraph at ${start}` });
+const field = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Text of the paragraph" });
+const noField = () => screen.queryByRole("textbox", { name: "Text of the paragraph" });
+const audio = () => screen.getByTestId("record-media") as HTMLAudioElement;
+const type = (value: string) => fireEvent.change(field(), { target: { value } });
+const key = (code: string, more: object = {}) => fireEvent.keyDown(field(), { code, key: code, ...more });
+
+async function edit(start = "00:00:00") {
+  fireEvent.click(editButton(start));
+  await settle();
+}
+
+describe("editing the text of a record", () => {
+  // First in the file: the window listens for the close once.
+  it("saves what is typed when the window is closing, and says it did", async () => {
+    await open();
+    await edit();
+    type("Hello there. How are you?");
+    await settle();
+    expect(calls("record_edits_pending")).toEqual([{ pending: true }]);
+    await act(() => emit("flush-edits"));
+    await settle();
+
+    expect(calls("apply_record_op")).toHaveLength(1);
+    expect(calls("record_edits_flushed")).toEqual([{ saved: true }]);
+  });
+
+  it("opens the field by the button or F2; a press on the text still only listens", async () => {
+    await open();
+    fireEvent.click(within(text()).getByText("Fine."));
+    await settle(350);
+    expect(noField()).toBeNull();
+    expect(audio().currentTime).toBe(19.5);
+
+    await edit();
+    expect(field().value).toBe("Helo there. How are you?");
+    expect(document.activeElement).toBe(field());
+    // The field stands instead of the text, not beside it.
+    expect(paragraph("00:00:00").querySelectorAll("[data-phrase]")).toHaveLength(0);
+    // Typing is not listening: the sound waits.
+    expect(audio().paused).toBe(true);
+    expect(screen.getByText(/The text file in the folder does not change/)).toBeTruthy();
+
+    key("Escape");
+    await settle();
+    expect(noField()).toBeNull();
+    const own = paragraph("00:00:20");
+    expect(own.tabIndex).toBe(0);
+    fireEvent.keyDown(own, { key: "F2", code: "F2" });
+    await settle();
+    expect(field().value).toBe("Fine.");
+  });
+
+  it("plays a focused paragraph on Enter", async () => {
+    await open();
+    fireEvent.keyDown(paragraph("00:00:20"), { key: "Enter", code: "Enter" });
+    await settle();
+    expect(audio().currentTime).toBe(19.5);
+    expect(audio().paused).toBe(false);
+  });
+
+  it("typing and pressing in the field do not move the sound", async () => {
+    await open();
+    fireEvent.click(within(text()).getByRole("button", { name: "Play from 00:00:20" }));
+    await edit();
+    const at = audio().currentTime;
+    for (const code of ["Space", "KeyK", "KeyJ", "KeyL", "ArrowLeft", "ArrowRight"]) key(code);
+    fireEvent.click(field());
+    type("Hello there. How are you?");
+    await settle(1_200);
+    expect(audio().currentTime).toBe(at);
+    expect(audio().paused).toBe(true);
+    // The player keys that hold in a field still work.
+    key("Space", { ctrlKey: true });
+    expect(audio().paused).toBe(false);
+    // And another paragraph is heard with a press, the field staying.
+    fireEvent.click(within(text()).getByText("Fine."));
+    await settle(350);
+    expect(audio().currentTime).toBe(19.5);
+    expect(field()).toBeTruthy();
+  });
+
+  it("saves only the changed phrase, says so, copies it and plays the same place", async () => {
+    await open();
+    await edit();
+    type("Hello there. How are you?");
+    await settle(1_200);
+    expect(calls("apply_record_op")).toEqual([
+      {
+        recordId: doc.id,
+        baseRevision: 0,
+        op: { kind: "setTexts", texts: [{ phraseId: 1, text: "Hello there." }] },
+      },
+    ]);
+    expect(within(paragraph("00:00:00")).getByText("Saved")).toBeTruthy();
+    expect(calls("record_edits_pending")).toEqual([{ pending: true }, { pending: false }]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await settle();
+    expect(noField()).toBeNull();
+    expect(document.activeElement).toBe(paragraph("00:00:00"));
+    expect(within(text()).getByText("Hello there.")).toBeTruthy();
+    expect(calls("record_clipboard_text").length).toBeGreaterThan(1);
+
+    fireEvent.click(within(text()).getByText("Hello there."));
+    await settle(350);
+    expect(audio().currentTime).toBe(0);
+  });
+
+  it("saves on leaving the field, and Ctrl+Enter closes it", async () => {
+    await open();
+    await edit();
+    type("Hello there. How are you?");
+    fireEvent.blur(field());
+    await settle();
+    expect(calls("apply_record_op")).toHaveLength(1);
+    type("Hello there. How are we?");
+    key("Enter", { ctrlKey: true });
+    await settle();
+    expect(calls("apply_record_op")).toHaveLength(2);
+    expect(noField()).toBeNull();
+  });
+
+  it("puts the paragraph back on Esc", async () => {
+    await open();
+    await edit();
+    type("Hello there. How are you?");
+    await settle(1_200);
+    key("Escape");
+    await settle();
+    expect(noField()).toBeNull();
+    expect(within(text()).getByText("Helo there.")).toBeTruthy();
+  });
+
+  it("leaves Ctrl+Z to the field until it is saved, then undoes in the store", async () => {
+    await open();
+    await edit();
+    type("Hello there. How are you?");
+    // Not prevented: the field undoes it itself.
+    expect(key("KeyZ", { ctrlKey: true })).toBe(true);
+    expect(calls("undo_record")).toEqual([]);
+
+    await settle(1_200);
+    expect(key("KeyZ", { ctrlKey: true })).toBe(false);
+    await settle();
+    expect(calls("undo_record")).toEqual([{ recordId: doc.id }]);
+    expect(field().value).toBe("Helo there. How are you?");
+
+    expect(key("KeyY", { ctrlKey: true })).toBe(false);
+    await settle();
+    expect(field().value).toBe("Hello there. How are you?");
+  });
+
+  it("has buttons and keys for undo and redo outside the field", async () => {
+    await open();
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+    await edit();
+    type("Hello there. How are you?");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await settle();
+
+    const undo = screen.getByRole<HTMLButtonElement>("button", { name: "Undo" });
+    const redo = screen.getByRole<HTMLButtonElement>("button", { name: "Redo" });
+    expect(redo.disabled).toBe(true);
+    fireEvent.click(undo);
+    await settle();
+    expect(within(text()).getByText("Helo there.")).toBeTruthy();
+    expect(undo.disabled).toBe(true);
+    fireEvent.keyDown(document.body, { code: "KeyY", ctrlKey: true });
+    await settle();
+    expect(within(text()).getByText("Hello there.")).toBeTruthy();
+    fireEvent.keyDown(document.body, { code: "KeyZ", ctrlKey: true });
+    await settle();
+    expect(within(text()).getByText("Helo there.")).toBeTruthy();
+  });
+
+  it("saves what is typed when the record is left before the second is over", async () => {
+    await open();
+    await edit();
+    type("Hello there. How are you?");
+    cleanup();
+    await settle();
+    expect(calls("apply_record_op")).toHaveLength(1);
+  });
+
+  it("shows that a change was not saved and keeps the text", async () => {
+    await open();
+    await edit();
+    doc = { ...doc, revision: 0 };
+    const real = window.__TAURI_INTERNALS__.invoke;
+    window.__TAURI_INTERNALS__.invoke = (cmd: string, args: any, options: any) =>
+      cmd === "apply_record_op"
+        ? Promise.reject("records database: disk is full")
+        : real(cmd, args, options);
+    type("Hello there. How are you?");
+    await settle(1_200);
+    expect(screen.getByRole("alert").textContent).toMatch(/Not saved/);
+    expect(field().value).toBe("Hello there. How are you?");
+
+    window.__TAURI_INTERNALS__.invoke = real;
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await settle();
+    expect(noField()).toBeNull();
+    expect(within(text()).getByText("Hello there.")).toBeTruthy();
+  });
+
+  it("does not let a span that was not recognised be typed into", async () => {
+    doc = record([
+      { text: "Before it." },
+      { text: "", kind: "lost", lost: { fromMs: 10_000, toMs: 13_000, unrecoverable: false } },
+      { text: "After it." },
+    ]);
+    await open();
+    await edit();
+    expect(field().value).toBe("Before it.");
+    expect(within(paragraph("00:00:00")).getByText(/not transcribed/)).toBeTruthy();
+  });
+});
+
+declare global {
+  interface Window {
+    __TAURI_INTERNALS__: any;
+  }
+}

@@ -424,6 +424,23 @@
     "times_hint": "Setzt die Zeit vor jeden Absatz.",
     "times_hint_speakers": "Setzt die Zeit vor jeden Absatz. Die Namen der Sprecher werden immer mitkopiert."
   },
+  "edit": {
+    "edit": "Bearbeiten",
+    "edit_at": "Absatz bei {{time}} bearbeiten",
+    "edit_hint": "Bearbeiten (F2)",
+    "field": "Text des Absatzes",
+    "save": "Speichern",
+    "cancel": "Abbrechen",
+    "keys": "Strg+Enter speichert, Esc bricht ab.",
+    "kept": "Änderungen bleiben im Programm. Die Textdatei im Ordner ändert sich nicht.",
+    "saved": "Gespeichert",
+    "failed": "Nicht gespeichert. Ihr Text ist noch da – drücken Sie „Speichern“, um es erneut zu versuchen.",
+    "failed_change": "Die letzte Änderung wurde nicht gespeichert.",
+    "undo": "Rückgängig",
+    "redo": "Wiederholen",
+    "undo_keys": "Rückgängig (Strg+Z)",
+    "redo_keys": "Wiederholen (Strg+Y)"
+  },
   "player": {
     "label": "Wiedergabe",
     "play": "Abspielen",

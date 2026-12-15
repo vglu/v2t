@@ -81,6 +81,66 @@ impl CloseGuard {
     }
 }
 
+/// Text typed into a record and not saved yet (card 154): the close waits for
+/// the page to save it, but never for long.
+#[derive(Default)]
+struct Edits {
+    pending: bool,
+    /// Which hold is on now; `None` when the window is not held.
+    held: Option<u64>,
+    holds: u64,
+}
+
+#[derive(Default)]
+pub struct EditsGuard(Mutex<Edits>);
+
+impl EditsGuard {
+    fn edits(&self) -> std::sync::MutexGuard<'_, Edits> {
+        self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    pub fn set_pending(&self, pending: bool) {
+        self.edits().pending = pending;
+    }
+
+    /// A close was asked for. `Some`: hold it, ask the page to save, and give
+    /// up after [`PAGE_SILENCE`]. `None`: nothing to wait for (a second close
+    /// is not held either).
+    pub fn on_close(&self) -> Option<u64> {
+        let mut edits = self.edits();
+        if !edits.pending || edits.held.is_some() {
+            edits.pending = false;
+            edits.held = None;
+            return None;
+        }
+        edits.holds += 1;
+        edits.held = Some(edits.holds);
+        edits.held
+    }
+
+    /// The page has tried to save. `true`: close the window now. After a
+    /// failure the window stays, so that the person sees what was not saved.
+    pub fn on_saved(&self, saved: bool) -> bool {
+        let mut edits = self.edits();
+        if edits.held.take().is_none() {
+            return false;
+        }
+        edits.pending = false;
+        saved
+    }
+
+    /// `PAGE_SILENCE` has passed since the hold `hold`. `true`: close now.
+    pub fn on_silence(&self, hold: u64) -> bool {
+        let mut edits = self.edits();
+        if edits.held != Some(hold) {
+            return false;
+        }
+        edits.held = None;
+        edits.pending = false;
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -140,6 +200,49 @@ mod tests {
             // The timer of the first close says nothing about the second one.
             [Ask, Nothing, Ask, Nothing, Force]
         );
+    }
+
+    /// Card 154: text typed and not yet saved holds the window for the page.
+    #[test]
+    fn with_nothing_typed_the_window_is_not_held() {
+        let edits = EditsGuard::default();
+        assert_eq!(edits.on_close(), None);
+        edits.set_pending(true);
+        edits.set_pending(false);
+        assert_eq!(edits.on_close(), None);
+    }
+
+    #[test]
+    fn typed_text_holds_the_window_until_it_is_saved() {
+        let edits = EditsGuard::default();
+        edits.set_pending(true);
+        let held = edits.on_close().expect("held");
+        assert!(edits.on_saved(true), "the window closes now");
+        assert_eq!(edits.on_close(), None);
+        assert!(!edits.on_silence(held), "the timer of a finished hold says nothing");
+    }
+
+    #[test]
+    fn text_that_could_not_be_saved_keeps_the_window_once() {
+        let edits = EditsGuard::default();
+        edits.set_pending(true);
+        edits.on_close().expect("held");
+        assert!(!edits.on_saved(false));
+        assert_eq!(edits.on_close(), None, "the next close is not held");
+    }
+
+    #[test]
+    fn a_silent_page_or_a_second_close_does_not_hold_typed_text() {
+        let edits = EditsGuard::default();
+        edits.set_pending(true);
+        let held = edits.on_close().expect("held");
+        assert!(edits.on_silence(held));
+        assert!(!edits.on_saved(true), "too late: the window is closing");
+
+        edits.set_pending(true);
+        let held = edits.on_close().expect("held");
+        assert_eq!(edits.on_close(), None);
+        assert!(!edits.on_silence(held));
     }
 
     #[test]

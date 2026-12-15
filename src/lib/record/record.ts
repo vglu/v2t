@@ -29,6 +29,10 @@ export type RecordDoc = {
   madeBy: string;
   hasTimes: boolean;
   durationMs: number | null;
+  /** +1 with every change of the text, undo and redo included. */
+  revision?: number;
+  canUndo?: boolean;
+  canRedo?: boolean;
   /** Size of the saved audio copy; `null` when the record keeps none. */
   audioBytes?: number | null;
   speakers: RecordSpeaker[];
@@ -48,9 +52,14 @@ const call = async <T>(command: string, args: Record<string, unknown>) => {
   return invoke<T>(command, args);
 };
 
+/** Set by the editing of records (card 154), which loads with the text: a
+ * record is read only after what was typed into it is stored. */
+export const editing = { settle: (): Promise<unknown> => Promise.resolve() };
+
 /** The record of the text a queue row shows, if it has one. Never fails. */
 export async function findRecord(itemId: string, path: string): Promise<FoundRecord> {
   try {
+    await editing.settle();
     // The file decides; the track only stands in when the path is not found.
     const recordId = await call<unknown>("open_record_for_item", { itemId, track: 1, path });
     if (typeof recordId !== "string") return { doc: null };

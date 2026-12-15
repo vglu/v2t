@@ -31,6 +31,12 @@ use crate::timed_transcript::{
 };
 use crate::transcript_cleanup::{RecordCue, RecordCues};
 
+#[path = "record_edit.rs"]
+mod edit;
+pub(crate) use edit::Op;
+#[cfg(test)]
+use edit::PhraseText;
+
 /// `PRAGMA user_version` this build writes and reads.
 const VERSION: i64 = 1;
 
@@ -188,6 +194,10 @@ pub(crate) enum StoreError {
     NotFound,
     /// A record needs at least one phrase.
     Empty,
+    /// The record was changed since the caller read it.
+    Conflict,
+    /// An operation that does not fit the document.
+    Invalid(String),
     Failed(String),
 }
 
@@ -202,6 +212,10 @@ impl std::fmt::Display for StoreError {
             StoreError::Foreign => f.write_str("the file is not a records database"),
             StoreError::NotFound => f.write_str("record-not-found: there is no such record"),
             StoreError::Empty => f.write_str("a record needs at least one phrase"),
+            StoreError::Conflict => {
+                f.write_str("record-revision-conflict: the record was changed meanwhile")
+            }
+            StoreError::Invalid(why) => write!(f, "record-op-invalid: {why}"),
             StoreError::Failed(detail) => f.write_str(detail),
         }
     }
@@ -396,6 +410,8 @@ pub(crate) struct RecordDoc {
     pub duration_ms: Option<u64>,
     pub created_at: String,
     pub revision: i64,
+    pub can_undo: bool,
+    pub can_redo: bool,
     pub has_times: bool,
     /// Size of the saved audio copy, when its file is there.
     pub audio_bytes: Option<u64>,
@@ -462,7 +478,17 @@ fn plain_text(doc: &RecordDoc, stamps: bool, speaker_label: &str, lost_label: &s
         )
     };
     let phrases: HashMap<i64, &Phrase> = doc.phrases.iter().map(|p| (p.id, p)).collect();
-    let paragraphs = doc.paragraphs.iter().map(|paragraph| {
+    let paragraphs = doc.paragraphs.iter().filter_map(|paragraph| {
+        // An edit may leave a phrase without text: it leaves no hole.
+        let kept: Vec<&&Phrase> = paragraph
+            .phrase_ids
+            .iter()
+            .filter_map(|id| phrases.get(id))
+            .filter(|phrase| phrase.lost.is_some() || !phrase.text.is_empty())
+            .collect();
+        if kept.is_empty() {
+            return None;
+        }
         let mut out = String::new();
         if let Some(start) = paragraph.start_ms.filter(|_| stamps) {
             out = format!("[{}] ", clock(start));
@@ -476,12 +502,7 @@ fn plain_text(doc: &RecordDoc, stamps: bool, speaker_label: &str, lost_label: &s
             out.push_str(": ");
         }
         let mut after_speech = false;
-        for (index, phrase) in paragraph
-            .phrase_ids
-            .iter()
-            .filter_map(|id| phrases.get(id))
-            .enumerate()
-        {
+        for (index, phrase) in kept.into_iter().enumerate() {
             let speech = phrase.kind == "speech";
             if index > 0 {
                 out.push(if speech && after_speech { ' ' } else { '\n' });
@@ -496,7 +517,7 @@ fn plain_text(doc: &RecordDoc, stamps: bool, speaker_label: &str, lost_label: &s
             }
             after_speech = speech;
         }
-        out
+        Some(out)
     });
     let blank_line = doc.paragraph_break.as_deref().unwrap_or("\n\n");
     paragraphs.collect::<Vec<_>>().join(blank_line)
@@ -879,6 +900,8 @@ impl RecordStore {
                         duration_ms: row.get::<_, Option<i64>>(7)?.map(|v| v as u64),
                         created_at: row.get(8)?,
                         revision: row.get(9)?,
+                        can_undo: false,
+                        can_redo: false,
                         has_times: row.get::<_, Option<bool>>(10)?.unwrap_or(false),
                         audio_bytes: None,
                         speakers: Vec::new(),
@@ -938,6 +961,7 @@ impl RecordStore {
             })?
             .collect::<Result<_, _>>()?;
         doc.paragraphs = paragraphs(&doc.phrases);
+        (doc.can_undo, doc.can_redo) = edit::history(&tx, id)?;
         doc.audio_bytes = self.kept_bytes(&tx, id)?;
         Ok(doc)
     }

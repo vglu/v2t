@@ -1,0 +1,456 @@
+//! Card 154 (design §3.4): the operations on the current document of a record,
+//! their log, undo and redo.
+//!
+//! One operation is one transaction: the phrases, a row of `ops` and a new
+//! revision. The log keeps what to do again and what takes it back; undo and
+//! redo only walk it. Nothing here touches a file of the result folder.
+
+use std::collections::HashSet;
+
+use chrono::{SecondsFormat, Utc};
+use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
+use serde::{Deserialize, Serialize};
+
+use super::{RecordStore, StoreError, Word};
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PhraseText {
+    pub phrase_id: i64,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub(crate) enum Op {
+    /// New texts of phrases; their times stay.
+    SetTexts { texts: Vec<PhraseText> },
+    /// One phrase becomes two; `at_char` counts characters of its text.
+    SplitPhrase { phrase_id: i64, at_char: usize },
+    /// Two neighbouring phrases become one, under the number of the first.
+    JoinPhrases { a: i64, b: i64 },
+}
+
+impl Op {
+    fn name(&self) -> &'static str {
+        match self {
+            Op::SetTexts { .. } => "setTexts",
+            Op::SplitPhrase { .. } => "splitPhrase",
+            Op::JoinPhrases { .. } => "joinPhrases",
+        }
+    }
+}
+
+/// A row of `phrases`, whole.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct PhraseRow {
+    id: i64,
+    ord: f64,
+    kind: String,
+    start_ms: Option<i64>,
+    end_ms: Option<i64>,
+    text: String,
+    speaker_id: Option<i64>,
+    speaker_manual: bool,
+    /// JSON `[[recognition_id, seq], …]`.
+    sources: String,
+    time_approx: bool,
+}
+
+const COLUMNS: &str =
+    "id, ord, kind, start_ms, end_ms, text, speaker_id, speaker_manual, sources, time_approx";
+
+impl PhraseRow {
+    fn of(row: &Row<'_>) -> rusqlite::Result<PhraseRow> {
+        Ok(PhraseRow {
+            id: row.get(0)?,
+            ord: row.get(1)?,
+            kind: row.get(2)?,
+            start_ms: row.get(3)?,
+            end_ms: row.get(4)?,
+            text: row.get(5)?,
+            speaker_id: row.get(6)?,
+            speaker_manual: row.get(7)?,
+            sources: row.get(8)?,
+            time_approx: row.get(9)?,
+        })
+    }
+}
+
+/// What one direction of an operation does to the phrases.
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct Change {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    texts: Vec<(i64, String)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    put: Vec<PhraseRow>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    delete: Vec<i64>,
+}
+
+fn invalid(why: &str) -> StoreError {
+    StoreError::Invalid(why.to_string())
+}
+
+/// A phrase the user may change: a span that was not recognised is data.
+fn speech(tx: &Connection, record: &str, id: i64) -> Result<PhraseRow, StoreError> {
+    let row = tx
+        .query_row(
+            &format!("SELECT {COLUMNS} FROM phrases WHERE record_id = ?1 AND id = ?2"),
+            params![record, id],
+            PhraseRow::of,
+        )
+        .optional()?
+        .ok_or_else(|| invalid("there is no such phrase"))?;
+    if row.kind != "speech" {
+        return Err(invalid("a span that was not recognised cannot be edited"));
+    }
+    Ok(row)
+}
+
+/// The phrase after `row`, in the order of the document.
+fn next_of(tx: &Connection, record: &str, row: &PhraseRow) -> Result<Option<(i64, f64)>, StoreError> {
+    Ok(tx
+        .query_row(
+            "SELECT id, ord FROM phrases WHERE record_id = ?1 AND (ord, id) > (?2, ?3)
+             ORDER BY ord, id LIMIT 1",
+            params![record, row.ord, row.id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?)
+}
+
+fn letters(text: &str) -> usize {
+    text.chars().filter(|c| !c.is_whitespace()).count()
+}
+
+/// Where the word that starts after `before` letters starts, by the words of
+/// the recognition. Only while the phrase reads as it was heard: the words
+/// describe that text, not an edited one.
+fn word_start(
+    tx: &Connection,
+    row: &PhraseRow,
+    before: usize,
+) -> Result<Option<i64>, StoreError> {
+    let sources: Vec<(i64, i64)> = serde_json::from_str(&row.sources)
+        .map_err(|e| StoreError::Failed(format!("phrase sources: {e}")))?;
+    let mut heard = Vec::new();
+    let mut words: Vec<Word> = Vec::new();
+    for (recognition, seq) in sources {
+        let (text, json): (String, Option<String>) = tx.query_row(
+            "SELECT text, words_json FROM recognition_phrases
+             WHERE recognition_id = ?1 AND seq = ?2",
+            params![recognition, seq],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let Some(own) = json.and_then(|j| serde_json::from_str::<Vec<Word>>(&j).ok()) else {
+            return Ok(None);
+        };
+        heard.push(text);
+        words.extend(own);
+    }
+    if heard.join(" ") != row.text {
+        return Ok(None);
+    }
+    let mut counted = 0;
+    for (start, _, word) in &words {
+        if counted == before {
+            return Ok(Some(*start as i64));
+        }
+        counted += letters(word);
+    }
+    Ok(None)
+}
+
+fn split(
+    tx: &Transaction<'_>,
+    record: &str,
+    id: i64,
+    at_char: usize,
+) -> Result<(Change, Change), StoreError> {
+    let row = speech(tx, record, id)?;
+    let at = row
+        .text
+        .char_indices()
+        .nth(at_char)
+        .map(|(at, _)| at)
+        .ok_or_else(|| invalid("the place is past the end of the phrase"))?;
+    let (left, right) = (row.text[..at].trim_end(), row.text[at..].trim_start());
+    if left.is_empty() || right.is_empty() {
+        return Err(invalid("a split leaves text on both sides"));
+    }
+
+    let (mut middle, mut approx) = (None, false);
+    if let (Some(start), Some(end)) = (row.start_ms, row.end_ms) {
+        let before = letters(left);
+        middle = word_start(tx, &row, before)?.filter(|t| (start..=end).contains(t));
+        if middle.is_none() {
+            let total = (before + letters(right)) as i64;
+            middle = Some(start + (end - start) * before as i64 / total.max(1));
+            approx = true;
+        }
+    }
+
+    let new_id: i64 = tx.query_row(
+        "UPDATE records SET next_phrase_id = next_phrase_id + 1 WHERE id = ?1
+         RETURNING next_phrase_id - 1",
+        [record],
+        |r| r.get(0),
+    )?;
+    let ord = match next_of(tx, record, &row)? {
+        Some((_, next)) => (row.ord + next) / 2.0,
+        None => row.ord + 1.0,
+    };
+    let first = PhraseRow {
+        text: left.to_string(),
+        end_ms: middle.or(row.end_ms),
+        time_approx: row.time_approx || approx,
+        ..row.clone()
+    };
+    let second = PhraseRow {
+        id: new_id,
+        ord,
+        text: right.to_string(),
+        start_ms: middle.or(row.start_ms),
+        time_approx: row.time_approx || approx,
+        ..row.clone()
+    };
+    Ok((
+        Change {
+            put: vec![first, second],
+            ..Change::default()
+        },
+        Change {
+            put: vec![row],
+            delete: vec![new_id],
+            ..Change::default()
+        },
+    ))
+}
+
+fn join(tx: &Connection, record: &str, a: i64, b: i64) -> Result<(Change, Change), StoreError> {
+    let first = speech(tx, record, a)?;
+    let second = speech(tx, record, b)?;
+    if next_of(tx, record, &first)?.map(|(id, _)| id) != Some(b) {
+        return Err(invalid("only neighbouring phrases are joined"));
+    }
+    let sources = |json: &str| {
+        serde_json::from_str::<Vec<(i64, i64)>>(json)
+            .map_err(|e| StoreError::Failed(format!("phrase sources: {e}")))
+    };
+    let mut all = sources(&first.sources)?;
+    for source in sources(&second.sources)? {
+        // The two halves of a split share their source.
+        if !all.contains(&source) {
+            all.push(source);
+        }
+    }
+    let text = [first.text.as_str(), second.text.as_str()]
+        .into_iter()
+        .filter(|t| !t.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let joined = PhraseRow {
+        text,
+        start_ms: first.start_ms.or(second.start_ms),
+        end_ms: first.end_ms.max(second.end_ms),
+        sources: serde_json::to_string(&all)
+            .map_err(|e| StoreError::Failed(format!("phrase sources: {e}")))?,
+        time_approx: first.time_approx || second.time_approx,
+        ..first.clone()
+    };
+    Ok((
+        Change {
+            put: vec![joined],
+            delete: vec![b],
+            ..Change::default()
+        },
+        Change {
+            put: vec![first, second],
+            ..Change::default()
+        },
+    ))
+}
+
+fn set_texts(
+    tx: &Connection,
+    record: &str,
+    texts: &[PhraseText],
+) -> Result<(Change, Change), StoreError> {
+    let (mut forward, mut inverse) = (Change::default(), Change::default());
+    let mut seen = HashSet::new();
+    for PhraseText { phrase_id, text } in texts {
+        if !seen.insert(*phrase_id) {
+            return Err(invalid("a phrase is named twice"));
+        }
+        let row = speech(tx, record, *phrase_id)?;
+        if row.text == *text {
+            continue;
+        }
+        forward.texts.push((*phrase_id, text.clone()));
+        inverse.texts.push((*phrase_id, row.text));
+    }
+    Ok((forward, inverse))
+}
+
+/// Makes `change` to the phrases of the record.
+fn run(tx: &Connection, record: &str, change: &Change) -> Result<(), StoreError> {
+    for (id, text) in &change.texts {
+        tx.execute(
+            "UPDATE phrases SET text = ?1 WHERE record_id = ?2 AND id = ?3",
+            params![text, record, id],
+        )?;
+    }
+    for id in &change.delete {
+        tx.execute(
+            "DELETE FROM phrases WHERE record_id = ?1 AND id = ?2",
+            params![record, id],
+        )?;
+    }
+    for row in &change.put {
+        tx.execute(
+            &format!(
+                "INSERT OR REPLACE INTO phrases (record_id, {COLUMNS})
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)"
+            ),
+            params![
+                record,
+                row.id,
+                row.ord,
+                row.kind,
+                row.start_ms,
+                row.end_ms,
+                row.text,
+                row.speaker_id,
+                row.speaker_manual,
+                row.sources,
+                row.time_approx,
+            ],
+        )?;
+    }
+    Ok(())
+}
+
+fn revision_of(tx: &Connection, record: &str) -> Result<i64, StoreError> {
+    tx.query_row("SELECT revision FROM records WHERE id = ?1", [record], |r| {
+        r.get(0)
+    })
+    .optional()?
+    .ok_or(StoreError::NotFound)
+}
+
+fn bump(tx: &Connection, record: &str) -> Result<i64, StoreError> {
+    Ok(tx.query_row(
+        "UPDATE records SET revision = revision + 1 WHERE id = ?1 RETURNING revision",
+        [record],
+        |r| r.get(0),
+    )?)
+}
+
+/// Whether there is something to undo and to redo.
+pub(super) fn history(tx: &Connection, record: &str) -> Result<(bool, bool), StoreError> {
+    Ok(tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM ops WHERE record_id = ?1 AND undone = 0),
+                EXISTS (SELECT 1 FROM ops WHERE record_id = ?1 AND undone = 1)",
+        [record],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?)
+}
+
+#[derive(Clone, Copy)]
+enum Walk {
+    Undo,
+    Redo,
+}
+
+impl RecordStore {
+    /// One change of the document, made on the revision the caller saw. The
+    /// answer is the revision after it; a change of nothing is not logged.
+    pub(crate) fn apply(
+        &self,
+        id: &str,
+        base_revision: i64,
+        op: Op,
+    ) -> Result<i64, StoreError> {
+        let conn = self.conn();
+        // Dropped without a commit, nothing of a refused operation stays.
+        let tx = conn.unchecked_transaction()?;
+        let revision = revision_of(&tx, id)?;
+        if revision != base_revision {
+            return Err(StoreError::Conflict);
+        }
+        let (forward, inverse) = match &op {
+            Op::SetTexts { texts } => set_texts(&tx, id, texts)?,
+            Op::SplitPhrase { phrase_id, at_char } => split(&tx, id, *phrase_id, *at_char)?,
+            Op::JoinPhrases { a, b } => join(&tx, id, *a, *b)?,
+        };
+        if forward.texts.is_empty() && forward.put.is_empty() && forward.delete.is_empty() {
+            return Ok(revision);
+        }
+        let json = |change: &Change| {
+            serde_json::to_string(change).map_err(|e| StoreError::Failed(format!("operation: {e}")))
+        };
+        // A new operation ends what could be done again.
+        tx.execute("DELETE FROM ops WHERE record_id = ?1 AND undone = 1", [id])?;
+        tx.execute(
+            "INSERT INTO ops (record_id, seq, kind, forward_json, inverse_json, at)
+             VALUES (?1, (SELECT COALESCE(MAX(seq), 0) + 1 FROM ops WHERE record_id = ?1),
+                     ?2, ?3, ?4, ?5)",
+            params![
+                id,
+                op.name(),
+                json(&forward)?,
+                json(&inverse)?,
+                Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
+            ],
+        )?;
+        run(&tx, id, &forward)?;
+        let revision = bump(&tx, id)?;
+        tx.commit()?;
+        Ok(revision)
+    }
+
+    /// Takes the last operation back. With nothing to take back, nothing changes.
+    pub(crate) fn undo(&self, id: &str) -> Result<i64, StoreError> {
+        self.walk(id, Walk::Undo)
+    }
+
+    /// Does again the earliest operation that was taken back.
+    pub(crate) fn redo(&self, id: &str) -> Result<i64, StoreError> {
+        self.walk(id, Walk::Redo)
+    }
+
+    fn walk(&self, id: &str, walk: Walk) -> Result<i64, StoreError> {
+        let conn = self.conn();
+        let tx = conn.unchecked_transaction()?;
+        let revision = revision_of(&tx, id)?;
+        let query = match walk {
+            Walk::Undo => {
+                "SELECT seq, inverse_json FROM ops WHERE record_id = ?1 AND undone = 0
+                 ORDER BY seq DESC LIMIT 1"
+            }
+            Walk::Redo => {
+                "SELECT seq, forward_json FROM ops WHERE record_id = ?1 AND undone = 1
+                 ORDER BY seq LIMIT 1"
+            }
+        };
+        let Some((seq, json)) = tx
+            .query_row(query, [id], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+            })
+            .optional()?
+        else {
+            return Ok(revision);
+        };
+        let change: Change = serde_json::from_str(&json)
+            .map_err(|e| StoreError::Failed(format!("operation: {e}")))?;
+        run(&tx, id, &change)?;
+        tx.execute(
+            "UPDATE ops SET undone = ?1 WHERE record_id = ?2 AND seq = ?3",
+            params![matches!(walk, Walk::Undo), id, seq],
+        )?;
+        let revision = bump(&tx, id)?;
+        tx.commit()?;
+        Ok(revision)
+    }
+}
