@@ -53,7 +53,7 @@ fn collapsed() -> String {
 }
 
 fn new_record(txt: &Path, cues: RecordCues, log: WordLog) -> NewRecord {
-    let log_collapsed = log.collapsed().to_vec();
+    let log_collapsed = log.collapsed_for(&cues);
     let words = log.words_for(&cues);
     NewRecord {
         queue_item_id: "row-1".to_string(),

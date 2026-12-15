@@ -202,7 +202,7 @@ async fn a_re_decoded_clip_gives_words_only_to_what_it_replaced() {
 }
 
 /// Card 153: a span of collapsed pieces is told on the track's timeline, and
-/// goes with its decode when another one replaces it.
+/// does not hold where another decode gave the phrases.
 #[tokio::test]
 async fn a_collapsed_span_moves_with_its_chunk_and_goes_with_its_decode() {
     let dir = tempfile::tempdir().unwrap();
@@ -210,18 +210,49 @@ async fn a_collapsed_span_moves_with_its_chunk_and_goes_with_its_decode() {
         r#"{"offsets":{"from":5000,"to":5100},"text":" Yes."}"#.to_string(),
         r#"{"offsets":{"from":5000,"to":9000},"text":" Sir."}"#.to_string(),
     ]);
-    let (_, log) = crate::word_log::capture(async {
+    let (chunks, log) = crate::word_log::capture(async {
         split(dir.path(), [json(&[said(1_000, 1_300)]), pieces.clone()]).await
     })
     .await;
-    assert_eq!(log.collapsed(), [(260_000, 264_000)]);
+    let cancel = CancellationToken::new();
+    let clean =
+        clean_transcript_without_redecode(request(chunks, &cancel), &mut |_| {}).unwrap();
+    assert_eq!(
+        log.collapsed_for(&clean.record_cues().unwrap()),
+        [(260_000, 264_000)]
+    );
 
-    let (_, log) = crate::word_log::capture(async {
+    let (better, log) = crate::word_log::capture(async {
         let (_, first) = crate::word_log::capture(async { parse_whisper_json(&pieces, false) }).await;
         crate::word_log::heard(first, 0, &[]);
         let better = parse_whisper_json(&json(&[said(5_000, 5_600)]), false).unwrap();
         crate::word_log::redecoded(Default::default(), 0, &better.segments);
+        crate::transcript_cleanup::RecordCues::all_speech(&better.segments)
     })
     .await;
-    assert!(log.collapsed().is_empty(), "{:?}", log.collapsed());
+    assert!(log.collapsed_for(&better).is_empty());
+}
+
+/// Card 153 review: both chunks hear the overlap. The second one collapsed
+/// there, and the merge keeps the first one's phrases: its span is not theirs.
+#[tokio::test]
+async fn a_collapsed_span_does_not_touch_the_phrases_of_another_chunk() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = json(&[said(260_000, 260_300), said(262_000, 262_500)]);
+    let second = json(&[
+        r#"{"offsets":{"from":5000,"to":5100},"text":" Yes sir."}"#.to_string(),
+        r#"{"offsets":{"from":5000,"to":12000},"text":" Yes sir."}"#.to_string(),
+    ]);
+    let (chunks, log) = crate::word_log::capture(split(dir.path(), [first, second])).await;
+    let cancel = CancellationToken::new();
+    let clean =
+        clean_transcript_without_redecode(request(chunks, &cancel), &mut |_| {}).unwrap();
+    let mut cues = clean.record_cues().unwrap();
+    let as_heard = cues.cues.clone();
+
+    let collapsed = log.collapsed_for(&cues);
+    let approx = crate::phrase_times::guard(&mut cues.cues, &collapsed, None);
+
+    assert_eq!(cues.cues, as_heard);
+    assert!(!approx.contains(&true), "{approx:?}");
 }

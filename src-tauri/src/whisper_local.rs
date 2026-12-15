@@ -1031,13 +1031,6 @@ fn parse_whisper(
         .or(root.segments.as_deref())
         .unwrap_or(&[]);
 
-    let bounds: Vec<(u64, u64)> = raw_segments
-        .iter()
-        .enumerate()
-        .filter_map(|(index, segment)| segment_bounds_ms(segment, index).ok())
-        .collect();
-    crate::word_log::note_collapsed(crate::phrase_times::collapsed_spans(&bounds));
-
     let words = if label_speakers {
         words_from_whisper_segments_labeled(raw_segments)?
     } else {
@@ -1058,6 +1051,13 @@ fn parse_whisper(
             Err(_) => Vec::new(),
         }
     };
+
+    let bounds: Vec<(u64, u64)> = raw_segments
+        .iter()
+        .enumerate()
+        .filter_map(|(index, segment)| segment_bounds_ms(segment, index).ok())
+        .collect();
+    crate::word_log::note_collapsed(crate::phrase_times::collapsed_spans(&bounds), &segments);
 
     let text = if segments.is_empty() {
         root.text

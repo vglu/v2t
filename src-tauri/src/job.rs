@@ -2803,7 +2803,7 @@ fn save_track_record(
     let local_engine = provenance
         .as_ref()
         .is_some_and(|p| p.mode == "localWhisper");
-    let collapsed = words.collapsed().to_vec();
+    let collapsed = words.collapsed_for(&cues);
     let words = words.words_for(&cues);
     records.save_from_job(
         sink,

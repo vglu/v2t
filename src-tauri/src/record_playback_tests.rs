@@ -567,3 +567,14 @@ async fn the_start_of_the_sound_is_read_from_the_file_that_is_played() {
     assert!(sound_start_ms(&tools.ffprobe, &plain).await < 100);
     assert_eq!(sound_start_ms(&tools.ffprobe, &env.path("absent.mkv")).await, 0);
 }
+
+/// Card 153 review: the player waits for this one, so a probe that hangs (a
+/// sleeping disk) is given up on in seconds.
+#[tokio::test]
+async fn a_probe_of_the_sound_start_that_hangs_is_given_up_on_soon() {
+    let env = Env::new();
+    let hangs = env.fake("hangs", "ping -n 40 127.0.0.1 >nul\r\necho 10.0", "sleep 39\necho 10.0");
+    let asked = Instant::now();
+    assert_eq!(sound_start_ms(&hangs, &env.path("any.mkv")).await, 0);
+    assert!(asked.elapsed() < Duration::from_secs(15), "{:?}", asked.elapsed());
+}
