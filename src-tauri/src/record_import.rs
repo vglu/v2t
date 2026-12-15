@@ -198,6 +198,7 @@ fn look(store: &RecordStore, ask: &Ask) -> Result<Looked, StoreError> {
         cues,
         words: Vec::new(),
         collapsed: Vec::new(),
+        sound: None,
     };
     let local = (!link).then(|| media_source(source)).flatten();
     Ok(Looked::Import(Box::new(record), txt_sha256, local))

@@ -129,6 +129,10 @@ mod release_workflow_tests;
 mod whisper_catalog;
 mod whisper_local;
 mod phrase_times;
+mod phrase_snap;
+mod speech_edges;
+#[cfg(test)]
+mod phrase_snap_measure_tests;
 mod word_log;
 #[cfg(test)]
 mod phrase_times_tests;

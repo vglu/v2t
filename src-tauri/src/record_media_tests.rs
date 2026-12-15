@@ -63,6 +63,7 @@ impl Env {
                 },
                 words: Vec::new(),
                 collapsed: Vec::new(),
+                sound: None,
             })
             .unwrap()
     }

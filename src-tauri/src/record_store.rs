@@ -304,6 +304,8 @@ pub(crate) struct NewRecord {
     pub words: Vec<Vec<Word>>,
     /// Spans the decoder gave to several pieces at once (card 153).
     pub collapsed: Vec<(u64, u64)>,
+    /// Where the sound has speech, to put the times right by (card 170).
+    pub sound: Option<crate::phrase_snap::Sound>,
 }
 
 /// Everything about a new record that takes time, done before the database is
@@ -1402,6 +1404,11 @@ fn insert(tx: &Transaction<'_>, draft: &Draft) -> Result<(), StoreError> {
     // Card 153: a phrase keeps no time that cannot be true.
     let mut cues = record.cues.cues.clone();
     let approx = crate::phrase_times::guard(&mut cues, &record.collapsed, record.duration_ms);
+    // Card 170: and the times are moved to the sound, where there is a map of it.
+    let mut words = record.words.clone();
+    if let Some(sound) = &record.sound {
+        crate::phrase_snap::snap(&mut cues, &mut words, &approx, &sound.map, sound.vad, &sound.real);
+    }
     let cues = &cues;
     let voices = source_voices(cues);
     let (media_path, media_size, media_mtime) = match &draft.media_facts {
@@ -1535,8 +1542,7 @@ fn insert(tx: &Transaction<'_>, draft: &Draft) -> Result<(), StoreError> {
         };
         let (start_ms, end_ms) = (start_ms.map(|v| v as i64), end_ms.map(|v| v as i64));
         // The words of a phrase whose time was made up have no true times.
-        let words = record
-            .words
+        let words = words
             .get(index)
             .filter(|words| !words.is_empty() && !approx[index])
             .map(serde_json::to_string)

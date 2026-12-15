@@ -131,6 +131,7 @@ fn new_record(txt: &Path, cues: Vec<RecordCue>) -> NewRecord {
         cues: RecordCues { cues },
         words: Vec::new(),
         collapsed: Vec::new(),
+        sound: None,
     }
 }
 

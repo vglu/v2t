@@ -28,6 +28,8 @@ pub(crate) struct WordLog {
     untimed: Option<String>,
     /// Spans the decoder gave to several pieces at once (card 153).
     collapsed: Vec<Collapsed>,
+    /// Cues decoded without VAD: their times are on the real timeline (card 170).
+    real: HashSet<Key>,
 }
 
 /// A collapsed span and the cues of the decode that told of it. It says nothing
@@ -105,15 +107,20 @@ pub(crate) fn note_untimed(reason: impl Into<String>) {
 /// Files the cues of one chunk at `offset_ms`. Where chunks overlap, the first
 /// one keeps the cue, as the merge does, even when it has no words for it.
 pub(crate) fn heard(pass: WordLog, offset_ms: u64, cues: &[TimedSegment]) {
-    file(pass, offset_ms, cues, false);
+    file(pass, offset_ms, cues, false, false);
 }
 
 /// Files the cues of a decode that replaced what was there.
 pub(crate) fn redecoded(pass: WordLog, offset_ms: u64, cues: &[TimedSegment]) {
-    file(pass, offset_ms, cues, true);
+    file(pass, offset_ms, cues, true, false);
 }
 
-fn file(mut pass: WordLog, offset_ms: u64, cues: &[TimedSegment], replaces: bool) {
+/// Files the cues of a clip decoded without VAD, whose times are on the real timeline.
+pub(crate) fn redecoded_clip(pass: WordLog, offset_ms: u64, cues: &[TimedSegment]) {
+    file(pass, offset_ms, cues, true, true);
+}
+
+fn file(mut pass: WordLog, offset_ms: u64, cues: &[TimedSegment], replaces: bool, real: bool) {
     let _ = LOG.try_with(|log| {
         let Ok(mut log) = log.lock() else { return };
         if log.untimed.is_none() {
@@ -133,6 +140,11 @@ fn file(mut pass: WordLog, offset_ms: u64, cues: &[TimedSegment], replaces: bool
             );
             if replaces || !log.words.contains_key(&at) {
                 given.insert(at.clone());
+                if real {
+                    log.real.insert(at.clone());
+                } else {
+                    log.real.remove(&at);
+                }
                 log.words.insert(at, words);
             }
         }
@@ -187,6 +199,19 @@ impl WordLog {
                 inside.all(|cue| span.cues.contains(&cue))
             })
             .map(|span| (span.from, span.to))
+            .collect()
+    }
+
+    /// Which cues have times on the real timeline, by index (card 170).
+    pub(crate) fn real_for(&self, cues: &RecordCues) -> Vec<bool> {
+        cues.cues
+            .iter()
+            .map(|cue| match cue {
+                RecordCue::Speech { start_ms, end_ms, text, .. } => {
+                    self.real.contains(&key(text, *start_ms, *end_ms))
+                }
+                _ => false,
+            })
             .collect()
     }
 
