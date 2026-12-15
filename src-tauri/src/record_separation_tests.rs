@@ -261,6 +261,24 @@ async fn an_edited_phrase_is_not_split() {
     assert_eq!(doc.phrases[1].text, text);
 }
 
+/// Times that came in the wrong way round (a service, an old file) do not stop the run.
+#[tokio::test]
+async fn a_phrase_that_ends_before_it_starts_is_still_separated() {
+    let env = Env::new();
+    let id = env.record(false);
+    env.sql()
+        .execute_batch(&format!(
+            "UPDATE phrases SET start_ms = 9000, end_ms = 3000 WHERE record_id = '{id}' AND id = 2;"
+        ))
+        .unwrap();
+
+    env.separate(&id, &turns(&TWO)).await;
+
+    let doc = env.doc(&id);
+    assert_eq!(doc.speakers.len(), 2);
+    assert!(doc.phrases.iter().all(|p| p.speaker_id.is_some()));
+}
+
 #[tokio::test]
 async fn without_the_records_audio_nothing_is_run() {
     let env = Env::new();

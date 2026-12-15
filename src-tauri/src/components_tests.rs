@@ -1594,7 +1594,9 @@ async fn remove_deletes_the_stored_versions_unless_the_component_is_in_use() {
     let e = env();
     e.install("1.0.0").await;
     e.install("1.1.0").await;
-    let manager = e.manager(vec![entry("1.1.0", "https://x/t.zip".into(), b"x")]);
+    let mut added = entry("1.1.0", "https://x/t.zip".into(), b"x");
+    added.bundle = Some(false);
+    let manager = e.manager(vec![added]);
     let holder = e.busy.hold("tool").unwrap();
     assert!(matches!(manager.remove("tool").await, Err(ComponentError::Busy(_))));
     drop(holder);
@@ -1604,6 +1606,36 @@ async fn remove_deletes_the_stored_versions_unless_the_component_is_in_use() {
     assert_eq!(status.installed, None);
     assert_eq!(status.disk_bytes, 0);
     assert!(!e.root.join("components/tool").exists());
+}
+
+#[tokio::test]
+async fn a_component_that_came_with_the_installer_is_not_removed() {
+    let e = env();
+    e.install("1.0.0").await;
+    let manager = e.manager(vec![entry("1.0.0", "https://x/t.zip".into(), b"x")]);
+
+    let error = manager.remove("tool").await.unwrap_err();
+
+    assert!(matches!(error, ComponentError::NotRemovable(_)), "{error}");
+    assert!(e.pointer_path().exists());
+    assert!(e.version_dir("1.0.0").exists());
+}
+
+/// The top folder is dropped from the names: two of them would be mixed into one.
+#[tokio::test]
+async fn files_taken_from_two_top_folders_of_a_tar_are_refused() {
+    let bytes = tar_bz2_of(&[("one/bin/tool.exe", b"exe"), ("two/bin/lib.dll", b"dll")]);
+    let e = env();
+    let base = serve(vec![("/p.tar.bz2", Route::Full(bytes.clone()))]).await;
+    let mut item = entry("1.0.0", format!("{base}/p.tar.bz2"), &bytes);
+    item.archive = ArchiveKind::TarBz2;
+    item.files = vec!["bin/tool.exe".into(), "bin/lib.dll".into()];
+    item.entry = "bin/tool.exe".into();
+
+    let error = e.manager(vec![item]).update("tool", &CancellationToken::new()).await.unwrap_err();
+
+    assert!(matches!(error, ComponentError::UnsafeArchive(_)), "{error}");
+    assert!(!e.pointer_path().exists());
 }
 
 #[test]

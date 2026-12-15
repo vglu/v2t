@@ -67,11 +67,11 @@ A component may consist of several downloads: the entry's own and `parts` (URL, 
 archive kind, files), all unpacked into one version folder. Every SHA-256 is checked before
 anything is unpacked. `size` shown and the free-space estimate are totals. From a `tarbz2` only the
 files named in the manifest are written, named from below the archive's top folder (that folder is
-not kept: the path stays under the Windows limit); a named entry that is not a plain file refuses the
+not kept: the path stays under the Windows limit; all files taken must lie in the same one); a named entry that is not a plain file refuses the
 archive. The speakers component is the program from the sherpa-onnx release, the segmentation
 model (tar.bz2) and the voice model (one file).
 
-`remove` takes the same exclusive hold as an update, deletes the pointer first, then the folder.
+`remove` refuses a component that came with the installer; it takes the same exclusive hold as an update, deletes the pointer first, then the folder.
 The screen offers it for components that are not in the installer (`optional`). Such a component
 is never part of "download what is needed".
 

@@ -53,6 +53,10 @@ const separated = (doc: RecordDoc): RecordDoc => ({
 
 let doc: RecordDoc;
 let invoked: Array<{ cmd: string; args: any }> = [];
+/** The store has not answered the apply yet. */
+let applying: Promise<void> | undefined;
+/** Stop reaches a run that has already stored its result. */
+let tooLate = false;
 /** The answer of the run that is going. */
 let run: { resolve: (id: number) => void; reject: (e: string) => void };
 
@@ -62,6 +66,8 @@ const settle = (ms = 30) => act(() => new Promise<void>((r) => setTimeout(r, ms)
 beforeEach(() => {
   doc = record();
   invoked = [];
+  applying = undefined;
+  tooLate = false;
   localStorage.clear();
   Element.prototype.scrollIntoView = () => {};
   mockWindows("main");
@@ -80,8 +86,14 @@ beforeEach(() => {
         return new Promise<number>((resolve, reject) => (run = { resolve, reject }));
       }
       if (cmd === "cancel_speaker_separation") {
-        run.reject("speakers-cancelled: stopped; the record was not changed");
+        if (!tooLate) run.reject("speakers-cancelled: stopped; the record was not changed");
         return null;
+      }
+      if (cmd === "apply_record_op" && applying) {
+        return applying.then(() => {
+          doc = separated(doc);
+          return doc.revision;
+        });
       }
       if (cmd === "apply_record_op") {
         if (args.baseRevision !== doc.revision) throw "record-revision-conflict: changed";
@@ -172,6 +184,36 @@ describe("separating the speakers of a record", () => {
     expect(screen.queryByRole("progressbar")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
     expect(start()).toBeEnabled();
+  });
+
+  it("does not apply a result that was already stored when Stop was pressed", async () => {
+    tooLate = true;
+    await open(components("downloaded"));
+    fireEvent.click(start());
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    await settle();
+    run.resolve(5);
+    await settle();
+    expect(calls("apply_record_op")).toEqual([]);
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    expect(start()).toBeEnabled();
+  });
+
+  it("offers no Stop while the result is being applied", async () => {
+    let answer = () => {};
+    applying = new Promise<void>((resolve) => (answer = resolve));
+    await open(components("downloaded"));
+    fireEvent.click(start());
+    await settle();
+    run.resolve(5);
+    await settle();
+    expect(calls("apply_record_op")).toHaveLength(1);
+    expect(within(panel()).getByRole("progressbar")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+    answer();
+    await settle();
+    expect(screen.getByText("Done: 2 speakers found")).toBeInTheDocument();
   });
 
   it("says that the record's audio is needed", async () => {

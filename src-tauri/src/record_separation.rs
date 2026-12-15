@@ -208,8 +208,10 @@ pub(super) fn apply(
             let cut = |word: usize| after_letters(&row.text, words[..word].iter().map(|w| letters(&w.2)).sum());
             for (n, run) in assigned.runs.iter().enumerate().skip(1) {
                 let id = next_id(tx, record, "next_phrase_id")?;
+                // Not `clamp`: it panics on a phrase that ends before it starts.
                 let start = (words[run.0].0 as i64)
-                    .clamp(row.start_ms.unwrap_or(0), row.end_ms.unwrap_or(i64::MAX));
+                    .max(row.start_ms.unwrap_or(0))
+                    .min(row.end_ms.unwrap_or(i64::MAX));
                 let end_of_text = assigned.runs.get(n + 1).map_or(row.text.len(), |later| cut(later.0));
                 if let Some(before) = pieces.last_mut() {
                     before.end_ms = Some(start);

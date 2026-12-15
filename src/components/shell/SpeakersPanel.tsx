@@ -23,7 +23,9 @@ export function SpeakersPanel({
   const [asked, setAsked] = useState(false);
   const has = doc.speakers.length > 0;
   const [open, setOpen] = useState(false);
-  const running = run?.phase === "running";
+  const running = run?.phase === "running" || run?.phase === "applying";
+  // No figure: nothing came yet, or the result is being put into the text.
+  const percent = run?.phase === "running" && run.percent > 0 ? run.percent : undefined;
 
   const status = components?.components.find((c) => c.name === SPEAKERS);
   const loaded = components?.loaded;
@@ -76,19 +78,15 @@ export function SpeakersPanel({
             <>
               {/* The program gives figures only for its last stage: no "0%" before it. */}
               <p role="status">
-                {run.percent > 0
-                  ? t("speakers.running", { percent: run.percent })
-                  : t("speakers.preparing")}
+                {percent === undefined ? t("speakers.preparing") : t("speakers.running", { percent })}
               </p>
-              <progress
-                aria-label={t("speakers.title")}
-                max={100}
-                value={run.percent > 0 ? run.percent : undefined}
-              />
+              <progress aria-label={t("speakers.title")} max={100} value={percent} />
               <p className="rt-speakers-note">{t("speakers.meanwhile")}</p>
-              <button type="button" onClick={() => void stopSeparation(doc.id)}>
-                {t("speakers.stop")}
-              </button>
+              {run.phase === "running" ? (
+                <button type="button" onClick={() => void stopSeparation(doc.id)}>
+                  {t("speakers.stop")}
+                </button>
+              ) : null}
             </>
           ) : (
             <form onSubmit={start} noValidate>

@@ -15,7 +15,10 @@ part of the installers. It contains:
    licensed under Creative Commons Attribution 4.0 International (CC-BY-4.0).
    https://huggingface.co/Wespeaker/wespeaker-voxceleb-resnet34-LM
    https://github.com/wenet-e2e/wespeaker
-   The ONNX file is distributed by the sherpa-onnx project; v2t uses it unchanged.
+   The ONNX file is a conversion of the PyTorch checkpoint: it was exported to
+   ONNX by WeSpeaker (voxceleb_resnet34_LM.onnx, as recorded in the file), and
+   the sherpa-onnx project, which distributes it, added metadata to it. v2t
+   uses that file unchanged.
 
 
 ==============================================================================

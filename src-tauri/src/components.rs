@@ -35,6 +35,8 @@ pub enum ComponentError {
     MissingFile(String),
     ProbeFailed(String),
     NoPrevious,
+    /// It came with the installer: there is nothing of the person's to delete (card 156).
+    NotRemovable(String),
     Incompatible { need: String, have: String },
     Manifest(String),
     Io(String),
@@ -50,7 +52,7 @@ impl ComponentError {
     /// The stable name of the failure for the window (card 115): it never reads the English text.
     pub fn code(&self) -> &'static str {
         match self {
-            Self::Unknown(_) | Self::Manifest(_) => "unknown",
+            Self::Unknown(_) | Self::Manifest(_) | Self::NotRemovable(_) => "unknown",
             Self::Busy(_) => "busy",
             Self::Cancelled => "cancelled",
             Self::Checksum { .. } | Self::TooLarge => "checksum",
@@ -81,6 +83,7 @@ impl std::fmt::Display for ComponentError {
             Self::MissingFile(m) => write!(f, "The archive lacks a file: {m}; nothing was installed"),
             Self::ProbeFailed(m) => write!(f, "The new version does not start ({m}); the previous one is kept"),
             Self::NoPrevious => write!(f, "There is no previous version to return to"),
+            Self::NotRemovable(n) => write!(f, "{n} came with the program and cannot be deleted"),
             Self::Incompatible { need, have } => {
                 write!(f, "Needs v2t {need} or newer (this is {have})")
             }
@@ -1753,6 +1756,9 @@ impl<F: Fetch, L: Launch + Clone + 'static> ComponentManager<F, L> {
     /// installed, whatever of the files could not be deleted.
     pub async fn remove(&self, name: &str) -> Result<ComponentStatus, ComponentError> {
         let e = self.core.entry_of(name)?.clone();
+        if e.in_standard() {
+            return Err(ComponentError::NotRemovable(e.name));
+        }
         let _hold = self.core.busy.hold_exclusive(name)?;
         let core = self.core.clone();
         blocking(move || core.remove(&e)).await?
@@ -1831,14 +1837,23 @@ fn unpack_tar_bz2(
     // The limit is on what the decompressor gives out, wanted or not.
     let mut tar = tar::Archive::new(bzip2::read::BzDecoder::new(file).take(MAX_UNPACKED));
     let mut modes = HashMap::new();
+    // The one folder that is not kept; `None` inside: the files lie in no folder.
+    let mut top: Option<Option<PathBuf>> = None;
     for entry in tar.entries().map_err(broken)? {
         let mut entry = entry.map_err(broken)?;
         let raw = entry.path().map_err(broken)?.to_string_lossy().into_owned();
         let Some(path) = safe_rel_path(&raw) else { continue };
         let below: PathBuf = path.components().skip(1).collect();
-        let rel = if below.as_os_str().is_empty() { path } else { below };
+        let (folder, rel) = if below.as_os_str().is_empty() {
+            (None, path)
+        } else {
+            (path.components().next().map(|c| PathBuf::from(c.as_os_str())), below)
+        };
         if !left.contains(&rel) {
             continue;
+        }
+        if top.get_or_insert_with(|| folder.clone()) != &folder {
+            return Err(ComponentError::UnsafeArchive(format!("files of two folders: {raw:?}")));
         }
         if !entry.header().entry_type().is_file() {
             return Err(ComponentError::UnsafeArchive(format!("not a plain file: {raw:?}")));
