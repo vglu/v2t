@@ -255,3 +255,21 @@ async fn files_already_there_are_never_written_over() {
     let again = summarize(&server, &input).await.unwrap();
     assert_eq!(again, dir.path().join("talk (3).brief.pdf"));
 }
+
+/// Card 149: a record whose words were all removed is not summarized, as an
+/// empty file is not.
+#[tokio::test]
+async fn an_edited_text_without_words_makes_no_request() {
+    let server = service();
+    let dir = tempfile::tempdir().unwrap();
+    let input = file(dir.path(), "talk.txt", "We agreed to ship on Friday.\n");
+    let nothing = TranscriptInput {
+        text: String::new(),
+        vtt: None,
+    };
+
+    let error = summarize_edited(&server, &input, Some(nothing)).await.unwrap_err();
+
+    assert!(error.contains("no text"), "{error}");
+    assert!(server.requests().is_empty());
+}

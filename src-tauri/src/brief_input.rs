@@ -20,6 +20,14 @@ impl TranscriptInput {
         self.vtt.as_deref().unwrap_or(&self.text)
     }
 
+    /// Whether there is anything to summarize.
+    pub fn has_text(&self) -> bool {
+        match &self.vtt {
+            Some(vtt) => has_cue_text(vtt),
+            None => !self.text.trim().is_empty(),
+        }
+    }
+
     /// Whether the text says when anything was said.
     pub fn is_timed(&self) -> bool {
         self.vtt.is_some() || self.text.lines().any(starts_with_time)

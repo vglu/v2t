@@ -702,6 +702,7 @@ pub(crate) fn record_to_show(
 pub(crate) struct RecordStore {
     conn: Mutex<Connection>,
     media_root: PathBuf,
+    app_data: PathBuf,
     /// Text files written anew that the database could not be told about.
     released: Mutex<HashSet<String>>,
     /// See [`RecordStore::audio_epoch`].
@@ -737,6 +738,7 @@ impl RecordStore {
         Ok(RecordStore {
             conn: Mutex::new(conn),
             media_root: local_data.join("records"),
+            app_data: app_data.to_path_buf(),
             released: Mutex::default(),
             audio_deletions: Mutex::default(),
         })
@@ -769,6 +771,14 @@ impl RecordStore {
     pub(crate) fn holds_text(&self, txt: &Path) -> Result<bool, StoreError> {
         let key = path_key(txt);
         Ok(self.released().contains(&key) || holder_of(&self.conn(), &key)?.is_some())
+    }
+
+    /// The folders the app keeps its own data in: settings, queue and the
+    /// records database in the first, the records' media in the second.
+    pub(crate) fn own_folders(&self) -> Vec<PathBuf> {
+        let mut folders = vec![self.app_data.clone()];
+        folders.extend(self.media_root.parent().map(Path::to_path_buf));
+        folders
     }
 
     /// The `.txt` a record was published to, while it is still the record's.

@@ -442,6 +442,35 @@ async fn a_track_with_an_edited_text_is_summarized_from_it() {
     assert!(dir.path().join("talk.brief.json").is_file());
 }
 
+/// Card 149: the job's summary of a reused result whose words were all removed.
+#[tokio::test]
+async fn a_track_whose_edited_text_has_no_words_is_not_summarized() {
+    let dir = tempfile::tempdir().unwrap();
+    let track = || TrackBrief {
+        transcript: transcript(dir.path(), "talk.txt", "fine"),
+        video: None,
+        edited: Some(crate::brief_input::TranscriptInput {
+            text: String::new(),
+            vtt: None,
+        }),
+    };
+    assert!(crate::brief_pipeline::tracks_to_summarize(true, vec![track()]).is_none());
+
+    let error = run_brief_tracks(
+        &sink(),
+        "card149",
+        &[track()],
+        &settings(BriefDocMode::Brief),
+        &CancellationToken::new(),
+        &|| Ok(Box::new(Full::default()) as Box<dyn BriefProvider>),
+    )
+    .await
+    .unwrap_err();
+
+    assert!(error.contains("no text"), "{error}");
+    assert!(!dir.path().join("talk.brief.json").exists());
+}
+
 #[tokio::test]
 async fn a_track_that_fails_does_not_take_the_others_with_it() {
     let dir = tempfile::tempdir().unwrap();

@@ -510,3 +510,123 @@ fn a_summary_of_an_edited_record_without_times_gets_plain_text() {
     assert!(!input.is_timed());
     assert_eq!(input.for_model(), "Just text.");
 }
+
+// --- Card 149 review. ---
+
+#[test]
+fn a_record_with_all_its_words_removed_gives_no_summary_input() {
+    let env = Env::new();
+    let id = env.record("talk", talk());
+    let all = |text: &str| Op::SetTexts {
+        texts: [1, 3]
+            .iter()
+            .map(|&phrase_id| PhraseText {
+                phrase_id,
+                text: text.to_string(),
+            })
+            .collect(),
+    };
+    env.store.apply(&id, 0, all("")).unwrap();
+
+    // The lost span stays in the record, but it is no text to summarize.
+    let input = edited_input(&env.store, &env.out("talk.txt")).expect("the record, not the file");
+    assert!(!input.has_text());
+}
+
+#[test]
+fn the_edited_text_is_also_read_for_the_records_own_subtitles_and_only_for_them() {
+    let env = Env::new();
+    let txt = env.out("talk.txt");
+    let vtt = "WEBVTT\n\n00:00:00.000 --> 00:00:03.000\nHelo everyone thanks for coming\n\n00:00:03.500 --> 00:00:07.000\nlets start with the market plan\n";
+    fs::write(&txt, "[00:00:00] Helo everyone thanks for coming lets start with the market plan").unwrap();
+    fs::write(env.out("talk.vtt"), vtt).unwrap();
+    let srt = "1\n00:00:00,000 --> 00:00:03,000\nHelo everyone thanks for coming\n\n2\n00:00:03,500 --> 00:00:07,000\nlets start with the market plan\n";
+    fs::write(env.out("talk.srt"), srt).unwrap();
+    let cues = vec![
+        speech(0, 3_000, "Helo everyone thanks for coming", None),
+        speech(3_500, 7_000, "lets start with the market plan", None),
+    ];
+    let id = env.store.create_from_job(new_record(&txt, cues)).unwrap();
+    assert!(edited_input(&env.store, &env.out("talk.vtt")).is_none(), "nothing was changed yet");
+
+    env.store.apply(&id, 0, set_text(1, "Hello everyone thanks for coming")).unwrap();
+    for name in ["talk.vtt", "talk.srt"] {
+        let input = edited_input(&env.store, &env.out(name)).expect(name);
+        assert!(input.for_model().contains("Hello everyone"), "{name}");
+    }
+    // Subtitles of something else beside it are the file's own words.
+    fs::write(env.out("talk.vtt"), "WEBVTT\n\n00:00:00.000 --> 00:00:03.000\nCompletely other words here\n").unwrap();
+    assert!(edited_input(&env.store, &env.out("talk.vtt")).is_none());
+}
+
+#[test]
+fn export_never_writes_into_the_apps_own_folders() {
+    let env = Env::new();
+    let id = env.record("talk", talk());
+    let settings = env.dir.path().join("data").join("settings.json");
+    fs::write(&settings, "{\"keys\":1}").unwrap();
+    refused(&env, &id, Format::Json, &settings);
+    // Not even a new file there.
+    let fresh = env.dir.path().join("local").join("records").join("x.json");
+    fs::create_dir_all(fresh.parent().unwrap()).unwrap();
+    let error = env.export(&id, Format::Json, &Window::picking(fresh.clone())).unwrap_err();
+    assert!(error.starts_with("export-would-replace-result:"), "{error}");
+    assert!(!fresh.exists());
+}
+
+#[test]
+fn a_link_to_a_file_of_another_kind_or_of_the_app_is_not_followed() {
+    let env = Env::new();
+    let id = env.record("talk", talk());
+    let settings = env.dir.path().join("data").join("settings.json");
+    fs::write(&settings, "{\"keys\":1}").unwrap();
+    let link = env.out("x.txt");
+    #[cfg(windows)]
+    let made = std::os::windows::fs::symlink_file(&settings, &link);
+    #[cfg(not(windows))]
+    let made = std::os::unix::fs::symlink(&settings, &link);
+    if let Err(e) = made {
+        // Making a link needs a right this account may not have.
+        eprintln!("not verified here: no link could be made ({e})");
+        return;
+    }
+    refused(&env, &id, Format::Txt, &link);
+    assert_eq!(fs::read_to_string(&settings).unwrap(), "{\"keys\":1}");
+    // The same link with the ending of the file it leads to.
+    let json_link = env.out("y.json");
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_file(&settings, &json_link).unwrap();
+    #[cfg(not(windows))]
+    std::os::unix::fs::symlink(&settings, &json_link).unwrap();
+    refused(&env, &id, Format::Json, &json_link);
+}
+
+#[test]
+fn a_title_leaves_with_no_folder_query_or_user_name() {
+    for (title, shown) in [
+        ("C:\\Users\\me\\Video\\talk.mp4", "talk.mp4"),
+        ("\\\\server\\share\\talk.mp4", "talk.mp4"),
+        ("/home/me/talk.mp4", "talk.mp4"),
+        ("~/Videos/talk.mp4", "talk.mp4"),
+        ("file:///C:/Users/me/talk%20one.mp4", "talk%20one.mp4"),
+        ("file:///home/me/talk.mp4", "talk.mp4"),
+        (
+            "https://user:secret@example.com:8443/watch/v1?v=abc&token=zzz#t=5",
+            "https://example.com:8443/watch/v1",
+        ),
+        ("HTTP://Example.com/a?b=c", "http://example.com/a"),
+        ("Spring market: planning", "Spring market: planning"),
+    ] {
+        assert_eq!(safe_title(title), shown, "{title}");
+    }
+    let env = Env::new();
+    let txt = env.out("t.txt");
+    fs::write(&txt, "x").unwrap();
+    let mut record = new_record(&txt, talk());
+    record.title = "https://user:secret@example.com/watch?v=abc&token=zzz#t=5".to_string();
+    let id = env.store.create_from_job(record).unwrap();
+    let body = env.body(&id, Format::Json).unwrap();
+    for piece in ["secret", "token", "v=abc", "#t=5"] {
+        assert!(!body.contains(piece), "{piece}: {body}");
+    }
+}

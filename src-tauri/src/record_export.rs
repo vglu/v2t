@@ -167,22 +167,37 @@ struct Said<'a> {
     kind: &'a str,
 }
 
-/// A title that is a disk path gives its last part only: no export tells where
-/// files lie.
-fn without_folders(title: &str) -> &str {
+/// A title as it may leave the app: a disk path (`C:\`, `/`, `\\server`, `~/`,
+/// `file:`) gives its last part only; a web address keeps its scheme, host and
+/// path, but no user name, query or fragment.
+fn safe_title(title: &str) -> String {
+    let title = title.trim();
+    let last = |path: &str| path.rsplit(['/', '\\']).next().unwrap_or_default().to_string();
     let bytes = title.as_bytes();
     let drive = bytes.len() > 2 && bytes[1] == b':' && matches!(bytes[2], b'\\' | b'/');
-    if drive || title.starts_with(['/', '\\']) {
-        title.rsplit(['/', '\\']).next().unwrap_or_default()
-    } else {
-        title
+    if drive || title.starts_with(['/', '\\']) || title.starts_with("~/") || title.starts_with("~\\") {
+        return last(title);
     }
+    let lower = title.to_ascii_lowercase();
+    if lower.starts_with("file:") {
+        return match reqwest::Url::parse(title) {
+            Ok(url) => last(url.path()),
+            Err(_) => last(title),
+        };
+    }
+    if ["http://", "https://", "ftp://"].iter().any(|scheme| lower.starts_with(scheme)) {
+        if let Ok(url) = reqwest::Url::parse(title) {
+            let port = url.port().map(|p| format!(":{p}")).unwrap_or_default();
+            return format!("{}://{}{port}{}", url.scheme(), url.host_str().unwrap_or_default(), url.path());
+        }
+    }
+    title.to_string()
 }
 
 fn json(doc: &RecordDoc) -> Result<String, String> {
     let transcript = Transcript {
         schema: "v2t-transcript/1",
-        title: without_folders(&doc.title),
+        title: &safe_title(&doc.title),
         language: doc.language.as_deref(),
         duration_ms: doc.duration_ms,
         method: &doc.made_by,
@@ -226,7 +241,7 @@ fn proposed(txt: Option<&str>, title: &str, results: Option<&str>) -> (Option<Pa
         .as_deref()
         .and_then(Path::file_stem)
         .map(|stem| stem.to_string_lossy().into_owned())
-        .unwrap_or_else(|| sanitize_filename_segment(without_folders(title)));
+        .unwrap_or_else(|| sanitize_filename_segment(&safe_title(title)));
     (folder, stem)
 }
 
@@ -261,6 +276,26 @@ fn holds_a_result(store: &RecordStore, law: &OutputLaw, path: &Path) -> Result<b
         && store
             .holds_text(&path.with_extension("txt"))
             .map_err(|e| format!("export-failed: {e}"))?)
+}
+
+/// `path` with its folder resolved, as the disk spells it.
+fn resolved(path: &Path) -> PathBuf {
+    match (fs::canonicalize(path), path.parent(), path.file_name()) {
+        (Ok(real), _, _) => real,
+        (Err(_), Some(parent), Some(name)) => fs::canonicalize(parent)
+            .map(|parent| parent.join(name))
+            .unwrap_or_else(|_| path.to_path_buf()),
+        _ => path.to_path_buf(),
+    }
+}
+
+/// Whether `path` lies in the folders the app keeps its data in.
+fn in_app_folder(store: &RecordStore, path: &Path) -> bool {
+    let path = resolved(path);
+    store
+        .own_folders()
+        .iter()
+        .any(|folder| path.starts_with(resolved(folder)))
 }
 
 /// Saves the record's current text where the person says. `None`: the window was
@@ -304,7 +339,16 @@ pub(crate) fn export_record(
     }
     // A link is judged, and written, as the file it leads to.
     let target = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
-    if holds_a_result(store, law, &path)? || holds_a_result(store, law, &target)? {
+    // That file must be of this kind too, and none of the app's own (settings,
+    // queue, records).
+    let own = target
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case(extension));
+    if !own
+        || in_app_folder(store, &target)
+        || holds_a_result(store, law, &path)?
+        || holds_a_result(store, law, &target)?
+    {
         return Err(WOULD_REPLACE.to_string());
     }
     write_atomic(&target, body.as_bytes()).map_err(|e| format!("export-failed: {e}"))?;
@@ -312,9 +356,35 @@ pub(crate) fn export_record(
 }
 
 /// What a summary reads when the record of `txt` was changed in the app: its
-/// current text, with times when the record has them. `None`: the files are read.
-pub(crate) fn edited_input(store: &RecordStore, txt: &Path) -> Option<TranscriptInput> {
-    let doc = store.edited_doc_of(txt).ok().flatten()?;
+/// current text, with times when the record has them. `txt` may also be the
+/// record's own `.vtt` or `.srt`. `None`: the files are read. A record whose
+/// words were all removed gives an input without text, which no summary is
+/// made of ([`TranscriptInput::has_text`]).
+pub(crate) fn edited_input(store: &RecordStore, file: &Path) -> Option<TranscriptInput> {
+    let timed = file
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("vtt") || e.eq_ignore_ascii_case("srt"));
+    let txt = if timed { file.with_extension("txt") } else { file.to_path_buf() };
+    let doc = store.edited_doc_of(&txt).ok().flatten()?;
+    if timed {
+        // Only the subtitles that say what the record's text says.
+        let subtitles = crate::brief_input::read_input(file).ok()?.vtt?;
+        let published = crate::brief_input::read(&txt).ok()?;
+        if !crate::brief_input::is_pair_of(&subtitles, &published) {
+            return None;
+        }
+    }
+    let spoken = doc
+        .phrases
+        .iter()
+        .any(|p| p.lost.is_none() && !p.text.trim().is_empty());
+    if !spoken {
+        return Some(TranscriptInput {
+            text: String::new(),
+            vtt: None,
+        });
+    }
     let body = |format| {
         export_body(&doc, format, false, "Speaker {n}", "[Not transcribed: {from}-{to}]").ok()
     };
