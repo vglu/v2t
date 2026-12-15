@@ -29,6 +29,8 @@ pub(crate) enum Op {
     SplitPhrase { phrase_id: i64, at_char: usize },
     /// Two neighbouring phrases become one, under the number of the first.
     JoinPhrases { a: i64, b: i64 },
+    /// The speakers of a stored separation (card 156).
+    ApplySeparation { separation_id: i64 },
 }
 
 impl Op {
@@ -37,24 +39,60 @@ impl Op {
             Op::SetTexts { .. } => "setTexts",
             Op::SplitPhrase { .. } => "splitPhrase",
             Op::JoinPhrases { .. } => "joinPhrases",
+            Op::ApplySeparation { .. } => "applySeparation",
         }
     }
 }
 
 /// A row of `phrases`, whole.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct PhraseRow {
-    id: i64,
-    ord: f64,
-    kind: String,
-    start_ms: Option<i64>,
-    end_ms: Option<i64>,
-    text: String,
-    speaker_id: Option<i64>,
-    speaker_manual: bool,
+pub(super) struct PhraseRow {
+    pub(super) id: i64,
+    pub(super) ord: f64,
+    pub(super) kind: String,
+    pub(super) start_ms: Option<i64>,
+    pub(super) end_ms: Option<i64>,
+    pub(super) text: String,
+    pub(super) speaker_id: Option<i64>,
+    pub(super) speaker_manual: bool,
     /// JSON `[[recognition_id, seq], …]`.
-    sources: String,
-    time_approx: bool,
+    pub(super) sources: String,
+    pub(super) time_approx: bool,
+}
+
+/// A row of `speakers`, whole.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(super) struct SpeakerRow {
+    pub(super) id: i64,
+    pub(super) name: Option<String>,
+    pub(super) ordinal: i64,
+    pub(super) from_separation: Option<i64>,
+    pub(super) from_label: Option<String>,
+}
+
+pub(super) fn speakers_of(tx: &Connection, record: &str) -> Result<Vec<SpeakerRow>, StoreError> {
+    Ok(tx
+        .prepare(
+            "SELECT id, name, ordinal, from_separation, from_label FROM speakers
+             WHERE record_id = ?1 ORDER BY ordinal, id",
+        )?
+        .query_map([record], |r| {
+            Ok(SpeakerRow {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                ordinal: r.get(2)?,
+                from_separation: r.get(3)?,
+                from_label: r.get(4)?,
+            })
+        })?
+        .collect::<Result<_, _>>()?)
+}
+
+pub(super) fn phrases_of(tx: &Connection, record: &str) -> Result<Vec<PhraseRow>, StoreError> {
+    Ok(tx
+        .prepare(&format!("SELECT {COLUMNS} FROM phrases WHERE record_id = ?1 ORDER BY ord, id"))?
+        .query_map([record], PhraseRow::of)?
+        .collect::<Result<_, _>>()?)
 }
 
 const COLUMNS: &str =
@@ -79,16 +117,19 @@ impl PhraseRow {
 
 /// What one direction of an operation does to the phrases.
 #[derive(Debug, Default, Serialize, Deserialize)]
-struct Change {
+pub(super) struct Change {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    texts: Vec<(i64, String)>,
+    pub(super) texts: Vec<(i64, String)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    put: Vec<PhraseRow>,
+    pub(super) put: Vec<PhraseRow>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    delete: Vec<i64>,
+    pub(super) delete: Vec<i64>,
+    /// The speakers of the record from now on; `None`: they stay.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) speakers: Option<Vec<SpeakerRow>>,
 }
 
-fn invalid(why: &str) -> StoreError {
+pub(super) fn invalid(why: &str) -> StoreError {
     StoreError::Invalid(why.to_string())
 }
 
@@ -109,7 +150,7 @@ fn speech(tx: &Connection, record: &str, id: i64) -> Result<PhraseRow, StoreErro
 }
 
 /// The phrase after `row`, in the order of the document.
-fn next_of(tx: &Connection, record: &str, row: &PhraseRow) -> Result<Option<(i64, f64)>, StoreError> {
+pub(super) fn next_of(tx: &Connection, record: &str, row: &PhraseRow) -> Result<Option<(i64, f64)>, StoreError> {
     Ok(tx
         .query_row(
             "SELECT id, ord FROM phrases WHERE record_id = ?1 AND (ord, id) > (?2, ?3)
@@ -120,7 +161,7 @@ fn next_of(tx: &Connection, record: &str, row: &PhraseRow) -> Result<Option<(i64
         .optional()?)
 }
 
-fn letters(text: &str) -> usize {
+pub(super) fn letters(text: &str) -> usize {
     text.chars().filter(|c| !c.is_whitespace()).count()
 }
 
@@ -295,6 +336,16 @@ fn set_texts(
 
 /// Makes `change` to the phrases of the record.
 fn run(tx: &Connection, record: &str, change: &Change) -> Result<(), StoreError> {
+    if let Some(speakers) = &change.speakers {
+        tx.execute("DELETE FROM speakers WHERE record_id = ?1", [record])?;
+        for s in speakers {
+            tx.execute(
+                "INSERT INTO speakers (record_id, id, name, ordinal, from_separation, from_label)
+                 VALUES (?1,?2,?3,?4,?5,?6)",
+                params![record, s.id, s.name, s.ordinal, s.from_separation, s.from_label],
+            )?;
+        }
+    }
     for (id, text) in &change.texts {
         tx.execute(
             "UPDATE phrases SET text = ?1 WHERE record_id = ?2 AND id = ?3",
@@ -331,7 +382,7 @@ fn run(tx: &Connection, record: &str, change: &Change) -> Result<(), StoreError>
     Ok(())
 }
 
-fn revision_of(tx: &Connection, record: &str) -> Result<i64, StoreError> {
+pub(super) fn revision_of(tx: &Connection, record: &str) -> Result<i64, StoreError> {
     tx.query_row("SELECT revision FROM records WHERE id = ?1", [record], |r| {
         r.get(0)
     })
@@ -383,8 +434,15 @@ impl RecordStore {
             Op::SetTexts { texts } => set_texts(&tx, id, texts)?,
             Op::SplitPhrase { phrase_id, at_char } => split(&tx, id, *phrase_id, *at_char)?,
             Op::JoinPhrases { a, b } => join(&tx, id, *a, *b)?,
+            Op::ApplySeparation { separation_id } => {
+                super::separation::apply(&tx, id, *separation_id)?
+            }
         };
-        if forward.texts.is_empty() && forward.put.is_empty() && forward.delete.is_empty() {
+        if forward.texts.is_empty()
+            && forward.put.is_empty()
+            && forward.delete.is_empty()
+            && forward.speakers.is_none()
+        {
             return Ok(revision);
         }
         let json = |change: &Change| {

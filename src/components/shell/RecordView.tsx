@@ -384,6 +384,7 @@ export function RecordView({
   ) : null;
   const text =(more: Partial<ComponentProps<typeof ResultText>> = {}) => (
     <ResultText
+      components={components}
       item={item}
       path={ready!}
       settings={settings}

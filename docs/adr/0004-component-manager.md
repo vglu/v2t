@@ -13,6 +13,7 @@ check(name)                -> ComponentStatus | error  a damaged pointer is an e
 update(name, cancel)       -> ComponentStatus | error  download, verify, unpack, test-run, switch
 update_all(cancel)         -> [(name, result)]         one after another; one failure stops nothing
 rollback(name)             -> ComponentStatus | error  current <-> previous (async)
+remove(name)               -> ComponentStatus | error  delete the stored versions (card 156)
 resolve(name)              -> Resolved?                the file to run, which source, which version
 busy_guard(name)           -> BusyGuard | Busy         held by a running job
 Operations::begin/cancel   one cancel token per operation, found by the component name
@@ -23,7 +24,7 @@ Everything else is inside: manifest (`Manifest`, `ComponentEntry`), storage
 previous), download, SHA-256 check, unpack, test run, switch. No other module sees these.
 
 The window passes only a component **name** (`components_update`, `components_update_all`,
-`components_cancel`, `components_rollback`, `components_check`). Paths and URLs come from the
+`components_cancel`, `components_rollback`, `components_check`, `components_remove`). Paths and URLs come from the
 manifest embedded in the app and from saved settings, read on the Rust side (card 63 trust
 boundaries). Unreadable settings are an error the window sees ("settings unreadable"), not "no
 manual paths". `check` does not tell whether a file exists at a manual path: the status only says
@@ -59,6 +60,20 @@ All heavy file work (unpack, rename, remove, pointer write with `sync_all`, prun
 Reinstalling the current version (its file was gone) keeps the previous one.
 
 Rollback is the pointer swap. After it the former current is the "previous", so one is always kept.
+
+## Parts and tar.bz2 (card 156)
+
+A component may consist of several downloads: the entry's own and `parts` (URL, size, SHA-256,
+archive kind, files), all unpacked into one version folder. Every SHA-256 is checked before
+anything is unpacked. `size` shown and the free-space estimate are totals. From a `tarbz2` only the
+files named in the manifest are written, named from below the archive's top folder (that folder is
+not kept: the path stays under the Windows limit; all files taken must lie in the same one); a named entry that is not a plain file refuses the
+archive. The speakers component is the program from the sherpa-onnx release, the segmentation
+model (tar.bz2) and the voice model (one file).
+
+`remove` refuses a component that came with the installer; it takes the same exclusive hold as an update, deletes the pointer first, then the folder.
+The screen offers it for components that are not in the installer (`optional`). Such a component
+is never part of "download what is needed".
 
 ## Busy: one rule
 

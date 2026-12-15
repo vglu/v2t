@@ -36,6 +36,7 @@ import {
 } from "../../lib/transcriptText";
 import type { QueueItem } from "../../types/queue";
 import type { AppSettings } from "../../types/settings";
+import type { ComponentsStore } from "../../lib/useComponents";
 import { plainPath } from "../../lib/plainPath";
 import { isProbablyMac } from "../../lib/platform";
 
@@ -363,6 +364,7 @@ type Props = {
   onNoSpeech?: () => void;
   /** Told the stored record of this text. */
   onRecord?: (doc: RecordDoc) => void;
+  components?: ComponentsStore;
 };
 
 export function ResultText({
@@ -380,6 +382,7 @@ export function ResultText({
   jump,
   onNoSpeech,
   onRecord,
+  components,
 }: Props) {
   const { t } = useTranslation("shell");
   const { t: tQueue } = useTranslation("queue");
@@ -769,6 +772,7 @@ export function ResultText({
             media={sound.media}
             playerSlot={playerSlot}
             onMediaError={sound.failed}
+            components={components}
           />
         </LazyBoundary>
       ) : found !== undefined && text !== undefined ? (

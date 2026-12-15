@@ -137,6 +137,13 @@ export const REFUSAL_CODE: Record<string, ErrorCode> = {
   // Card 154; the editor of the record says it in its own words.
   "record-revision-conflict": "unknown",
   "record-op-invalid": "unknown",
+  // Card 156; the panel of the speakers says each in its own words.
+  "speakers-no-audio": "unknown",
+  "speakers-not-installed": "unknown",
+  "speakers-busy": "unknown",
+  "speakers-cancelled": "unknown",
+  "speakers-no-speech": "unknown",
+  "speakers-failed": "unknown",
   "records-unavailable": "recordsUnavailable",
   "transcript-missing": "fileGone",
   "transcript-too-large": "resultUnreadable",

@@ -49,7 +49,14 @@ function store(start: RecordDoc) {
   const pending: boolean[] = [];
   let running = 0;
   let most = 0;
+  const separations: Array<{ base: number; id: number }> = [];
   const ports: EditPorts = {
+    async applySeparation(_id, base, id) {
+      if (base !== doc.revision) throw "record-revision-conflict: changed";
+      separations.push({ base, id });
+      past.push(texts());
+      return set(texts());
+    },
     async apply(_id, base, changes) {
       most = Math.max(most, ++running);
       await new Promise((done) => setTimeout(done, 50));
@@ -80,6 +87,7 @@ function store(start: RecordDoc) {
     pending: (value) => pending.push(value),
   };
   return {
+    separations,
     ports,
     applied,
     pending,
@@ -221,6 +229,21 @@ describe("the editor of a record", () => {
     expect(editor.snapshot().session?.text).toBe("Hello there. How are you now?");
     await run(1_200);
     expect(rust.texts()).toEqual(["Hello there.", "How are you now?"]);
+  });
+
+  it("stores what is typed before it applies the speakers, and leaves the field", async () => {
+    const world = store(record("One.", "Two."));
+    const editor = createEditor(record("One.", "Two."), world.ports);
+    await editor.open(1, [1, 2]);
+    editor.type("One! Two.");
+    const applied = editor.applySeparation(7);
+    // No field opens on phrases that are being cut.
+    await editor.open(1, [1, 2]);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(await applied).toBe(true);
+    expect(world.separations).toEqual([{ base: 1, id: 7 }]);
+    expect(editor.snapshot().session).toBeNull();
+    expect(editor.snapshot().doc.phrases[0].text).toBe("One!");
   });
 
   it("puts the paragraph back as it was on cancel", async () => {

@@ -10,6 +10,7 @@ import {
   neededDownloads,
   purposeKey,
   RECOMMENDED_MODEL,
+  SPEAKERS,
   toMb,
   VAD_ID,
   WHISPER_CLI,
@@ -48,8 +49,16 @@ const TECHNICAL = {
   "whisper-cli": "whisper-cli",
   [WHISPER_VULKAN]: "whisper-cli (Vulkan)",
   [VAD_ID]: "Silero VAD",
+  [SPEAKERS]: "sherpa-onnx, pyannote, WeSpeaker",
 } as const;
-type Named = "yt-dlp" | "deno" | "ffmpeg" | "whisper-cli" | "whisper-cli-vulkan" | "silero-vad";
+type Named =
+  | "yt-dlp"
+  | "deno"
+  | "ffmpeg"
+  | "whisper-cli"
+  | "whisper-cli-vulkan"
+  | "silero-vad"
+  | "speakers";
 const PATH_FIELD: Partial<Record<string, "ytDlpPath" | "ffmpegPath" | "whisperCliPath">> = {
   "yt-dlp": "ytDlpPath",
   ffmpeg: "ffmpegPath",
@@ -57,11 +66,12 @@ const PATH_FIELD: Partial<Record<string, "ytDlpPath" | "ffmpegPath" | "whisperCl
 };
 /** ADR 0006: the builds of whisper-cli in the manifest, shown in the group of speech. */
 const SPEECH = [WHISPER_CLI, WHISPER_VULKAN];
-const GROUPS: Array<["download" | "sound", string[]]> = [
+const GROUPS: Array<["download" | "sound" | "speakers", string[]]> = [
   ["download", ["yt-dlp", "deno"]],
   ["sound", ["ffmpeg"]],
+  ["speakers", [SPEAKERS]],
 ];
-type Group = "download" | "sound" | "speech" | "models";
+type Group = "download" | "sound" | "speakers" | "speech" | "models";
 type Action =
   | "download"
   | "update"
@@ -401,6 +411,13 @@ export function ComponentsSection({
             name,
             () => void store.rollback(c.name),
           )
+        ) : asking === `remove:${c.name}` ? (
+          question(
+            t("components.remove_component_question", { name }),
+            "confirm_remove",
+            name,
+            () => void store.removeComponent(c.name),
+          )
         ) : (
           <div className="component-actions">
             {state === "missing"
@@ -426,6 +443,9 @@ export function ComponentsSection({
                   blocked,
                   t("components.rollback_to", { version: previous }),
                 )
+              : null}
+            {c.optional && c.diskBytes > 0 && state !== "busy" && !manual
+              ? action("remove", name, () => setAsking(`remove:${c.name}`), blocked)
               : null}
           </div>
         )}

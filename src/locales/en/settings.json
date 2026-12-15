@@ -441,6 +441,7 @@
     "group": {
       "download": "Video downloading",
       "sound": "Sound processing",
+      "speakers": "Speakers",
       "speech": "Speech to text",
       "models": "Transcription models"
     },
@@ -481,6 +482,7 @@
     "rollback_to": "Go back to the previous version ({{version}})",
     "rollback_question": "Go back to version {{version}}? The current one stays on the disk.",
     "remove_question": "Delete the model “{{name}}”? It can be downloaded again.",
+    "remove_component_question": "Delete “{{name}}”? It can be downloaded again.",
     "download_needed": "Download what is needed ({{size}} MB) and get the text",
     "breakdown": "Of that, the transcription model is {{size}} MB. The rest is small.",
     "needed_running": "A download is going on. The button is back when it ends.",

@@ -441,6 +441,7 @@
     "group": {
       "download": "Videos herunterladen",
       "sound": "Tonverarbeitung",
+      "speakers": "Sprecher",
       "speech": "Sprache in Text",
       "models": "Modelle für die Umwandlung"
     },
@@ -481,6 +482,7 @@
     "rollback_to": "Zur vorherigen Version ({{version}}) zurückkehren",
     "rollback_question": "Zu Version {{version}} zurückkehren? Die aktuelle bleibt auf dem Datenträger.",
     "remove_question": "Das Modell „{{name}}“ löschen? Es lässt sich erneut herunterladen.",
+    "remove_component_question": "„{{name}}“ löschen? Es kann erneut heruntergeladen werden.",
     "download_needed": "Das Nötige herunterladen ({{size}} MB) und den Text holen",
     "breakdown": "Davon ist das Modell für die Umwandlung {{size}} MB. Der Rest ist klein.",
     "needed_running": "Ein Download läuft. Die Taste kommt zurück, wenn er endet.",

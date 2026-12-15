@@ -441,6 +441,7 @@
     "group": {
       "download": "Download de vídeos",
       "sound": "Processamento de som",
+      "speakers": "Locutores",
       "speech": "Voz em texto",
       "models": "Modelos de conversão em texto"
     },
@@ -481,6 +482,7 @@
     "rollback_to": "Voltar à versão anterior ({{version}})",
     "rollback_question": "Voltar à versão {{version}}? A atual fica no disco.",
     "remove_question": "Apagar o modelo “{{name}}”? Ele pode ser baixado de novo.",
+    "remove_component_question": "Eliminar «{{name}}»? Pode ser descarregado de novo.",
     "download_needed": "Baixar o que é preciso ({{size}} MB) e obter o texto",
     "breakdown": "Disso, o modelo de conversão em texto é {{size}} MB. O resto é pequeno.",
     "needed_running": "Há um download em andamento. O botão volta quando terminar.",

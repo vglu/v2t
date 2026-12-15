@@ -37,10 +37,13 @@ function startedBy(starts: Start[], ms: number): number | null {
 
 export type Player = ReturnType<typeof createPlayer>;
 
-export function createPlayer(phrases: readonly RecordPhrase[]) {
-  const starts: Start[] = phrases
+const startsOf = (phrases: readonly RecordPhrase[]): Start[] =>
+  phrases
     .flatMap(({ id, startMs }) => (startMs === null ? [] : [{ id, ms: startMs }]))
     .sort((a, b) => a.ms - b.ms);
+
+export function createPlayer(phrases: readonly RecordPhrase[]) {
+  let starts = startsOf(phrases);
   const listeners = new Set<() => void>();
   let element: HTMLMediaElement | null = null;
   let rate = storedRate();
@@ -115,6 +118,11 @@ export function createPlayer(phrases: readonly RecordPhrase[]) {
         : 0;
     },
     rate: () => rate,
+    /** A phrase was cut or joined: what is heard is told by the new ones. */
+    setPhrases(next: readonly RecordPhrase[]) {
+      starts = startsOf(next);
+      update();
+    },
     /** For the file about to be played: where its sound starts, 0 for one whose
      * clock starts with it, and how long the recording is, 0 if not known. */
     setSoundStart(seconds: number, lengthSeconds: number) {

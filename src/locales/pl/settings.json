@@ -441,6 +441,7 @@
     "group": {
       "download": "Pobieranie filmów",
       "sound": "Przetwarzanie dźwięku",
+      "speakers": "Mówcy",
       "speech": "Mowa na tekst",
       "models": "Modele zamiany na tekst"
     },
@@ -481,6 +482,7 @@
     "rollback_to": "Wróć do poprzedniej wersji ({{version}})",
     "rollback_question": "Wrócić do wersji {{version}}? Obecna zostaje na dysku.",
     "remove_question": "Usunąć model „{{name}}”? Można go pobrać ponownie.",
+    "remove_component_question": "Usunąć „{{name}}”? Można to pobrać ponownie.",
     "download_needed": "Pobierz to, co potrzebne ({{size}} MB), i uzyskaj tekst",
     "breakdown": "Z tego model zamiany na tekst to {{size}} MB. Reszta jest mała.",
     "needed_running": "Trwa pobieranie. Przycisk wróci, gdy się skończy.",

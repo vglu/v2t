@@ -4,6 +4,8 @@ use std::time::Duration;
 
 use tokio_util::sync::CancellationToken;
 
+const SEPARATION: &str = ":speakers";
+
 #[derive(Default)]
 pub struct JobCancelRegistry {
     inner: Mutex<HashMap<String, CancellationToken>>,
@@ -37,6 +39,37 @@ impl JobCancelRegistry {
             std::collections::hash_map::Entry::Occupied(_) => {
                 Err("Brief generation is already running for this item".to_string())
             }
+        }
+    }
+
+    /// One separation of speakers at a time (card 156): heavy work does not run beside itself.
+    /// `None` while another one runs. It counts as work, so closing the window asks first.
+    pub fn register_separation(&self, record_id: &str) -> Option<CancellationToken> {
+        let mut jobs = self.inner.lock().unwrap();
+        if jobs.keys().any(|key| key.ends_with(SEPARATION)) {
+            return None;
+        }
+        let token = CancellationToken::new();
+        jobs.insert(format!("{record_id}{SEPARATION}"), token.clone());
+        Some(token)
+    }
+
+    pub fn cancel_separation(&self, record_id: &str) -> bool {
+        self.cancel_job(&format!("{record_id}{SEPARATION}"))
+    }
+
+    pub fn finish_separation(&self, record_id: &str) {
+        self.finish_job(&format!("{record_id}{SEPARATION}"));
+    }
+
+    /// For an exit that does not close the window first: until the separation has ended its
+    /// process, or `limit` has passed. Blocks the thread.
+    pub fn wait_for_separation(&self, limit: Duration) {
+        let started = std::time::Instant::now();
+        while started.elapsed() < limit
+            && self.inner.lock().unwrap().keys().any(|key| key.ends_with(SEPARATION))
+        {
+            std::thread::sleep(Duration::from_millis(20));
         }
     }
 
@@ -123,6 +156,21 @@ mod tests {
         assert!(!reg.has_work());
         reg.register_brief_retry("j1").unwrap();
         assert!(reg.has_work());
+    }
+
+    /// Card 156: one separation at a time; it is work the window asks about, and Stop reaches it.
+    #[test]
+    fn one_separation_at_a_time_and_it_can_be_stopped() {
+        let reg = JobCancelRegistry::default();
+        let token = reg.register_separation("r1").expect("the place is free");
+        assert!(reg.has_work());
+        assert!(reg.register_separation("r2").is_none());
+        assert!(!reg.cancel_separation("r2"));
+        assert!(reg.cancel_separation("r1"));
+        assert!(token.is_cancelled());
+        reg.finish_separation("r1");
+        assert!(!reg.has_work());
+        assert!(reg.register_separation("r2").is_some());
     }
 
     /// Card 97: closing waits for the stages to end, not only asks them to.

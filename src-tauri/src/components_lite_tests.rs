@@ -82,11 +82,11 @@ async fn with_an_empty_data_folder_and_no_network_every_component_is_named_with_
         assert_eq!(s.installed, None, "{}", s.name);
         assert_eq!(s.error, None, "{}: an empty store is not damage", s.name);
         assert!(s.compatible, "{}: offered to this app", s.name);
-        assert_eq!(s.size_bytes, e.size, "{}: the size is the manifest's", s.name);
+        assert_eq!(s.size_bytes, e.total_size(), "{}: the size is the manifest's", s.name);
         assert_eq!(s.disk_bytes, 0, "{}", s.name);
     }
     let total: u64 = list.iter().map(|s| s.size_bytes).sum();
-    assert_eq!(total, manifest.components.iter().map(|e| e.size).sum::<u64>());
+    assert_eq!(total, manifest.components.iter().map(|e| e.total_size()).sum::<u64>());
     assert!(total > 0);
     // Looking does not write: the data folder of a first run stays as it was.
     assert!(!root.join("components").exists());

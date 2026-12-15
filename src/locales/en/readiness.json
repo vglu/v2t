@@ -84,6 +84,7 @@
     "whisper-cli": "Transcription on this computer",
     "whisper-cli-vulkan": "Transcription on this computer, on the video card (Vulkan)",
     "silero-vad": "Finding speech in a recording",
+    "speakers": "Speaker separation",
     "model": "Speech model"
   }
 }

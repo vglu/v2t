@@ -15,6 +15,11 @@ reached only the `.vtt`. The owner asked for local sherpa-onnx first, ElevenLabs
 - `SpeakerSeparator` is the seam: audio of the record in, speaker turns on the track timeline out.
   Adapters: local sherpa-onnx (default, a component installed by button, run as a separate process),
   ElevenLabs Scribe, Gemini Transcribe 1 with our own cutting into pieces of at most 14 minutes.
+- As built (card 156): `outgoing() -> Option<Outgoing>` says what an adapter sends; the local one
+  returns `None`. `separate_record` stores the result and leaves the document alone; the window
+  applies it with the record operation `applySeparation`, after it has saved what was typed, so it
+  has undo and redo. Speakers of phrases set by hand stay; other speakers, names included, are
+  replaced (carrying names over is card 157).
 - One pure function assigns turns to phrases (largest overlap, by words when there are word times).
   The recognized text always stays ours; a cloud adapter contributes only speaker labels.
 - A separation is stored as its own immutable result. Applying it keeps speakers the user set by hand

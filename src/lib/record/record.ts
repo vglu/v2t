@@ -35,6 +35,8 @@ export type RecordDoc = {
   canRedo?: boolean;
   /** Size of the saved audio copy; `null` when the record keeps none. */
   audioBytes?: number | null;
+  /** The record keeps its own copy of the sound: speakers can be told apart. */
+  hasAudioCopy?: boolean;
   speakers: RecordSpeaker[];
   phrases: RecordPhrase[];
   paragraphs: RecordParagraph[];

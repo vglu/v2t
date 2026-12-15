@@ -32,6 +32,7 @@ const TITLES: Record<string, string> = {
   ffmpeg: "ffmpeg, ffprobe",
   "whisper-cli": "whisper-cli",
   "whisper-cli-vulkan": "whisper-cli (Vulkan)",
+  speakers: "sherpa-onnx, pyannote, WeSpeaker",
 };
 
 type Raw = {

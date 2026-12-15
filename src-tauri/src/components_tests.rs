@@ -133,6 +133,7 @@ fn entry(version: &str, url: String, bytes: &[u8]) -> ComponentEntry {
         source_url: None,
         platform: None,
         bundle: None,
+        parts: Vec::new(),
     }
 }
 
@@ -1493,4 +1494,161 @@ fn unpacked_file_modes() {
     assert_eq!(final_mode(true, false, Some(0o100755)), 0o755);
     assert_eq!(final_mode(true, false, Some(0o100644)), 0o644);
     assert_eq!(final_mode(true, false, None), 0o644);
+}
+
+// ---------- card 156: a component of several downloads, tar.bz2, removal ----------
+
+fn tar_bz2_of(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let enc = bzip2::write::BzEncoder::new(Vec::new(), bzip2::Compression::fast());
+    let mut tar = tar::Builder::new(enc);
+    for (name, data) in entries {
+        let mut header = tar::Header::new_gnu();
+        header.set_size(data.len() as u64);
+        header.set_mode(0o644);
+        header.set_cksum();
+        tar.append_data(&mut header, name, *data).unwrap();
+    }
+    tar.into_inner().unwrap().finish().unwrap()
+}
+
+/// An archive of a program, an archive of a model and a bare model file.
+async fn speakers_like(model: &[u8], claimed_sha: Option<String>) -> ComponentEntry {
+    let program = tar_bz2_of(&[
+        ("top/bin/tool.exe", b"exe"),
+        ("top/bin/lib.dll", b"dll"),
+        ("top/bin/not-wanted.exe", b"other"),
+    ]);
+    let base = serve(vec![
+        ("/p.tar.bz2", Route::Full(program.clone())),
+        ("/m.onnx", Route::Full(model.to_vec())),
+    ])
+    .await;
+    let mut e = entry("2.0.0", format!("{base}/p.tar.bz2"), &program);
+    e.archive = ArchiveKind::TarBz2;
+    // Release archives sit in one long folder, which is not kept: the path stays short.
+    e.files = vec!["bin/tool.exe".into(), "bin/lib.dll".into()];
+    e.entry = "bin/tool.exe".into();
+    e.bundle = Some(false);
+    e.parts = vec![Part {
+        url: format!("{base}/m.onnx"),
+        size: model.len() as u64,
+        sha256: claimed_sha.unwrap_or_else(|| sha(model)),
+        archive: ArchiveKind::File,
+        files: vec!["model.onnx".into()],
+    }];
+    e
+}
+
+#[tokio::test]
+async fn every_part_is_installed_into_one_version_and_only_the_named_files_leave_the_tar() {
+    let e = env();
+    let part = speakers_like(b"weights", None).await;
+    let total = part.size + part.parts[0].size;
+    let status = e.manager(vec![part]).update("tool", &CancellationToken::new()).await.unwrap();
+
+    assert_eq!(status.installed.as_deref(), Some("2.0.0"));
+    assert_eq!(status.size_bytes, total);
+    assert!(status.optional);
+    let dir = e.version_dir("2.0.0");
+    assert_eq!(std::fs::read(dir.join("bin/tool.exe")).unwrap(), b"exe");
+    assert_eq!(std::fs::read(dir.join("model.onnx")).unwrap(), b"weights");
+    assert!(!dir.join("bin/not-wanted.exe").exists());
+    assert!(!dir.join("top").exists());
+}
+
+#[tokio::test]
+async fn a_wrong_checksum_of_a_later_part_installs_nothing() {
+    let e = env();
+    let part = speakers_like(b"weights", Some("0".repeat(64))).await;
+    let error = e.manager(vec![part]).update("tool", &CancellationToken::new()).await.unwrap_err();
+
+    assert!(matches!(error, ComponentError::Checksum { .. }), "{error}");
+    assert!(!e.version_dir("2.0.0").exists());
+    assert!(!e.pointer_path().exists());
+    assert_eq!(e.tmp_entries(), 0);
+}
+
+#[tokio::test]
+async fn a_named_file_that_is_a_link_in_the_tar_is_refused() {
+    let enc = bzip2::write::BzEncoder::new(Vec::new(), bzip2::Compression::fast());
+    let mut tar = tar::Builder::new(enc);
+    let mut header = tar::Header::new_gnu();
+    header.set_entry_type(tar::EntryType::Symlink);
+    header.set_size(0);
+    header.set_mode(0o777);
+    tar.append_link(&mut header, "tool.exe", "/etc/passwd").unwrap();
+    let bytes = tar.into_inner().unwrap().finish().unwrap();
+    let e = env();
+    let base = serve(vec![("/p.tar.bz2", Route::Full(bytes.clone()))]).await;
+    let mut item = entry("1.0.0", format!("{base}/p.tar.bz2"), &bytes);
+    item.archive = ArchiveKind::TarBz2;
+    item.files = vec!["tool.exe".into()];
+    let error = e.manager(vec![item]).update("tool", &CancellationToken::new()).await.unwrap_err();
+
+    assert!(matches!(error, ComponentError::UnsafeArchive(_)), "{error}");
+    assert!(!e.pointer_path().exists());
+}
+
+#[tokio::test]
+async fn remove_deletes_the_stored_versions_unless_the_component_is_in_use() {
+    let e = env();
+    e.install("1.0.0").await;
+    e.install("1.1.0").await;
+    let mut added = entry("1.1.0", "https://x/t.zip".into(), b"x");
+    added.bundle = Some(false);
+    let manager = e.manager(vec![added]);
+    let holder = e.busy.hold("tool").unwrap();
+    assert!(matches!(manager.remove("tool").await, Err(ComponentError::Busy(_))));
+    drop(holder);
+
+    let status = manager.remove("tool").await.unwrap();
+
+    assert_eq!(status.installed, None);
+    assert_eq!(status.disk_bytes, 0);
+    assert!(!e.root.join("components/tool").exists());
+}
+
+#[tokio::test]
+async fn a_component_that_came_with_the_installer_is_not_removed() {
+    let e = env();
+    e.install("1.0.0").await;
+    let manager = e.manager(vec![entry("1.0.0", "https://x/t.zip".into(), b"x")]);
+
+    let error = manager.remove("tool").await.unwrap_err();
+
+    assert!(matches!(error, ComponentError::NotRemovable(_)), "{error}");
+    assert!(e.pointer_path().exists());
+    assert!(e.version_dir("1.0.0").exists());
+}
+
+/// The top folder is dropped from the names: two of them would be mixed into one.
+#[tokio::test]
+async fn files_taken_from_two_top_folders_of_a_tar_are_refused() {
+    let bytes = tar_bz2_of(&[("one/bin/tool.exe", b"exe"), ("two/bin/lib.dll", b"dll")]);
+    let e = env();
+    let base = serve(vec![("/p.tar.bz2", Route::Full(bytes.clone()))]).await;
+    let mut item = entry("1.0.0", format!("{base}/p.tar.bz2"), &bytes);
+    item.archive = ArchiveKind::TarBz2;
+    item.files = vec!["bin/tool.exe".into(), "bin/lib.dll".into()];
+    item.entry = "bin/tool.exe".into();
+
+    let error = e.manager(vec![item]).update("tool", &CancellationToken::new()).await.unwrap_err();
+
+    assert!(matches!(error, ComponentError::UnsafeArchive(_)), "{error}");
+    assert!(!e.pointer_path().exists());
+}
+
+#[test]
+fn the_manifest_offers_the_speakers_component_with_pinned_parts_on_every_platform() {
+    let all = Manifest::parse(MANIFEST_STR).unwrap();
+    for platform in PLATFORMS {
+        let here = all.for_platform(Some(platform));
+        let speakers = here.get("speakers").unwrap_or_else(|| panic!("{platform}: no speakers"));
+        assert!(!speakers.in_standard(), "downloaded by button, not in the installer");
+        assert_eq!(speakers.parts.len(), 2);
+        assert!(speakers.parts.iter().all(|p| is_sha256(&p.sha256) && p.size > 0));
+        assert!(speakers.all_files().any(|f| f == "model.onnx"));
+        assert!(speakers.all_files().all(|f| f.len() < 80), "{platform}: a short path on the disk");
+        assert!(speakers.all_files().any(|f| f.ends_with("_resnet34_LM.onnx")));
+    }
 }

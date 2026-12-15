@@ -711,5 +711,30 @@
     "progress": "{{done}} de {{total}} listas",
     "not_started": "sin empezar",
     "back": "Volver a {{title}}"
+  },
+  "speakers": {
+    "title": "Separar hablantes",
+    "none": "Los hablantes aún no están separados.",
+    "count": "¿Cuántas personas hablaron? (opcional)",
+    "hint": "Déjelo vacío si no lo sabe. Nada sale de su ordenador.",
+    "keeps": "Sus correcciones y nombres se conservan. El texto actual se guarda como versión.",
+    "start": "Separar hablantes",
+    "again": "Separar hablantes de nuevo…",
+    "running": "Separando hablantes… {{percent}}%",
+    "preparing": "Separando hablantes…",
+    "meanwhile": "Puede seguir leyendo. Puede tardar un rato.",
+    "stop": "Detener",
+    "done_one": "Listo: {{count}} hablante encontrado",
+    "done_few": "Listo: {{count}} hablantes encontrados",
+    "done_many": "Listo: {{count}} hablantes encontrados",
+    "done_other": "Listo: {{count}} hablantes encontrados",
+    "need": "Para distinguir a los hablantes hace falta una sola descarga ({{size}}). Después funciona sin internet.",
+    "install": "Instalar",
+    "installing": "Descargando…",
+    "install_failed": "La descarga falló. Compruebe internet e inténtelo de nuevo.",
+    "no_audio": "Para separar hablantes se necesita el audio de la grabación. Cree la grabación de nuevo.",
+    "busy": "Se están separando los hablantes de otra grabación o el programa se está actualizando. Espere o deténgalo.",
+    "no_speech": "No se encontró voz en el audio.",
+    "failed": "No se pudieron separar los hablantes. Inténtelo de nuevo; los detalles están en el registro."
   }
 }

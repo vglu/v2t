@@ -711,5 +711,30 @@
     "progress": "{{done}} von {{total}} fertig",
     "not_started": "nicht gestartet",
     "back": "Zurück zu {{title}}"
+  },
+  "speakers": {
+    "title": "Sprecher trennen",
+    "none": "Die Sprecher sind noch nicht getrennt.",
+    "count": "Wie viele Personen haben gesprochen? (optional)",
+    "hint": "Leer lassen, wenn Sie es nicht wissen. Nichts verlässt Ihren Computer.",
+    "keeps": "Ihre Änderungen und Namen bleiben erhalten. Der jetzige Text wird als Version gespeichert.",
+    "start": "Sprecher trennen",
+    "again": "Sprecher erneut trennen…",
+    "running": "Sprecher werden getrennt… {{percent}}%",
+    "preparing": "Sprecher werden getrennt…",
+    "meanwhile": "Sie können weiterlesen. Es kann eine Weile dauern.",
+    "stop": "Anhalten",
+    "done_one": "Fertig: {{count}} Sprecher gefunden",
+    "done_few": "Fertig: {{count}} Sprecher gefunden",
+    "done_many": "Fertig: {{count}} Sprecher gefunden",
+    "done_other": "Fertig: {{count}} Sprecher gefunden",
+    "need": "Um Sprecher zu unterscheiden, ist ein einmaliger Download nötig ({{size}}). Danach geht es ohne Internet.",
+    "install": "Installieren",
+    "installing": "Wird heruntergeladen…",
+    "install_failed": "Der Download hat nicht geklappt. Prüfen Sie das Internet und versuchen Sie es erneut.",
+    "no_audio": "Zum Trennen der Sprecher wird der Ton der Aufnahme gebraucht. Erstellen Sie die Aufnahme neu.",
+    "busy": "Gerade werden die Sprecher einer anderen Aufnahme getrennt oder das Programm wird aktualisiert. Warten Sie oder halten Sie es an.",
+    "no_speech": "Im Ton wurde keine Sprache gefunden.",
+    "failed": "Die Sprecher konnten nicht getrennt werden. Versuchen Sie es erneut; Einzelheiten stehen im Protokoll."
   }
 }

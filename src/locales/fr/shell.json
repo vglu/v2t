@@ -711,5 +711,30 @@
     "progress": "{{done}} sur {{total}} terminés",
     "not_started": "pas commencé",
     "back": "Retour à {{title}}"
+  },
+  "speakers": {
+    "title": "Séparer les locuteurs",
+    "none": "Les locuteurs ne sont pas encore séparés.",
+    "count": "Combien de personnes ont parlé ? (facultatif)",
+    "hint": "Laissez vide si vous ne savez pas. Rien ne quitte votre ordinateur.",
+    "keeps": "Vos corrections et les noms sont conservés. Le texte actuel est enregistré comme version.",
+    "start": "Séparer les locuteurs",
+    "again": "Séparer à nouveau les locuteurs…",
+    "running": "Séparation des locuteurs… {{percent}}%",
+    "preparing": "Séparation des locuteurs…",
+    "meanwhile": "Vous pouvez continuer à lire. Cela peut prendre du temps.",
+    "stop": "Arrêter",
+    "done_one": "Terminé : {{count}} locuteur trouvé",
+    "done_few": "Terminé : {{count}} locuteurs trouvés",
+    "done_many": "Terminé : {{count}} locuteurs trouvés",
+    "done_other": "Terminé : {{count}} locuteurs trouvés",
+    "need": "Pour distinguer les locuteurs, un seul téléchargement est nécessaire ({{size}}). Ensuite, tout fonctionne sans internet.",
+    "install": "Installer",
+    "installing": "Téléchargement…",
+    "install_failed": "Le téléchargement a échoué. Vérifiez internet et réessayez.",
+    "no_audio": "La séparation des locuteurs a besoin du son de l’enregistrement. Refaites l’enregistrement.",
+    "busy": "Les locuteurs d’un autre enregistrement sont en cours de séparation ou le programme se met à jour. Attendez ou arrêtez.",
+    "no_speech": "Aucune parole trouvée dans le son.",
+    "failed": "Les locuteurs n’ont pas pu être séparés. Réessayez ; les détails sont dans le journal."
   }
 }

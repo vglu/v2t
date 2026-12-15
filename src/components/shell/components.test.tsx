@@ -147,6 +147,12 @@ function mockBackend() {
           if (String(args.name).startsWith("whisper-cli")) world.deps = { ...world.deps, whisperCliFound: true };
           return done;
         }
+        case "components_remove": {
+          const gone = absent(String(args.name));
+          const next = { ...gone, optional: true };
+          world.components = world.components.map((c) => (c.name === args.name ? next : c));
+          return next;
+        }
         case "components_check":
           return world.components.find((c) => c.name === args.name);
         case "models_install": {
@@ -322,6 +328,27 @@ describe("every state of a component has words and an action", () => {
     expect(called("models_remove")).toEqual([]);
     await click(button("large-v3-turbo", "confirm_remove"));
     expect(called("models_remove")).toEqual([{ id: "large-v3-turbo" }]);
+  });
+
+  // Card 156: what the person added by a button is removed by a button.
+  it("installs and deletes the component of the speakers", async () => {
+    world.components = [...world.components, { ...absent("speakers", 66 * MB), optional: true }];
+    await openSection();
+    expect(row("speakers")).toHaveTextContent("Speaker separation");
+    noButton("speakers", "remove");
+    await click(button("speakers", "download"));
+    expect(called("components_update")).toEqual([{ name: "speakers" }]);
+    // The answer of the mock is the component without the flag: put it back.
+    world.components = world.components.map((c) =>
+      c.name === "speakers" ? { ...c, optional: true } : c,
+    );
+    await click(button("speakers", "check"));
+    noButton("ffmpeg", "remove");
+    await click(button("speakers", "remove"));
+    expect(called("components_remove")).toEqual([]);
+    await click(button("speakers", "confirm_remove"));
+    expect(called("components_remove")).toEqual([{ name: "speakers" }]);
+    expect(button("speakers", "download")).toBeInTheDocument();
   });
 
   it("says for a model that is not here that choosing it does not download it", async () => {

@@ -12,6 +12,8 @@ export const SAVE_AFTER_MS = 1_000;
 
 export type EditPorts = {
   apply(recordId: string, baseRevision: number, texts: PhraseText[]): Promise<number>;
+  /** Gives the phrases the speakers of a stored separation (card 156). */
+  applySeparation(recordId: string, baseRevision: number, separationId: number): Promise<number>;
   undo(recordId: string): Promise<number>;
   redo(recordId: string): Promise<number>;
   read(recordId: string): Promise<RecordDoc>;
@@ -52,6 +54,8 @@ export function createEditor(first: RecordDoc, ports: EditPorts) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let tail: Promise<boolean> = Promise.resolve(true);
   let told = false;
+  // Phrases are being cut and merged: no field opens on the old ones.
+  let separating = false;
 
   const unsaved = () => state.session !== null && state.session.text !== queued;
   const busy = () => unsaved() || running > 0;
@@ -209,7 +213,7 @@ export function createEditor(first: RecordDoc, ports: EditPorts) {
     /** Starts typing into a paragraph; the one before is saved first, and
      * stays if it cannot be. */
     async open(block: number, phraseIds: readonly number[]) {
-      if (state.session?.block === block) return;
+      if (separating || state.session?.block === block) return;
       // Nothing to wait for without a field: the new one is there at once.
       if (state.session && !(await storeAll())) return;
       baseline = phrasesOf(phraseIds);
@@ -253,6 +257,30 @@ export function createEditor(first: RecordDoc, ports: EditPorts) {
         set({ saved: null });
       });
     },
+    /** Saves and leaves the field, then gives the text its speakers; `false` when
+     * either did not go through. */
+    async applySeparation(separationId: number) {
+      separating = true;
+      try {
+        if (!(await storeAll())) return false;
+        if (state.session) end();
+        return await enqueue(async () => {
+          for (let attempt = 0; ; attempt += 1) {
+            const { id, revision = 0 } = state.doc;
+            try {
+              await ports.applySeparation(id, revision, separationId);
+              break;
+            } catch (e) {
+              if (attempt > 1 || !String(e).startsWith("record-revision-conflict")) throw e;
+              set({ doc: await ports.read(id) });
+            }
+          }
+          set({ doc: await ports.read(state.doc.id), saved: null });
+        });
+      } finally {
+        separating = false;
+      }
+    },
     undo: () => step("undo"),
     redo: () => step("redo"),
     /** When everything asked for so far is done. */
@@ -280,6 +308,12 @@ function report() {
 const rust: EditPorts = {
   apply: (recordId, baseRevision, texts) =>
     call("apply_record_op", { recordId, baseRevision, op: { kind: "setTexts", texts } }),
+  applySeparation: (recordId, baseRevision, separationId) =>
+    call("apply_record_op", {
+      recordId,
+      baseRevision,
+      op: { kind: "applySeparation", separationId },
+    }),
   undo: (recordId) => call("undo_record", { recordId }),
   redo: (recordId) => call("redo_record", { recordId }),
   read: (recordId) => call("read_record", { recordId }),

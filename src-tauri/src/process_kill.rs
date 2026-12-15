@@ -119,6 +119,48 @@ impl StreamingProcessTree {
         Ok((child, Self { job }))
     }
 
+    /// Card 156: long work that must not get in the person's way. The process runs below normal
+    /// priority, and on Windows it also ends when the app does, however the app ends.
+    pub(crate) fn in_background(&self, child: &Child) {
+        #[cfg(windows)]
+        {
+            use std::os::windows::io::AsRawHandle;
+            use windows_sys::Win32::System::JobObjects::{
+                JobObjectExtendedLimitInformation, SetInformationJobObject,
+                JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+            };
+            use windows_sys::Win32::System::Threading::{SetPriorityClass, BELOW_NORMAL_PRIORITY_CLASS};
+
+            if let Some(process) = child.raw_handle() {
+                if unsafe { SetPriorityClass(process, BELOW_NORMAL_PRIORITY_CLASS) } == 0 {
+                    eprintln!("Failed to lower the priority: {}", io::Error::last_os_error());
+                }
+            }
+            // SAFETY: plain numbers; the handle is the job this tree owns.
+            let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let set = unsafe {
+                SetInformationJobObject(
+                    self.job.as_raw_handle(),
+                    JobObjectExtendedLimitInformation,
+                    std::ptr::from_ref(&limits).cast(),
+                    std::mem::size_of_val(&limits) as u32,
+                )
+            };
+            if set == 0 {
+                eprintln!("Failed to tie the process to the app: {}", io::Error::last_os_error());
+            }
+        }
+        #[cfg(unix)]
+        if let Some(pid) = child.id() {
+            if unsafe { libc::setpriority(libc::PRIO_PROCESS, pid, 10) } != 0 {
+                eprintln!("Failed to lower the priority: {}", io::Error::last_os_error());
+            }
+        }
+        #[cfg(not(any(windows, unix)))]
+        let _ = child;
+    }
+
     pub(crate) fn kill(&self) {
         #[cfg(windows)]
         {
