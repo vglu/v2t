@@ -711,5 +711,30 @@
     "progress": "{{done}} of {{total}} done",
     "not_started": "not started",
     "back": "Back to {{title}}"
+  },
+  "speakers": {
+    "title": "Separate speakers",
+    "none": "Speakers are not separated yet.",
+    "count": "How many people spoke? (optional)",
+    "hint": "Leave empty if you don't know. Nothing leaves your computer.",
+    "keeps": "Your edits and names are kept. The current text is saved as a version.",
+    "start": "Separate speakers",
+    "again": "Separate speakers again…",
+    "running": "Separating speakers… {{percent}}%",
+    "preparing": "Separating speakers…",
+    "meanwhile": "You can keep reading. It can take a while.",
+    "stop": "Stop",
+    "done_one": "Done: {{count}} speaker found",
+    "done_few": "Done: {{count}} speakers found",
+    "done_many": "Done: {{count}} speakers found",
+    "done_other": "Done: {{count}} speakers found",
+    "need": "To tell speakers apart, a one-time download is needed ({{size}}). After it, this works without the internet.",
+    "install": "Install",
+    "installing": "Downloading…",
+    "install_failed": "The download did not go through. Check the internet and try again.",
+    "no_audio": "Separating speakers needs the record's audio. Make the record again.",
+    "busy": "Speakers of another record are being separated, or the program is being updated. Wait or stop it first.",
+    "no_speech": "No speech was found in the audio.",
+    "failed": "Speakers could not be separated. Try again; the details are in the log."
   }
 }

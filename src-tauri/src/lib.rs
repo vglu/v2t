@@ -93,6 +93,9 @@ mod rest_folders_tests;
 mod rest_secrets_tests;
 mod scan;
 mod session_log;
+mod speakers;
+mod speakers_commands;
+mod speakers_local;
 pub mod settings;
 mod settings_file;
 #[cfg(test)]
@@ -1422,6 +1425,9 @@ pub fn run() {
             components_commands::components_update_all,
             components_commands::components_cancel,
             components_commands::components_rollback,
+            components_commands::components_remove,
+            speakers_commands::separate_speakers,
+            speakers_commands::cancel_speaker_separation,
             models_commands::models_statuses,
             models_commands::models_install,
             models_commands::models_cancel,
@@ -1450,6 +1456,8 @@ pub fn run() {
                 record_playback::wait_idle(std::time::Duration::from_secs(5));
                 if let Some(reg) = app_handle.try_state::<JobCancelRegistry>() {
                     reg.cancel_all();
+                    // Card 156: not before the diarization process is dead.
+                    reg.wait_for_separation(std::time::Duration::from_secs(5));
                 }
             }
         });

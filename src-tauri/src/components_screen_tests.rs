@@ -30,6 +30,7 @@ fn entry(name: &str, files: &[&str]) -> ComponentEntry {
         source_url: None,
         platform: None,
         bundle: None,
+        parts: Vec::new(),
     }
 }
 

@@ -711,5 +711,30 @@
     "progress": "gotowe {{done}} z {{total}}",
     "not_started": "nie rozpoczęto",
     "back": "Wróć: {{title}}"
+  },
+  "speakers": {
+    "title": "Rozdziel mówców",
+    "none": "Mówcy nie są jeszcze rozdzieleni.",
+    "count": "Ile osób mówiło? (opcjonalnie)",
+    "hint": "Jeśli nie wiesz, zostaw puste. Nic nie opuści Twojego komputera.",
+    "keeps": "Twoje poprawki i imiona zostaną. Obecny tekst zapisze się jako wersja.",
+    "start": "Rozdziel mówców",
+    "again": "Rozdziel mówców ponownie…",
+    "running": "Rozdzielanie mówców… {{percent}}%",
+    "preparing": "Rozdzielanie mówców…",
+    "meanwhile": "Możesz czytać dalej. To może potrwać.",
+    "stop": "Zatrzymaj",
+    "done_one": "Gotowe: znaleziono {{count}} mówcę",
+    "done_few": "Gotowe: znaleziono {{count}} mówców",
+    "done_many": "Gotowe: znaleziono {{count}} mówców",
+    "done_other": "Gotowe: znaleziono {{count}} mówców",
+    "need": "Aby rozróżniać mówców, potrzebne jest jedno pobranie ({{size}}). Potem działa bez internetu.",
+    "install": "Zainstaluj",
+    "installing": "Pobieranie…",
+    "install_failed": "Pobieranie się nie udało. Sprawdź internet i spróbuj ponownie.",
+    "no_audio": "Do rozdzielenia mówców potrzebny jest dźwięk nagrania. Utwórz nagranie ponownie.",
+    "busy": "Trwa rozdzielanie mówców innego nagrania albo aktualizacja programu. Poczekaj lub zatrzymaj.",
+    "no_speech": "W dźwięku nie znaleziono mowy.",
+    "failed": "Nie udało się rozdzielić mówców. Spróbuj ponownie; szczegóły są w dzienniku."
   }
 }

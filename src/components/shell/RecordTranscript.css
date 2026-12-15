@@ -450,3 +450,46 @@
 .shell-main:has(.rt--video .rt-column:not([hidden])) {
   max-width: 1240px;
 }
+
+/* Card 156: telling speakers apart, under who spoke when. */
+.rt-speakers {
+  font: 12.5px / 1.4 var(--ui);
+}
+
+.rt-speakers p {
+  margin: var(--space-1) 0 0;
+}
+
+.rt-speakers form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-2);
+}
+
+.rt-speakers form p {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.rt-speakers-count {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.rt-speakers-count input {
+  width: 5em;
+}
+
+.rt-speakers progress {
+  display: block;
+  width: 100%;
+  margin-block: var(--space-1);
+  accent-color: var(--accent);
+}
+
+.rt-speakers-note {
+  color: var(--muted);
+}

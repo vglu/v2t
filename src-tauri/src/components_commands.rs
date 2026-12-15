@@ -195,6 +195,16 @@ pub async fn components_update_all(
         .collect())
 }
 
+/// Deletes an optional component (card 156); what the installer brought stays.
+#[tauri::command]
+pub async fn components_remove(
+    app: AppHandle,
+    busy: State<'_, BusyRegistry>,
+    name: String,
+) -> Result<ComponentStatus, ComponentErrorView> {
+    Ok(manager(&app, busy.inner())?.remove(&name).await?)
+}
+
 /// Cancel the running update (or update-all) of a component; false when none is running.
 #[tauri::command]
 pub async fn components_cancel(ops: State<'_, Operations>, name: String) -> Result<bool, String> {

@@ -35,9 +35,11 @@ import { editorFor, leaveEditor } from "../../lib/record/edits";
 import { historyKey } from "../../lib/record/historyKey";
 import { createPlayer, type Player } from "../../lib/record/player";
 import type { RecordDoc } from "../../lib/record/record";
+import type { ComponentsStore } from "../../lib/useComponents";
 import { EditField } from "./EditField";
 import { PlayerControls, usePlayerKeys } from "./Player";
 import type { Jump } from "./ResultText";
+import { SpeakersPanel } from "./SpeakersPanel";
 import "./RecordTranscript.css";
 
 /** Paragraphs that come to the page or leave it together. */
@@ -271,6 +273,8 @@ type Props = {
   /** The bar at the foot of the screen for the player; as `toolsSlot`. */
   playerSlot?: HTMLElement | null;
   onMediaError?: () => void;
+  /** For the download of what tells speakers apart. */
+  components?: ComponentsStore;
 };
 
 export function RecordTranscript(props: Props) {
@@ -325,6 +329,7 @@ export function RecordTranscript(props: Props) {
   const editing = session ? all.findIndex((block) => block.id === session.block) : -1;
 
   const [player] = useState(() => createPlayer(doc.phrases));
+  useLayoutEffect(() => player.setPhrases(doc.phrases), [player, doc.phrases]);
   const timed = useMemo(() => doc.phrases.some((phrase) => phrase.startMs !== null), [doc]);
   const playable = Boolean(media) && timed;
   usePlayerKeys(player, Boolean(media));
@@ -680,7 +685,9 @@ export function RecordTranscript(props: Props) {
     ]),
   );
   const panel = speakers.size > 0;
-  const column = (panel || video) && !hidden;
+  // Speakers are told apart on the times of the sound (card 156).
+  const offer = doc.hasTimes;
+  const column = (panel || offer || video) && !hidden;
   // Only a picture that is shown covers the text above which it stands.
   const picture = video && column && !videoOff;
   // Under the video where there is room beside the text, else at the foot.
@@ -753,7 +760,7 @@ export function RecordTranscript(props: Props) {
           </button>
         </>
       ) : null}
-      {panel || video ? (
+      {panel || offer || video ? (
         <button
           type="button"
           className="rt-toggle"
@@ -853,6 +860,7 @@ export function RecordTranscript(props: Props) {
             </ul>
           </aside>
           ) : null}
+          {offer ? <SpeakersPanel doc={doc} components={props.components} /> : null}
         </div>
         <div
           ref={scroller}

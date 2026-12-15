@@ -152,6 +152,12 @@ export function useComponents(onChanged: () => void) {
       run(keyOf("component", name), "check", () => invoke("components_check", { name }), worked(name)),
     [run],
   );
+  /** Deletes an optional component (card 156). */
+  const removeComponent = useCallback(
+    (name: string) =>
+      run(keyOf("component", name), "remove", () => invoke("components_remove", { name }), false),
+    [run],
+  );
   const install = useCallback(
     (id: string, redownload = false, cancel?: Cancel) =>
       run(
@@ -248,6 +254,7 @@ export function useComponents(onChanged: () => void) {
     update,
     rollback,
     check,
+    removeComponent,
     install,
     remove,
     cancel,

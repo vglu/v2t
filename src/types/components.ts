@@ -23,6 +23,8 @@ export interface ComponentStatus {
   sourceHost?: string;
   /** A build for this platform (ADR 0006), not a Windows program offered everywhere. */
   platformBuild?: boolean;
+  /** Not in the installer: added by the person, and may be removed again. */
+  optional?: boolean;
 }
 
 export interface ComponentErrorView {

@@ -711,5 +711,30 @@
     "progress": "{{done}} de {{total}} prontos",
     "not_started": "não iniciado",
     "back": "Voltar para {{title}}"
+  },
+  "speakers": {
+    "title": "Separar locutores",
+    "none": "Os locutores ainda não foram separados.",
+    "count": "Quantas pessoas falaram? (opcional)",
+    "hint": "Deixe vazio se não souber. Nada sai do seu computador.",
+    "keeps": "As suas correções e os nomes são mantidos. O texto atual é guardado como versão.",
+    "start": "Separar locutores",
+    "again": "Separar locutores de novo…",
+    "running": "A separar locutores… {{percent}}%",
+    "preparing": "A separar locutores…",
+    "meanwhile": "Pode continuar a ler. Pode demorar.",
+    "stop": "Parar",
+    "done_one": "Concluído: {{count}} locutor encontrado",
+    "done_few": "Concluído: {{count}} locutores encontrados",
+    "done_many": "Concluído: {{count}} locutores encontrados",
+    "done_other": "Concluído: {{count}} locutores encontrados",
+    "need": "Para distinguir os locutores é preciso um único descarregamento ({{size}}). Depois funciona sem internet.",
+    "install": "Instalar",
+    "installing": "A descarregar…",
+    "install_failed": "O descarregamento falhou. Verifique a internet e tente novamente.",
+    "no_audio": "Para separar os locutores é preciso o áudio da gravação. Crie a gravação de novo.",
+    "busy": "Estão a ser separados os locutores de outra gravação ou o programa está a atualizar. Aguarde ou pare.",
+    "no_speech": "Não foi encontrada fala no áudio.",
+    "failed": "Não foi possível separar os locutores. Tente novamente; os detalhes estão no registo."
   }
 }

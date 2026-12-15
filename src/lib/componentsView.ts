@@ -30,6 +30,8 @@ export function componentState(c: ComponentStatus, windows: boolean): ComponentS
   return "ready";
 }
 
+export const SPEAKERS = "speakers";
+
 export const toMb = (bytes: number) => Math.ceil(bytes / (1024 * 1024));
 
 export type Needed = { kind: "component" | "model"; id: string; bytes: number; redownload: boolean };
@@ -45,10 +47,11 @@ export function neededDownloads(
 ): Needed[] {
   const local = settings.transcriptionMode === "localWhisper";
   // whisper-cli only for a transcription on this computer; its Vulkan build only when chosen.
+  // What tells speakers apart is offered on a record (card 156), never for a first text.
   const used = (name: string) =>
     name === WHISPER_VULKAN
       ? local && settings.whisperAcceleration === "vulkan"
-      : name !== WHISPER_CLI || local;
+      : name !== SPEAKERS && (name !== WHISPER_CLI || local);
   const list: Needed[] = components
     .filter((c) => used(c.name) && componentState(c, windows) === "missing")
     .map((c) => ({ kind: "component", id: c.name, bytes: c.sizeBytes, redownload: false }));

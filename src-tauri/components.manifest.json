@@ -106,6 +106,111 @@
       "license": "MIT",
       "license_file": "licenses/whisper.cpp-MIT.txt",
       "source_url": "https://github.com/ggml-org/whisper.cpp/tree/96ec4d9823e9d0211944172da35f9f29134af990"
+    },
+    {
+      "name": "speakers",
+      "platform": "windows-x64",
+      "bundle": false,
+      "version": "2.0.4",
+      "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-win-x64-shared-MT-Release-no-tts.tar.bz2",
+      "size": 32427158,
+      "sha256": "156c0bc9d11c2e487988af145b1884e52b407930e4fbe5f0ff16fb65c7a639a8",
+      "archive": "tarbz2",
+      "files": [
+        "bin/sherpa-onnx-offline-speaker-diarization.exe",
+        "bin/onnxruntime.dll"
+      ],
+      "entry": "bin/sherpa-onnx-offline-speaker-diarization.exe",
+      "probe_args": ["--help"],
+      "parts": [
+        {
+          "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2",
+          "size": 6958444,
+          "sha256": "24615ee884c897d9d2ba09bb4d30da6bb1b15e685065962db5b02e76e4996488",
+          "archive": "tarbz2",
+          "files": ["model.onnx", "LICENSE"]
+        },
+        {
+          "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx",
+          "size": 26530589,
+          "sha256": "ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b",
+          "archive": "file",
+          "files": ["wespeaker_en_voxceleb_resnet34_LM.onnx"]
+        }
+      ],
+      "license": "Apache-2.0 AND MIT AND CC-BY-4.0",
+      "license_file": "licenses/speakers-LICENSES.txt",
+      "source_url": "https://github.com/k2-fsa/sherpa-onnx/releases/tag/v2.0.4"
+    },
+    {
+      "name": "speakers",
+      "platform": "macos-arm64",
+      "bundle": false,
+      "version": "2.0.4",
+      "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-osx-arm64-shared-no-tts.tar.bz2",
+      "size": 30081908,
+      "sha256": "3cc8adbcccd438e6246c830ad27dff1bae7606fe83353a0af513b4c920dda824",
+      "archive": "tarbz2",
+      "files": [
+        "bin/sherpa-onnx-offline-speaker-diarization",
+        "lib/libonnxruntime.dylib"
+      ],
+      "entry": "bin/sherpa-onnx-offline-speaker-diarization",
+      "probe_args": ["--help"],
+      "parts": [
+        {
+          "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2",
+          "size": 6958444,
+          "sha256": "24615ee884c897d9d2ba09bb4d30da6bb1b15e685065962db5b02e76e4996488",
+          "archive": "tarbz2",
+          "files": ["model.onnx", "LICENSE"]
+        },
+        {
+          "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx",
+          "size": 26530589,
+          "sha256": "ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b",
+          "archive": "file",
+          "files": ["wespeaker_en_voxceleb_resnet34_LM.onnx"]
+        }
+      ],
+      "license": "Apache-2.0 AND MIT AND CC-BY-4.0",
+      "license_file": "licenses/speakers-LICENSES.txt",
+      "source_url": "https://github.com/k2-fsa/sherpa-onnx/releases/tag/v2.0.4"
+    },
+    {
+      "name": "speakers",
+      "platform": "macos-x64",
+      "bundle": false,
+      "version": "2.0.4",
+      "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-osx-x64-shared-no-tts.tar.bz2",
+      "size": 33829674,
+      "sha256": "d91a4de138514c454adc7f5c684358e1a8d32b6478ea0ac53529b3ff0e72598c",
+      "archive": "tarbz2",
+      "files": [
+        "bin/sherpa-onnx-offline-speaker-diarization",
+        "lib/libonnxruntime.dylib"
+      ],
+      "entry": "bin/sherpa-onnx-offline-speaker-diarization",
+      "probe_args": ["--help"],
+      "parts": [
+        {
+          "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2",
+          "size": 6958444,
+          "sha256": "24615ee884c897d9d2ba09bb4d30da6bb1b15e685065962db5b02e76e4996488",
+          "archive": "tarbz2",
+          "files": ["model.onnx", "LICENSE"]
+        },
+        {
+          "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx",
+          "size": 26530589,
+          "sha256": "ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b",
+          "archive": "file",
+          "files": ["wespeaker_en_voxceleb_resnet34_LM.onnx"]
+        }
+      ],
+      "license": "Apache-2.0 AND MIT AND CC-BY-4.0",
+      "license_file": "licenses/speakers-LICENSES.txt",
+      "source_url": "https://github.com/k2-fsa/sherpa-onnx/releases/tag/v2.0.4"
     }
   ]
 }

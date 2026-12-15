@@ -128,6 +128,32 @@ pub enum ArchiveKind {
     Zip,
     /// The download is the one file itself (`files` has exactly that name).
     File,
+    /// Only the files named in the manifest are taken out of it (card 156). The one folder a
+    /// release archive sits in is not kept (`files` name what is below it): with it the path of
+    /// the program passed the 260 characters Windows starts a process from.
+    TarBz2,
+}
+
+/// A further download of a component, unpacked into the same version folder (card 156: a program
+/// and its models come from separate releases).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Part {
+    pub url: String,
+    pub size: u64,
+    pub sha256: String,
+    #[serde(default)]
+    pub archive: ArchiveKind,
+    pub files: Vec<String>,
+}
+
+/// One download of an entry: its own, or one of its parts.
+struct Download<'a> {
+    url: &'a str,
+    size: u64,
+    sha256: &'a str,
+    archive: ArchiveKind,
+    files: &'a [String],
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -165,12 +191,41 @@ pub struct ComponentEntry {
     /// `false`: not put into the Standard installer, downloaded on request (the Vulkan build).
     #[serde(default)]
     pub bundle: Option<bool>,
+    #[serde(default)]
+    pub parts: Vec<Part>,
 }
 
 impl ComponentEntry {
     /// The Standard installer carries it (`scripts/prepare-bundle.mjs` reads the same field).
     pub fn in_standard(&self) -> bool {
         self.bundle != Some(false)
+    }
+
+    fn downloads(&self) -> impl Iterator<Item = Download<'_>> {
+        std::iter::once(Download {
+            url: &self.url,
+            size: self.size,
+            sha256: &self.sha256,
+            archive: self.archive,
+            files: &self.files,
+        })
+        .chain(self.parts.iter().map(|p| Download {
+            url: &p.url,
+            size: p.size,
+            sha256: &p.sha256,
+            archive: p.archive,
+            files: &p.files,
+        }))
+    }
+
+    /// The files of the installed version, of every download.
+    pub fn all_files(&self) -> impl Iterator<Item = &String> {
+        self.files.iter().chain(self.parts.iter().flat_map(|p| p.files.iter()))
+    }
+
+    /// The bytes all downloads bring.
+    pub fn total_size(&self) -> u64 {
+        self.downloads().fold(0, |sum, d| sum.saturating_add(d.size))
     }
 
     fn runs_on(&self, platform: Option<&str>) -> bool {
@@ -265,15 +320,6 @@ fn validate_entry(e: &ComponentEntry) -> Result<(), ComponentError> {
     if !plain_token(&e.version) {
         return Err(bad(format!("{n}: bad version {:?}", e.version)));
     }
-    if !is_sha256(e.sha256.trim()) {
-        return Err(bad(format!("{n}: the SHA-256 is empty or not 64 hex characters")));
-    }
-    if e.url.trim().is_empty() || e.url.to_ascii_lowercase().contains("latest") {
-        return Err(bad(format!("{n}: the URL must be a fixed one (no `latest`)")));
-    }
-    if e.size == 0 {
-        return Err(bad(format!("{n}: size must be above zero")));
-    }
     if e.probe_args.is_empty() {
         return Err(bad(format!(
             "{n}: probe_args must not be empty (the test run needs arguments that make the tool exit)"
@@ -285,12 +331,30 @@ fn validate_entry(e: &ComponentEntry) -> Result<(), ComponentError> {
     if e.platform.as_deref().is_some_and(|p| !PLATFORMS.contains(&p)) {
         return Err(bad(format!("{n}: unknown platform {:?}", e.platform)));
     }
-    if e.archive == ArchiveKind::File && e.files.len() != 1 {
-        return Err(bad(format!("{n}: a single file has exactly one name in `files`")));
+    for d in e.downloads() {
+        if !is_sha256(d.sha256.trim()) {
+            return Err(bad(format!("{n}: the SHA-256 is empty or not 64 hex characters")));
+        }
+        if d.url.trim().is_empty() || d.url.to_ascii_lowercase().contains("latest") {
+            return Err(bad(format!("{n}: the URL must be a fixed one (no `latest`)")));
+        }
+        if d.size == 0 {
+            return Err(bad(format!("{n}: size must be above zero")));
+        }
+        if d.files.is_empty() {
+            return Err(bad(format!("{n}: a download without files")));
+        }
+        if d.archive == ArchiveKind::File && d.files.len() != 1 {
+            return Err(bad(format!("{n}: a single file has exactly one name in `files`")));
+        }
     }
-    for f in e.files.iter().chain(std::iter::once(&e.entry)) {
+    let mut seen = HashSet::new();
+    for f in e.all_files() {
         if f.ends_with('/') || safe_rel_path(f).is_none() {
             return Err(bad(format!("{n}: unsafe file name {f:?}")));
+        }
+        if !seen.insert(f.to_ascii_lowercase()) {
+            return Err(bad(format!("{n}: {f:?} is named twice")));
         }
     }
     Ok(())
@@ -305,7 +369,7 @@ impl Manifest {
         }
         for e in &f.components {
             validate_entry(e)?;
-            if !e.url.starts_with("https://") {
+            if e.downloads().any(|d| !d.url.starts_with("https://")) {
                 return Err(bad(format!("{}: the URL must be https", e.name)));
             }
         }
@@ -422,6 +486,8 @@ pub struct ComponentStatus {
     pub source_host: String,
     /// The entry is a build for this platform (ADR 0006), not a Windows program offered everywhere.
     pub platform_build: bool,
+    /// Not in the installer: added by the person, and may be removed again.
+    pub optional: bool,
 }
 
 /// Bytes of the regular files under `dir`; links are not followed.
@@ -604,6 +670,22 @@ pub(crate) fn tool_in(
         path.set_file_name(if cfg!(windows) { "ffprobe.exe" } else { "ffprobe" });
     }
     path.is_file().then_some(path)
+}
+
+/// The folder of the stored version of a component that has no copy elsewhere, with its entry:
+/// `None` until every file of the manifest is there (card 156).
+pub(crate) fn installed_dir(name: &str) -> Option<(PathBuf, ComponentEntry)> {
+    let manifest = manifest_in_use();
+    let e = manifest.get(name)?;
+    let pointer = store_dir()?.join(&e.name);
+    let text = std::fs::read_to_string(pointer.join("pointer.json")).ok()?;
+    let p: Pointer = serde_json::from_str(&text).ok()?;
+    if p.version != POINTER_FORMAT || !plain_token(&p.current) {
+        return None;
+    }
+    let dir = pointer.join(&p.current);
+    let whole = e.all_files().all(|f| safe_rel_path(f).is_some_and(|rel| dir.join(rel).is_file()));
+    whole.then(|| (dir, e.clone()))
 }
 
 pub fn pipeline_tool(stem: &str) -> Option<PathBuf> {
@@ -1309,11 +1391,12 @@ impl Core {
             source: if manual_set { Some(Source::Manual) } else { resolved.as_ref().map(|r| r.source) },
             active_version: if manual_set { None } else { resolved.as_ref().and_then(|r| r.version.clone()) },
             error,
-            size_bytes: e.size,
+            size_bytes: e.total_size(),
             disk_bytes: folder_bytes(&self.store().join(&e.name)),
             path: resolved.filter(|_| !manual_set).map(|r| r.path.display().to_string()),
             source_host: url_host(&e.url).unwrap_or_default(),
             platform_build: e.platform.is_some(),
+            optional: !e.in_standard(),
         }
     }
 
@@ -1399,6 +1482,18 @@ impl Core {
             self.prune(e, &next);
         }
         Ok(())
+    }
+
+    fn remove(&self, e: &ComponentEntry) -> Result<ComponentStatus, ComponentError> {
+        let dir = self.store().join(&e.name);
+        let gone = |x: std::io::Error| (x.kind() != std::io::ErrorKind::NotFound).then_some(x);
+        if let Some(x) = std::fs::remove_file(dir.join("pointer.json")).err().and_then(gone) {
+            return Err(io_err("remove", x));
+        }
+        if let Some(x) = std::fs::remove_dir_all(&dir).err().and_then(gone) {
+            return Err(io_err("remove", x));
+        }
+        Ok(self.status_of(e))
     }
 
     fn rollback(&self, e: &ComponentEntry, alone: &AloneCheck) -> Result<ComponentStatus, ComponentError> {
@@ -1564,8 +1659,10 @@ impl<F: Fetch, L: Launch + Clone + 'static> ComponentManager<F, L> {
         if let Some(tmp) = started {
             // Refused before a byte is asked for. An archive needs room for itself and for what
             // it unpacks to: three times its size is an estimate, not a measurement.
-            let times = if e.archive == ArchiveKind::Zip { 3 } else { 1 };
-            let needed = e.size.saturating_mul(times).saturating_add(crate::model_store::SPACE_MARGIN_BYTES);
+            let needed = e
+                .downloads()
+                .map(|d| d.size.saturating_mul(if d.archive == ArchiveKind::File { 1 } else { 3 }))
+                .fold(crate::model_store::SPACE_MARGIN_BYTES, u64::saturating_add);
             if let Some(free) = self.space.free_bytes(&tmp).filter(|free| *free < needed) {
                 let _ = blocking(move || std::fs::remove_dir_all(tmp)).await;
                 return Err(ComponentError::NoSpace { needed, free });
@@ -1586,16 +1683,20 @@ impl<F: Fetch, L: Launch + Clone + 'static> ComponentManager<F, L> {
         cancel: &CancellationToken,
         hold: &BusyGuard,
     ) -> Result<(), ComponentError> {
-        let payload = tmp.join("payload");
-        self.fetch.download(&e.url, &payload, e.size, cancel).await?;
+        let mut payloads = Vec::new();
+        for (index, download) in e.downloads().enumerate() {
+            let payload = tmp.join(format!("payload-{index}"));
+            self.fetch.download(download.url, &payload, download.size, cancel).await?;
+            payloads.push(payload);
+        }
         self.checkpoint(Stage::Downloaded);
         not_cancelled(cancel)?;
 
-        // The checksum first; nothing is unpacked or run before it matches.
+        // The checksums first; nothing is unpacked or run before all of them match.
         let unpacked = tmp.join("unpacked");
         {
-            let (payload, unpacked, e) = (payload.clone(), unpacked.clone(), e.clone());
-            blocking(move || verify_and_unpack(&payload, &unpacked, &e)).await??;
+            let (unpacked, e) = (unpacked.clone(), e.clone());
+            blocking(move || verify_and_unpack(&payloads, &unpacked, &e)).await??;
         }
         self.checkpoint(Stage::Unpacked);
         not_cancelled(cancel)?;
@@ -1648,6 +1749,15 @@ impl<F: Fetch, L: Launch + Clone + 'static> ComponentManager<F, L> {
         out
     }
 
+    /// Deletes the stored versions (card 156). The pointer goes first: from then on nothing is
+    /// installed, whatever of the files could not be deleted.
+    pub async fn remove(&self, name: &str) -> Result<ComponentStatus, ComponentError> {
+        let e = self.core.entry_of(name)?.clone();
+        let _hold = self.core.busy.hold_exclusive(name)?;
+        let core = self.core.clone();
+        blocking(move || core.remove(&e)).await?
+    }
+
     /// Current and previous trade places; the replaced one stays stored as the previous.
     pub async fn rollback(&self, name: &str) -> Result<ComponentStatus, ComponentError> {
         let e = self.core.entry_of(name)?.clone();
@@ -1659,7 +1769,7 @@ impl<F: Fetch, L: Launch + Clone + 'static> ComponentManager<F, L> {
 
 // ---------- checksum and unpacking (blocking) ----------
 
-fn verify_and_unpack(payload: &Path, unpacked: &Path, e: &ComponentEntry) -> Result<(), ComponentError> {
+fn verify(payload: &Path, sha256: &str) -> Result<(), ComponentError> {
     let mut hasher = Sha256::new();
     let mut f = std::fs::File::open(payload).map_err(|x| io_err("open", x))?;
     let mut buf = vec![0u8; 64 * 1024];
@@ -1671,30 +1781,85 @@ fn verify_and_unpack(payload: &Path, unpacked: &Path, e: &ComponentEntry) -> Res
         hasher.update(&buf[..n]);
     }
     let got = hex::encode(hasher.finalize());
-    let expected = e.sha256.trim().to_ascii_lowercase();
+    let expected = sha256.trim().to_ascii_lowercase();
     if got != expected {
         return Err(ComponentError::Checksum { expected, got });
     }
+    Ok(())
+}
+
+/// `payloads` are the downloads of `e`, in the order of `e.downloads()`.
+fn verify_and_unpack(payloads: &[PathBuf], unpacked: &Path, e: &ComponentEntry) -> Result<(), ComponentError> {
+    for (payload, download) in payloads.iter().zip(e.downloads()) {
+        verify(payload, download.sha256)?;
+    }
     std::fs::create_dir_all(unpacked).map_err(|x| io_err("create", x))?;
-    let modes = match e.archive {
-        ArchiveKind::File => {
-            let rel = safe_rel_path(&e.files[0]).ok_or_else(|| bad("unsafe file name"))?;
-            let dest = unpacked.join(rel);
-            if let Some(parent) = dest.parent() {
-                std::fs::create_dir_all(parent).map_err(|x| io_err("create", x))?;
+    let mut modes = HashMap::new();
+    for (payload, download) in payloads.iter().zip(e.downloads()) {
+        match download.archive {
+            ArchiveKind::File => {
+                let rel = safe_rel_path(&download.files[0]).ok_or_else(|| bad("unsafe file name"))?;
+                let dest = unpacked.join(rel);
+                if let Some(parent) = dest.parent() {
+                    std::fs::create_dir_all(parent).map_err(|x| io_err("create", x))?;
+                }
+                std::fs::copy(payload, &dest).map_err(|x| io_err("copy", x))?;
             }
-            std::fs::copy(payload, &dest).map_err(|x| io_err("copy", x))?;
-            HashMap::new()
+            ArchiveKind::Zip => modes.extend(unpack_zip(payload, unpacked)?),
+            ArchiveKind::TarBz2 => modes.extend(unpack_tar_bz2(payload, unpacked, download.files)?),
         }
-        ArchiveKind::Zip => unpack_zip(payload, unpacked)?,
-    };
-    for name in &e.files {
+    }
+    for name in e.all_files() {
         let rel = safe_rel_path(name).ok_or_else(|| bad("unsafe file name"))?;
         if !unpacked.join(rel).is_file() {
             return Err(ComponentError::MissingFile(name.clone()));
         }
     }
     apply_modes(unpacked, e, &modes)
+}
+
+/// Takes only the `wanted` files out of the archive: nothing else of it reaches the disk. A wanted
+/// name that is not a plain file (a link) refuses the archive.
+fn unpack_tar_bz2(
+    archive: &Path,
+    dest: &Path,
+    wanted: &[String],
+) -> Result<HashMap<PathBuf, Option<u32>>, ComponentError> {
+    let broken = |x: std::io::Error| ComponentError::UnsafeArchive(format!("not a readable tar.bz2: {x}"));
+    let mut left: HashSet<PathBuf> = wanted.iter().filter_map(|f| safe_rel_path(f)).collect();
+    let file = std::fs::File::open(archive).map_err(|x| io_err("open", x))?;
+    // The limit is on what the decompressor gives out, wanted or not.
+    let mut tar = tar::Archive::new(bzip2::read::BzDecoder::new(file).take(MAX_UNPACKED));
+    let mut modes = HashMap::new();
+    for entry in tar.entries().map_err(broken)? {
+        let mut entry = entry.map_err(broken)?;
+        let raw = entry.path().map_err(broken)?.to_string_lossy().into_owned();
+        let Some(path) = safe_rel_path(&raw) else { continue };
+        let below: PathBuf = path.components().skip(1).collect();
+        let rel = if below.as_os_str().is_empty() { path } else { below };
+        if !left.contains(&rel) {
+            continue;
+        }
+        if !entry.header().entry_type().is_file() {
+            return Err(ComponentError::UnsafeArchive(format!("not a plain file: {raw:?}")));
+        }
+        let target = dest.join(&rel);
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent).map_err(|x| io_err("create", x))?;
+        }
+        let mut out = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&target)
+            .map_err(|x| io_err("create", x))?;
+        std::io::copy(&mut entry, &mut out).map_err(|x| io_err("unpack", x))?;
+        modes.insert(rel.clone(), entry.header().mode().ok());
+        left.remove(&rel);
+        if left.is_empty() {
+            break;
+        }
+    }
+    Ok(modes)
 }
 
 /// Unpack and report the unix mode of each file (by relative path).
@@ -1760,7 +1925,7 @@ fn apply_modes(unpacked: &Path, e: &ComponentEntry, modes: &HashMap<PathBuf, Opt
         }
         Ok(())
     }
-    let named: HashSet<PathBuf> = e.files.iter().filter_map(|f| safe_rel_path(f)).collect();
+    let named: HashSet<PathBuf> = e.all_files().filter_map(|f| safe_rel_path(f)).collect();
     let entry = safe_rel_path(&e.entry);
     let mut all = Vec::new();
     walk(unpacked, unpacked, &mut all).map_err(|x| io_err("walk", x))?;

@@ -34,6 +34,9 @@ use crate::transcript_cleanup::{RecordCue, RecordCues};
 #[path = "record_edit.rs"]
 mod edit;
 pub(crate) use edit::Op;
+#[path = "record_separation.rs"]
+mod separation;
+pub(crate) use separation::NewSeparation;
 #[cfg(test)]
 use edit::PhraseText;
 
@@ -415,6 +418,8 @@ pub(crate) struct RecordDoc {
     pub has_times: bool,
     /// Size of the saved audio copy, when its file is there.
     pub audio_bytes: Option<u64>,
+    /// The record keeps its own copy of the sound: speakers can be told apart.
+    pub has_audio_copy: bool,
     pub speakers: Vec<Speaker>,
     pub phrases: Vec<Phrase>,
     pub paragraphs: Vec<Paragraph>,
@@ -904,6 +909,7 @@ impl RecordStore {
                         can_redo: false,
                         has_times: row.get::<_, Option<bool>>(10)?.unwrap_or(false),
                         audio_bytes: None,
+                        has_audio_copy: false,
                         speakers: Vec::new(),
                         phrases: Vec::new(),
                         paragraphs: Vec::new(),
@@ -963,6 +969,7 @@ impl RecordStore {
         doc.paragraphs = paragraphs(&doc.phrases);
         (doc.can_undo, doc.can_redo) = edit::history(&tx, id)?;
         doc.audio_bytes = self.kept_bytes(&tx, id)?;
+        doc.has_audio_copy = self.media_root.join(id).join(AUDIO_FILE).is_file();
         Ok(doc)
     }
 
