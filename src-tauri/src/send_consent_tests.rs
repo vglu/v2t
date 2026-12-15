@@ -71,6 +71,7 @@ async fn summarize(settings: &AppSettings, gate: &Gate, dir: &Path) -> Result<Pa
         &CancellationToken::new(),
         &NoSecrets,
         gate,
+        None,
     )
     .await
 }

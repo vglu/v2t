@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use tokio::runtime::RuntimeFlavor;
 
 use crate::api_folders::plain_path;
+use crate::brief_input::TranscriptInput;
 use crate::output_names::path_key;
 use crate::pipeline::emit_pipeline_text;
 use crate::progress::SinkHandle;
@@ -38,7 +39,7 @@ pub(crate) use edit::Op;
 mod separation;
 pub(crate) use separation::NewSeparation;
 #[cfg(test)]
-use edit::PhraseText;
+pub(crate) use edit::PhraseText;
 
 /// `PRAGMA user_version` this build writes and reads.
 const VERSION: i64 = 1;
@@ -472,7 +473,7 @@ pub(crate) fn paragraphs(phrases: &[Phrase]) -> Vec<Paragraph> {
 /// paragraph starts with its time, when asked, and with who spoke, when the
 /// record has speakers. The window's words are filled in: `speaker_label` holds
 /// `{n}` for an unnamed speaker, `lost_label` `{from}` and `{to}` of a lost span.
-fn plain_text(doc: &RecordDoc, stamps: bool, speaker_label: &str, lost_label: &str) -> String {
+pub(crate) fn plain_text(doc: &RecordDoc, stamps: bool, speaker_label: &str, lost_label: &str) -> String {
     let clock = |ms: u64| {
         let seconds = ms / 1_000;
         format!(
@@ -613,6 +614,11 @@ impl Records {
             .as_ref()
     }
 
+    /// As [`crate::record_export::edited_input`], off the async threads.
+    pub(crate) fn edited_input(&self, txt: &Path) -> Option<TranscriptInput> {
+        off_runtime(|| crate::record_export::edited_input(self.store().ok()?, txt))
+    }
+
     /// The journal line of a store that did not open. Opens it on first use.
     pub(crate) fn unavailable(&self) -> Option<String> {
         off_runtime(|| {
@@ -696,6 +702,7 @@ pub(crate) fn record_to_show(
 pub(crate) struct RecordStore {
     conn: Mutex<Connection>,
     media_root: PathBuf,
+    app_data: PathBuf,
     /// Text files written anew that the database could not be told about.
     released: Mutex<HashSet<String>>,
     /// See [`RecordStore::audio_epoch`].
@@ -731,6 +738,7 @@ impl RecordStore {
         Ok(RecordStore {
             conn: Mutex::new(conn),
             media_root: local_data.join("records"),
+            app_data: app_data.to_path_buf(),
             released: Mutex::default(),
             audio_deletions: Mutex::default(),
         })
@@ -763,6 +771,47 @@ impl RecordStore {
     pub(crate) fn holds_text(&self, txt: &Path) -> Result<bool, StoreError> {
         let key = path_key(txt);
         Ok(self.released().contains(&key) || holder_of(&self.conn(), &key)?.is_some())
+    }
+
+    /// The folders the app keeps its own data in: settings, queue and the
+    /// records database in the first, the records' media in the second.
+    pub(crate) fn own_folders(&self) -> Vec<PathBuf> {
+        let mut folders = vec![self.app_data.clone()];
+        folders.extend(self.media_root.parent().map(Path::to_path_buf));
+        folders
+    }
+
+    /// The `.txt` a record was published to, while it is still the record's.
+    pub(crate) fn text_file_of(&self, id: &str) -> Result<Option<String>, StoreError> {
+        self.conn()
+            .query_row("SELECT txt_path FROM records WHERE id = ?1", [id], |row| row.get(0))
+            .optional()?
+            .ok_or(StoreError::NotFound)
+    }
+
+    /// The record of a text file, when its text was changed in the app and the
+    /// file is still the published one: the screen then shows the record's text.
+    pub(crate) fn edited_doc_of(&self, txt: &Path) -> Result<Option<RecordDoc>, StoreError> {
+        let key = path_key(txt);
+        let now = crate::timed_transcript::sha256_file_hex(txt).ok();
+        if self.released().contains(&key) {
+            return Ok(None);
+        }
+        let found: Option<(String, Option<String>)> = self
+            .conn()
+            .query_row(
+                "SELECT id, txt_sha256 FROM records WHERE txt_path = ?1 AND revision > 0",
+                [&key],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        match found {
+            Some((_, published)) if now.is_some() && published.is_some() && now != published => {
+                Ok(None)
+            }
+            Some((id, _)) => self.read(&id).map(Some),
+            None => Ok(None),
+        }
     }
 
     /// Keeps the record of a text made before 3.0, once: a file that already has

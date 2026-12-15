@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "v2t-transcript/1",
+  "description": "The JSON export of a v2t record: the current text, with no disk paths and no words.",
+  "type": "object",
+  "required": ["schema", "title", "language", "durationMs", "method", "speakers", "phrases"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "v2t-transcript/1" },
+    "title": { "type": "string" },
+    "language": { "type": ["string", "null"] },
+    "durationMs": { "type": ["integer", "null"] },
+    "method": { "enum": ["local", "cloud", "subtitles", "imported"] },
+    "speakers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "name"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "integer" },
+          "name": { "type": ["string", "null"], "description": "null: the speaker was not named." }
+        }
+      }
+    },
+    "phrases": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "startMs", "endMs", "speaker", "text", "kind"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "integer" },
+          "startMs": { "type": ["integer", "null"] },
+          "endMs": { "type": ["integer", "null"] },
+          "speaker": { "type": ["integer", "null"], "description": "The id of a speaker." },
+          "text": { "type": "string" },
+          "kind": { "enum": ["speech", "lost"], "description": "lost: a span that was not transcribed." }
+        }
+      }
+    }
+  }
+}

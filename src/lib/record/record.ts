@@ -112,6 +112,26 @@ export function recordClipboardText(
   return call<string>("record_clipboard_text", { recordId, stamps, speakerLabel, lostLabel });
 }
 
+export type ExportFormat = "txt" | "srt" | "vtt" | "json";
+
+/** Saves the record's current text; Rust opens the "save as" window. `null`: it
+ * was closed. TXT follows `stamps` as "Copy text" does. */
+export function exportRecord(
+  recordId: string,
+  format: ExportFormat,
+  stamps: boolean,
+  speakerLabel: string,
+  lostLabel: string,
+) {
+  return call<string | null>("export_record", {
+    recordId,
+    format,
+    stamps,
+    speakerLabel,
+    lostLabel,
+  });
+}
+
 /** Removes the sound a record keeps; its text and times stay. */
 export function deleteRecordAudio(recordId: string) {
   return call<void>("delete_record_audio", { recordId });

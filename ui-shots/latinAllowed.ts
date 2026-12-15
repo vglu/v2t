@@ -11,7 +11,7 @@ export const LATIN_ALLOWED: RegExp[] = [
   // Names of services, companies and programs.
   /^(v2t|YouTube|Gemini|Google|Whisper|OpenAI|Groq|Deepgram|AssemblyAI|ElevenLabs|Anthropic|Claude|Ollama|Hugging|Face|HuggingFace|GigaAM|ffmpeg|yt-dlp|Chrome|Edge|Firefox|Safari|Brave|Opera|Vivaldi|Windows|macOS|Mac|Linux|Telegram|TikTok|Vimeo|Docker|GitHub|Swagger|Zoom|Teams|Slack|Discord|Notion|Obsidian|Excel|Microsoft|Apple|Nvidia|NVIDIA|CUDA|Vulkan|Chromium|Deno|Node|Python|Bun|Tauri|Homebrew|Ubuntu|Debian|Fedora|Arch|AMD|Intel|pyannote|tinydiarize|Transformers\.js|JavaScript|Castbox|BtbN|FFmpeg-Builds)$/i,
   // File formats, extensions and technical terms that have no word of their own.
-  /^(PDF|DOCX?|TXT|MD|SRT|VTT|JSON|CSV|HTML|MP3|MP4|MKV|MOV|AVI|WAV|M4A|FLAC|OGG|OPUS|AAC|WEBM|WEBP|PNG|JPE?G|GIF|BMP|TIFF?|HEIC|URL|URI|HTTPS?|API|REST|MCP|CLI|GPU|CPU|RAM|OCR|ASR|LLM|TLS|SSL|IP|ID|DNS|VPN|OS|UI|AI|GB|MB|KB|MiB|MHz|GHz|kHz|Hz|fps|ms|px|ffprobe|localhost|webhook|Bearer|Authorization|WASM|JS|EJS|DLLs?|PATH|FDD|ADO|ISO|GPL|MIT|DPAPI|cuBLAS|GGML|ggml|WebVTT|Markdown|POST|txt|srt|vtt|OK|ok)$/,
+  /^(PDF|DOCX?|TXT|MD|SRT|VTT|JSON|CSV|HTML|MP3|MP4|MKV|MOV|AVI|WAV|M4A|FLAC|OGG|OPUS|AAC|WEBM|WEBP|PNG|JPE?G|GIF|BMP|TIFF?|HEIC|URL|URI|HTTPS?|API|REST|MCP|CLI|GPU|CPU|RAM|OCR|ASR|LLM|TLS|SSL|IP|ID|DNS|VPN|OS|UI|AI|GB|MB|KB|MiB|MHz|GHz|kHz|Hz|fps|ms|px|ffprobe|localhost|webhook|Bearer|Authorization|WASM|JS|EJS|DLLs?|PATH|FDD|ADO|ISO|GPL|MIT|DPAPI|cuBLAS|GGML|ggml|WebVTT|Markdown|POST|txt|srt|vtt|json|OK|ok)$/,
   // Names of shells and package tools whose commands the person copies and types as they are.
   /^(brew|apt|sudo|dnf|yay|AUR|git|zip|xattr|venv|bin|dr)$/,
   // The browser cookie loanword and language codes.

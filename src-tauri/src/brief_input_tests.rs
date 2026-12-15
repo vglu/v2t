@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use tokio_util::sync::CancellationToken;
 
+use crate::brief_input::TranscriptInput;
 use crate::brief_pipeline::run_brief_from_file;
 use crate::progress::{JobEvent, ProgressSink, SinkHandle};
 use crate::send_consent::{ConsentStore, Gate};
@@ -39,6 +40,14 @@ fn service() -> MockServer {
 }
 
 async fn summarize(server: &MockServer, input: &Path) -> Result<PathBuf, String> {
+    summarize_edited(server, input, None).await
+}
+
+async fn summarize_edited(
+    server: &MockServer,
+    input: &Path,
+    edited: Option<TranscriptInput>,
+) -> Result<PathBuf, String> {
     let settings = AppSettings {
         brief_provider: BriefProviderKind::OpenAiCompatible,
         brief_base_url: format!("{}/v1", server.url),
@@ -59,8 +68,29 @@ async fn summarize(server: &MockServer, input: &Path) -> Result<PathBuf, String>
             input.with_file_name("send-consent.json"),
             false,
         )),
+        edited,
     )
     .await
+}
+
+/// Card 149: a text changed in the app is what the service gets; the file
+/// keeps its own words.
+#[tokio::test]
+async fn the_edited_text_is_summarized_in_place_of_the_file() {
+    let server = service();
+    let dir = tempfile::tempdir().unwrap();
+    let input = file(dir.path(), "talk.txt", "We agreed to shop on Friday.\n");
+    let vtt = "WEBVTT\n\n00:12:34.000 --> 00:12:40.000\nWe agreed to ship on Friday.\n";
+    let edited = TranscriptInput {
+        text: vtt.to_string(),
+        vtt: Some(vtt.to_string()),
+    };
+
+    let pdf = summarize_edited(&server, &input, Some(edited)).await.unwrap();
+
+    assert!(sent(&server).contains("ship on Friday"));
+    assert!(!sent(&server).contains("shop on Friday"));
+    assert!(markdown_of(&pdf).contains("12:34"));
 }
 
 fn file(dir: &Path, name: &str, content: &str) -> PathBuf {
@@ -224,4 +254,22 @@ async fn files_already_there_are_never_written_over() {
     assert_eq!(pdf, dir.path().join("talk (2).brief.pdf"));
     let again = summarize(&server, &input).await.unwrap();
     assert_eq!(again, dir.path().join("talk (3).brief.pdf"));
+}
+
+/// Card 149: a record whose words were all removed is not summarized, as an
+/// empty file is not.
+#[tokio::test]
+async fn an_edited_text_without_words_makes_no_request() {
+    let server = service();
+    let dir = tempfile::tempdir().unwrap();
+    let input = file(dir.path(), "talk.txt", "We agreed to ship on Friday.\n");
+    let nothing = TranscriptInput {
+        text: String::new(),
+        vtt: None,
+    };
+
+    let error = summarize_edited(&server, &input, Some(nothing)).await.unwrap_err();
+
+    assert!(error.contains("no text"), "{error}");
+    assert!(server.requests().is_empty());
 }

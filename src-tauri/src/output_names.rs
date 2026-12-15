@@ -938,6 +938,24 @@ impl OutputLaw {
         self
     }
 
+    /// Whether an export must leave this file alone: it is the owner registry, a
+    /// file the registry names, or one a running job holds. A registry that
+    /// cannot be read names every file.
+    pub(crate) fn is_recorded(&self, path: &Path) -> bool {
+        let key = path_key(path);
+        let held = self.reserved.lock();
+        if held.contains_key(&key) {
+            return true;
+        }
+        if self.registry_file.as_deref().is_some_and(|file| path_key(file) == key) {
+            return true;
+        }
+        match load_owners(self.registry_file.as_deref()) {
+            Owners::Known(registry) => registry.owners.contains_key(&key),
+            Owners::Unreadable => true,
+        }
+    }
+
     /// Law with the owner registry in the app data folder.
     pub fn for_app(app: &tauri::AppHandle) -> Self {
         use tauri::Manager;

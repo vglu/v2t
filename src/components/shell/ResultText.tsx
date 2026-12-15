@@ -10,6 +10,7 @@ import {
 import { paragraphAt } from "../../lib/briefResult";
 import { LazyBoundary, RecordTranscript } from "../../lazyScreens";
 import type { Media } from "./RecordTranscript";
+import { type Exported, ExportMenu } from "./ExportMenu";
 import {
   cancelPlaybackCopy,
   deleteRecordAudio,
@@ -395,6 +396,8 @@ export function ResultText({
   // The record as text, made before it is asked for. `text: null`: it was not made.
   const [made, setMade] = useState<{ of: string; text: string | null }>();
   const [again, setAgain] = useState(0);
+  // Of which record: an answer that comes after another one is opened says nothing of it.
+  const [exported, setExported] = useState<{ of: string; result: Exported } | null>(null);
   const [findSlot, setFindSlot] = useState<HTMLDivElement | null>(null);
   const [playerSlot, setPlayerSlot] = useState<HTMLDivElement | null>(null);
   const [bar, setBar] = useState<HTMLDivElement | null>(null);
@@ -602,6 +605,7 @@ export function ResultText({
 
   // A record whose file is gone: the text is here, the file is made again.
   const fileGone = record !== undefined && missing;
+  const shownExport = exported && exported.of === record?.id ? exported.result : undefined;
 
   return (
     <div className="result">
@@ -626,6 +630,16 @@ export function ResultText({
               t("result.copy")
             )}
           </button>
+          {record ? (
+            <ExportMenu
+              key={record.id}
+              record={record}
+              stamps={stamps}
+              speakerLabel={speakerLabel}
+              lostLabel={lostLabel}
+              onDone={(result) => setExported(result && { of: record.id, result })}
+            />
+          ) : null}
           {record?.hasTimes ? (
             <div className="result-times">
               <label className="result-stamps">
@@ -662,6 +676,7 @@ export function ResultText({
             <button
               type="button"
               className={main && problem ? "primary" : undefined}
+              aria-describedby={record?.revision ? "result-file-note" : undefined}
               onClick={() => onOpenFile(path)}
             >
               {tQueue("actions.open_file")}
@@ -673,6 +688,12 @@ export function ResultText({
         )}
       </div>
       {fileGone ? redoNote : null}
+      {/* The file keeps what recognition wrote. */}
+      {record?.revision && !fileGone ? (
+        <p className="record-note record-partial" id="result-file-note">
+          {t("export.file_note")}
+        </p>
+      ) : null}
       {/* A success is seen on the button; this line only says it aloud. */}
       <p
         className={ticked || !copied ? "sr-only" : "result-copied"}
@@ -681,6 +702,17 @@ export function ResultText({
         aria-live="polite"
       >
         {copied ? t(`result.${copied}`) : ""}
+      </p>
+      <p
+        className={shownExport ? "record-note result-exported" : "sr-only"}
+        data-testid="export-status"
+        role="status"
+      >
+        {shownExport
+          ? shownExport.kind === "saved"
+            ? t("export.saved", { path: plainPath(shownExport.path) })
+            : t(`export.${shownExport.kind}`)
+          : ""}
       </p>
       {summary ? (
         <div className="result-summary">
@@ -783,7 +815,8 @@ export function ResultText({
       <p className="record-note">
         {t("record.saved_as")} <span className="record-path">{plainPath(path)}</span>
       </p>
-      {record?.revision ? <p className="record-note">{t("edit.kept")}</p> : null}
+      {/* With the file gone there is no button for the note above to stand by. */}
+      {record?.revision && fileGone ? <p className="record-note">{t("edit.kept")}</p> : null}
       {/* Last, so that it stays at the foot of the view over the whole text. */}
       <div ref={setPlayerSlot} className="result-player" />
     </div>

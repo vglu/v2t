@@ -433,6 +433,10 @@
     font-size: 14px;
   }
 
+  .result:has(.rt--video) .result-export > button {
+    min-height: 36px;
+  }
+
   .result:has(.rt--video) .result-stamps-hint {
     display: none;
   }

@@ -6,6 +6,7 @@ use std::path::Path;
 
 use crate::brief_provider::BriefDoc;
 
+#[derive(Clone)]
 pub(crate) struct TranscriptInput {
     /// Plain text; for SRT and VTT, the file itself in WebVTT form.
     pub text: String,
@@ -17,6 +18,14 @@ impl TranscriptInput {
     /// What goes to the model.
     pub fn for_model(&self) -> &str {
         self.vtt.as_deref().unwrap_or(&self.text)
+    }
+
+    /// Whether there is anything to summarize.
+    pub fn has_text(&self) -> bool {
+        match &self.vtt {
+            Some(vtt) => has_cue_text(vtt),
+            None => !self.text.trim().is_empty(),
+        }
     }
 
     /// Whether the text says when anything was said.

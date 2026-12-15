@@ -409,6 +409,22 @@
       "failed": "Praca jest skończona, ale tekstu nie udało się tu pokazać. Otwórz plik tekstowy."
     }
   },
+  "export": {
+    "button": "Eksportuj",
+    "list": "Eksportuj bieżący tekst",
+    "format": {
+      "txt": "Tekst (.txt)",
+      "srt": "Napisy (.srt)",
+      "vtt": "Napisy (.vtt)",
+      "json": "Dane (.json)"
+    },
+    "no_times": "To nagranie nie ma czasów zdań. Zrób je ponownie, aby otrzymać napisy.",
+    "saved": "Zapisano: {{path}}",
+    "replace": "Ten plik zawiera wynik programu, więc nie został zastąpiony. Wybierz inną nazwę.",
+    "not_saved": "Ostatnia zmiana nie jest jeszcze zapisana, więc nic nie wyeksportowano. Zapisz ją i spróbuj ponownie.",
+    "failed": "Nie udało się zapisać pliku. Spróbuj innego folderu lub nazwy.",
+    "file_note": "Plik tekstowy nie zawiera zmian zrobionych tutaj. „Eksportuj” zapisuje bieżący tekst."
+  },
   "transcript": {
     "copy_with_times": "Kopiuj z czasem",
     "speaker": "Mówca {{n}}",

@@ -212,8 +212,16 @@ pub(crate) async fn run_brief_from_file(
     cancel: &CancellationToken,
     secrets: &(dyn SecretStore + Sync),
     gate: &Gate,
+    // The record's text, when it was changed in the app (card 149).
+    edited: Option<TranscriptInput>,
 ) -> Result<PathBuf, String> {
-    let input = brief_input::read_input(transcript_path)?;
+    let input = match edited {
+        Some(input) => input,
+        None => brief_input::read_input(transcript_path)?,
+    };
+    if !input.has_text() {
+        return Err("The file has no text to summarize".to_string());
+    }
     // The recording of the answer: nothing leaves without it.
     let video = video_path.is_some_and(Path::is_file);
     gate.require(send_consent::outgoing_summary(settings, video).as_ref())?;
@@ -250,6 +258,9 @@ pub(crate) async fn run_brief_from_file(
 pub(crate) struct TrackBrief {
     pub transcript: PathBuf,
     pub video: Option<PathBuf>,
+    /// The record's text, when a reused result was changed in the app: it is
+    /// summarized in place of the file (card 149).
+    pub edited: Option<TranscriptInput>,
 }
 
 /// Marks a recognizer writes where nothing was said (`isNoSpeech` in
@@ -299,7 +310,12 @@ pub(crate) fn tracks_to_summarize(
 ) -> Option<Vec<TrackBrief>> {
     tracks.retain(|track| {
         asked
-            && std::fs::read_to_string(&track.transcript).map_or(true, |text| has_speech(&text))
+            && match &track.edited {
+                Some(edited) => edited.has_text(),
+                None => {
+                    std::fs::read_to_string(&track.transcript).map_or(true, |text| has_speech(&text))
+                }
+            }
     });
     (!tracks.is_empty()).then_some(tracks)
 }
@@ -352,6 +368,24 @@ pub(crate) async fn run_brief_tracks(
         }
         let vtt = track.transcript.with_extension("vtt");
         let outcome = match make_provider() {
+            Ok(_) if track.edited.as_ref().is_some_and(|e| !e.has_text()) => {
+                Err("The file has no text to summarize".to_string())
+            }
+            Ok(provider) if track.edited.is_some() => {
+                let stem = track.transcript.file_stem().and_then(|s| s.to_str());
+                run_on_input(
+                    sink,
+                    job_id,
+                    &track.transcript,
+                    track.edited.clone().expect("checked above"),
+                    stem.unwrap_or("brief"),
+                    track.video.as_deref(),
+                    settings,
+                    cancel,
+                    provider,
+                )
+                .await
+            }
             Ok(provider) => {
                 run_pipeline_with_provider(
                     sink,

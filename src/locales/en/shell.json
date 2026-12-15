@@ -409,6 +409,22 @@
       "failed": "The work is done, but the text could not be shown here. Open the text file."
     }
   },
+  "export": {
+    "button": "Export",
+    "list": "Export the current text",
+    "format": {
+      "txt": "Text (.txt)",
+      "srt": "Subtitles (.srt)",
+      "vtt": "Subtitles (.vtt)",
+      "json": "Data (.json)"
+    },
+    "no_times": "This record has no phrase times. Make it again to get subtitles.",
+    "saved": "Saved: {{path}}",
+    "replace": "That file holds a result of the app, so it was not replaced. Choose another name.",
+    "not_saved": "Your last change is not stored yet, so nothing was exported. Save it and try again.",
+    "failed": "Could not save the file. Try another folder or name.",
+    "file_note": "The text file does not have the changes made here. “Export” saves the current text."
+  },
   "transcript": {
     "copy_with_times": "Copy with times",
     "speaker": "Speaker {{n}}",

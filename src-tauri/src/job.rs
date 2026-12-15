@@ -1590,6 +1590,9 @@ pub async fn run_transcribe_stage(
         .map(|(track, path)| brief_pipeline::TrackBrief {
             transcript: path.canonicalize().unwrap_or_else(|_| path.clone()),
             video: track_video(&artifact, *track),
+            edited: law
+                .records()
+                .and_then(|records| records.edited_input(path)),
         })
         .collect();
     // A silent text gets no summary.

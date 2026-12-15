@@ -409,6 +409,22 @@
       "failed": "O trabalho está feito, mas o texto não pôde ser mostrado aqui. Abra o arquivo de texto."
     }
   },
+  "export": {
+    "button": "Exportar",
+    "list": "Exportar o texto atual",
+    "format": {
+      "txt": "Texto (.txt)",
+      "srt": "Legendas (.srt)",
+      "vtt": "Legendas (.vtt)",
+      "json": "Dados (.json)"
+    },
+    "no_times": "Esta gravação não tem os tempos das frases. Faça-a novamente para obter legendas.",
+    "saved": "Salvo: {{path}}",
+    "replace": "Esse arquivo contém um resultado do programa e não foi substituído. Escolha outro nome.",
+    "not_saved": "A sua última alteração ainda não foi salva, por isso nada foi exportado. Salve-a e tente de novo.",
+    "failed": "Não foi possível salvar o arquivo. Tente outra pasta ou outro nome.",
+    "file_note": "O arquivo de texto não tem as alterações feitas aqui. “Exportar” salva o texto atual."
+  },
   "transcript": {
     "copy_with_times": "Copiar com os tempos",
     "speaker": "Falante {{n}}",
