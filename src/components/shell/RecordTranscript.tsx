@@ -32,6 +32,7 @@ import {
   readingRanges,
 } from "../../lib/record/layout";
 import { editorFor, leaveEditor } from "../../lib/record/edits";
+import { historyKey } from "../../lib/record/historyKey";
 import { createPlayer, type Player } from "../../lib/record/player";
 import type { RecordDoc } from "../../lib/record/record";
 import { EditField } from "./EditField";
@@ -537,14 +538,14 @@ export function RecordTranscript(props: Props) {
   // Ctrl+Z and Ctrl+Y outside a field; a field keeps its own.
   useEffect(() => {
     function onKey(event: globalThis.KeyboardEvent) {
-      if (event.defaultPrevented || event.altKey || !(event.ctrlKey || event.metaKey)) return;
-      if (event.code !== "KeyZ" && event.code !== "KeyY") return;
+      const walk = historyKey(event);
+      if (event.defaultPrevented || !walk) return;
       const target = event.target instanceof Element ? event.target : document.body;
       if (target.closest("input, textarea, select, [contenteditable='true']")) return;
       if (document.querySelector('[data-view="settings"], [aria-modal="true"]')) return;
       // A text that is out of sight (another tab) is not changed by a key.
       if (root.current?.closest("[hidden]")) return;
-      const again = event.code === "KeyY" || event.shiftKey;
+      const again = walk === "redo";
       const now = editor.snapshot().doc;
       if (!(again ? now.canRedo : now.canUndo)) return;
       event.preventDefault();

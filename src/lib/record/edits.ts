@@ -126,7 +126,8 @@ export function createEditor(first: RecordDoc, ports: EditPorts) {
   function save(): Promise<boolean> {
     clearTimeout(timer);
     const { session } = state;
-    if (!session || session.text === queued) return tail;
+    // Nothing new to store: a failed undo or revert before does not count.
+    if (!session || session.text === queued) return tail.then(() => !unsaved());
     const { block, text } = session;
     const from = baseline;
     const before = queued;
@@ -202,6 +203,8 @@ export function createEditor(first: RecordDoc, ports: EditPorts) {
       clearTimeout(timer);
       timer = setTimeout(() => void save(), SAVE_AFTER_MS);
       tell();
+      // A close that was held for a save that failed has dropped the mark.
+      if (state.failed) ports.pending(true);
     },
     /** Saves what is typed now. */
     flush: save,
@@ -269,6 +272,10 @@ export async function flushAllEdits() {
 }
 
 editing.settle = () => Promise.all([...editors.values()].map((editor) => editor.settled()));
+editing.store = (recordId) => {
+  const editor = editors.get(recordId);
+  return editor?.busy() ? editor.flush() : null;
+};
 
 let listening = false;
 

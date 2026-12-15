@@ -81,14 +81,40 @@ impl CloseGuard {
     }
 }
 
-/// Text typed into a record and not saved yet (card 154): the close waits for
-/// the page to save it, but never for long.
+/// Text typed into a record and not saved yet (card 154): the close of the
+/// window and the exit of the app wait for the page to save it, but never for
+/// long.
 #[derive(Default)]
 struct Edits {
     pending: bool,
-    /// Which hold is on now; `None` when the window is not held.
-    held: Option<u64>,
+    /// The hold that is on now; `None` when nothing is held.
+    held: Option<Held>,
     holds: u64,
+}
+
+struct Held {
+    id: u64,
+    /// The exit code when the app is to exit, not only the window to close.
+    exit: Option<i32>,
+}
+
+/// What to do with a close or an exit that was asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hold {
+    /// Nothing to wait for.
+    Pass,
+    /// Hold it, ask the page to save, give up after [`PAGE_SILENCE`].
+    Start(u64),
+    /// Hold it: the page has been asked already.
+    Wait,
+}
+
+/// What to do when the wait is over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Release {
+    Stay,
+    Close,
+    Exit(i32),
 }
 
 #[derive(Default)]
@@ -103,41 +129,59 @@ impl EditsGuard {
         self.edits().pending = pending;
     }
 
-    /// A close was asked for. `Some`: hold it, ask the page to save, and give
-    /// up after [`PAGE_SILENCE`]. `None`: nothing to wait for (a second close
-    /// is not held either).
-    pub fn on_close(&self) -> Option<u64> {
+    pub fn on_close(&self) -> Hold {
+        self.ask(None)
+    }
+
+    /// The app is asked to exit, with or without its window being closed.
+    pub fn on_exit(&self, code: i32) -> Hold {
+        self.ask(Some(code))
+    }
+
+    fn ask(&self, exit: Option<i32>) -> Hold {
         let mut edits = self.edits();
-        if !edits.pending || edits.held.is_some() {
-            edits.pending = false;
-            edits.held = None;
-            return None;
+        if let Some(held) = &mut edits.held {
+            held.exit = held.exit.or(exit);
+            return Hold::Wait;
+        }
+        if !edits.pending {
+            return Hold::Pass;
         }
         edits.holds += 1;
-        edits.held = Some(edits.holds);
-        edits.held
+        let id = edits.holds;
+        edits.held = Some(Held { id, exit });
+        Hold::Start(id)
     }
 
-    /// The page has tried to save. `true`: close the window now. After a
-    /// failure the window stays, so that the person sees what was not saved.
-    pub fn on_saved(&self, saved: bool) -> bool {
+    /// The page has tried to save. After a failure the window stays, so that
+    /// the person sees what was not saved; the next close is not held.
+    pub fn on_saved(&self, saved: bool) -> Release {
         let mut edits = self.edits();
-        if edits.held.take().is_none() {
-            return false;
-        }
+        let Some(held) = edits.held.take() else {
+            return Release::Stay;
+        };
         edits.pending = false;
-        saved
+        if saved {
+            held.release()
+        } else {
+            Release::Stay
+        }
     }
 
-    /// `PAGE_SILENCE` has passed since the hold `hold`. `true`: close now.
-    pub fn on_silence(&self, hold: u64) -> bool {
+    /// `PAGE_SILENCE` has passed since the hold `hold`.
+    pub fn on_silence(&self, hold: u64) -> Release {
         let mut edits = self.edits();
-        if edits.held != Some(hold) {
-            return false;
-        }
-        edits.held = None;
+        let Some(held) = edits.held.take_if(|held| held.id == hold) else {
+            return Release::Stay;
+        };
         edits.pending = false;
-        true
+        held.release()
+    }
+}
+
+impl Held {
+    fn release(self) -> Release {
+        self.exit.map_or(Release::Close, Release::Exit)
     }
 }
 
@@ -204,45 +248,83 @@ mod tests {
 
     /// Card 154: text typed and not yet saved holds the window for the page.
     #[test]
-    fn with_nothing_typed_the_window_is_not_held() {
+    fn with_nothing_typed_neither_the_window_nor_the_exit_is_held() {
         let edits = EditsGuard::default();
-        assert_eq!(edits.on_close(), None);
+        assert_eq!(edits.on_close(), Hold::Pass);
         edits.set_pending(true);
         edits.set_pending(false);
-        assert_eq!(edits.on_close(), None);
+        assert_eq!(edits.on_close(), Hold::Pass);
+        assert_eq!(edits.on_exit(0), Hold::Pass);
+    }
+
+    fn started(hold: Hold) -> u64 {
+        match hold {
+            Hold::Start(id) => id,
+            other => panic!("not held anew: {other:?}"),
+        }
     }
 
     #[test]
     fn typed_text_holds_the_window_until_it_is_saved() {
         let edits = EditsGuard::default();
         edits.set_pending(true);
-        let held = edits.on_close().expect("held");
-        assert!(edits.on_saved(true), "the window closes now");
-        assert_eq!(edits.on_close(), None);
-        assert!(!edits.on_silence(held), "the timer of a finished hold says nothing");
+        let held = started(edits.on_close());
+        assert_eq!(edits.on_saved(true), Release::Close);
+        assert_eq!(edits.on_close(), Hold::Pass);
+        assert_eq!(edits.on_silence(held), Release::Stay, "the hold is over");
+    }
+
+    #[test]
+    fn a_second_close_while_the_page_saves_waits_too() {
+        let edits = EditsGuard::default();
+        edits.set_pending(true);
+        started(edits.on_close());
+        assert_eq!(edits.on_close(), Hold::Wait);
+        assert_eq!(edits.on_close(), Hold::Wait);
+        assert_eq!(edits.on_saved(true), Release::Close);
     }
 
     #[test]
     fn text_that_could_not_be_saved_keeps_the_window_once() {
         let edits = EditsGuard::default();
         edits.set_pending(true);
-        edits.on_close().expect("held");
-        assert!(!edits.on_saved(false));
-        assert_eq!(edits.on_close(), None, "the next close is not held");
+        started(edits.on_close());
+        assert_eq!(edits.on_close(), Hold::Wait);
+        assert_eq!(edits.on_saved(false), Release::Stay);
+        assert_eq!(edits.on_close(), Hold::Pass, "the next close is not held");
     }
 
     #[test]
-    fn a_silent_page_or_a_second_close_does_not_hold_typed_text() {
+    fn a_silent_page_does_not_hold_typed_text() {
         let edits = EditsGuard::default();
         edits.set_pending(true);
-        let held = edits.on_close().expect("held");
-        assert!(edits.on_silence(held));
-        assert!(!edits.on_saved(true), "too late: the window is closing");
+        let held = started(edits.on_close());
+        assert_eq!(edits.on_silence(held), Release::Close);
+        assert_eq!(edits.on_saved(true), Release::Stay, "too late: the window is closing");
+    }
+
+    #[test]
+    fn typed_text_holds_an_exit_that_comes_without_a_close() {
+        let edits = EditsGuard::default();
+        edits.set_pending(true);
+        started(edits.on_exit(0));
+        assert_eq!(edits.on_exit(0), Hold::Wait);
+        assert_eq!(edits.on_saved(true), Release::Exit(0));
+        assert_eq!(edits.on_exit(0), Hold::Pass);
 
         edits.set_pending(true);
-        let held = edits.on_close().expect("held");
-        assert_eq!(edits.on_close(), None);
-        assert!(!edits.on_silence(held));
+        let held = started(edits.on_exit(3));
+        assert_eq!(edits.on_silence(held), Release::Exit(3));
+    }
+
+    #[test]
+    fn an_exit_asked_while_a_close_waits_exits() {
+        let edits = EditsGuard::default();
+        edits.set_pending(true);
+        started(edits.on_close());
+        assert_eq!(edits.on_exit(0), Hold::Wait);
+        assert_eq!(edits.on_close(), Hold::Wait);
+        assert_eq!(edits.on_saved(true), Release::Exit(0));
     }
 
     #[test]

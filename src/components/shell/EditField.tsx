@@ -2,6 +2,7 @@
 import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import type { Editor } from "../../lib/record/edits";
+import { historyKey } from "../../lib/record/historyKey";
 
 type Props = {
   editor: Editor;
@@ -42,19 +43,21 @@ export function EditField({ editor, onDone }: Props) {
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (event.nativeEvent.isComposing) return;
-    const command = event.ctrlKey || event.metaKey;
+    // 229: the key is the input method's, also where `isComposing` is not set.
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    const walk = historyKey(event);
     if (event.key === "Escape") {
+      // Leaves and keeps the text; only the Cancel button puts it back.
       event.preventDefault();
       event.stopPropagation();
-      cancel();
-    } else if (command && event.key === "Enter") {
+      close();
+    } else if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
       event.preventDefault();
       close();
-    } else if (command && !event.altKey && (event.code === "KeyZ" || event.code === "KeyY")) {
+    } else if (walk) {
       // What is not saved yet is taken back by the field itself.
       if (editor.unsaved()) return;
-      const again = event.code === "KeyY" || event.shiftKey;
+      const again = walk === "redo";
       const { doc } = editor.snapshot();
       if (!(again ? doc.canRedo : doc.canUndo)) return;
       event.preventDefault();

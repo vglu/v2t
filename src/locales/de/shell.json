@@ -431,7 +431,7 @@
     "field": "Text des Absatzes",
     "save": "Speichern",
     "cancel": "Abbrechen",
-    "keys": "Strg+Enter speichert, Esc bricht ab.",
+    "keys": "Strg+Enter oder Esc speichert und schließt.",
     "kept": "Änderungen bleiben im Programm. Die Textdatei im Ordner ändert sich nicht.",
     "saved": "Gespeichert",
     "failed": "Nicht gespeichert. Ihr Text ist noch da – drücken Sie „Speichern“, um es erneut zu versuchen.",

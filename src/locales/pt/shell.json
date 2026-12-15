@@ -431,7 +431,7 @@
     "field": "Texto do parágrafo",
     "save": "Salvar",
     "cancel": "Cancelar",
-    "keys": "Ctrl+Enter salva, Esc cancela.",
+    "keys": "Ctrl+Enter ou Esc salva e fecha.",
     "kept": "As alterações ficam no programa. O arquivo de texto na pasta não muda.",
     "saved": "Salvo",
     "failed": "Não foi salvo. Seu texto continua aqui — pressione “Salvar” para tentar de novo.",

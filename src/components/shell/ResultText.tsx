@@ -13,6 +13,7 @@ import type { Media } from "./RecordTranscript";
 import {
   cancelPlaybackCopy,
   deleteRecordAudio,
+  editing,
   fileSize,
   findRecord,
   type FoundRecord,
@@ -507,6 +508,41 @@ export function ResultText({
     );
   }
 
+  /** The text is not ready: the clipboard is taken now and filled when it is. */
+  function copyWhenReady(words: () => Promise<string>) {
+    setCopied(null);
+    new Promise<void>((resolve) => {
+      const ready = words();
+      resolve(
+        typeof ClipboardItem === "undefined"
+          ? ready.then((text) => navigator.clipboard.writeText(text))
+          : navigator.clipboard.write([
+              new ClipboardItem({
+                "text/plain": ready.then((text) => new Blob([text], { type: "text/plain" })),
+              }),
+            ]),
+      );
+    }).then(
+      () => setCopied("copied"),
+      () => setCopied("copy_failed"),
+    );
+  }
+
+  /** A change of the text goes into the copy, also one typed a moment ago. */
+  function copyRecord(recordId: string) {
+    const stored = editing.store(recordId);
+    if (!stored && made && made.of === wantedCopy) {
+      copy(made.text);
+      return;
+    }
+    copyWhenReady(async () => {
+      if (stored && !(await stored)) throw new Error("not saved");
+      const words = await recordClipboardText(recordId, stamps, speakerLabel, lostLabel);
+      if (words === null) throw new Error("no text");
+      return words;
+    });
+  }
+
   function chooseStamps(next: boolean) {
     setStamps(next);
     try {
@@ -572,9 +608,9 @@ export function ResultText({
           <button
             type="button"
             className={main ? "primary result-copy" : "result-copy"}
-            disabled={record ? made?.of !== wantedCopy : found === undefined || text === undefined}
+            disabled={record ? !made : found === undefined || text === undefined}
             onClick={() => {
-              if (record) copy(made?.text ?? null);
+              if (record) copyRecord(record.id);
               else if (text !== undefined) copy(text);
             }}
           >

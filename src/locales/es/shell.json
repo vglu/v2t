@@ -431,7 +431,7 @@
     "field": "Texto del párrafo",
     "save": "Guardar",
     "cancel": "Cancelar",
-    "keys": "Ctrl+Intro guarda, Esc cancela.",
+    "keys": "Ctrl+Intro o Esc guarda y cierra.",
     "kept": "Los cambios se guardan en el programa. El archivo de texto de la carpeta no cambia.",
     "saved": "Guardado",
     "failed": "No se ha guardado. Su texto sigue aquí: pulse «Guardar» para volver a intentarlo.",

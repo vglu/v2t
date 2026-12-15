@@ -431,7 +431,7 @@
     "field": "Text of the paragraph",
     "save": "Save",
     "cancel": "Cancel",
-    "keys": "Ctrl+Enter saves, Esc cancels.",
+    "keys": "Ctrl+Enter or Esc saves and closes.",
     "kept": "Edits are kept in the app. The text file in the folder does not change.",
     "saved": "Saved",
     "failed": "Not saved. Your text is still here — press Save to try again.",

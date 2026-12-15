@@ -54,7 +54,12 @@ const call = async <T>(command: string, args: Record<string, unknown>) => {
 
 /** Set by the editing of records (card 154), which loads with the text: a
  * record is read only after what was typed into it is stored. */
-export const editing = { settle: (): Promise<unknown> => Promise.resolve() };
+export const editing = {
+  settle: (): Promise<unknown> => Promise.resolve(),
+  /** `null`: all typed into the record is stored. Else stores it now; `false`
+   * when it could not be. */
+  store: (_recordId: string): Promise<boolean> | null => null,
+};
 
 /** The record of the text a queue row shows, if it has one. Never fails. */
 export async function findRecord(itemId: string, path: string): Promise<FoundRecord> {

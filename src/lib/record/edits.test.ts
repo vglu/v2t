@@ -235,4 +235,48 @@ describe("the editor of a record", () => {
     expect(rust.texts()).toEqual(["Helo there.", "How are you?"]);
     expect(editor.snapshot().session).toBeNull();
   });
+
+  it.each(["undo", "redo"] as const)(
+    "saves, moves to another paragraph and closes after a failed %s",
+    async (walk) => {
+      const two = record("First.", "Second.");
+      two.paragraphs = [1, 2].map((id) => ({ ...two.paragraphs[0], phraseIds: [id] }));
+      const rust = store(two);
+      const editor = createEditor(two, rust.ports);
+      await editor.open(1, [1]);
+      rust.ports[walk] = () => Promise.reject("records database: disk is full");
+      expect(await editor[walk]()).toBe(false);
+
+      expect(await editor.flush()).toBe(true);
+      await editor.open(2, [2]);
+      expect(editor.snapshot().session?.block).toBe(2);
+      expect(await editor.close()).toBe(true);
+      expect(editor.snapshot().session).toBeNull();
+    },
+  );
+
+  it("saves and closes after a revert that failed", async () => {
+    const { rust, editor } = opened();
+    editor.type("Hello there. How are you?");
+    await run(1_100);
+    rust.ports.apply = () => Promise.reject("records database: disk is full");
+    const reverted = editor.cancel();
+    await run(100);
+    expect(await reverted).toBe(false);
+
+    expect(await editor.flush()).toBe(true);
+    await editor.open(1, [1, 2]);
+    expect(editor.snapshot().session?.text).toBe("Hello there. How are you?");
+    expect(await editor.close()).toBe(true);
+  });
+
+  it("says anew that something is unsaved when typing goes on after a failed save", async () => {
+    const { rust, editor } = opened();
+    rust.ports.apply = () => Promise.reject("records database: disk is full");
+    editor.type("Hello there. How are you?");
+    await run(1_100);
+    rust.pending.length = 0;
+    editor.type("Hello there. How are you now?");
+    expect(rust.pending).toEqual([true]);
+  });
 });

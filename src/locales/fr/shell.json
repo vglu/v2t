@@ -431,7 +431,7 @@
     "field": "Texte du paragraphe",
     "save": "Enregistrer",
     "cancel": "Annuler",
-    "keys": "Ctrl+Entrée enregistre, Échap annule.",
+    "keys": "Ctrl+Entrée ou Échap enregistre et ferme.",
     "kept": "Les modifications restent dans le programme. Le fichier texte du dossier ne change pas.",
     "saved": "Enregistré",
     "failed": "Non enregistré. Votre texte est toujours là : appuyez sur « Enregistrer » pour réessayer.",

@@ -2,7 +2,7 @@
 import { clearMocks, mockConvertFileSrc, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { row, settings as base } from "../../lib/queueLifecycle/testPorts";
 import type { RecordDoc, RecordPhrase } from "../../lib/record/record";
 import { QueuePanel } from "../QueuePanel";
@@ -270,15 +270,122 @@ describe("editing the text of a record", () => {
     expect(noField()).toBeNull();
   });
 
-  it("puts the paragraph back on Esc", async () => {
+  it("keeps the text on Esc, saving what is pending", async () => {
+    await open();
+    await edit();
+    type("Hello there. How are you?");
+    key("Escape");
+    await settle();
+    expect(noField()).toBeNull();
+    expect(calls("apply_record_op")).toHaveLength(1);
+    expect(within(text()).getByText("Hello there.")).toBeTruthy();
+    expect(document.activeElement).toBe(paragraph("00:00:00"));
+  });
+
+  it("puts the paragraph back only by the Cancel button", async () => {
     await open();
     await edit();
     type("Hello there. How are you?");
     await settle(1_200);
-    key("Escape");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     await settle();
     expect(noField()).toBeNull();
     expect(within(text()).getByText("Helo there.")).toBeTruthy();
+  });
+
+  it("leaves Esc to the input method while it composes", async () => {
+    await open();
+    await edit();
+    key("Escape", { keyCode: 229 });
+    key("Escape", { isComposing: true });
+    await settle();
+    expect(field()).toBeTruthy();
+  });
+
+  it("takes Ctrl+Z and Ctrl+Y by the letter on a latin layout, by the key on another", async () => {
+    await open();
+    await edit();
+    type("Hello there. How are you?");
+    await settle(1_200);
+    const press = (target: Element, key: string, code: string) =>
+      fireEvent.keyDown(target, { key, code, ctrlKey: true });
+    // German: the key marked Z stands where an English one has Y.
+    press(field(), "z", "KeyY");
+    await settle();
+    expect(field().value).toBe("Helo there. How are you?");
+    press(field(), "y", "KeyZ");
+    await settle();
+    expect(field().value).toBe("Hello there. How are you?");
+    // French: the key marked Z stands where an English one has W.
+    press(field(), "z", "KeyW");
+    await settle();
+    expect(field().value).toBe("Helo there. How are you?");
+    // Russian: no latin letter on the key, so the place of the key counts.
+    press(field(), "\u043d", "KeyY");
+    await settle();
+    expect(field().value).toBe("Hello there. How are you?");
+
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await settle();
+    press(document.body, "z", "KeyY");
+    await settle();
+    expect(within(text()).getByText("Helo there.")).toBeTruthy();
+    press(document.body, "y", "KeyZ");
+    await settle();
+    expect(within(text()).getByText("Hello there.")).toBeTruthy();
+    press(document.body, "\u044f", "KeyZ");
+    await settle();
+    expect(within(text()).getByText("Helo there.")).toBeTruthy();
+  });
+
+  it("copies the text with the edit that is still being saved", async () => {
+    await open();
+    await edit();
+    const written: string[] = [];
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: async (words: string) => void written.push(words),
+        write: async (items: Array<{ data: Record<string, Promise<Blob>> }>) => {
+          const blob = await items[0].data["text/plain"];
+          written.push(
+            await new Promise<string>((done) => {
+              const reader = new FileReader();
+              reader.onload = () => done(reader.result as string);
+              reader.readAsText(blob);
+            }),
+          );
+        },
+      },
+    });
+    vi.stubGlobal(
+      "ClipboardItem",
+      class {
+        constructor(readonly data: Record<string, Promise<Blob>>) {}
+      },
+    );
+    const real = window.__TAURI_INTERNALS__.invoke;
+    window.__TAURI_INTERNALS__.invoke = async (cmd: string, args: any, options: any) => {
+      if (cmd === "apply_record_op") await new Promise((done) => setTimeout(done, 200));
+      return real(cmd, args, options);
+    };
+    const copy = screen.getByRole<HTMLButtonElement>("button", { name: "Copy text" });
+
+    // Right after the last key: nothing is sent to the store yet.
+    type("Hello there. How are you?");
+    fireEvent.click(copy);
+    await settle(400);
+    expect(written).toEqual(["Hello there. How are you? Fine."]);
+
+    // Leaving the field sends it; the press comes while it is on the way.
+    type("Hello there. How are we?");
+    fireEvent.blur(field());
+    expect(copy.disabled).toBe(false);
+    fireEvent.click(copy);
+    await settle(400);
+    expect(written[1]).toBe("Hello there. How are we? Fine.");
+    window.__TAURI_INTERNALS__.invoke = real;
+    vi.unstubAllGlobals();
   });
 
   it("leaves Ctrl+Z to the field until it is saved, then undoes in the store", async () => {

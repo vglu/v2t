@@ -431,7 +431,7 @@
     "field": "Tekst akapitu",
     "save": "Zapisz",
     "cancel": "Anuluj",
-    "keys": "Ctrl+Enter zapisuje, Esc anuluje.",
+    "keys": "Ctrl+Enter lub Esc zapisuje i zamyka.",
     "kept": "Poprawki są przechowywane w programie. Plik tekstowy w folderze się nie zmienia.",
     "saved": "Zapisano",
     "failed": "Nie zapisano. Tekst nadal tu jest — naciśnij „Zapisz”, aby spróbować ponownie.",
