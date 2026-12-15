@@ -6,6 +6,7 @@ use std::path::Path;
 
 use crate::brief_provider::BriefDoc;
 
+#[derive(Clone)]
 pub(crate) struct TranscriptInput {
     /// Plain text; for SRT and VTT, the file itself in WebVTT form.
     pub text: String,

@@ -82,6 +82,7 @@ mod queue_persist;
 #[cfg(test)]
 mod queue_state_tests;
 mod record_audio;
+mod record_export;
 mod record_import;
 mod record_media;
 mod record_playback;
@@ -818,6 +819,13 @@ async fn run_brief_for_item(
         .filter(|s| !s.is_empty())
         .map(std::path::PathBuf::from);
 
+    // A text changed in the app is what gets summarized (card 149).
+    let records = app.state::<Arc<Records>>().inner().clone();
+    let asked = std::path::PathBuf::from(&transcript_path);
+    let edited = tauri::async_runtime::spawn_blocking(move || records.edited_input(&asked))
+        .await
+        .map_err(|e| format!("records task: {e}"))?;
+
     let result = brief_pipeline::run_brief_from_file(
         &sink,
         &job_id,
@@ -827,6 +835,7 @@ async fn run_brief_for_item(
         &cancel,
         &settings::OsSecretStore,
         &consent_gate(&app)?,
+        edited,
     )
     .await;
     registry.finish_job(&format!("{job_id}:brief"));
@@ -935,6 +944,72 @@ async fn record_clipboard_text(
         store.clipboard_text(&record_id, stamps, &speaker_label, &lost_label)
     })
     .await
+}
+
+/// The system's "save as" window, opened here: no path comes from the page.
+struct SaveDialog(tauri::AppHandle);
+
+impl record_export::SaveChooser for SaveDialog {
+    fn choose(
+        &self,
+        folder: Option<&std::path::Path>,
+        name: &str,
+        format: record_export::Format,
+    ) -> Result<Option<std::path::PathBuf>, String> {
+        use tauri_plugin_dialog::DialogExt;
+        let mut dialog = self
+            .0
+            .dialog()
+            .file()
+            .add_filter(format.extension().to_uppercase(), &[format.extension()])
+            .set_file_name(name);
+        if let Some(window) = self.0.get_webview_window("main") {
+            dialog = dialog.set_parent(&window);
+        }
+        if let Some(folder) = folder {
+            dialog = dialog.set_directory(folder);
+        }
+        // Blocking is allowed here: the command runs this off the main thread.
+        dialog
+            .blocking_save_file()
+            .map(|picked| picked.into_path().map_err(|e| format!("file dialog: {e}")))
+            .transpose()
+    }
+}
+
+/// Card 149: saves the record's current text as TXT, SRT, VTT or JSON. The path
+/// of the saved file, or `null` when the window was closed.
+#[tauri::command]
+async fn export_record(
+    app: tauri::AppHandle,
+    records: tauri::State<'_, Arc<Records>>,
+    record_id: String,
+    format: record_export::Format,
+    stamps: bool,
+    speaker_label: String,
+    lost_label: String,
+) -> Result<Option<String>, String> {
+    let records = records.inner().clone();
+    // Only the folder to propose: an export does not wait on readable settings.
+    let results = settings::load(&app).ok().and_then(|s| s.output_dir);
+    let law = output_names::OutputLaw::for_app(&app);
+    let saved = tauri::async_runtime::spawn_blocking(move || {
+        let store = records
+            .store()
+            .map_err(|_| format!("records-unavailable: {}", record_store::UNAVAILABLE))?;
+        let request = record_export::Request {
+            record_id: &record_id,
+            format,
+            stamps,
+            speaker_label: &speaker_label,
+            lost_label: &lost_label,
+            results: results.as_deref(),
+        };
+        record_export::export_record(store, &law, &request, &SaveDialog(app))
+    })
+    .await
+    .map_err(|e| format!("export task: {e}"))??;
+    Ok(saved.map(|path| path.to_string_lossy().into_owned()))
 }
 
 /// "Delete audio" of a record: the sound goes, the text and its times stay.
@@ -1398,6 +1473,7 @@ pub fn run() {
             open_record_for_item,
             read_record,
             record_clipboard_text,
+            export_record,
             delete_record_audio,
             apply_record_op,
             undo_record,

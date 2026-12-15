@@ -409,6 +409,22 @@
       "failed": "El trabajo está hecho, pero el texto no se pudo mostrar aquí. Abre el archivo de texto."
     }
   },
+  "export": {
+    "button": "Exportar",
+    "list": "Exportar el texto actual",
+    "format": {
+      "txt": "Texto (.txt)",
+      "srt": "Subtítulos (.srt)",
+      "vtt": "Subtítulos (.vtt)",
+      "json": "Datos (.json)"
+    },
+    "no_times": "Esta grabación no tiene los tiempos de las frases. Vuelva a hacerla para obtener subtítulos.",
+    "saved": "Guardado: {{path}}",
+    "replace": "Ese archivo contiene un resultado del programa y no se ha reemplazado. Elija otro nombre.",
+    "not_saved": "Su último cambio aún no está guardado, así que no se ha exportado nada. Guárdelo e inténtelo de nuevo.",
+    "failed": "No se pudo guardar el archivo. Pruebe con otra carpeta u otro nombre.",
+    "file_note": "El archivo de texto no tiene los cambios hechos aquí. «Exportar» guarda el texto actual."
+  },
   "transcript": {
     "copy_with_times": "Copiar con tiempos",
     "speaker": "Hablante {{n}}",

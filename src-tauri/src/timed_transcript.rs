@@ -235,6 +235,31 @@ pub fn format_webvtt(segments: &[TimedSegment]) -> Result<String, String> {
     Ok(output)
 }
 
+/// SubRip of the same cues as [`format_webvtt`]; a speaker is written as `Name: `.
+pub fn format_srt(segments: &[TimedSegment]) -> Result<String, String> {
+    validate_segments(segments)?;
+
+    let time = |ms| format_timestamp(ms).replace('.', ",");
+    let cues = segments.iter().enumerate().map(|(index, segment)| {
+        // A blank line ends a cue here too.
+        let text = segment
+            .text
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let speaker = segment.speaker.as_deref().filter(|name| !name.trim().is_empty());
+        format!(
+            "{}\n{} --> {}\n{}{text}\n",
+            index + 1,
+            time(segment.start_ms),
+            time(segment.end_ms),
+            speaker.map(|name| format!("{name}: ")).unwrap_or_default(),
+        )
+    });
+    Ok(cues.collect::<Vec<_>>().join("\n"))
+}
+
 fn wrap_speaker_payload(segment: &TimedSegment) -> String {
     let Some(speaker) = segment.speaker.as_deref() else {
         return segment.text.clone();

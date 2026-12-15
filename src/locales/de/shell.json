@@ -409,6 +409,22 @@
       "failed": "Die Arbeit ist getan, aber der Text konnte hier nicht angezeigt werden. Öffnen Sie die Textdatei."
     }
   },
+  "export": {
+    "button": "Exportieren",
+    "list": "Den aktuellen Text exportieren",
+    "format": {
+      "txt": "Text (.txt)",
+      "srt": "Untertitel (.srt)",
+      "vtt": "Untertitel (.vtt)",
+      "json": "Daten (.json)"
+    },
+    "no_times": "Diese Aufnahme hat keine Zeiten für die Sätze. Erstellen Sie sie neu, um Untertitel zu bekommen.",
+    "saved": "Gespeichert: {{path}}",
+    "replace": "Diese Datei enthält ein Ergebnis des Programms und wurde deshalb nicht ersetzt. Wählen Sie einen anderen Namen.",
+    "not_saved": "Ihre letzte Änderung ist noch nicht gespeichert, deshalb wurde nichts exportiert. Speichern Sie sie und versuchen Sie es erneut.",
+    "failed": "Die Datei konnte nicht gespeichert werden. Versuchen Sie einen anderen Ordner oder Namen.",
+    "file_note": "Die Textdatei enthält die hier gemachten Änderungen nicht. „Exportieren“ speichert den aktuellen Text."
+  },
   "transcript": {
     "copy_with_times": "Mit Zeitangaben kopieren",
     "speaker": "Sprecher {{n}}",

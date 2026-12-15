@@ -383,6 +383,7 @@ async fn two_tracks_make_two_documents_with_names_of_their_own() {
         .map(|name| TrackBrief {
             transcript: transcript(dir.path(), name, name),
             video: None,
+            edited: None,
         })
         .collect();
 
@@ -409,6 +410,38 @@ async fn two_tracks_make_two_documents_with_names_of_their_own() {
     }
 }
 
+/// Card 149: the job's summary of a reused result takes the record's edit.
+#[tokio::test]
+async fn a_track_with_an_edited_text_is_summarized_from_it() {
+    let dir = tempfile::tempdir().unwrap();
+    // The provider refuses the word of the file, so only the edit can pass.
+    let tracks = [TrackBrief {
+        transcript: transcript(dir.path(), "talk.txt", "unlucky"),
+        video: None,
+        edited: Some(crate::brief_input::TranscriptInput {
+            text: "fine".to_string(),
+            vtt: None,
+        }),
+    }];
+
+    run_brief_tracks(
+        &sink(),
+        "card149",
+        &tracks,
+        &settings(BriefDocMode::Brief),
+        &CancellationToken::new(),
+        &|| {
+            Ok(Box::new(Full {
+                refuses: Some("unlucky"),
+            }) as Box<dyn BriefProvider>)
+        },
+    )
+    .await
+    .unwrap();
+
+    assert!(dir.path().join("talk.brief.json").is_file());
+}
+
 #[tokio::test]
 async fn a_track_that_fails_does_not_take_the_others_with_it() {
     let dir = tempfile::tempdir().unwrap();
@@ -417,6 +450,7 @@ async fn a_track_that_fails_does_not_take_the_others_with_it() {
         .map(|(name, text)| TrackBrief {
             transcript: transcript(dir.path(), name, text),
             video: None,
+            edited: None,
         })
         .collect();
 

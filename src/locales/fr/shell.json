@@ -409,6 +409,22 @@
       "failed": "Le travail est fait, mais le texte n’a pas pu être affiché ici. Ouvrez le fichier de texte."
     }
   },
+  "export": {
+    "button": "Exporter",
+    "list": "Exporter le texte actuel",
+    "format": {
+      "txt": "Texte (.txt)",
+      "srt": "Sous-titres (.srt)",
+      "vtt": "Sous-titres (.vtt)",
+      "json": "Données (.json)"
+    },
+    "no_times": "Cet enregistrement n’a pas les temps des phrases. Refaites-le pour obtenir des sous-titres.",
+    "saved": "Enregistré : {{path}}",
+    "replace": "Ce fichier contient un résultat du programme, il n’a donc pas été remplacé. Choisissez un autre nom.",
+    "not_saved": "Votre dernière modification n’est pas encore enregistrée, rien n’a donc été exporté. Enregistrez-la et réessayez.",
+    "failed": "Impossible d’enregistrer le fichier. Essayez un autre dossier ou un autre nom.",
+    "file_note": "Le fichier de texte n’a pas les modifications faites ici. « Exporter » enregistre le texte actuel."
+  },
   "transcript": {
     "copy_with_times": "Copier avec les temps",
     "speaker": "Intervenant {{n}}",

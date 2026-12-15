@@ -139,6 +139,7 @@ fn a_silent_transcript_is_not_summarized() {
         brief_pipeline::TrackBrief {
             transcript,
             video: None,
+            edited: None,
         }
     };
     let silent = || {
@@ -162,6 +163,7 @@ fn a_silent_transcript_is_not_summarized() {
     let gone = brief_pipeline::TrackBrief {
         transcript: dir.path().join("gone.txt"),
         video: None,
+        edited: None,
     };
     assert!(brief_pipeline::tracks_to_summarize(true, vec![gone]).is_some());
 }

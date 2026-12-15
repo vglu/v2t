@@ -742,6 +742,63 @@ async fn a_local_plain_job_writes_the_same_txt_and_a_record_with_times() {
     assert_eq!(written[0], written[1]);
 }
 
+/// Card 149: subtitles of a record made with WebVTT off, through the chain of a
+/// local window job, with labelled speakers.
+#[tokio::test]
+async fn a_record_made_without_webvtt_exports_subtitles_with_times_and_names() {
+    use crate::record_export::{export_body, Format};
+    use crate::whisper_local::shadow_tests::{local_run, set_12};
+    let scratch = tempfile::tempdir().unwrap();
+    let settings = AppSettings {
+        transcription_mode: TranscriptionMode::LocalWhisper,
+        export_webvtt: false,
+        ..http(Some("en"))
+    };
+    let outcome = local_run(scratch.path(), set_12(true), true).await.outcome;
+    let env = Env::new();
+    let records = env.records();
+    env.publish(&records, &settings, None, (outcome.transcript, outcome.record_cues), None)
+        .await;
+    assert!(fs::read_dir(env.out())
+        .unwrap()
+        .all(|entry| entry.unwrap().path().extension().is_none_or(|e| e != "vtt")));
+
+    // Speakers are told apart on this computer, as the record screen does it.
+    let store = records.store().unwrap();
+    let doc = env.doc(&records);
+    let separation = store
+        .add_separation(
+            &doc.id,
+            &crate::record_store::NewSeparation {
+                method: crate::speakers::SeparationMethod::Local,
+                method_version: "test".to_string(),
+                speaker_count_hint: None,
+                turns: vec![crate::speakers::Turn {
+                    start_ms: 0,
+                    end_ms: 700_000,
+                    label: "speaker_00".to_string(),
+                }],
+            },
+        )
+        .unwrap();
+    store
+        .apply(
+            &doc.id,
+            doc.revision,
+            crate::record_store::Op::ApplySeparation {
+                separation_id: separation,
+            },
+        )
+        .unwrap();
+    let doc = env.doc(&records);
+
+    let srt = export_body(&doc, Format::Srt, false, "Speaker {n}", "").unwrap();
+    let vtt = export_body(&doc, Format::Vtt, false, "Speaker {n}", "").unwrap();
+    assert!(srt.starts_with("1\n00:00:") && srt.contains(" --> 00:"), "{srt}");
+    assert!(srt.contains("\nSpeaker 1: "), "{srt}");
+    assert!(vtt.starts_with("WEBVTT\n\n00:00:") && vtt.contains("<v Speaker 1>"), "{vtt}");
+}
+
 fn http(language: Option<&str>) -> AppSettings {
     AppSettings {
         transcription_mode: TranscriptionMode::HttpApi,
