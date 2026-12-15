@@ -424,6 +424,27 @@
     "times_hint": "Ajoute l’heure avant chaque paragraphe.",
     "times_hint_speakers": "Ajoute l’heure avant chaque paragraphe. Les noms des intervenants sont toujours copiés."
   },
+  "edit": {
+    "edit": "Modifier",
+    "edit_at": "Modifier le paragraphe à {{time}}",
+    "edit_hint": "Modifier (F2)",
+    "field": "Texte du paragraphe",
+    "save": "Enregistrer",
+    "cancel": "Annuler",
+    "keys": "Ctrl+Entrée ou Échap enregistre et ferme.",
+    "kept": "Les modifications restent dans le programme. Le fichier texte du dossier ne change pas.",
+    "saved": "Enregistré",
+    "failed": "Non enregistré. Votre texte est toujours là : appuyez sur « Enregistrer » pour réessayer.",
+    "failed_change": "La dernière modification n’a pas été enregistrée.",
+    "undo": "Annuler l’action",
+    "redo": "Rétablir",
+    "undo_keys": "Annuler l’action (Ctrl+Z)",
+    "redo_keys": "Rétablir (Ctrl+Y)",
+    "held_title": "La fenêtre n’a pas été fermée",
+    "held_text": "La modification n’a pas pu être enregistrée, la fenêtre est donc restée ouverte. Si vous la fermez de nouveau maintenant, elle sera perdue.",
+    "held_retry": "Réessayer d’enregistrer",
+    "held_keep": "Garder la fenêtre ouverte"
+  },
   "player": {
     "label": "Lecteur",
     "play": "Lire",

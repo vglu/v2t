@@ -424,6 +424,27 @@
     "times_hint": "Dodaje czas przed każdym akapitem.",
     "times_hint_speakers": "Dodaje czas przed każdym akapitem. Nazwy mówców są kopiowane zawsze."
   },
+  "edit": {
+    "edit": "Edytuj",
+    "edit_at": "Edytuj akapit od {{time}}",
+    "edit_hint": "Edytuj (F2)",
+    "field": "Tekst akapitu",
+    "save": "Zapisz",
+    "cancel": "Anuluj",
+    "keys": "Ctrl+Enter lub Esc zapisuje i zamyka.",
+    "kept": "Poprawki są przechowywane w programie. Plik tekstowy w folderze się nie zmienia.",
+    "saved": "Zapisano",
+    "failed": "Nie zapisano. Tekst nadal tu jest — naciśnij „Zapisz”, aby spróbować ponownie.",
+    "failed_change": "Ostatnia zmiana nie została zapisana.",
+    "undo": "Cofnij",
+    "redo": "Ponów",
+    "undo_keys": "Cofnij (Ctrl+Z)",
+    "redo_keys": "Ponów (Ctrl+Y)",
+    "held_title": "Okno nie zostało zamknięte",
+    "held_text": "Nie udało się zapisać zmiany, dlatego okno pozostało otwarte. Jeśli teraz zamkniesz je ponownie, zmiana przepadnie.",
+    "held_retry": "Spróbuj zapisać ponownie",
+    "held_keep": "Zostaw okno otwarte"
+  },
   "player": {
     "label": "Odtwarzacz",
     "play": "Odtwórz",

@@ -556,3 +556,260 @@ fn clipboard_text_of_a_record_without_speakers_has_no_labels_and_uses_names_wher
         Err(StoreError::NotFound)
     );
 }
+
+// --- Card 154: editing the text, undo and redo. ---
+
+fn set_texts(texts: &[(i64, &str)]) -> Op {
+    Op::SetTexts {
+        texts: texts
+            .iter()
+            .map(|(phrase_id, text)| PhraseText { phrase_id: *phrase_id, text: text.to_string() })
+            .collect(),
+    }
+}
+
+fn three_phrases() -> Vec<RecordCue> {
+    vec![
+        speech(0, 1_000, "Helo there.", None),
+        speech(1_200, 2_000, "How are you?", None),
+        speech(2_100, 3_000, "Fine.", None),
+    ]
+}
+
+fn texts(doc: &RecordDoc) -> Vec<&str> {
+    doc.phrases.iter().map(|p| p.text.as_str()).collect()
+}
+
+fn times(doc: &RecordDoc) -> Vec<(Option<u64>, Option<u64>)> {
+    doc.phrases.iter().map(|p| (p.start_ms, p.end_ms)).collect()
+}
+
+/// Every file under `dir` with its bytes, but not the database.
+fn files_of(dir: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+    let mut out = std::collections::BTreeMap::new();
+    let mut left = vec![dir.to_path_buf()];
+    while let Some(folder) = left.pop() {
+        for entry in fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                left.push(path);
+            } else if !path.to_string_lossy().contains("v2t-records.db") {
+                out.insert(path.clone(), fs::read(path).unwrap());
+            }
+        }
+    }
+    out
+}
+
+fn edited(env: &Env, store: &RecordStore, cues: Vec<RecordCue>) -> String {
+    store.create_from_job(record("A", &env.txt("a.txt"), cues)).unwrap()
+}
+
+#[test]
+fn an_edit_keeps_the_times_survives_a_new_store_and_writes_no_file() {
+    let env = Env::new();
+    let store = env.store();
+    let id = edited(&env, &store, three_phrases());
+    let audio = env.dir.path().join("made.m4a");
+    fs::write(&audio, b"sound").unwrap();
+    store.attach_audio(&id, &audio).unwrap();
+    let before = store.read(&id).unwrap();
+    assert!(!before.can_undo && !before.can_redo);
+    let files = files_of(env.dir.path());
+
+    assert_eq!(store.apply(&id, 0, set_texts(&[(1, "Hello there.")])), Ok(1));
+    drop(store);
+    let after = env.store().read(&id).unwrap();
+
+    assert_eq!(texts(&after), vec!["Hello there.", "How are you?", "Fine."]);
+    assert_eq!(times(&after), times(&before));
+    assert_eq!(after.revision, 1);
+    assert!(after.can_undo && !after.can_redo);
+    assert_eq!(files_of(env.dir.path()), files);
+}
+
+#[test]
+fn undo_returns_the_original_and_a_new_edit_drops_what_could_be_redone() {
+    let env = Env::new();
+    let store = env.store();
+    let id = edited(&env, &store, three_phrases());
+    let original = store.read(&id).unwrap();
+    store.apply(&id, 0, set_texts(&[(1, "Hello there.")])).unwrap();
+    store.apply(&id, 1, set_texts(&[(2, "How are we?"), (3, "Good.")])).unwrap();
+    store.apply(&id, 2, set_texts(&[(1, "Hello, there.")])).unwrap();
+
+    // Undo and redo change the revision too.
+    assert_eq!(store.undo(&id), Ok(4));
+    assert_eq!(store.undo(&id), Ok(5));
+    assert_eq!(store.undo(&id), Ok(6));
+    let back = store.read(&id).unwrap();
+    assert_eq!(back.phrases, original.phrases);
+    assert!(!back.can_undo && back.can_redo);
+    // Nothing left to undo: nothing changes.
+    assert_eq!(store.undo(&id), Ok(6));
+
+    assert_eq!(store.redo(&id), Ok(7));
+    assert_eq!(store.read(&id).unwrap().phrases[0].text, "Hello there.");
+    store.apply(&id, 7, set_texts(&[(3, "Well.")])).unwrap();
+    let doc = store.read(&id).unwrap();
+    assert!(doc.can_undo && !doc.can_redo);
+    assert_eq!(store.redo(&id), Ok(8));
+    assert_eq!(env.count("ops"), 2);
+}
+
+#[test]
+fn an_edit_on_a_stale_revision_is_refused_and_changes_nothing() {
+    let env = Env::new();
+    let store = env.store();
+    let id = edited(&env, &store, three_phrases());
+    store.apply(&id, 0, set_texts(&[(1, "Hello there.")])).unwrap();
+    let before = store.read(&id).unwrap();
+
+    let refused = store.apply(&id, 0, set_texts(&[(2, "Lost.")])).unwrap_err();
+
+    assert_eq!(refused, StoreError::Conflict);
+    assert!(refused.to_string().starts_with("record-revision-conflict"));
+    assert_eq!(store.read(&id).unwrap(), before);
+    assert_eq!(env.count("ops"), 1);
+}
+
+#[test]
+fn undo_redo_undo_gives_the_same_document_and_the_log_does_not_grow() {
+    let env = Env::new();
+    let store = env.store();
+    let id = edited(&env, &store, three_phrases());
+    store.apply(&id, 0, set_texts(&[(1, "Hello there.")])).unwrap();
+    store.undo(&id).unwrap();
+    let first = store.read(&id).unwrap();
+    store.redo(&id).unwrap();
+    store.undo(&id).unwrap();
+    let again = store.read(&id).unwrap();
+
+    assert_eq!(again.phrases, first.phrases);
+    assert_eq!(env.count("ops"), 1);
+    // The stack outlives the process.
+    drop(store);
+    let store = env.store();
+    store.redo(&id).unwrap();
+    assert_eq!(store.read(&id).unwrap().phrases[0].text, "Hello there.");
+}
+
+#[test]
+fn an_edit_that_changes_nothing_is_not_logged_and_a_wrong_one_is_refused() {
+    let env = Env::new();
+    let store = env.store();
+    let mut cues = three_phrases();
+    cues.push(lost(3_000, 4_000));
+    let id = edited(&env, &store, cues);
+    let before = store.read(&id).unwrap();
+
+    assert_eq!(store.apply(&id, 0, set_texts(&[(1, "Helo there.")])), Ok(0));
+    for op in [
+        set_texts(&[(99, "x")]),
+        // A span that was not recognised is data.
+        set_texts(&[(4, "x")]),
+        // All or nothing.
+        set_texts(&[(1, "Changed."), (99, "x")]),
+        Op::JoinPhrases { a: 1, b: 3 },
+        Op::JoinPhrases { a: 3, b: 4 },
+        Op::SplitPhrase { phrase_id: 1, at_char: 0 },
+        Op::SplitPhrase { phrase_id: 1, at_char: 100 },
+        Op::SplitPhrase { phrase_id: 4, at_char: 1 },
+    ] {
+        assert!(matches!(store.apply(&id, 0, op), Err(StoreError::Invalid(_))));
+    }
+    assert_eq!(store.read(&id).unwrap(), before);
+    assert_eq!(env.count("ops"), 0);
+    assert_eq!(store.apply("nothing", 0, set_texts(&[(1, "x")])), Err(StoreError::NotFound));
+    assert_eq!(store.undo("nothing"), Err(StoreError::NotFound));
+}
+
+#[test]
+fn a_split_takes_the_word_time_only_while_the_phrase_is_as_recognised() {
+    let env = Env::new();
+    let store = env.store();
+    let mut new = record(
+        "A",
+        &env.txt("a.txt"),
+        vec![speech(0, 2_000, "Hello there.", None), speech(3_000, 4_000, "abcd efgh", None)],
+    );
+    new.words = vec![vec![(0, 400, "Hello".into()), (900, 2_000, "there.".into())], Vec::new()];
+    let id = store.create_from_job(new).unwrap();
+    let before = store.read(&id).unwrap();
+
+    // By words: the second part starts where its first word does.
+    store.apply(&id, 0, Op::SplitPhrase { phrase_id: 1, at_char: 6 }).unwrap();
+    let split = store.read(&id).unwrap();
+    assert_eq!(texts(&split), vec!["Hello", "there.", "abcd efgh"]);
+    assert_eq!(times(&split)[..2], [(Some(0), Some(900)), (Some(900), Some(2_000))]);
+    assert_eq!(split.phrases[1].id, 3);
+
+    // No words: by the share of the characters, and marked.
+    store.apply(&id, 1, Op::SplitPhrase { phrase_id: 2, at_char: 4 }).unwrap();
+    let halves = store.read(&id).unwrap();
+    assert_eq!(texts(&halves)[2..], ["abcd", "efgh"]);
+    assert_eq!(times(&halves)[2..], [(Some(3_000), Some(3_500)), (Some(3_500), Some(4_000))]);
+    let approx: i64 = env
+        .sql()
+        .query_row("SELECT SUM(time_approx) FROM phrases", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(approx, 2);
+
+    store.undo(&id).unwrap();
+    store.undo(&id).unwrap();
+    assert_eq!(store.read(&id).unwrap().phrases, before.phrases);
+    store.redo(&id).unwrap();
+    assert_eq!(store.read(&id).unwrap().phrases, split.phrases);
+    // A number once given is not given to another phrase.
+    let revision = store.read(&id).unwrap().revision;
+    store.apply(&id, revision, Op::SplitPhrase { phrase_id: 2, at_char: 2 }).unwrap();
+    assert!(store.read(&id).unwrap().phrases.iter().all(|p| p.id != 4));
+
+}
+
+#[test]
+fn a_split_of_an_edited_phrase_goes_by_the_characters() {
+    let env = Env::new();
+    let store = env.store();
+    let mut new = record("A", &env.txt("a.txt"), vec![speech(0, 1_200, "Helo there.", None)]);
+    new.words = vec![vec![(0, 400, "Helo".into()), (900, 1_200, "there.".into())]];
+    let id = store.create_from_job(new).unwrap();
+    store.apply(&id, 0, set_texts(&[(1, "Hello there.")])).unwrap();
+
+    store.apply(&id, 1, Op::SplitPhrase { phrase_id: 1, at_char: 6 }).unwrap();
+
+    let doc = store.read(&id).unwrap();
+    // 5 of the 11 letters stand before the place.
+    assert_eq!(times(&doc), vec![(Some(0), Some(545)), (Some(545), Some(1_200))]);
+}
+
+#[test]
+fn joined_neighbours_are_one_phrase_until_undone() {
+    let env = Env::new();
+    let store = env.store();
+    let id = edited(&env, &store, three_phrases());
+    let before = store.read(&id).unwrap();
+
+    store.apply(&id, 0, Op::JoinPhrases { a: 1, b: 2 }).unwrap();
+    let joined = store.read(&id).unwrap();
+    assert_eq!(texts(&joined), vec!["Helo there. How are you?", "Fine."]);
+    assert_eq!(times(&joined)[0], (Some(0), Some(2_000)));
+    let sources: String = env
+        .sql()
+        .query_row("SELECT sources FROM phrases WHERE id = 1", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(sources.matches('[').count(), 3);
+
+    store.undo(&id).unwrap();
+    assert_eq!(store.read(&id).unwrap().phrases, before.phrases);
+}
+
+#[test]
+fn an_emptied_phrase_leaves_no_hole_in_the_copied_text() {
+    let env = Env::new();
+    let store = env.store();
+    let id = edited(&env, &store, three_phrases());
+    store.apply(&id, 0, set_texts(&[(2, "")])).unwrap();
+
+    assert_eq!(store.clipboard_text(&id, false, "Speaker {n}", "lost").unwrap(), "Helo there. Fine.");
+}

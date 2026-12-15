@@ -29,6 +29,10 @@ export type RecordDoc = {
   madeBy: string;
   hasTimes: boolean;
   durationMs: number | null;
+  /** +1 with every change of the text, undo and redo included. */
+  revision?: number;
+  canUndo?: boolean;
+  canRedo?: boolean;
   /** Size of the saved audio copy; `null` when the record keeps none. */
   audioBytes?: number | null;
   speakers: RecordSpeaker[];
@@ -48,9 +52,42 @@ const call = async <T>(command: string, args: Record<string, unknown>) => {
   return invoke<T>(command, args);
 };
 
+/** Set by the editing of records (card 154), which loads with the text: a
+ * record is read only after what was typed into it is stored. */
+export const editing = {
+  settle: (): Promise<unknown> => Promise.resolve(),
+  /** `null`: all typed into the record is stored. Else stores it now; `false`
+   * when it could not be. */
+  store: (_recordId: string): Promise<boolean> | null => null,
+};
+
+/** A close that was held because typed text could not be saved. */
+export type HeldClose = {
+  edits: { title: string; text: string }[];
+  retry(): void;
+  keep(): void;
+};
+
+let held: HeldClose | null = null;
+const heldListeners = new Set<() => void>();
+export const heldClose = {
+  get: () => held,
+  set(next: HeldClose | null) {
+    held = next;
+    for (const listener of [...heldListeners]) listener();
+  },
+  subscribe(listener: () => void) {
+    heldListeners.add(listener);
+    return () => {
+      heldListeners.delete(listener);
+    };
+  },
+};
+
 /** The record of the text a queue row shows, if it has one. Never fails. */
 export async function findRecord(itemId: string, path: string): Promise<FoundRecord> {
   try {
+    await editing.settle();
     // The file decides; the track only stands in when the path is not found.
     const recordId = await call<unknown>("open_record_for_item", { itemId, track: 1, path });
     if (typeof recordId !== "string") return { doc: null };

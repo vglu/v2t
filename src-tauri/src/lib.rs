@@ -148,7 +148,7 @@ use api_server::ApiServerSupervisor;
 use cancel_registry::JobCancelRegistry;
 use record_store::{RecordDoc, RecordStore, RecordSummary, Records, StoreError};
 use std::sync::Arc;
-use close_guard::{CloseAction, CloseEvent, CloseGuard};
+use close_guard::{CloseAction, CloseEvent, CloseGuard, EditsGuard, Hold, Release};
 use net_pacing::HostGate;
 use job::{AcquiredArtifact, AcquireOutcome, BrowserTrackInfo, ProcessQueueItemResult};
 use progress::{SinkHandle, TauriSink};
@@ -381,6 +381,62 @@ fn close_question_shown(guard: tauri::State<'_, CloseGuard>) {
 #[tauri::command]
 fn close_question_stay(guard: tauri::State<'_, CloseGuard>) {
     guard.on(CloseEvent::Answered);
+}
+
+/// Card 154: text typed into a record is not saved yet, or is again.
+#[tauri::command]
+fn record_edits_pending(edits: tauri::State<'_, EditsGuard>, pending: bool) {
+    edits.set_pending(pending);
+}
+
+/// Card 154: what was typed is saved before the window closes or the app
+/// exits. `true`: hold it, the page is saving.
+fn hold_for_edits(app: &tauri::AppHandle, ask: impl FnOnce(&EditsGuard) -> Hold) -> bool {
+    // Without the window there is no page to ask.
+    let Some(window) = app.get_webview_window("main") else {
+        return false;
+    };
+    let edits = app.state::<EditsGuard>();
+    match ask(&edits) {
+        Hold::Pass => false,
+        Hold::Wait => true,
+        Hold::Start(hold) => {
+            if window.emit("flush-edits", ()).is_err() {
+                edits.set_pending(false);
+                edits.on_silence(hold);
+                return false;
+            }
+            let app = app.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(close_guard::PAGE_SILENCE);
+                let release = app.state::<EditsGuard>().on_silence(hold);
+                release_edits(&app, release);
+            });
+            true
+        }
+    }
+}
+
+/// The wait for the page is over.
+fn release_edits(app: &tauri::AppHandle, release: Release) {
+    match release {
+        Release::Stay => {}
+        Release::Exit(code) => app.exit(code),
+        Release::Close => {
+            if let Some(window) = app.get_webview_window("main") {
+                if let Err(e) = window.close() {
+                    session_log::try_append(app, None, "close", &format!("close failed: {e}"));
+                }
+            }
+        }
+    }
+}
+
+/// The page has tried to save what was typed before the window closes.
+#[tauri::command]
+fn record_edits_flushed(app: tauri::AppHandle, edits: tauri::State<'_, EditsGuard>, saved: bool) {
+    let release = edits.on_saved(saved);
+    release_edits(&app, release);
 }
 
 /// Stage A command: source URL/file → AcquireOutcome (wav artifact or fast-path result).
@@ -887,6 +943,37 @@ async fn delete_record_audio(
     with_records(records.inner().clone(), move |store| store.delete_audio(&record_id)).await
 }
 
+/// One change of a record's text (card 154), made on the revision the page
+/// read. No file of the result folder is touched.
+#[tauri::command]
+async fn apply_record_op(
+    records: tauri::State<'_, Arc<Records>>,
+    record_id: String,
+    base_revision: i64,
+    op: record_store::Op,
+) -> Result<i64, String> {
+    with_records(records.inner().clone(), move |store| {
+        store.apply(&record_id, base_revision, op)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn undo_record(
+    records: tauri::State<'_, Arc<Records>>,
+    record_id: String,
+) -> Result<i64, String> {
+    with_records(records.inner().clone(), move |store| store.undo(&record_id)).await
+}
+
+#[tauri::command]
+async fn redo_record(
+    records: tauri::State<'_, Arc<Records>>,
+    record_id: String,
+) -> Result<i64, String> {
+    with_records(records.inner().clone(), move |store| store.redo(&record_id)).await
+}
+
 /// The file the player of a record may open (see `record_media`); it is allowed
 /// to the asset protocol here, on each call. No path comes from the window.
 #[tauri::command]
@@ -1119,9 +1206,40 @@ pub fn run() {
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
         focus_main_window(app);
     }));
+    // Cmd+Q of the default menu is AppKit's `terminate:`, which passes by
+    // `ExitRequested`: an item of our own asks to exit, so typed text is saved.
+    let builder = if cfg!(target_os = "macos") {
+        builder
+            .menu(|app| {
+                let menu = tauri::menu::Menu::default(app)?;
+                let first = menu.items()?.into_iter().next();
+                if let Some(own) = first.as_ref().and_then(|item| item.as_submenu()) {
+                    // Its last item is the predefined "Quit".
+                    if let Some(last) = own.items()?.len().checked_sub(1) {
+                        own.remove_at(last)?;
+                    }
+                    own.append(&tauri::menu::MenuItem::with_id(
+                        app,
+                        "quit",
+                        format!("Quit {}", app.package_info().name),
+                        true,
+                        Some("CmdOrCtrl+Q"),
+                    )?)?;
+                }
+                Ok(menu)
+            })
+            .on_menu_event(|app, event| {
+                if event.id() == "quit" {
+                    app.exit(0);
+                }
+            })
+    } else {
+        builder
+    };
     builder
         .manage(JobCancelRegistry::default())
         .manage(CloseGuard::default())
+        .manage(EditsGuard::default())
         .manage(CancellationToken::new())
         .manage(components::BusyRegistry::default())
         .manage(components::Operations::default())
@@ -1201,6 +1319,11 @@ pub fn run() {
             if window.label() != "main" {
                 return;
             }
+            // Card 154: what was typed is saved before anything else.
+            if hold_for_edits(window.app_handle(), EditsGuard::on_close) {
+                api.prevent_close();
+                return;
+            }
             let has_work = window.state::<JobCancelRegistry>().has_work();
             let guard = window.state::<CloseGuard>();
             match guard.on(CloseEvent::CloseRequested { has_work }) {
@@ -1273,6 +1396,11 @@ pub fn run() {
             read_record,
             record_clipboard_text,
             delete_record_audio,
+            apply_record_op,
+            undo_record,
+            redo_record,
+            record_edits_pending,
+            record_edits_flushed,
             make_playback_copy,
             cancel_playback_copy,
             locate_record_media,
@@ -1308,7 +1436,15 @@ pub fn run() {
             std::process::exit(1);
         })
         .run(|app_handle, event| {
-            if let tauri::RunEvent::ExitRequested { .. } = event {
+            if let tauri::RunEvent::ExitRequested { code, api, .. } = event {
+                // Card 154: an exit without a close of the window saves too.
+                // A restart cannot be held back.
+                if code != Some(tauri::RESTART_EXIT_CODE)
+                    && hold_for_edits(app_handle, |edits| edits.on_exit(code.unwrap_or(0)))
+                {
+                    api.prevent_exit();
+                    return;
+                }
                 app_handle.state::<CancellationToken>().cancel();
                 // Not before ffmpeg of a playback copy is dead.
                 record_playback::wait_idle(std::time::Duration::from_secs(5));

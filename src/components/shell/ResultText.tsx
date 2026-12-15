@@ -13,6 +13,7 @@ import type { Media } from "./RecordTranscript";
 import {
   cancelPlaybackCopy,
   deleteRecordAudio,
+  editing,
   fileSize,
   findRecord,
   type FoundRecord,
@@ -447,11 +448,16 @@ export function ResultText({
     if (record) onRecord?.(record);
   }, [record, onRecord]);
 
+  // The text of the record was changed on this screen.
+  const changed = useCallback((doc: RecordDoc) => {
+    setFound((before) => (before?.doc?.id === doc.id ? { ...before, doc } : before));
+  }, []);
+
   // Read ahead: the clipboard is only open while the click is being handled.
   const speakerLabel = t("transcript.speaker", { n: "{n}" });
   const lostLabel = t("transcript.lost", { from: "{from}", to: "{to}" });
   const wantedCopy = record
-    ? JSON.stringify([record.id, stamps, speakerLabel, lostLabel, again])
+    ? JSON.stringify([record.id, record.revision, stamps, speakerLabel, lostLabel, again])
     : undefined;
   useEffect(() => {
     if (!record || !wantedCopy) return;
@@ -500,6 +506,41 @@ export function ResultText({
       () => setCopied("copied"),
       () => setCopied("copy_failed"),
     );
+  }
+
+  /** The text is not ready: the clipboard is taken now and filled when it is. */
+  function copyWhenReady(words: () => Promise<string>) {
+    setCopied(null);
+    new Promise<void>((resolve) => {
+      const ready = words();
+      resolve(
+        typeof ClipboardItem === "undefined"
+          ? ready.then((text) => navigator.clipboard.writeText(text))
+          : navigator.clipboard.write([
+              new ClipboardItem({
+                "text/plain": ready.then((text) => new Blob([text], { type: "text/plain" })),
+              }),
+            ]),
+      );
+    }).then(
+      () => setCopied("copied"),
+      () => setCopied("copy_failed"),
+    );
+  }
+
+  /** A change of the text goes into the copy, also one typed a moment ago. */
+  function copyRecord(recordId: string) {
+    const stored = editing.store(recordId);
+    if (!stored && made && made.of === wantedCopy) {
+      copy(made.text);
+      return;
+    }
+    copyWhenReady(async () => {
+      if (stored && !(await stored)) throw new Error("not saved");
+      const words = await recordClipboardText(recordId, stamps, speakerLabel, lostLabel);
+      if (words === null) throw new Error("no text");
+      return words;
+    });
   }
 
   function chooseStamps(next: boolean) {
@@ -567,9 +608,9 @@ export function ResultText({
           <button
             type="button"
             className={main ? "primary result-copy" : "result-copy"}
-            disabled={record ? made?.of !== wantedCopy : found === undefined || text === undefined}
+            disabled={record ? !made : found === undefined || text === undefined}
             onClick={() => {
-              if (record) copy(made?.text ?? null);
+              if (record) copyRecord(record.id);
               else if (text !== undefined) copy(text);
             }}
           >
@@ -722,6 +763,7 @@ export function ResultText({
           <RecordTranscript
             key={record.id}
             doc={record}
+            onChange={changed}
             jump={jump}
             toolsSlot={findSlot}
             media={sound.media}
@@ -737,6 +779,7 @@ export function ResultText({
       <p className="record-note">
         {t("record.saved_as")} <span className="record-path">{plainPath(path)}</span>
       </p>
+      {record?.revision ? <p className="record-note">{t("edit.kept")}</p> : null}
       {/* Last, so that it stays at the foot of the view over the whole text. */}
       <div ref={setPlayerSlot} className="result-player" />
     </div>

@@ -2,7 +2,8 @@
  * The text of a stored record (card 146): paragraphs with times and speakers,
  * only the part near the view on the page and its own search. Beside it the
  * left column: the video and who spoke when. The player (card 151) marks the
- * phrase heard, follows it, and plays what is pressed.
+ * phrase heard, follows it, and plays what is pressed. A press listens; "Edit"
+ * or F2 types into a paragraph (card 154).
  */
 import {
   Fragment,
@@ -10,6 +11,7 @@ import {
   memo,
   type MouseEvent,
   type ReactNode,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -29,8 +31,11 @@ import {
   type Match,
   readingRanges,
 } from "../../lib/record/layout";
+import { editorFor, leaveEditor } from "../../lib/record/edits";
+import { historyKey } from "../../lib/record/historyKey";
 import { createPlayer, type Player } from "../../lib/record/player";
 import type { RecordDoc } from "../../lib/record/record";
+import { EditField } from "./EditField";
 import { PlayerControls, usePlayerKeys } from "./Player";
 import type { Jump } from "./ResultText";
 import "./RecordTranscript.css";
@@ -101,19 +106,30 @@ type ParagraphProps = {
   current: Match | undefined;
   /** The time of the summary that points here. */
   at: boolean;
+  /** Types into this paragraph; `undefined`: there is nothing to type into. */
+  onEdit: ((block: number) => void) | undefined;
+  /** The field that stands instead of the speech. */
+  field: ReactNode;
+  /** Its change was the last one stored. */
+  saved: boolean;
 };
 
 const Paragraph = memo(function Paragraph(props: ParagraphProps) {
   const { player, playable, block, speaker, tone, found, current, at } = props;
+  const { onEdit, field, saved } = props;
   const { t } = useTranslation("shell");
   // Only the paragraph that holds the phrase heard, or held it, redraws.
   const now = useSyncExternalStore(player.subscribe, () => {
     const id = player.phrase();
     return block.spans.some(({ phrase }) => phrase.id === id) ? id : null;
   });
+  // The field holds the speech; a span that was not recognised stays as it is.
+  const shown = field
+    ? block.spans.filter(({ phrase }) => phrase.kind !== "speech")
+    : block.spans;
   // A run of speech is one paragraph of text; a lost span has a line of its own.
   const runs: Block["spans"][] = [];
-  for (const span of block.spans) {
+  for (const span of shown) {
     const run = runs[runs.length - 1];
     if (run && span.phrase.kind === "speech" && run[0].phrase.kind === "speech") run.push(span);
     else runs.push([span]);
@@ -122,7 +138,7 @@ const Paragraph = memo(function Paragraph(props: ParagraphProps) {
   return (
     <div
       className={["rt-para", at && "rt-at", now !== null && "rt-live"].filter(Boolean).join(" ")}
-      tabIndex={at ? -1 : undefined}
+      tabIndex={0}
       data-block={block.id}
     >
       <div className="rt-who">
@@ -138,10 +154,30 @@ const Paragraph = memo(function Paragraph(props: ParagraphProps) {
           <span className="rt-time">[{clock(start)}]</span>
         )}
         {speaker ? <strong className={`rt-tone-${tone}`}>{speaker}</strong> : null}
+        {saved ? (
+          <span className="rt-saved">
+            <span aria-hidden="true">✓ </span>
+            {t("edit.saved")}
+          </span>
+        ) : null}
+        {onEdit && !field ? (
+          <button
+            type="button"
+            className="rt-edit"
+            title={t("edit.edit_hint")}
+            aria-label={
+              start === null ? t("edit.edit") : t("edit.edit_at", { time: clock(start) })
+            }
+            onClick={() => onEdit(block.id)}
+          >
+            {t("edit.edit")}
+          </button>
+        ) : null}
       </div>
+      {field}
       {/* A text without times is a paragraph of the file: its lines are kept. */}
       {start === null
-        ? block.spans.flatMap(({ phrase, from }) =>
+        ? shown.flatMap(({ phrase, from }) =>
             readingRanges(phrase.text).map(([a, b]) => (
               <p key={`${phrase.id}:${a}`}>
                 {found
@@ -224,6 +260,8 @@ function scrollerOf(element: HTMLElement | null) {
 
 type Props = {
   doc: RecordDoc;
+  /** Told the record as it is after a change of its text. */
+  onChange?: (doc: RecordDoc) => void;
   jump?: Jump;
   /** The bar the search goes into; `null` until it is on the page. Without the
    * prop the search stands above the text. */
@@ -235,8 +273,20 @@ type Props = {
   onMediaError?: () => void;
 };
 
-export function RecordTranscript({ doc, jump, toolsSlot, media, playerSlot, onMediaError }: Props) {
+export function RecordTranscript(props: Props) {
+  const { jump, toolsSlot, media, playerSlot, onMediaError, onChange } = props;
   const { t } = useTranslation("shell");
+  const [editor] = useState(() => editorFor(props.doc));
+  const edit = useSyncExternalStore(editor.subscribe, editor.snapshot);
+  const { doc, session } = edit;
+  useEffect(() => editor.adopt(props.doc), [editor, props.doc]);
+  useEffect(() => () => leaveEditor(editor), [editor]);
+  const changed = useRef(props.doc);
+  useEffect(() => {
+    if (doc === changed.current) return;
+    changed.current = doc;
+    if (doc !== props.doc) onChange?.(doc);
+  }, [doc, props.doc, onChange]);
   // A span that was not recognised reads in the window's words, also to the search.
   const all = useMemo(
     () =>
@@ -272,6 +322,7 @@ export function RecordTranscript({ doc, jump, toolsSlot, media, playerSlot, onMe
   const [step, setStep] = useState({ at: 0, turn: 0 });
   const current: Match | undefined = matches[step.at];
   const jumped = useMemo(() => (jump ? blockAtTime(all, jump.time) : -1), [all, jump]);
+  const editing = session ? all.findIndex((block) => block.id === session.block) : -1;
 
   const [player] = useState(() => createPlayer(doc.phrases));
   const timed = useMemo(() => doc.phrases.some((phrase) => phrase.startMs !== null), [doc]);
@@ -368,9 +419,12 @@ export function RecordTranscript({ doc, jump, toolsSlot, media, playerSlot, onMe
   }, [chunks, width]);
 
   // The place asked for is drawn in the same render, then brought into view.
-  const wanted = [current?.block, jumped >= 0 ? jumped : undefined, spot?.block].flatMap((block) =>
-    block === undefined ? [] : [Math.floor(block / CHUNK)],
-  );
+  const wanted = [
+    current?.block,
+    jumped >= 0 ? jumped : undefined,
+    spot?.block,
+    editing >= 0 ? editing : undefined,
+  ].flatMap((block) => (block === undefined ? [] : [Math.floor(block / CHUNK)]));
   useLayoutEffect(() => {
     scroller.current?.querySelector("mark.cur")?.scrollIntoView?.({ block: "center" });
   }, [matches, step]);
@@ -446,7 +500,64 @@ export function RecordTranscript({ doc, jump, toolsSlot, media, playerSlot, onMe
     if (event.detail <= 1) hadSelection.current = Boolean(window.getSelection()?.toString());
   }
 
+  // Typing: the view stays with the field, the sound waits.
+  const startEdit = useCallback(
+    (id: number) => {
+      window.clearTimeout(waiting.current);
+      const block = all.find((own) => own.id === id);
+      if (!block) return;
+      if (player.playing()) player.toggle();
+      setFollow(false);
+      void editor.open(id, block.paragraph.phraseIds);
+    },
+    [all, player, editor],
+  );
+  // The keyboard goes back to the paragraph; the view is where it was.
+  function doneEditing(id: number) {
+    scroller.current
+      ?.querySelector<HTMLElement>(`[data-block="${id}"]`)
+      ?.focus({ preventScroll: true });
+  }
+
+  function onParagraphKey(event: KeyboardEvent<HTMLDivElement>) {
+    const own = event.target as HTMLElement;
+    if (!own.dataset.block || event.ctrlKey || event.altKey || event.metaKey) return;
+    const block = all.find((b) => b.id === Number(own.dataset.block));
+    if (!block) return;
+    if (event.key === "F2" && block.spans.some(({ phrase }) => phrase.kind === "speech")) {
+      event.preventDefault();
+      startEdit(block.id);
+    } else if (event.key === "Enter" && playable) {
+      const { id, startMs } = block.spans[0].phrase;
+      if (startMs === null) return;
+      event.preventDefault();
+      playFrom(blockOf.get(id)!, id, startMs);
+    }
+  }
+
+  // Ctrl+Z and Ctrl+Y outside a field; a field keeps its own.
+  useEffect(() => {
+    function onKey(event: globalThis.KeyboardEvent) {
+      const walk = historyKey(event);
+      if (event.defaultPrevented || !walk) return;
+      const target = event.target instanceof Element ? event.target : document.body;
+      if (target.closest("input, textarea, select, [contenteditable='true']")) return;
+      if (document.querySelector('[data-view="settings"], [aria-modal="true"]')) return;
+      // A text that is out of sight (another tab) is not changed by a key.
+      if (root.current?.closest("[hidden]")) return;
+      const again = walk === "redo";
+      const now = editor.snapshot().doc;
+      if (!(again ? now.canRedo : now.canUndo)) return;
+      event.preventDefault();
+      void (again ? editor.redo() : editor.undo());
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [editor]);
+
   function onTextClick(event: MouseEvent<HTMLDivElement>) {
+    // The field and the buttons of editing are not the text to listen to.
+    if ((event.target as Element).closest(".rt-editor, .rt-edit")) return;
     if (!playable) return;
     window.clearTimeout(waiting.current);
     // The second press of a double click selects a word; a first one that was
@@ -617,6 +728,31 @@ export function RecordTranscript({ doc, jump, toolsSlot, media, playerSlot, onMe
           </button>
         </>
       ) : null}
+      {doc.canUndo || doc.canRedo ? (
+        <>
+          {/* Signs, as the player's buttons: the bar must stay low at 800×600. */}
+          <button
+            type="button"
+            className="rt-history"
+            title={t("edit.undo_keys")}
+            aria-label={t("edit.undo")}
+            disabled={!doc.canUndo}
+            onClick={() => void editor.undo()}
+          >
+            <span aria-hidden="true">↶</span>
+          </button>
+          <button
+            type="button"
+            className="rt-history"
+            title={t("edit.redo_keys")}
+            aria-label={t("edit.redo")}
+            disabled={!doc.canRedo}
+            onClick={() => void editor.redo()}
+          >
+            <span aria-hidden="true">↷</span>
+          </button>
+        </>
+      ) : null}
       {panel || video ? (
         <button
           type="button"
@@ -640,6 +776,14 @@ export function RecordTranscript({ doc, jump, toolsSlot, media, playerSlot, onMe
       {jump && jumped < 0 ? (
         <p className="record-note record-partial" role="status">
           {t("result.place_not_found")}
+        </p>
+      ) : null}
+      <p className="sr-only" role="status">
+        {edit.saved === null ? "" : t("edit.saved")}
+      </p>
+      {edit.failed && !session ? (
+        <p className="record-note record-partial" role="alert">
+          {t("edit.failed_change")}
         </p>
       ) : null}
       <div className="rt-body">
@@ -714,6 +858,7 @@ export function RecordTranscript({ doc, jump, toolsSlot, media, playerSlot, onMe
           ref={scroller}
           className={playable ? "rt-text rt-text--playable" : "rt-text"}
           onClick={onTextClick}
+          onKeyDown={onParagraphKey}
           onMouseDown={onTextMouseDown}
           data-testid="result-text"
           role="region"
@@ -745,6 +890,17 @@ export function RecordTranscript({ doc, jump, toolsSlot, media, playerSlot, onMe
                           found={byBlock.get(index)}
                           current={current?.block === index ? current : undefined}
                           at={index === jumped}
+                          onEdit={
+                            block.spans.some(({ phrase }) => phrase.kind === "speech")
+                              ? startEdit
+                              : undefined
+                          }
+                          field={
+                            index === editing ? (
+                              <EditField editor={editor} onDone={() => doneEditing(block.id)} />
+                            ) : null
+                          }
+                          saved={block.id === edit.saved}
                         />
                       );
                     })

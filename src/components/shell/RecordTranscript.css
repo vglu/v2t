@@ -31,6 +31,11 @@
   margin-left: auto;
 }
 
+.rt-history {
+  min-width: 40px;
+  padding-inline: var(--space-2);
+}
+
 .rt-body {
   display: flex;
   flex-direction: column;
@@ -308,6 +313,69 @@
   border-radius: 3px;
   background: var(--mark);
   color: var(--on-mark);
+}
+
+/* Card 154: typing into a paragraph. "Edit" shows where the pointer, the
+   focus or the sound is; it is in the tab order from there on. */
+.rt-para button.rt-edit {
+  min-height: 0;
+  margin-left: auto;
+  padding: 0 var(--space-2);
+  font: inherit;
+  visibility: hidden;
+}
+
+.rt-para:hover button.rt-edit,
+.rt-para:focus-within button.rt-edit,
+.rt-para.rt-live button.rt-edit {
+  visibility: visible;
+}
+
+/* A screen without a pointer has nothing to hover. */
+@media (hover: none) {
+  .rt-para button.rt-edit {
+    visibility: visible;
+  }
+}
+
+.rt-saved {
+  font-weight: 700;
+  color: var(--ok);
+}
+
+/* Brought into view whole when it opens: under neither bar. */
+.rt-editor {
+  scroll-margin-top: var(--result-bar);
+  scroll-margin-bottom: 72px;
+}
+
+.rt-editor textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 3.6em;
+  padding: var(--space-1) var(--space-2);
+  border: 2px solid var(--accent);
+  border-radius: var(--r-s);
+  background: var(--sheet);
+  color: var(--ink);
+  font: inherit;
+  resize: none;
+  scroll-margin-top: var(--result-bar);
+  scroll-margin-bottom: 72px;
+}
+
+.rt-edit-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+}
+
+.rt-edit-note {
+  flex: 1 1 200px;
+  font: 12.5px / 1.35 var(--ui);
+  color: var(--muted);
 }
 
 /* Wide enough for the column beside the text. */
