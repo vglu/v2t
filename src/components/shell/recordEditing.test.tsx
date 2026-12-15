@@ -346,6 +346,49 @@ describe("editing the text of a record", () => {
     expect(field().value).toBe("Hello there. How are you?");
   });
 
+  /** What the browser does: the value changes, the caret stands after what came. */
+  const input = (value: string, caret: number, inputType = "insertText") =>
+    fireEvent.input(field(), {
+      target: { value, selectionStart: caret, selectionEnd: caret },
+      inputType,
+    });
+
+  it("keeps the line breaks a text has, and the caret where it is", async () => {
+    doc = record([{ text: "apples\nbananas\ncherries" }, { text: "plums" }, { text: "Fine." }]);
+    await open();
+    await edit();
+    input("apples red\nbananas\ncherries plums", 10);
+    expect(field().value).toBe("apples red\nbananas\ncherries plums");
+    expect(field().selectionStart).toBe(10);
+    // What the field's own undo brings back is left as it was.
+    input("apples\nbananas\ncherries plums", 6, "deleteContentBackward");
+    input("apples\ncherries plums", 6, "deleteContentBackward");
+    input("apples\nbananas\ncherries plums", 14, "historyUndo");
+    expect(field().value).toBe("apples\nbananas\ncherries plums");
+    await settle(1_200);
+    expect(doc.phrases[0].text).toBe("apples\nbananas\ncherries");
+  });
+
+  it("joins the lines of a paste in the middle and leaves the caret after it", async () => {
+    await open();
+    await edit();
+    // "Helo there. |How are you?"
+    input("Helo there. A\r\nB\n\nC How are you?", 12 + "A\nB\n\nC ".length, "insertFromPaste");
+    expect(field().value).toBe("Helo there. A B C How are you?");
+    expect(field().selectionStart).toBe("Helo there. A B C ".length);
+  });
+
+  it("joins only what was put in before a line break the text has", async () => {
+    doc = record([{ text: "apples\nbananas" }, { text: "plums" }, { text: "Fine." }]);
+    await open();
+    await edit();
+    field().setSelectionRange(6, 6);
+    fireEvent(field(), new InputEvent("beforeinput", { bubbles: true }));
+    input("apples\nand pears\nbananas plums", 16, "insertFromPaste");
+    expect(field().value).toBe("apples and pears\nbananas plums");
+    expect(field().selectionStart).toBe(16);
+  });
+
   it("leaves Esc to the input method while it composes", async () => {
     await open();
     await edit();

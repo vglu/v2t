@@ -46,7 +46,15 @@ const item = {
   transcriptPath: "C:\\Out\\market.txt",
 };
 
-type Options = { width: number; height: number; theme?: string; skin?: string; language?: string };
+type Options = {
+  width: number;
+  height: number;
+  theme?: string;
+  skin?: string;
+  language?: string;
+  /** The text of the first phrase, when the usual one will not do. */
+  first?: string;
+};
 
 async function open(page: Page, options: Options) {
   const { width, height, theme = "light", skin = "studio", language = "en" } = options;
@@ -117,7 +125,14 @@ async function open(page: Page, options: Options) {
         return real(cmd, args);
       };
     },
-    { start: doc, language, theme, skin },
+    {
+      start: options.first
+        ? { ...doc, phrases: [{ ...doc.phrases[0], text: options.first }, ...doc.phrases.slice(1)] }
+        : doc,
+      language,
+      theme,
+      skin,
+    },
   );
   await page.goto("/");
   const opener = page.getByTestId("open-records");
@@ -134,6 +149,24 @@ async function shot(page: Page, name: string) {
   const folder = process.env.SHOTS_DIR;
   if (folder) await page.screenshot({ path: `${folder}/${name}.png` });
 }
+
+test("a paste is joined into the line it lands in, the text's own breaks stay", async ({ page }) => {
+  await open(page, { width: 1280, height: 800, first: "apples\nbananas" });
+  await page.locator('[data-block="1"]').focus();
+  await page.keyboard.press("F2");
+  const field = page.getByRole("textbox", { name: "Text of the paragraph" });
+  await expect(field).toBeFocused();
+  const start = await field.inputValue();
+  await field.evaluate((own: HTMLTextAreaElement) => own.setSelectionRange(6, 6));
+
+  // What a paste delivers, without the clipboard of the machine.
+  await page.keyboard.insertText("\nand\n\npears");
+  await page.keyboard.type(" too");
+  await page.keyboard.press("Enter");
+
+  await expect(field).toHaveValue(`apples and pears too${start.slice(6)}`);
+  expect(start.slice(6, 14)).toBe("\nbananas");
+});
 
 test("Ctrl+Z is the field's until the text is saved, then the store's", async ({ page }) => {
   await open(page, { width: 1280, height: 800 });
