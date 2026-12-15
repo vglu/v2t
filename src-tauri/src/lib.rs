@@ -124,7 +124,10 @@ mod whisper_build_workflow_tests;
 mod release_workflow_tests;
 mod whisper_catalog;
 mod whisper_local;
+mod phrase_times;
 mod word_log;
+#[cfg(test)]
+mod phrase_times_tests;
 mod net_pacing;
 mod hardening;
 #[cfg(test)]
@@ -894,7 +897,10 @@ async fn open_record_media(
     sound_only: Option<bool>,
 ) -> Result<record_media::MediaAccess, String> {
     let records = records.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    let ffprobe = settings::load(&app)
+        .ok()
+        .and_then(|s| deps::resolve_tool_path(s.ffmpeg_path.as_deref(), "ffprobe"));
+    let mut access = tauri::async_runtime::spawn_blocking(move || {
         let store = records
             .store()
             .map_err(|_| format!("records-unavailable: {}", record_store::UNAVAILABLE))?;
@@ -905,7 +911,13 @@ async fn open_record_media(
         })
     })
     .await
-    .map_err(|e| format!("records task: {e}"))?
+    .map_err(|e| format!("records task: {e}"))??;
+    // The store's own audio copy is made from the recognised sound and starts at 0.
+    if let (Some(ffprobe), true) = (ffprobe, access.from != "copy") {
+        access.sound_start_ms =
+            record_playback::sound_start_ms(&ffprobe, std::path::Path::new(&access.path)).await;
+    }
+    Ok(access)
 }
 
 /// Makes a copy of a record's media the window can play (see `record_playback`).

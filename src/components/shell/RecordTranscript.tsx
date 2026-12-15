@@ -85,6 +85,8 @@ export type Media = {
   copy: boolean;
   /** Which of the record's files it is, as Rust named it. */
   from?: string;
+  /** Where the sound starts on the file's clock. */
+  soundStartMs?: number;
 };
 
 type ParagraphProps = {
@@ -275,6 +277,12 @@ export function RecordTranscript({ doc, jump, toolsSlot, media, playerSlot, onMe
   const timed = useMemo(() => doc.phrases.some((phrase) => phrase.startMs !== null), [doc]);
   const playable = Boolean(media) && timed;
   usePlayerKeys(player, Boolean(media));
+  const soundStart = (media?.soundStartMs ?? 0) / 1000;
+  const soundLength = (doc.durationMs ?? 0) / 1000;
+  useLayoutEffect(
+    () => player.setSoundStart(soundStart, soundLength),
+    [player, soundStart, soundLength],
+  );
   const blockOf = useMemo(
     () => new Map(all.flatMap((block, i) => block.spans.map(({ phrase }) => [phrase.id, i] as const))),
     [all],

@@ -11,7 +11,7 @@
 //! [`capture`]; only the cues it really gave are then filed, by [`heard`] or
 //! [`redecoded`]. A cue without a match simply has no words.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::{Arc, Mutex};
 
@@ -26,6 +26,17 @@ pub(crate) struct WordLog {
     words: HashMap<Key, Vec<Word>>,
     /// Why there are no phrase times, where the recognizer can say (card 147).
     untimed: Option<String>,
+    /// Spans the decoder gave to several pieces at once (card 153).
+    collapsed: Vec<Collapsed>,
+}
+
+/// A collapsed span and the cues of the decode that told of it. It says nothing
+/// about the cues another decode gave for the same time.
+#[derive(Debug)]
+struct Collapsed {
+    from: u64,
+    to: u64,
+    cues: HashSet<Key>,
 }
 
 type Key = (String, u64, u64);
@@ -65,6 +76,23 @@ pub(crate) fn note(cue: &TimedSegment, words: &[TimedWord]) {
     });
 }
 
+/// Called where a decode is read: the spans its pieces collapsed into, and the
+/// cues it built.
+pub(crate) fn note_collapsed(spans: Vec<(u64, u64)>, cues: &[TimedSegment]) {
+    let _ = LOG.try_with(|log| {
+        let Ok(mut log) = log.lock() else { return };
+        log.collapsed.extend(spans.into_iter().map(|(from, to)| Collapsed {
+            from,
+            to,
+            cues: cues
+                .iter()
+                .filter(|cue| (from..to).contains(&cue.start_ms))
+                .map(|cue| key(&cue.text, cue.start_ms, cue.end_ms))
+                .collect(),
+        }));
+    });
+}
+
 /// Says why this recognition gave no phrase times. The first reason stays.
 pub(crate) fn note_untimed(reason: impl Into<String>) {
     let _ = LOG.try_with(|log| {
@@ -91,6 +119,8 @@ fn file(mut pass: WordLog, offset_ms: u64, cues: &[TimedSegment], replaces: bool
         if log.untimed.is_none() {
             log.untimed = pass.untimed.take();
         }
+        // The cues this pass gave to the record, on the track timeline.
+        let mut given = HashSet::new();
         for cue in cues {
             let words = pass
                 .words
@@ -101,11 +131,25 @@ fn file(mut pass: WordLog, offset_ms: u64, cues: &[TimedSegment], replaces: bool
                 cue.start_ms.saturating_add(offset_ms),
                 cue.end_ms.saturating_add(offset_ms),
             );
-            if replaces {
+            if replaces || !log.words.contains_key(&at) {
+                given.insert(at.clone());
                 log.words.insert(at, words);
-            } else {
-                log.words.entry(at).or_insert(words);
             }
+        }
+        for span in pass.collapsed {
+            let cues = span
+                .cues
+                .into_iter()
+                .map(|(text, from, to)| {
+                    (text, from.saturating_add(offset_ms), to.saturating_add(offset_ms))
+                })
+                .filter(|cue| given.contains(cue))
+                .collect();
+            log.collapsed.push(Collapsed {
+                from: span.from.saturating_add(offset_ms),
+                to: span.to.saturating_add(offset_ms),
+                cues,
+            });
         }
     });
 }
@@ -121,6 +165,29 @@ fn key(text: &str, start_ms: u64, end_ms: u64) -> Key {
 impl WordLog {
     pub(crate) fn untimed(&self) -> Option<&str> {
         self.untimed.as_deref()
+    }
+
+    /// The collapsed spans that hold for `cues`: those where every phrase
+    /// starting inside was given by the decode that collapsed.
+    pub(crate) fn collapsed_for(&self, cues: &RecordCues) -> Vec<(u64, u64)> {
+        self.collapsed
+            .iter()
+            .filter(|span| {
+                let mut inside = cues.cues.iter().filter_map(|cue| match cue {
+                    RecordCue::Speech {
+                        start_ms,
+                        end_ms,
+                        text,
+                        ..
+                    } if (span.from..span.to).contains(start_ms) => {
+                        Some(key(text, *start_ms, *end_ms))
+                    }
+                    _ => None,
+                });
+                inside.all(|cue| span.cues.contains(&cue))
+            })
+            .map(|span| (span.from, span.to))
+            .collect()
     }
 
     /// The words of each cue on the track timeline, by index; empty where

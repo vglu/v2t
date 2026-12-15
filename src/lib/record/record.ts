@@ -98,6 +98,8 @@ export type RecordMedia = {
   wantsCopy?: boolean;
   /** The original was moved or changed. */
   originalMissing?: boolean;
+  /** Where the sound starts on the file's clock (card 153). */
+  soundStartMs?: number;
 };
 
 /** `soundOnly`: the window could not play the picture. Rejects when the record

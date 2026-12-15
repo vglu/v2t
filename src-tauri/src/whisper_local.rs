@@ -535,6 +535,10 @@ pub(crate) fn build_whisper_args(
         args.push("-sow".into());
         // Suppress non-speech tokens — reduces silence/crosstalk hallucination loops.
         args.push("--suppress-nst".into());
+        // Without effect in whisper.cpp 1.9.6: flash attention, on by default,
+        // turns DTW off, and the times read are the token `offsets`. 3.0 does
+        // not turn DTW on and does not add `-nfa` (slower); see design-records
+        // §11, to be looked at again with a newer whisper.cpp.
         if let Some(preset) = dtw_preset_from_model_path(model_path) {
             args.push("-dtw".into());
             args.push(preset.into());
@@ -1047,6 +1051,13 @@ fn parse_whisper(
             Err(_) => Vec::new(),
         }
     };
+
+    let bounds: Vec<(u64, u64)> = raw_segments
+        .iter()
+        .enumerate()
+        .filter_map(|(index, segment)| segment_bounds_ms(segment, index).ok())
+        .collect();
+    crate::word_log::note_collapsed(crate::phrase_times::collapsed_spans(&bounds), &segments);
 
     let text = if segments.is_empty() {
         root.text

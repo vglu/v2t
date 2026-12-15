@@ -197,6 +197,7 @@ fn look(store: &RecordStore, ask: &Ask) -> Result<Looked, StoreError> {
         provenance_json,
         cues,
         words: Vec::new(),
+        collapsed: Vec::new(),
     };
     let local = (!link).then(|| media_source(source)).flatten();
     Ok(Looked::Import(Box::new(record), txt_sha256, local))

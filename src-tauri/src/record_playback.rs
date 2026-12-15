@@ -33,6 +33,8 @@ const LENGTH_TOLERANCE_MS: u64 = 1_000;
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(120);
 const COPY_TIMEOUT: Duration = Duration::from_secs(900);
+/// The player waits for this probe before it shows.
+const START_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// One copy is made at a time: a second ask waits and finds it made.
 static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -293,9 +295,10 @@ fn copy_args(
 async fn run(
     program: &Path,
     args: &[String],
+    timeout: Duration,
     stop: &CancellationToken,
 ) -> Result<Vec<u8>, String> {
-    let out = crate::pipeline::run_cmd(program, args, PROBE_TIMEOUT, stop).await?;
+    let out = crate::pipeline::run_cmd(program, args, timeout, stop).await?;
     if !out.status.success() {
         return Err(format!(
             "exit {}: {}",
@@ -312,6 +315,7 @@ async fn probe(
     ffprobe: &Path,
     source: &Path,
     ask: &[&str],
+    timeout: Duration,
     stop: &CancellationToken,
 ) -> Result<Vec<u8>, String> {
     let args: Vec<String> = ["-v", "error", "-protocol_whitelist", "file"]
@@ -320,7 +324,7 @@ async fn probe(
         .map(|s| s.to_string())
         .chain([source.to_string_lossy().into_owned()])
         .collect();
-    run(ffprobe, &args, stop).await
+    run(ffprobe, &args, timeout, stop).await
 }
 
 struct Streams {
@@ -334,7 +338,13 @@ async fn probe_streams(
     stop: &CancellationToken,
 ) -> Result<Streams, String> {
     let entries = "stream=codec_type,codec_name:stream_disposition=attached_pic";
-    let out = probe(ffprobe, source, &["-show_entries", entries, "-of", "json"], stop)
+    let out = probe(
+        ffprobe,
+        source,
+        &["-show_entries", entries, "-of", "json"],
+        PROBE_TIMEOUT,
+        stop,
+    )
         .await
         .map_err(|e| format!("record-copy-failed: {e}"))?;
     let facts: Value =
@@ -357,7 +367,7 @@ async fn probe_streams(
 /// without a header) only a guess from the size.
 async fn probe_format(ffprobe: &Path, source: &Path) -> Option<u64> {
     let ask = ["-show_entries", "format=duration", "-of", "csv=p=0"];
-    let out = probe(ffprobe, source, &ask, &CancellationToken::new())
+    let out = probe(ffprobe, source, &ask, PROBE_TIMEOUT, &CancellationToken::new())
         .await
         .ok()?;
     milliseconds(String::from_utf8_lossy(&out).trim())
@@ -374,7 +384,7 @@ async fn probe_packets(ffprobe: &Path, source: &Path) -> Option<u64> {
         "-of",
         "csv=p=0",
     ];
-    let out = probe(ffprobe, source, &ask, &CancellationToken::new())
+    let out = probe(ffprobe, source, &ask, PROBE_TIMEOUT, &CancellationToken::new())
         .await
         .ok()?;
     let mut first = None;
@@ -389,6 +399,29 @@ async fn probe_packets(ffprobe: &Path, source: &Path) -> Option<u64> {
         end = end.max(at + long);
     }
     first.map(|first| ((end - first) * 1_000.0).round() as u64)
+}
+
+/// Where the sound starts on the file's own clock, which the window's player
+/// counts by; phrase times count from the first sample. Not zero for a video
+/// cut out of a stream (TS, some MKV), and probed on each opening, as a record
+/// may play any of three files. 0 where it cannot be told.
+pub(crate) async fn sound_start_ms(ffprobe: &Path, source: &Path) -> u64 {
+    let ask = [
+        "-select_streams",
+        "a:0",
+        "-show_entries",
+        "stream=start_time",
+        "-of",
+        "csv=p=0",
+    ];
+    let Ok(out) = probe(ffprobe, source, &ask, START_TIMEOUT, &CancellationToken::new()).await else {
+        return 0;
+    };
+    let said = String::from_utf8_lossy(&out);
+    // A negative start (the lead-in of an encoder) rounds to 0.
+    said.split([',', '\n', '\r'])
+        .find_map(|field| milliseconds(field.trim()))
+        .unwrap_or(0)
 }
 
 fn milliseconds(seconds: &str) -> Option<u64> {
