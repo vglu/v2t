@@ -93,6 +93,8 @@ export type AppSettings = {
   keepDownloadedVideo: boolean;
   /** URL jobs + local video: also save the extracted audio file to the output folder. */
   keepDownloadedAudio: boolean;
+  /** A compact copy of the sound is kept with each record (card 165). */
+  keepRecordAudio: boolean;
   /** Also write `{stem}.info.json` next to the transcript (title, URL, dates, …). */
   keepMediaInfo: boolean;
   /** Format for saved audio; "original" keeps bestaudio from yt-dlp / copies local video's audio stream without re-encoding. */
@@ -223,6 +225,7 @@ export const defaultAppSettings: AppSettings = {
   deleteAudioAfter: true,
   keepDownloadedVideo: false,
   keepDownloadedAudio: false,
+  keepRecordAudio: true,
   keepMediaInfo: false,
   downloadedAudioFormat: "original",
   // Card 162: new settings point at Groq (`src/lib/cloudService.ts`).

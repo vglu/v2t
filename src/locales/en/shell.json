@@ -393,6 +393,24 @@
     "audio_delete": "Delete audio",
     "audio_deleted": "Saved audio deleted. The text stays.",
     "audio_delete_failed": "Could not delete the audio. Try again.",
+    "audio_missing": "No saved audio for this record.",
+    "audio_fetch": "Download audio",
+    "audio_fetching": "Downloading audio…",
+    "audio_fetch_failed": "The audio could not be downloaded. Check the link and try again.",
+    "delete": {
+      "button": "Delete record",
+      "title": "Delete this record?",
+      "body": "Edits and saved audio of this record will be deleted. The files in the result folder stay.",
+      "export_first": "Export text first",
+      "exporting": "Saving the text…",
+      "exported": "Saved: {{name}}",
+      "not_exported": "Nothing was saved.",
+      "export_failed": "The text could not be saved. Try again.",
+      "confirm": "Delete",
+      "cancel": "Cancel",
+      "failed": "The record could not be deleted. Try again.",
+      "done": "The record is deleted. The text file in the folder stays."
+    },
     "one_of_many": "This is the text of the last video only. The others are in the folder.",
     "origin": {
       "local": "Speech was transcribed on this computer: the sound was not sent anywhere.",
@@ -428,6 +446,7 @@
     "updated": "The text file in the folder is updated: {{path}}",
     "changed": "The text file was changed outside the program, so it was not replaced. The current text can be saved as “{{name}}”.",
     "update_as_new": "Save as “{{name}}”",
+    "empty": "Nothing to save: this record has no text left.",
     "no_file": "This record has no text file in the folder to update."
   },
   "transcript": {
@@ -536,6 +555,7 @@
     "back_current": "Back to current",
     "hide_video": "Hide video",
     "show_video": "Show video",
+    "sound_only": "The picture of this file cannot be shown here, so only the sound plays.",
     "cannot_play": "This file cannot be played here.",
     "preparing": "Preparing a copy that can be played…",
     "moved": "The original file is not where it was.",

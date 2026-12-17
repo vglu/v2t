@@ -393,6 +393,24 @@
     "audio_delete": "Supprimer l’audio",
     "audio_deleted": "Audio enregistré supprimé. Le texte reste.",
     "audio_delete_failed": "Impossible de supprimer l’audio. Réessayez.",
+    "audio_missing": "Aucun audio enregistré pour cet enregistrement.",
+    "audio_fetch": "Télécharger l’audio",
+    "audio_fetching": "Téléchargement de l’audio…",
+    "audio_fetch_failed": "L’audio n’a pas pu être téléchargé. Vérifiez le lien et réessayez.",
+    "delete": {
+      "button": "Supprimer l’enregistrement",
+      "title": "Supprimer cet enregistrement ?",
+      "body": "Les modifications et l’audio enregistré de cet enregistrement seront supprimés. Les fichiers du dossier de résultats restent.",
+      "export_first": "Exporter d’abord le texte",
+      "exporting": "Enregistrement du texte…",
+      "exported": "Enregistré : {{name}}",
+      "not_exported": "Rien n’a été enregistré.",
+      "export_failed": "Le texte n’a pas pu être enregistré. Réessayez.",
+      "confirm": "Supprimer",
+      "cancel": "Annuler",
+      "failed": "L’enregistrement n’a pas pu être supprimé. Réessayez.",
+      "done": "L’enregistrement est supprimé. Le fichier texte du dossier reste."
+    },
     "one_of_many": "Ceci est seulement le texte de la dernière vidéo. Les autres sont dans le dossier.",
     "origin": {
       "local": "La voix a été convertie en texte sur cet ordinateur : le son n’a été envoyé nulle part.",
@@ -428,6 +446,7 @@
     "updated": "Le fichier de texte du dossier est à jour : {{path}}",
     "changed": "Le fichier de texte a été modifié en dehors du programme, il n’a donc pas été remplacé. Le texte actuel peut être enregistré sous « {{name}} ».",
     "update_as_new": "Enregistrer sous « {{name}} »",
+    "empty": "Rien à enregistrer : il ne reste plus de texte dans cet enregistrement.",
     "no_file": "Cet enregistrement n’a pas de fichier de texte dans le dossier à mettre à jour."
   },
   "transcript": {
@@ -536,6 +555,7 @@
     "back_current": "Revenir au passage en cours",
     "hide_video": "Masquer la vidéo",
     "show_video": "Afficher la vidéo",
+    "sound_only": "L’image de ce fichier ne peut pas être affichée ici, seul le son est lu.",
     "cannot_play": "Ce fichier ne peut pas être lu ici.",
     "preparing": "Préparation d’une copie lisible…",
     "moved": "Le fichier d’origine n’est plus à sa place.",

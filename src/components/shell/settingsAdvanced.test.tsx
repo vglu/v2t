@@ -127,6 +127,7 @@ const CASES: Partial<Record<keyof AppSettings, Case>> = {
   filenameTemplate: { enter: "{title}.{ext}", expected: "{title}.{ext}" },
   keepDownloadedVideo: { expected: true },
   keepDownloadedAudio: { expected: true },
+  keepRecordAudio: { expected: false },
   keepMediaInfo: { expected: true },
   downloadedAudioFormat: { with: { keepDownloadedAudio: true }, enter: "mp3", expected: "mp3" },
   recursiveFolderScan: { expected: true },

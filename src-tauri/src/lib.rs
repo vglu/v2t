@@ -88,6 +88,7 @@ mod record_export;
 mod record_import;
 mod record_media;
 mod record_playback;
+mod record_retention_commands;
 mod record_store;
 mod record_text;
 #[cfg(test)]
@@ -1067,10 +1068,15 @@ async fn update_record_text_file(
 /// "Delete audio" of a record: the sound goes, the text and its times stay.
 #[tauri::command]
 async fn delete_record_audio(
+    app: tauri::AppHandle,
     records: tauri::State<'_, Arc<Records>>,
     record_id: String,
 ) -> Result<(), String> {
-    with_records(records.inner().clone(), move |store| store.delete_audio(&record_id)).await
+    let files =
+        with_records(records.inner().clone(), move |store| store.delete_audio(&record_id)).await?;
+    // The window may no longer open what is gone.
+    record_retention_commands::forbid(&app, &files);
+    Ok(())
 }
 
 /// One change of a record's text (card 154), made on the revision the page
@@ -1428,12 +1434,15 @@ pub fn run() {
             app.manage(records.clone());
             // Opening checks the whole database: not on the main thread.
             let handle = app.handle().clone();
+            let to_sweep = records.clone();
             tauri::async_runtime::spawn_blocking(move || {
                 if let Err(reason) = records.store() {
                     let line = format!("{} ({reason})", record_store::UNAVAILABLE);
                     session_log::try_append(&handle, None, "record", &line);
                 }
             });
+            // Card 165: folders no record owns are removed, lost sound is noted.
+            record_retention_commands::sweep_on_start(app.handle(), to_sweep);
             // Temp folders of a crashed component update (card 111).
             components_commands::sweep_on_start(app.handle());
             // Restore a whisper folder whose replacement was interrupted (card 41).
@@ -1565,6 +1574,12 @@ pub fn run() {
             export_record,
             update_record_text_file,
             delete_record_audio,
+            record_retention_commands::records_sizes,
+            record_retention_commands::delete_record,
+            record_retention_commands::delete_all_record_audio,
+            record_retention_commands::count_unlisted_records,
+            record_retention_commands::delete_unlisted_records,
+            record_retention_commands::save_record_audio_again,
             apply_record_op,
             record_versions,
             record_version_body,

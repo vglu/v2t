@@ -393,6 +393,24 @@
     "audio_delete": "Excluir áudio",
     "audio_deleted": "Áudio salvo excluído. O texto fica.",
     "audio_delete_failed": "Não foi possível excluir o áudio. Tente de novo.",
+    "audio_missing": "Esta gravação não tem áudio salvo.",
+    "audio_fetch": "Baixar áudio",
+    "audio_fetching": "Baixando áudio…",
+    "audio_fetch_failed": "Não foi possível baixar o áudio. Verifique o link e tente novamente.",
+    "delete": {
+      "button": "Excluir gravação",
+      "title": "Excluir esta gravação?",
+      "body": "As edições e o áudio salvo desta gravação serão excluídos. Os arquivos da pasta de resultados permanecem.",
+      "export_first": "Exportar o texto primeiro",
+      "exporting": "Salvando o texto…",
+      "exported": "Salvo: {{name}}",
+      "not_exported": "Nada foi salvo.",
+      "export_failed": "Não foi possível salvar o texto. Tente novamente.",
+      "confirm": "Excluir",
+      "cancel": "Cancelar",
+      "failed": "Não foi possível excluir a gravação. Tente novamente.",
+      "done": "A gravação foi excluída. O arquivo de texto da pasta permanece."
+    },
     "one_of_many": "Este é só o texto do último vídeo. Os outros estão na pasta.",
     "origin": {
       "local": "A voz foi convertida em texto neste computador: o som não foi enviado para lugar nenhum.",
@@ -428,6 +446,7 @@
     "updated": "O arquivo de texto da pasta foi atualizado: {{path}}",
     "changed": "O arquivo de texto foi alterado fora do programa, por isso não foi substituído. O texto atual pode ser salvo como “{{name}}”.",
     "update_as_new": "Salvar como “{{name}}”",
+    "empty": "Não há nada para salvar: esta gravação não tem mais texto.",
     "no_file": "Este registro não tem arquivo de texto na pasta para atualizar."
   },
   "transcript": {
@@ -536,6 +555,7 @@
     "back_current": "Voltar ao ponto atual",
     "hide_video": "Ocultar vídeo",
     "show_video": "Mostrar vídeo",
+    "sound_only": "A imagem deste arquivo não pode ser exibida aqui, então só o áudio é reproduzido.",
     "cannot_play": "Este arquivo não pode ser reproduzido aqui.",
     "preparing": "Preparando uma cópia que possa ser reproduzida…",
     "moved": "O arquivo original não está mais onde estava.",

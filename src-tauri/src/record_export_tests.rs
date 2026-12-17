@@ -235,6 +235,39 @@ fn txt_is_what_copy_text_gives_with_the_same_stamps_setting() {
     }
 }
 
+/// Card 165 (QA 149): words all deleted leave nothing to save; "Saved" over an
+/// empty file would be a lie.
+#[test]
+fn a_record_whose_words_are_all_deleted_refuses_text_and_subtitles() {
+    let env = Env::new();
+    let id = env.record("talk", vec![speech(0, 1_000, "One.", None), speech(1_000, 2_000, "Two.", None)]);
+    env.store
+        .apply(
+            &id,
+            0,
+            Op::SetTexts {
+                texts: [1, 2]
+                    .into_iter()
+                    .map(|phrase_id| PhraseText { phrase_id, text: String::new() })
+                    .collect(),
+            },
+        )
+        .unwrap();
+    for format in [Format::Txt, Format::Srt, Format::Vtt] {
+        let window = Window::default();
+        let error = env.export(&id, format, &window).unwrap_err();
+        assert!(error.starts_with("record-empty-text:"), "{format:?}: {error}");
+        assert!(window.asked.borrow().is_empty(), "no window for a refusal");
+    }
+    assert!(!env.out("talk (2).txt").exists() && !env.out("talk.srt").exists());
+    // The structure of the record is still its own to give.
+    assert!(env.body(&id, Format::Json).is_ok());
+    // Nor is the text file in the folder blanked.
+    let error = update_text_file(&env.store, &id, false, SPEAKER, LOST, false).unwrap_err();
+    assert!(error.starts_with("record-empty-text:"), "{error}");
+    assert_eq!(fs::read_to_string(env.out("talk.txt")).unwrap(), "published text");
+}
+
 #[test]
 fn a_record_without_times_gives_txt_and_json_and_refuses_subtitles() {
     let env = Env::new();

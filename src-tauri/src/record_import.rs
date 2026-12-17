@@ -22,6 +22,10 @@ use crate::transcript_cleanup::{RecordCue, RecordCues};
 /// A text saved this much later than its `.vtt` was corrected by hand.
 const EDITED_AFTER: Duration = Duration::from_secs(2);
 
+/// The records whose source was probed again in this run of the app.
+static PROBED: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+    std::sync::LazyLock::new(Default::default);
+
 /// A probe reads only the headers of a local file.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -71,6 +75,15 @@ pub(crate) async fn record_for_item(
 /// Probes the source of an imported record that has no media yet, so that one
 /// made without ffprobe can still be played. A failure leaves it as it is.
 async fn probe_again(records: Arc<Records>, id: &str, ffprobe: &Path) {
+    // One try for a record in a run of the app: a second opening while the first
+    // probe runs, or after it found no sound, does not start another (card 151).
+    if !PROBED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(id.to_string())
+    {
+        return;
+    }
     let asked = id.to_string();
     let source = blocking(records.clone(), move |store| store.unprobed_source(&asked)).await;
     let Some(source) = source.ok().flatten().as_deref().and_then(media_source) else {

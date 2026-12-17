@@ -132,6 +132,7 @@ describe("export of a record", () => {
   it.each([
     ["export-would-replace-result: taken", "holds a result of the app"],
     ["record-no-timings: none", "This record has no phrase times."],
+    ["record-empty-text: none", "Nothing to save: this record has no text left."],
     ["export-failed: disk full", "Could not save the file."],
   ])("says in words why nothing was saved (%s)", async (refusal, words) => {
     saved = () => {

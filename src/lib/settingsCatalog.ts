@@ -148,6 +148,7 @@ const drafts: Record<keyof AppSettings, Draft> = {
   ),
   keepDownloadedVideo: advanced("keepDownloadedVideo", "result", "toggle"),
   keepDownloadedAudio: advanced("keepDownloadedAudio", "result", "toggle"),
+  keepRecordAudio: advanced("keepRecordAudio", "result", "toggle"),
   keepMediaInfo: advanced(
     "keepMediaInfo",
     "result",

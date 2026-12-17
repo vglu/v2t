@@ -10,12 +10,13 @@ const TIMED: ExportFormat[] = ["srt", "vtt"];
 /** What the last export came to; `saved` names the file. */
 export type Exported =
   | { kind: "saved" | "updated" | "changed"; path: string }
-  | { kind: "replace" | "no_times" | "not_saved" | "failed" | "no_file" };
+  | { kind: "replace" | "no_times" | "empty" | "not_saved" | "failed" | "no_file" };
 
 export const refusal = (error: unknown): Exported => {
   const message = error instanceof Error ? error.message : String(error);
   if (message.startsWith("export-would-replace-result")) return { kind: "replace" };
   if (message.startsWith("record-no-timings")) return { kind: "no_times" };
+  if (message.startsWith("record-empty-text")) return { kind: "empty" };
   if (message.startsWith("update-no-file")) return { kind: "no_file" };
   return { kind: "failed" };
 };

@@ -393,6 +393,24 @@
     "audio_delete": "Eliminar audio",
     "audio_deleted": "Audio guardado eliminado. El texto se queda.",
     "audio_delete_failed": "No se pudo eliminar el audio. Inténtalo de nuevo.",
+    "audio_missing": "Esta grabación no tiene audio guardado.",
+    "audio_fetch": "Descargar audio",
+    "audio_fetching": "Descargando audio…",
+    "audio_fetch_failed": "No se pudo descargar el audio. Revise el enlace e inténtelo de nuevo.",
+    "delete": {
+      "button": "Eliminar grabación",
+      "title": "¿Eliminar esta grabación?",
+      "body": "Se eliminarán las ediciones y el audio guardado de esta grabación. Los archivos de la carpeta de resultados se quedan.",
+      "export_first": "Exportar el texto primero",
+      "exporting": "Guardando el texto…",
+      "exported": "Guardado: {{name}}",
+      "not_exported": "No se guardó nada.",
+      "export_failed": "No se pudo guardar el texto. Inténtelo de nuevo.",
+      "confirm": "Eliminar",
+      "cancel": "Cancelar",
+      "failed": "No se pudo eliminar la grabación. Inténtelo de nuevo.",
+      "done": "La grabación se eliminó. El archivo de texto de la carpeta se queda."
+    },
     "one_of_many": "Este es solo el texto del último vídeo. Los demás están en la carpeta.",
     "origin": {
       "local": "La voz se convirtió en texto en este ordenador: el sonido no se envió a ninguna parte.",
@@ -428,6 +446,7 @@
     "updated": "El archivo de texto de la carpeta está actualizado: {{path}}",
     "changed": "El archivo de texto se cambió fuera del programa, así que no se ha reemplazado. El texto actual se puede guardar como «{{name}}».",
     "update_as_new": "Guardar como «{{name}}»",
+    "empty": "No hay nada que guardar: esta grabación ya no tiene texto.",
     "no_file": "Este registro no tiene un archivo de texto en la carpeta que se pueda actualizar."
   },
   "transcript": {
@@ -536,6 +555,7 @@
     "back_current": "Volver al punto actual",
     "hide_video": "Ocultar vídeo",
     "show_video": "Mostrar vídeo",
+    "sound_only": "La imagen de este archivo no se puede mostrar aquí, así que solo suena el audio.",
     "cannot_play": "Este archivo no se puede reproducir aquí.",
     "preparing": "Preparando una copia que se pueda reproducir…",
     "moved": "El archivo original ya no está donde estaba.",

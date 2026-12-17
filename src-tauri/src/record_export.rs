@@ -59,6 +59,7 @@ pub(crate) trait SaveChooser {
 }
 
 const NO_TIMINGS: &str = "record-no-timings: This record has no phrase times";
+const NO_TEXT: &str = "record-empty-text: This record has no text left";
 const WOULD_REPLACE: &str = "export-would-replace-result: This file holds a result of the app";
 
 /// The contents of an export of the record's current text.
@@ -69,6 +70,10 @@ pub(crate) fn export_body(
     speaker_label: &str,
     lost_label: &str,
 ) -> Result<String, String> {
+    // Nothing said, nothing to save: an empty file must not be reported as saved.
+    if format != Format::Json && said(doc).next().is_none() {
+        return Err(NO_TEXT.to_string());
+    }
     match format {
         Format::Txt => Ok(plain_text(doc, stamps, speaker_label, lost_label)),
         Format::Srt => format_srt(&cues(doc, speaker_label, format)?),
@@ -388,6 +393,10 @@ pub(crate) fn update_text_file(
         .ok()
         .and_then(|real| plain_path(real.to_str()?).ok())
         .unwrap_or_else(|| PathBuf::from(&stored));
+    // A text file must not be made empty by an edit that deleted every word.
+    if said(&doc).next().is_none() {
+        return Err(NO_TEXT.to_string());
+    }
     let body = plain_text(&doc, stamps, speaker_label, lost_label);
 
     let now = path

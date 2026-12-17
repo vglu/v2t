@@ -12,6 +12,7 @@ import { LazyBoundary, RecordTranscript } from "../../lazyScreens";
 import type { Media } from "./RecordTranscript";
 import { CloudModelNotice } from "./CloudService";
 import { type Exported, ExportMenu } from "./ExportMenu";
+import { DeleteRecord } from "./DeleteRecord";
 import { UpdateTextFile, updateTextFile } from "./UpdateTextFile";
 import {
   cancelPlaybackCopy,
@@ -23,8 +24,10 @@ import {
   locateRecordMedia,
   makePlaybackCopy,
   openRecordMedia,
+  readRecord,
   recordClipboardText,
   type RecordDoc,
+  saveRecordAudioAgain,
 } from "../../lib/record/record";
 import { briefServiceReady } from "../../lib/briefService";
 import { isNoSpeech } from "../../lib/errorCatalog";
@@ -70,6 +73,8 @@ type Opened = {
   preparing?: boolean;
   /** The original was moved or changed. */
   moved?: boolean;
+  /** The file has a picture that cannot be shown here: only its sound plays. */
+  pictureLost?: boolean;
 };
 
 /** WKWebView on macOS does not open MKV: no need to wait for its error. */
@@ -141,6 +146,7 @@ function useRecordMedia(recordId: string | undefined) {
     void (async () => {
       let found = await openRecordMedia(recordId, soundOnly);
       let moved = Boolean(found?.originalMissing);
+      let pictureLost = soundOnly;
       if (found && !late() && (found.wantsCopy || containerUnknown(found.path))) {
         show({ media: null, preparing: true, moved });
         const made = await makeCopy(recordId, found.from, false);
@@ -148,6 +154,7 @@ function useRecordMedia(recordId: string | undefined) {
           // The answer before it may be gone: what there is now is asked for.
           found = await openRecordMedia(recordId, soundOnly || made.soundOnly);
           moved = Boolean(found?.originalMissing);
+          pictureLost = pictureLost || made.soundOnly;
         }
       }
       if (!found) return show({ media: null, broken: soundOnly, moved });
@@ -162,6 +169,7 @@ function useRecordMedia(recordId: string | undefined) {
           soundStartMs: found.soundStartMs,
         },
         moved,
+        pictureLost: pictureLost && found.kind === "audio",
       });
     })().catch((e) => {
       const moved = String(e).startsWith("record-original-missing");
@@ -216,6 +224,7 @@ function useRecordMedia(recordId: string | undefined) {
     broken: Boolean(own?.broken),
     preparing: Boolean(own?.preparing),
     moved: Boolean(own?.moved),
+    pictureLost: Boolean(own?.pictureLost),
     savedBytes: saved && saved.of === recordId ? saved.bytes : undefined,
     failed,
     release,
@@ -346,6 +355,47 @@ function SavedAudio({
   );
 }
 
+/** "No saved audio · Download audio" of a record made from a link whose sound did not come. */
+function MissingAudio({
+  recordId,
+  onSaved,
+}: {
+  recordId: string;
+  onSaved: (doc: RecordDoc) => void;
+}) {
+  const { t } = useTranslation("shell");
+  const [state, setState] = useState<"busy" | "failed">();
+  // Another record is opened under the same line: its answer is not this one's.
+  const current = useRef(recordId);
+  current.current = recordId;
+  async function fetchAgain() {
+    setState("busy");
+    try {
+      await saveRecordAudioAgain(recordId);
+      const doc = await readRecord(recordId);
+      setState(undefined);
+      if (current.current === recordId && doc) onSaved(doc);
+    } catch {
+      setState("failed");
+    }
+  }
+  return (
+    <p className="record-note" data-testid="record-audio-missing" role="status">
+      {t("result.audio_missing")}{" "}
+      <button
+        type="button"
+        className="text-link"
+        disabled={state === "busy"}
+        onClick={() => void fetchAgain()}
+      >
+        {t("result.audio_fetch")}
+      </button>
+      {state === "busy" ? ` ${t("result.audio_fetching")}` : null}
+      {state === "failed" ? ` ${t("result.audio_fetch_failed")}` : null}
+    </p>
+  );
+}
+
 type Props = {
   item: QueueItem;
   path: string;
@@ -403,6 +453,8 @@ export function ResultText({
   const [again, setAgain] = useState(0);
   // Of which record: an answer that comes after another one is opened says nothing of it.
   const [exported, setExported] = useState<{ of: string; result: Exported } | null>(null);
+  // The record was deleted on this screen: the file is shown, and it is said.
+  const [deleted, setDeleted] = useState<string>();
   const [findSlot, setFindSlot] = useState<HTMLDivElement | null>(null);
   const [playerSlot, setPlayerSlot] = useState<HTMLDivElement | null>(null);
   const [bar, setBar] = useState<HTMLDivElement | null>(null);
@@ -428,6 +480,7 @@ export function ResultText({
     let current = true;
     // The record of another file is not this one's, not even for a moment.
     setFound(undefined);
+    setDeleted(undefined);
     void findRecord(item.id, path).then((answer) => {
       if (current) setFound(answer);
     });
@@ -814,6 +867,29 @@ export function ResultText({
           onDelete={sound.release}
         />
       ) : null}
+      {record && savedBytes == null && record.sourceKind === "link" ? (
+        <MissingAudio key={record.id} recordId={record.id} onSaved={changed} />
+      ) : null}
+      {record ? (
+        <p className="record-note" data-testid="record-delete">
+          <DeleteRecord
+            key={record.id}
+            record={record}
+            stamps={stamps}
+            speakerLabel={speakerLabel}
+            lostLabel={lostLabel}
+            onDeleted={() => {
+              setFound({ doc: null });
+              setDeleted(record.id);
+            }}
+          />
+        </p>
+      ) : null}
+      {deleted && !record ? (
+        <p className="record-note" data-testid="record-deleted" role="status">
+          {t("result.delete.done")}
+        </p>
+      ) : null}
       {sound.preparing ? (
         <p className="record-note" role="status">
           {t("player.preparing")}
@@ -821,6 +897,11 @@ export function ResultText({
       ) : null}
       {record && sound.moved ? (
         <MovedOriginal key={record.id} recordId={record.id} onFound={sound.again} />
+      ) : null}
+      {sound.pictureLost ? (
+        <p className="record-note" data-testid="player-sound-only" role="status">
+          {t("player.sound_only")}
+        </p>
       ) : null}
       {sound.broken ? (
         <p className="record-note record-partial" role="status">

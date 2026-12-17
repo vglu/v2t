@@ -393,6 +393,24 @@
     "audio_delete": "Audio löschen",
     "audio_deleted": "Gespeichertes Audio gelöscht. Der Text bleibt.",
     "audio_delete_failed": "Das Audio ließ sich nicht löschen. Versuchen Sie es noch einmal.",
+    "audio_missing": "Für diese Aufnahme ist kein Audio gespeichert.",
+    "audio_fetch": "Audio herunterladen",
+    "audio_fetching": "Audio wird heruntergeladen …",
+    "audio_fetch_failed": "Das Audio konnte nicht heruntergeladen werden. Prüfen Sie den Link und versuchen Sie es erneut.",
+    "delete": {
+      "button": "Aufnahme löschen",
+      "title": "Diese Aufnahme löschen?",
+      "body": "Änderungen und gespeichertes Audio dieser Aufnahme werden gelöscht. Die Dateien im Ergebnisordner bleiben erhalten.",
+      "export_first": "Zuerst Text exportieren",
+      "exporting": "Text wird gespeichert …",
+      "exported": "Gespeichert: {{name}}",
+      "not_exported": "Es wurde nichts gespeichert.",
+      "export_failed": "Der Text konnte nicht gespeichert werden. Versuchen Sie es erneut.",
+      "confirm": "Löschen",
+      "cancel": "Abbrechen",
+      "failed": "Die Aufnahme konnte nicht gelöscht werden. Versuchen Sie es erneut.",
+      "done": "Die Aufnahme wurde gelöscht. Die Textdatei im Ordner bleibt erhalten."
+    },
     "one_of_many": "Das ist nur der Text des letzten Videos. Die anderen liegen im Ordner.",
     "origin": {
       "local": "Die Sprache wurde auf diesem Computer in Text umgewandelt: Der Ton wurde nirgendwohin gesendet.",
@@ -428,6 +446,7 @@
     "updated": "Die Textdatei im Ordner ist aktualisiert: {{path}}",
     "changed": "Die Textdatei wurde außerhalb des Programms geändert und deshalb nicht ersetzt. Der aktuelle Text kann als „{{name}}“ gespeichert werden.",
     "update_as_new": "Als „{{name}}“ speichern",
+    "empty": "Nichts zu speichern: In dieser Aufnahme ist kein Text mehr übrig.",
     "no_file": "Dieser Eintrag hat keine Textdatei im Ordner, die aktualisiert werden könnte."
   },
   "transcript": {
@@ -536,6 +555,7 @@
     "back_current": "Zur aktuellen Stelle",
     "hide_video": "Video ausblenden",
     "show_video": "Video einblenden",
+    "sound_only": "Das Bild dieser Datei kann hier nicht angezeigt werden, daher wird nur der Ton abgespielt.",
     "cannot_play": "Diese Datei lässt sich hier nicht abspielen.",
     "preparing": "Eine abspielbare Kopie wird erstellt…",
     "moved": "Die Originaldatei liegt nicht mehr an ihrem Platz.",

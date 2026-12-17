@@ -37,6 +37,8 @@ export type RecordDoc = {
   audioBytes?: number | null;
   /** The record keeps its own copy of the sound: speakers can be told apart. */
   hasAudioCopy?: boolean;
+  /** "link" for a record made from a link, "local" for one made from a file. */
+  sourceKind?: string;
   speakers: RecordSpeaker[];
   phrases: RecordPhrase[];
   paragraphs: RecordParagraph[];
@@ -157,6 +159,55 @@ export function updateRecordTextFile(
 /** Removes the sound a record keeps; its text and times stay. */
 export function deleteRecordAudio(recordId: string) {
   return call<void>("delete_record_audio", { recordId });
+}
+
+/** Removes the record: its edits, its saved audio and its folder. The files of the
+ * result folder are not touched; the row of the queue stays. */
+export function deleteRecord(recordId: string) {
+  return call<void>("delete_record", { recordId });
+}
+
+/** The record as the store holds it now. */
+export function readRecord(recordId: string) {
+  return call<RecordDoc>("read_record", { recordId });
+}
+
+/** Downloads the sound of a record made from a link again. Rejects with the reason. */
+export function saveRecordAudioAgain(recordId: string) {
+  return call<void>("save_record_audio_again", { recordId });
+}
+
+/** What the saved records take on disk (card 165). */
+export type RecordsSizes = { bytes: number; records: number; withAudio: number };
+
+export function recordsSizes() {
+  return call<RecordsSizes>("records_sizes", {});
+}
+
+/** Removes the saved audio of every record; the texts stay. How many records lost it. */
+export function deleteAllRecordAudio() {
+  return call<number>("delete_all_record_audio", {});
+}
+
+/** How many records have no row in the queue. */
+export function countUnlistedRecords() {
+  return call<number>("count_unlisted_records", {});
+}
+
+/** Removes the records that have no row in the queue. How many went. */
+export function deleteUnlistedRecords() {
+  return call<number>("delete_unlisted_records", {});
+}
+
+/** "1.2 GB" / "52 MB" / "40 kB": the size of what is kept, in the words of the language. */
+export function storedSize(bytes: number, language: string) {
+  const giga = 1024 * 1024 * 1024;
+  if (bytes < giga) return fileSize(bytes, language);
+  return new Intl.NumberFormat(language, {
+    style: "unit",
+    unit: "gigabyte",
+    maximumFractionDigits: 1,
+  }).format(bytes / giga);
 }
 
 /** "52 MB" in the words of the language, counted as the file manager counts. */

@@ -140,6 +140,12 @@ export const REFUSAL_CODE: Record<string, ErrorCode> = {
   // Card 149; the export menu of the record says each in its own words.
   "export-would-replace-result": "unknown",
   "record-no-timings": "unknown",
+  // Card 165; the export menu, the records block of the settings and the record's
+  // screen say each in their own words.
+  "record-empty-text": "unknown",
+  "records-queue-unreadable": "unknown",
+  "record-audio-failed": "unknown",
+  "record-audio-not-link": "unknown",
   "export-failed": "unknown",
   // Card 160; the result bar says it in its own words.
   "update-no-file": "unknown",

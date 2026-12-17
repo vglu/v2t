@@ -37,6 +37,9 @@ mod edit;
 pub(crate) use edit::Op;
 #[path = "record_find.rs"]
 mod find;
+#[path = "record_retention.rs"]
+mod retention;
+pub(crate) use retention::{Listed, StoreSizes};
 #[path = "record_versions.rs"]
 mod versions;
 pub(crate) use versions::{DocBody, VersionInfo, VersionRef};
@@ -1230,11 +1233,15 @@ impl RecordStore {
 
     /// Removes the sound the record keeps, the playback copy included. The
     /// text and its times stay.
-    pub(crate) fn delete_audio(&self, id: &str) -> Result<(), StoreError> {
+    /// The paths of the removed files, so that the window's allowance for them is
+    /// taken back (`forbid_file`).
+    pub(crate) fn delete_audio(&self, id: &str) -> Result<Vec<PathBuf>, StoreError> {
         self.exists(id)?;
+        let paths = self.kept_sound_paths(id)?;
         let conn = self.conn();
         *self.deletions().entry(id.to_string()).or_default() += 1;
-        remove_media(&conn, &self.media_root.join(id), id, &["audio", "playback"])
+        remove_media(&conn, &self.media_root.join(id), id, &["audio", "playback"])?;
+        Ok(paths)
     }
 
     /// Where the media of a record lies, as stored. Nothing is checked here:
@@ -1334,20 +1341,24 @@ impl RecordStore {
         Ok(plain_text(&self.read(id)?, stamps, speaker_label, lost_label))
     }
 
-    /// Removes the record, all its rows and its folder. Called by tests until
-    /// "Delete record" gets its command (cards 146, 165).
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) fn delete_record(&self, id: &str) -> Result<(), StoreError> {
-        let removed = self
-            .conn()
-            .execute("DELETE FROM records WHERE id = ?1", [id])?;
+    /// Removes the record, all its rows and its folder (card 165). The result
+    /// files are not the store's and are never touched. The paths of the sound
+    /// files removed, to take back the window's allowance for them.
+    pub(crate) fn delete_record(&self, id: &str) -> Result<Vec<PathBuf>, StoreError> {
+        let paths = self.kept_sound_paths(id)?;
+        let removed = {
+            let conn = self.conn();
+            // A copy still being made must not come back after this.
+            *self.deletions().entry(id.to_string()).or_default() += 1;
+            conn.execute("DELETE FROM records WHERE id = ?1", [id])?
+        };
         if removed == 0 {
             return Err(StoreError::NotFound);
         }
         // The id named a row, so it is one the store made.
         match fs::remove_dir_all(self.media_root.join(id)) {
-            Ok(()) => Ok(()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Ok(()) => Ok(paths),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(paths),
             Err(e) => Err(StoreError::Failed(format!("delete record files: {e}"))),
         }
     }

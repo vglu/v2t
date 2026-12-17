@@ -19,6 +19,10 @@ fn default_onboarding_completed_for_serde() -> bool {
     true
 }
 
+fn default_true() -> bool {
+    true
+}
+
 fn default_yt_dlp_ignore_config() -> bool {
     true
 }
@@ -304,6 +308,10 @@ pub struct AppSettings {
     /// Also save extracted audio (URL: copy from yt-dlp output; local video: ffmpeg extract).
     #[serde(default)]
     pub keep_downloaded_audio: bool,
+    /// Keep a compact copy of the sound with each record (card 165): the player,
+    /// the speaker tools and the frames need it. Off: no copy is made.
+    #[serde(default = "default_true")]
+    pub keep_record_audio: bool,
     /// Also write `{stem}.info.json` next to the transcript (title, URL, dates, yt-dlp fields).
     #[serde(default)]
     pub keep_media_info: bool,
@@ -566,6 +574,7 @@ impl Default for AppSettings {
             delete_audio_after: true,
             keep_downloaded_video: false,
             keep_downloaded_audio: false,
+            keep_record_audio: true,
             keep_media_info: false,
             downloaded_audio_format: DownloadedAudioFormat::Original,
             api_base_url: crate::cloud_service::GROQ_BASE_URL.to_string(),

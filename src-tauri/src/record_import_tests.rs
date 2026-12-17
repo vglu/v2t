@@ -483,3 +483,51 @@ async fn a_source_not_probed_at_the_import_is_found_on_a_later_opening() {
     assert_eq!(env.read(&id).duration_ms, Some(1_000));
     assert_eq!(env.count("records"), 1);
 }
+
+/// A stand-in for ffprobe that counts its runs and finds no sound.
+fn counting_probe(env: &Env, log: &str) -> PathBuf {
+    let facts = r#"{"streams":[],"format":{}}"#;
+    if cfg!(windows) {
+        let script = env.dir.path().join("count.cmd");
+        let body = format!("@echo off\r\necho x>>\"{log}\"\r\necho {facts}\r\n");
+        fs::write(&script, body).unwrap();
+        script
+    } else {
+        let script = env.dir.path().join("count.sh");
+        let body = format!("#!/bin/sh\necho x >> '{log}'\necho '{facts}'\n");
+        fs::write(&script, body).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        script
+    }
+}
+
+/// Card 165 (security 151): a probe that found nothing is not repeated at every
+/// opening, and two openings at once start one probe.
+#[tokio::test]
+async fn a_source_is_probed_again_once_per_run_and_not_in_parallel() {
+    let env = Env::new();
+    let source = env.path("meeting.wav");
+    fs::write(&source, wav()).unwrap();
+    let txt = env.file("meeting.txt", TXT);
+    let id = env
+        .ask_with(row("row-1", &source, &txt), &txt, None)
+        .await
+        .expect("imported");
+    let log = env.path("runs.log");
+    let probe = counting_probe(&env, &log);
+
+    let (a, b, c) = tokio::join!(
+        env.ask_with(row("row-1", &source, &txt), &txt, Some(probe.clone())),
+        env.ask_with(row("row-1", &source, &txt), &txt, Some(probe.clone())),
+        env.ask_with(row("row-1", &source, &txt), &txt, Some(probe.clone())),
+    );
+    assert_eq!((a, b, c), (Some(id.clone()), Some(id.clone()), Some(id.clone())));
+    env.ask_with(row("row-1", &source, &txt), &txt, Some(probe)).await;
+
+    let runs = fs::read_to_string(&log).unwrap().lines().count();
+    assert_eq!(runs, 1, "one probe for four openings");
+}

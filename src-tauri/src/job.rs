@@ -2123,7 +2123,9 @@ stop the queue for several hours, or try VPN / another network.",
     // Subtitles come without sound: fetch it for the record that was just made
     // (owner decision 14.12). The text is written, so nothing here fails the job.
     let record = written.as_ref().and_then(Option::as_ref);
-    if let (Some(records), Some(record)) = (law.records(), record) {
+    if let (Some(records), Some(record), true) =
+        (law.records(), record, settings.keep_record_audio)
+    {
         let ffmpeg = deps::resolve_tool_path(settings.ffmpeg_path.as_deref(), "ffmpeg");
         let link = record_audio::Link {
             yt_dlp,
@@ -2673,9 +2675,13 @@ async fn publish_recognized_track(
         }
         _ => None,
     };
+    // Card 165: "keep a copy of the sound" off: the sound was heard, none is kept.
+    let keep_sound = facts.settings.keep_record_audio;
     let (job_id, audio) = (facts.queue_item_id, facts.audio.take());
     let record = save_track_record(law, sink, facts, &dest_path, labelled, cues, words, sound);
-    if let (Some(records), Some(record), Some(audio)) = (law.records(), record, audio) {
+    if let (Some(records), Some(record), Some(audio), true) =
+        (law.records(), record, audio, keep_sound)
+    {
         record_audio::keep(records, sink, job_id, &record, audio).await;
     }
     Ok(dest_path)

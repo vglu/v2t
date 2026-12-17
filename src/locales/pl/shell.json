@@ -393,6 +393,24 @@
     "audio_delete": "Usuń dźwięk",
     "audio_deleted": "Zapisany dźwięk usunięty. Tekst zostaje.",
     "audio_delete_failed": "Nie udało się usunąć dźwięku. Spróbuj ponownie.",
+    "audio_missing": "Dla tego nagrania nie zapisano dźwięku.",
+    "audio_fetch": "Pobierz dźwięk",
+    "audio_fetching": "Pobieranie dźwięku…",
+    "audio_fetch_failed": "Nie udało się pobrać dźwięku. Sprawdź link i spróbuj ponownie.",
+    "delete": {
+      "button": "Usuń nagranie",
+      "title": "Usunąć to nagranie?",
+      "body": "Zmiany i zapisany dźwięk tego nagrania zostaną usunięte. Pliki w folderze wyników zostają.",
+      "export_first": "Najpierw wyeksportuj tekst",
+      "exporting": "Zapisywanie tekstu…",
+      "exported": "Zapisano: {{name}}",
+      "not_exported": "Nic nie zapisano.",
+      "export_failed": "Nie udało się zapisać tekstu. Spróbuj ponownie.",
+      "confirm": "Usuń",
+      "cancel": "Anuluj",
+      "failed": "Nie udało się usunąć nagrania. Spróbuj ponownie.",
+      "done": "Nagranie usunięto. Plik tekstowy w folderze zostaje."
+    },
     "one_of_many": "To tylko tekst ostatniego filmu. Pozostałe są w folderze.",
     "origin": {
       "local": "Mowa została zamieniona na tekst na tym komputerze: dźwięk nie został nigdzie wysłany.",
@@ -428,6 +446,7 @@
     "updated": "Plik tekstowy w folderze został zaktualizowany: {{path}}",
     "changed": "Plik tekstowy został zmieniony poza programem, więc nie został zastąpiony. Bieżący tekst można zapisać jako „{{name}}”.",
     "update_as_new": "Zapisz jako „{{name}}”",
+    "empty": "Nie ma czego zapisać: w tym nagraniu nie został żaden tekst.",
     "no_file": "Ten zapis nie ma w folderze pliku tekstowego do zaktualizowania."
   },
   "transcript": {
@@ -536,6 +555,7 @@
     "back_current": "Wróć do bieżącego miejsca",
     "hide_video": "Ukryj wideo",
     "show_video": "Pokaż wideo",
+    "sound_only": "Obrazu tego pliku nie można tu pokazać, więc odtwarzany jest tylko dźwięk.",
     "cannot_play": "Tego pliku nie można tu odtworzyć.",
     "preparing": "Trwa przygotowanie kopii do odtwarzania…",
     "moved": "Oryginalnego pliku nie ma w dawnym miejscu.",

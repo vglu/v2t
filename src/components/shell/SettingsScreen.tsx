@@ -26,6 +26,7 @@ import { CloudServiceField } from "./CloudService";
 import { ComponentsSection, type ComponentsProps } from "./ComponentsSection";
 import { LicensesSection } from "./LicensesSection";
 import { LogSettings } from "./LogSettings";
+import { RecordsSection } from "./RecordsSection";
 import { RestSettings, type RestServer } from "./RestSettings";
 import { SendConsents } from "../SendConsents";
 import { ServiceSetup } from "../ServiceSetup";
@@ -111,6 +112,7 @@ const FIELD_ORDER: SettingKey[] = [
   "exportWebVtt",
   "keepDownloadedAudio",
   "downloadedAudioFormat",
+  "keepRecordAudio",
   "keepDownloadedVideo",
   "keepMediaInfo",
   "keepSrt",
@@ -687,6 +689,7 @@ export function SettingsScreen({
         <p className="settings-head-saved">{justSaved ? t("screen.saved") : ""}</p>
       </header>
       <div data-testid="settings-simple">{groups("simple")}</div>
+      <RecordsSection />
       <button
         type="button"
         className="settings-more"
