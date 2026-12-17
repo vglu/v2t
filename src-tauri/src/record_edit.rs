@@ -40,6 +40,9 @@ pub(crate) enum Op {
     /// Card 155: every match in the speech of the record gets `replace`. The
     /// rule of matching is `record_find.rs`.
     ReplaceAll { find: String, replace: String, case_sensitive: bool, whole_word: bool },
+    /// Card 159: the document becomes a snapshot or the original, as a new revision. The present
+    /// text is kept as a snapshot first.
+    RestoreVersion { version: super::VersionRef },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -52,6 +55,8 @@ pub(crate) enum AssignTarget {
 
 /// The longest name of a speaker, in characters.
 const NAME_LIMIT: usize = 100;
+/// Giving more phrases than this to a speaker keeps a version first.
+const ASSIGN_WITHOUT_SNAPSHOT: usize = 20;
 
 impl Op {
     fn name(&self) -> &'static str {
@@ -64,12 +69,28 @@ impl Op {
             Op::MergeSpeakers { .. } => "mergeSpeakers",
             Op::AssignSpeaker { .. } => "assignSpeaker",
             Op::ReplaceAll { .. } => "replaceAll",
+            Op::RestoreVersion { .. } => "restoreVersion",
+        }
+    }
+
+    /// Card 159: why the document is kept as a version before this operation.
+    /// Undo does not use it: every operation carries its own way back.
+    fn snapshot_reason(&self) -> Option<&'static str> {
+        match self {
+            Op::ReplaceAll { .. } => Some("before-replace-all"),
+            Op::MergeSpeakers { .. } => Some("before-merge"),
+            Op::ApplySeparation { .. } => Some("before-separation"),
+            Op::RestoreVersion { .. } => Some("before-restore"),
+            Op::AssignSpeaker { phrases, .. } if phrases.len() > ASSIGN_WITHOUT_SNAPSHOT => {
+                Some("before-assign-speaker")
+            }
+            _ => None,
         }
     }
 }
 
 /// A row of `phrases`, whole.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(super) struct PhraseRow {
     pub(super) id: i64,
     pub(super) ord: f64,
@@ -85,7 +106,7 @@ pub(super) struct PhraseRow {
 }
 
 /// A row of `speakers`, whole.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct SpeakerRow {
     pub(super) id: i64,
     pub(super) name: Option<String>,
@@ -639,6 +660,7 @@ impl RecordStore {
             Op::ReplaceAll { find, replace, case_sensitive, whole_word } => {
                 replace_all(&tx, id, find, replace, *case_sensitive, *whole_word)?
             }
+            Op::RestoreVersion { version } => super::versions::restore(&tx, id, *version)?,
         };
         if forward.texts.is_empty()
             && forward.put.is_empty()
@@ -650,6 +672,10 @@ impl RecordStore {
         let json = |change: &Change| {
             serde_json::to_string(change).map_err(|e| StoreError::Failed(format!("operation: {e}")))
         };
+        // Card 159: the text as it is, kept before it is changed.
+        if let Some(reason) = op.snapshot_reason() {
+            super::versions::snapshot(&tx, id, reason, None)?;
+        }
         // A new operation ends what could be done again.
         tx.execute("DELETE FROM ops WHERE record_id = ?1 AND undone = 1", [id])?;
         tx.execute(

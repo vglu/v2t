@@ -1170,3 +1170,279 @@ fn replace_all_comes_from_the_window_as_json() {
     .unwrap();
     assert_eq!(op, replace_all("a", "b", true, false));
 }
+
+// --- Card 159: versions and the comparison "was / is". ---
+
+fn saved_versions(list: &[VersionInfo]) -> Vec<&VersionInfo> {
+    list.iter().filter(|v| matches!(v.version, VersionRef::Saved { .. })).collect()
+}
+
+fn saved_id(info: &VersionInfo) -> i64 {
+    match info.version {
+        VersionRef::Saved { id } => id,
+        other => panic!("not a saved version: {other:?}"),
+    }
+}
+
+fn body_texts(body: &DocBody) -> Vec<&str> {
+    body.phrases.iter().map(|p| p.text.as_str()).collect()
+}
+
+#[test]
+fn of_25_automatic_snapshots_20_are_kept_and_every_manual_one_and_the_original_always() {
+    let env = Env::new();
+    let store = env.store();
+    let id = edited(&env, &store, vec![speech(0, 1_000, "x y", None), speech(1_000, 2_000, "z", None)]);
+
+    for round in 0..25 {
+        // "x y" and "y y" take turns: every round changes the text.
+        let (from, to) = if round % 2 == 0 { ("x", "y") } else { ("y", "x") };
+        store.apply(&id, round, replace_all(from, to, false, true)).unwrap();
+        if round == 3 || round == 12 {
+            store.save_version(&id, "manual", Some("  keep me ")).unwrap();
+        }
+    }
+
+    let list = store.versions(&id).unwrap();
+    assert_eq!(list.first().unwrap().version, VersionRef::Original);
+    assert_eq!(list.last().unwrap().version, VersionRef::Now);
+    let saved = saved_versions(&list);
+    let manual: Vec<_> = saved.iter().filter(|v| v.reason.as_deref() == Some("manual")).collect();
+    let auto: Vec<_> = saved.iter().filter(|v| v.reason.as_deref() != Some("manual")).collect();
+    assert_eq!(manual.len(), 2);
+    assert_eq!(auto.len(), 20);
+    assert_eq!(manual[0].label.as_deref(), Some("keep me"));
+    assert!(auto.iter().all(|v| v.reason.as_deref() == Some("before-replace-all")));
+    // The oldest five automatic ones went; the newest 20 stay (the snapshot of round k is of revision k).
+    assert_eq!(auto.iter().map(|v| v.revision.unwrap()).collect::<Vec<_>>(), (5..25).collect::<Vec<_>>());
+    // Both manual ones survived, though they are older than the kept automatic ones.
+    assert_eq!(manual.iter().map(|v| v.revision.unwrap()).collect::<Vec<_>>(), vec![4, 13]);
+    assert_eq!(env.count("versions"), 22);
+
+    // The original reads as it was recognised, however many versions went.
+    let original = store.version_body(&id, VersionRef::Original).unwrap();
+    assert_eq!(body_texts(&original), ["x y", "z"]);
+    assert_eq!(original.phrases[0].sources, vec![(1, 0)]);
+    assert_eq!(original.phrases[0].start_ms, Some(0));
+    // And Now is the document.
+    let now = store.version_body(&id, VersionRef::Now).unwrap();
+    let doc = store.read(&id).unwrap();
+    assert_eq!(body_texts(&now), texts(&doc));
+    assert_eq!(list.last().unwrap().revision, Some(25));
+}
+
+#[test]
+fn the_original_has_the_speakers_the_recognition_named_also_after_they_were_merged() {
+    let env = Env::new();
+    let store = env.store();
+    let id = edited(&env, &store, voices());
+    store.apply(&id, 0, Op::MergeSpeakers { from: 2, into: 1 }).unwrap();
+
+    let original = store.version_body(&id, VersionRef::Original).unwrap();
+    assert_eq!(original.speakers.len(), 3);
+    assert_eq!(
+        original.phrases.iter().map(|p| p.speaker_id).collect::<Vec<_>>(),
+        vec![Some(1), Some(2), Some(1), Some(2), Some(1), Some(3)]
+    );
+    let now = store.version_body(&id, VersionRef::Now).unwrap();
+    assert_eq!(now.speakers.len(), 2);
+    // The merge took its snapshot first.
+    let list = store.versions(&id).unwrap();
+    let before = saved_versions(&list);
+    assert_eq!(before.len(), 1);
+    assert_eq!(before[0].reason.as_deref(), Some("before-merge"));
+    let body = store.version_body(&id, before[0].version).unwrap();
+    assert_eq!(body.speakers.len(), 3);
+}
+
+#[test]
+fn restoring_snapshots_the_present_makes_a_new_revision_and_keeps_the_older_versions() {
+    let env = Env::new();
+    let store = env.store();
+    let id = edited(&env, &store, three_phrases());
+    store.apply(&id, 0, set_texts(&[(1, "Hello there.")])).unwrap();
+    store.apply(&id, 1, replace_all("fine", "Good", false, true)).unwrap();
+    store.apply(&id, 2, set_texts(&[(2, "How do you do?")])).unwrap();
+    // A split makes a phrase the old version does not know.
+    store.apply(&id, 3, Op::SplitPhrase { phrase_id: 1, at_char: 5 }).unwrap();
+    let before_restore = store.read(&id).unwrap();
+    assert_eq!(before_restore.revision, 4);
+    let old = store.versions(&id).unwrap();
+    assert_eq!(saved_versions(&old).len(), 1);
+    let target = saved_id(saved_versions(&old)[0]);
+    let target_body = store.version_body(&id, VersionRef::Saved { id: target }).unwrap();
+    assert_eq!(body_texts(&target_body), ["Hello there.", "How are you?", "Fine."]);
+
+    assert_eq!(store.apply(&id, 4, Op::RestoreVersion { version: VersionRef::Saved { id: target } }), Ok(5));
+
+    let doc = store.read(&id).unwrap();
+    assert_eq!(doc.revision, 5);
+    assert_eq!(texts(&doc), body_texts(&target_body));
+    assert_eq!(doc.phrases.len(), 3);
+    // The present was kept first, and the version restored is still there.
+    let list = store.versions(&id).unwrap();
+    let saved = saved_versions(&list);
+    assert_eq!(saved.len(), 2);
+    assert_eq!(saved[0].version, VersionRef::Saved { id: target });
+    assert_eq!(saved[1].reason.as_deref(), Some("before-restore"));
+    assert_eq!(saved[1].revision, Some(4));
+    let kept = store.version_body(&id, saved[1].version).unwrap();
+    assert_eq!(kept.phrases.len(), 4);
+    assert_eq!(body_texts(&kept)[..2], ["Hello", "there."]);
+    // Phrase times and the speakers of the version came back with it.
+    assert_eq!(times(&doc)[0], (Some(0), Some(1_000)));
+
+    // One undo takes the restore back; one redo does it again.
+    assert_eq!(store.undo(&id), Ok(6));
+    let back = store.read(&id).unwrap();
+    assert_eq!(back.phrases, before_restore.phrases);
+    assert_eq!(store.redo(&id), Ok(7));
+    assert_eq!(texts(&store.read(&id).unwrap()), body_texts(&target_body));
+    assert_eq!(store.versions(&id).unwrap().len(), list.len());
+}
+
+#[test]
+fn a_restore_of_what_is_now_changes_nothing_and_of_another_records_version_is_refused() {
+    let env = Env::new();
+    let store = env.store();
+    let a = edited(&env, &store, three_phrases());
+    let other_txt = env.txt("other.txt");
+    let b = store.create_from_job(record("row-b", &other_txt, three_phrases())).unwrap();
+    store.apply(&a, 0, replace_all("fine", "Good", false, true)).unwrap();
+    store.apply(&b, 0, replace_all("fine", "Good", false, true)).unwrap();
+    let theirs = saved_id(saved_versions(&store.versions(&b).unwrap())[0]);
+
+    assert!(matches!(
+        store.apply(&a, 1, Op::RestoreVersion { version: VersionRef::Saved { id: theirs } }),
+        Err(StoreError::Invalid(_))
+    ));
+    assert!(matches!(
+        store.apply(&a, 1, Op::RestoreVersion { version: VersionRef::Saved { id: 9_999 } }),
+        Err(StoreError::Invalid(_))
+    ));
+    // A snapshot of the document as it is now: nothing to restore, nothing logged.
+    let same = store.save_version(&a, "manual", None).unwrap().unwrap();
+    assert_eq!(store.apply(&a, 1, Op::RestoreVersion { version: VersionRef::Saved { id: same } }), Ok(1));
+    assert_eq!(store.versions(&a).unwrap().len(), 4);
+    assert_eq!(store.read(&a).unwrap().revision, 1);
+}
+
+#[test]
+fn a_session_start_snapshot_is_taken_once_per_state_and_a_reason_of_the_window_is_checked() {
+    let env = Env::new();
+    let store = env.store();
+    let id = edited(&env, &store, three_phrases());
+    // Nothing was changed: the document is the original, which is always there.
+    assert_eq!(store.save_version(&id, "session-start", None), Ok(None));
+    store.apply(&id, 0, set_texts(&[(1, "Hello there.")])).unwrap();
+    let first = store.save_version(&id, "session-start", None).unwrap();
+    assert!(first.is_some());
+    // The same state again is not kept twice.
+    assert_eq!(store.save_version(&id, "session-start", None), Ok(None));
+    for reason in ["before-merge", "", "anything"] {
+        assert!(matches!(store.save_version(&id, reason, None), Err(StoreError::Invalid(_))));
+    }
+    assert!(matches!(store.save_version("nope", "manual", None), Err(StoreError::NotFound)));
+    let list = store.versions(&id).unwrap();
+    assert_eq!(saved_versions(&list).len(), 1);
+    assert_eq!(saved_versions(&list)[0].reason.as_deref(), Some("session-start"));
+    // A label only a person gives is cleaned and cut.
+    let long = format!("a\nb{}", "z".repeat(300));
+    store.save_version(&id, "manual", Some(&long)).unwrap();
+    let list = store.versions(&id).unwrap();
+    let label = saved_versions(&list)[1].label.clone().unwrap();
+    assert_eq!(label.chars().count(), 100);
+    assert!(label.starts_with("a b"));
+}
+
+#[test]
+fn only_a_big_manual_move_of_speakers_takes_a_snapshot() {
+    let env = Env::new();
+    let store = env.store();
+    let cues: Vec<RecordCue> =
+        (0..30).map(|i| speech(i * 1_000, i * 1_000 + 900, &format!("p{i}"), Some("A"))).collect();
+    let id = edited(&env, &store, cues);
+    let few: Vec<i64> = (1..=20).collect();
+    store.apply(&id, 0, Op::AssignSpeaker { phrases: few, to: AssignTarget::New }).unwrap();
+    assert_eq!(saved_versions(&store.versions(&id).unwrap()).len(), 0);
+    let many: Vec<i64> = (1..=21).collect();
+    store.apply(&id, 1, Op::AssignSpeaker { phrases: many, to: AssignTarget::Existing { speaker_id: 1 } }).unwrap();
+    let list = store.versions(&id).unwrap();
+    assert_eq!(saved_versions(&list).len(), 1);
+    assert_eq!(saved_versions(&list)[0].reason.as_deref(), Some("before-assign-speaker"));
+}
+
+#[test]
+fn versions_go_with_the_record_and_come_from_the_window_as_json() {
+    let env = Env::new();
+    let store = env.store();
+    let id = edited(&env, &store, three_phrases());
+    store.apply(&id, 0, replace_all("fine", "Good", false, true)).unwrap();
+    assert_eq!(env.count("versions"), 1);
+    store.delete_record(&id).unwrap();
+    assert_eq!(env.count("versions"), 0);
+
+    let op: Op = serde_json::from_str(r#"{"kind":"restoreVersion","version":{"kind":"original"}}"#).unwrap();
+    assert_eq!(op, Op::RestoreVersion { version: VersionRef::Original });
+    let of: VersionRef = serde_json::from_str(r#"{"kind":"saved","id":3}"#).unwrap();
+    assert_eq!(of, VersionRef::Saved { id: 3 });
+    let of: VersionRef = serde_json::from_str(r#"{"kind":"original"}"#).unwrap();
+    assert_eq!(of, VersionRef::Original);
+}
+
+#[test]
+fn restoring_the_original_snapshots_the_present_and_one_undo_brings_the_edited_text_back() {
+    let env = Env::new();
+    let store = env.store();
+    let mut cues = voices();
+    cues.push(lost(6_000, 7_000));
+    let id = edited(&env, &store, cues);
+    let heard = store.read(&id).unwrap();
+    let heard_rows = (phrase_speakers(&env), speaker_rows(&env));
+
+    // Edits of every kind: text, a split, a merge of speakers, a rename.
+    store.apply(&id, 0, set_texts(&[(1, "uno")])).unwrap();
+    store.apply(&id, 1, Op::SplitPhrase { phrase_id: 2, at_char: 1 }).unwrap();
+    store.apply(&id, 2, Op::MergeSpeakers { from: 2, into: 1 }).unwrap();
+    store.apply(&id, 3, rename(1, Some("Olena"))).unwrap();
+    let edited_doc = store.read(&id).unwrap();
+    assert_eq!(edited_doc.revision, 4);
+    let kept_before = saved_versions(&store.versions(&id).unwrap()).len();
+    assert_eq!(kept_before, 1);
+
+    assert_eq!(store.apply(&id, 4, Op::RestoreVersion { version: VersionRef::Original }), Ok(5));
+    let doc = store.read(&id).unwrap();
+    assert_eq!(doc.revision, 5);
+    assert_eq!(doc.phrases, heard.phrases);
+    assert_eq!(doc.speakers, heard.speakers);
+    assert_eq!((phrase_speakers(&env), speaker_rows(&env)), heard_rows);
+    assert_eq!(doc.paragraphs, heard.paragraphs);
+
+    // The present text was kept first; the earlier version is still there.
+    let list = store.versions(&id).unwrap();
+    let saved = saved_versions(&list);
+    assert_eq!(saved.len(), kept_before + 1);
+    let last = saved.last().unwrap();
+    assert_eq!(last.reason.as_deref(), Some("before-restore"));
+    assert_eq!(last.revision, Some(4));
+    let kept = store.version_body(&id, last.version).unwrap();
+    assert_eq!(kept.phrases[0].text, "uno");
+    assert_eq!(kept.speakers[0].name.as_deref(), Some("Olena"));
+
+    // Nothing is written when the text already is the original.
+    assert_eq!(store.apply(&id, 5, Op::RestoreVersion { version: VersionRef::Original }), Ok(5));
+    assert_eq!(store.versions(&id).unwrap().len(), list.len());
+
+    // One undo brings back the edited text, a redo the original again.
+    assert_eq!(store.undo(&id), Ok(6));
+    let back = store.read(&id).unwrap();
+    assert_eq!(back.phrases, edited_doc.phrases);
+    assert_eq!(back.speakers, edited_doc.speakers);
+    assert_eq!(store.redo(&id), Ok(7));
+    assert_eq!(store.read(&id).unwrap().phrases, heard.phrases);
+    // "Now" is no version to go back to.
+    assert!(matches!(
+        store.apply(&id, 7, Op::RestoreVersion { version: VersionRef::Now }),
+        Err(StoreError::Invalid(_))
+    ));
+}

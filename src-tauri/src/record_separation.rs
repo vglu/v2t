@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use chrono::{SecondsFormat, Utc};
 use rusqlite::{params, Connection};
 
-use super::edit::{invalid, letters, next_of, phrases_of, revision_of, speakers_of, Change, PhraseRow, SpeakerRow};
+use super::edit::{invalid, letters, next_of, phrases_of, speakers_of, Change, PhraseRow, SpeakerRow};
 use super::{RecordStore, StoreError, Word, AUDIO_FILE};
 use crate::speakers::{assign_speakers, Heard, SeparationMethod, Turn};
 
@@ -136,8 +136,8 @@ pub(super) fn next_id(tx: &Connection, record: &str, column: &str) -> Result<i64
     )?)
 }
 
-/// What applying a stored separation changes, both ways, with a snapshot of the
-/// document as it was. A speaker the person set by hand stays, and its phrases
+/// What applying a stored separation changes, both ways (the snapshot of the
+/// document as it was is taken by `apply` of the store, card 159). A speaker the person set by hand stays, and its phrases
 /// are not touched.
 pub(super) fn apply(
     tx: &Connection,
@@ -147,12 +147,6 @@ pub(super) fn apply(
     let turns = turns_of(tx, record, separation)?;
     let rows = phrases_of(tx, record)?;
     let speakers = speakers_of(tx, record)?;
-    let snapshot = serde_json::json!({ "phrases": rows, "speakers": speakers });
-    tx.execute(
-        "INSERT INTO versions (record_id, revision, reason, body_json, created_at)
-         VALUES (?1,?2,'before-separation',?3,?4)",
-        params![record, revision_of(tx, record)?, snapshot.to_string(), now()],
-    )?;
 
     let mut spoken = Vec::new();
     let mut heard = Vec::new();

@@ -37,6 +37,9 @@ mod edit;
 pub(crate) use edit::Op;
 #[path = "record_find.rs"]
 mod find;
+#[path = "record_versions.rs"]
+mod versions;
+pub(crate) use versions::{DocBody, VersionInfo, VersionRef};
 #[path = "record_separation.rs"]
 mod separation;
 pub(crate) use separation::NewSeparation;

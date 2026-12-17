@@ -622,3 +622,51 @@
   font-variant-numeric: tabular-nums;
   color: var(--muted);
 }
+
+/* Card 159: versions and the comparison "was / is". */
+.rt-versions h4 {
+  margin: var(--space-2) 0 0;
+  font-size: 12px;
+}
+
+.rt-versions-list,
+.rt-versions-tally {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 10em;
+  overflow-y: auto;
+}
+
+.rt-versions-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.rt-versions-name {
+  font-weight: 600;
+}
+
+.rt-versions-row {
+  display: flex;
+  gap: var(--space-2);
+  align-items: baseline;
+}
+
+.rt-versions-at {
+  display: inline-flex;
+  gap: var(--space-1);
+  flex: none;
+}
+
+.rt-versions-words del {
+  background: var(--tint);
+  text-decoration: line-through;
+}
+
+.rt-versions-words ins {
+  background: var(--tint);
+  text-decoration: underline;
+}

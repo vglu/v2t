@@ -1040,6 +1040,43 @@ async fn apply_record_op(
     .await
 }
 
+/// The versions of a record: "Original", the snapshots, "Now" (card 159).
+#[tauri::command]
+async fn record_versions(
+    records: tauri::State<'_, Arc<Records>>,
+    record_id: String,
+) -> Result<Vec<record_store::VersionInfo>, String> {
+    with_records(records.inner().clone(), move |store| store.versions(&record_id)).await
+}
+
+/// One text of a record to compare with another.
+#[tauri::command]
+async fn record_version_body(
+    records: tauri::State<'_, Arc<Records>>,
+    record_id: String,
+    version: record_store::VersionRef,
+) -> Result<record_store::DocBody, String> {
+    with_records(records.inner().clone(), move |store| {
+        store.version_body(&record_id, version)
+    })
+    .await
+}
+
+/// A snapshot the window asks for: `manual` or `session-start`. `None`: the
+/// state is already kept.
+#[tauri::command]
+async fn save_record_version(
+    records: tauri::State<'_, Arc<Records>>,
+    record_id: String,
+    reason: String,
+    label: Option<String>,
+) -> Result<Option<i64>, String> {
+    with_records(records.inner().clone(), move |store| {
+        store.save_version(&record_id, &reason, label.as_deref())
+    })
+    .await
+}
+
 #[tauri::command]
 async fn undo_record(
     records: tauri::State<'_, Arc<Records>>,
@@ -1480,6 +1517,9 @@ pub fn run() {
             export_record,
             delete_record_audio,
             apply_record_op,
+            record_versions,
+            record_version_body,
+            save_record_version,
             undo_record,
             redo_record,
             record_edits_pending,

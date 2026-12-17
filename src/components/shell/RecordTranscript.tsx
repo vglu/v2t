@@ -38,6 +38,8 @@ import type { RecordDoc } from "../../lib/record/record";
 import type { ComponentsStore } from "../../lib/useComponents";
 import { EditField } from "./EditField";
 import { FindReplacePanel } from "./FindReplacePanel";
+import { VersionsPanel } from "./VersionsPanel";
+import { startSession } from "../../lib/record/versions";
 import { PlayerControls, usePlayerKeys } from "./Player";
 import type { Jump } from "./ResultText";
 import { assign, clipsOf, speakerForKey, speechOf } from "../../lib/record/speakerEdit";
@@ -363,6 +365,8 @@ export function RecordTranscript(props: Props) {
   const [menu, setMenu] = useState<number | null>(null);
   // Card 155: the panel "Find and replace".
   const [replacing, setReplacing] = useState(false);
+  // Card 159: the panel "Versions".
+  const [versioning, setVersioning] = useState(false);
   const anchor = useRef<number>(undefined);
 
   const [player] = useState(() => createPlayer(doc.phrases));
@@ -597,6 +601,8 @@ export function RecordTranscript(props: Props) {
       if (!block) return;
       if (player.playing()) player.toggle();
       setFollow(false);
+      // Card 159: the text as it is, kept once per session before it is changed.
+      void startSession(editor.snapshot().doc.id);
       void editor.open(id, block.paragraph.phraseIds);
     },
     [all, player, editor],
@@ -866,9 +872,22 @@ export function RecordTranscript(props: Props) {
           type="button"
           aria-expanded={replacing}
           aria-controls="rt-replace"
-          onClick={() => setReplacing(!replacing)}
+          onClick={() => {
+            if (!replacing) void startSession(doc.id);
+            setReplacing(!replacing);
+          }}
         >
           {t("replace.open")}
+        </button>
+      ) : null}
+      {doc.paragraphs.some((p) => p.phraseIds.length > 0) ? (
+        <button
+          type="button"
+          aria-expanded={versioning}
+          aria-controls="rt-versions"
+          onClick={() => setVersioning(!versioning)}
+        >
+          {t("versions.open")}
         </button>
       ) : null}
       {panel || offer || video ? (
@@ -911,6 +930,24 @@ export function RecordTranscript(props: Props) {
             editor={editor}
             onShow={showPhrase}
             onClose={() => setReplacing(false)}
+          />
+        </div>
+      ) : null}
+      {versioning ? (
+        <div id="rt-versions">
+          <VersionsPanel
+            doc={doc}
+            editor={editor}
+            onShow={showPhrase}
+            onPlay={
+              playable
+                ? (phrase, startMs) => {
+                    const at = blockOf.get(phrase);
+                    if (at !== undefined) playFrom(at, phrase, startMs);
+                  }
+                : undefined
+            }
+            onClose={() => setVersioning(false)}
           />
         </div>
       ) : null}

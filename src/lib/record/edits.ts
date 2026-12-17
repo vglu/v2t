@@ -6,6 +6,7 @@
  */
 import { mapEdit, paragraphText, type PhraseText } from "./editMapping";
 import { editing, heldClose, type RecordDoc } from "./record";
+import type { VersionRef } from "./versions";
 
 /** From the last key to the save. */
 export const SAVE_AFTER_MS = 1_000;
@@ -42,7 +43,10 @@ export type ReplaceAllOp = {
   wholeWord: boolean;
 };
 
-export type DocOp = SpeakerOp | ReplaceAllOp;
+/** Card 159: the document becomes a stored version or the original, as a new revision. */
+export type RestoreVersionOp = { kind: "restoreVersion"; version: VersionRef };
+
+export type DocOp = SpeakerOp | ReplaceAllOp | RestoreVersionOp;
 
 export type Session = {
   /** The paragraph: the id of its first phrase. */
@@ -317,6 +321,10 @@ export function createEditor(first: RecordDoc, ports: EditPorts) {
     /** Card 155: "Replace all"; one change, one undo. */
     replaceAll(op: Omit<ReplaceAllOp, "kind">) {
       return change((id, revision) => ports.op(id, revision, { kind: "replaceAll", ...op }));
+    },
+    /** Card 159: "Restore" of a version; the present text is kept as a version first. */
+    restoreVersion(version: VersionRef) {
+      return change((id, revision) => ports.op(id, revision, { kind: "restoreVersion", version }));
     },
     /** Card 155: "Replace" of one match; the new texts of the phrases it is in. */
     replaceTexts(texts: PhraseText[]) {
