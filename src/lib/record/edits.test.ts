@@ -57,6 +57,9 @@ function store(start: RecordDoc) {
       past.push(texts());
       return set(texts());
     },
+    async op() {
+      return doc.revision!;
+    },
     async apply(_id, base, changes) {
       most = Math.max(most, ++running);
       await new Promise((done) => setTimeout(done, 50));

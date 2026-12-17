@@ -752,5 +752,26 @@
     "busy": "Estão a ser separados os locutores de outra gravação ou o programa está a atualizar. Aguarde ou pare.",
     "no_speech": "Não foi encontrada fala no áudio.",
     "failed": "Não foi possível separar os locutores. Tente novamente; os detalhes estão no registo."
+  },
+  "speaker_edit": {
+    "listen": "Ouvir",
+    "listen_aria": "Ouvir {{name}}",
+    "rename": "Renomear",
+    "rename_aria": "Renomear {{name}}",
+    "name_field": "Nome de {{name}}",
+    "merge": "Unir a…",
+    "merge_aria": "Unir {{name}} a outro locutor",
+    "change": "Mudar de locutor",
+    "change_at": "Mudar o locutor do parágrafo em {{time}}",
+    "scope": "Quais parágrafos",
+    "scope_paragraph": "Só este parágrafo",
+    "scope_run": "Daqui até a próxima troca de locutor",
+    "scope_selected_one": "O parágrafo selecionado",
+    "scope_selected_few": "Os {{count}} parágrafos selecionados",
+    "scope_selected_many": "Os {{count}} parágrafos selecionados",
+    "scope_selected_other": "Os {{count}} parágrafos selecionados",
+    "new": "Passar para um novo locutor",
+    "close": "Fechar",
+    "selected": "Selecionado"
   }
 }

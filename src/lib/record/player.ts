@@ -64,7 +64,31 @@ export function createPlayer(phrases: readonly RecordPhrase[]) {
   // (React's StrictMode takes a ref away and gives it again).
   const taken = new WeakMap<HTMLMediaElement, string>();
 
+  // Card 157: phrases heard one after the other ("Listen" of a speaker).
+  let clips: Array<{ id: number; startMs: number; endMs: number }> | null = null;
+  let clipAt = 0;
+
+  /** At the end of a clip: the next one, or the end of the listening. */
+  function stepClips() {
+    if (!clips || !element) return;
+    if (element.paused) {
+      clips = null;
+      return;
+    }
+    const clip = clips[clipAt];
+    if (at(element) * 1000 < clip.endMs) return;
+    clipAt += 1;
+    const next = clips[clipAt];
+    if (!next) {
+      clips = null;
+      element.pause();
+      return;
+    }
+    seek(seekTarget(next.startMs), { id: next.id, ms: next.startMs });
+  }
+
   function update() {
+    stepClips();
     let next: number | null = null;
     if (element && used) {
       const ms = at(element) * 1000;
@@ -156,13 +180,34 @@ export function createPlayer(phrases: readonly RecordPhrase[]) {
         update();
       };
     },
-    seek: (seconds: number) => seek(seconds),
+    seek(seconds: number) {
+      clips = null;
+      seek(seconds);
+    },
     skip(seconds: number) {
+      clips = null;
       if (element) seek(at(element) + seconds);
+    },
+    /** Plays the clips one after the other, then stops; any other press on the
+     * player ends it. Returns how to take it back. */
+    playClips(list: ReadonlyArray<{ id: number; startMs: number; endMs: number }>) {
+      if (!element || !list.length) return () => {};
+      const from = at(element);
+      const paused = element.paused;
+      seek(seekTarget(list[0].startMs), { id: list[0].id, ms: list[0].startMs });
+      play();
+      clips = [...list];
+      clipAt = 0;
+      return () => {
+        clips = null;
+        seek(from);
+        if (paused) element?.pause();
+      };
     },
     /** Plays the phrase that starts at `startMs`; returns how to take that back. */
     playPhrase(id: number, startMs: number) {
       if (!element) return () => {};
+      clips = null;
       const from = at(element);
       const paused = element.paused;
       seek(seekTarget(startMs), { id, ms: startMs });
@@ -174,6 +219,7 @@ export function createPlayer(phrases: readonly RecordPhrase[]) {
     },
     toggle() {
       if (!element) return;
+      clips = null;
       if (element.paused) play();
       else element.pause();
     },

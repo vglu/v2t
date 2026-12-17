@@ -631,3 +631,23 @@ fn a_title_leaves_with_no_folder_query_or_user_name() {
         assert!(!body.contains(piece), "{piece}: {body}");
     }
 }
+
+#[test]
+fn a_renamed_speaker_is_named_in_every_format() {
+    let env = Env::new();
+    let id = env.record("talk", talk());
+    env.store
+        .apply(&id, 0, Op::RenameSpeaker { speaker_id: 2, name: Some("Oleg".to_string()) })
+        .unwrap();
+
+    let txt = env.body(&id, Format::Txt).unwrap();
+    assert!(txt.contains("Oleg: Fine & <b>."), "{txt}");
+    assert!(txt.contains("Speaker 1: Helo there."), "{txt}");
+    let srt = env.body(&id, Format::Srt).unwrap();
+    assert!(srt.contains("\nOleg: Fine & <b>."), "{srt}");
+    let vtt = env.body(&id, Format::Vtt).unwrap();
+    assert!(vtt.contains("<v Oleg>Fine & "), "{vtt}");
+    let json: Value = serde_json::from_str(&env.body(&id, Format::Json).unwrap()).unwrap();
+    assert_eq!(json["speakers"][1]["name"], "Oleg");
+    assert_eq!(json["speakers"][0]["name"], Value::Null);
+}

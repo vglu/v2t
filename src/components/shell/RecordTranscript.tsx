@@ -31,7 +31,7 @@ import {
   type Match,
   readingRanges,
 } from "../../lib/record/layout";
-import { editorFor, leaveEditor } from "../../lib/record/edits";
+import { editorFor, leaveEditor, type SpeakerOp } from "../../lib/record/edits";
 import { historyKey } from "../../lib/record/historyKey";
 import { createPlayer, type Player } from "../../lib/record/player";
 import type { RecordDoc } from "../../lib/record/record";
@@ -39,6 +39,9 @@ import type { ComponentsStore } from "../../lib/useComponents";
 import { EditField } from "./EditField";
 import { PlayerControls, usePlayerKeys } from "./Player";
 import type { Jump } from "./ResultText";
+import { assign, clipsOf, speakerForKey, speechOf } from "../../lib/record/speakerEdit";
+import { SpeakerList } from "./SpeakerList";
+import { SpeakerMenu } from "./SpeakerMenu";
 import { SpeakersPanel } from "./SpeakersPanel";
 import "./RecordTranscript.css";
 
@@ -114,11 +117,17 @@ type ParagraphProps = {
   field: ReactNode;
   /** Its change was the last one stored. */
   saved: boolean;
+  /** Card 157: selected with Ctrl or Shift and a press. */
+  selected: boolean;
+  /** "Change speaker"; `undefined`: nothing to change. */
+  onSpeaker: ((block: number) => void) | undefined;
+  /** The menu of "Change speaker", when it is open on this paragraph. */
+  menu: ReactNode;
 };
 
 const Paragraph = memo(function Paragraph(props: ParagraphProps) {
   const { player, playable, block, speaker, tone, found, current, at } = props;
-  const { onEdit, field, saved } = props;
+  const { onEdit, field, saved, selected, onSpeaker, menu } = props;
   const { t } = useTranslation("shell");
   // Only the paragraph that holds the phrase heard, or held it, redraws.
   const now = useSyncExternalStore(player.subscribe, () => {
@@ -139,9 +148,12 @@ const Paragraph = memo(function Paragraph(props: ParagraphProps) {
   const start = block.paragraph.startMs;
   return (
     <div
-      className={["rt-para", at && "rt-at", now !== null && "rt-live"].filter(Boolean).join(" ")}
+      className={["rt-para", at && "rt-at", now !== null && "rt-live", selected && "rt-selected"]
+        .filter(Boolean)
+        .join(" ")}
       tabIndex={0}
       data-block={block.id}
+      data-selected={selected || undefined}
     >
       <div className="rt-who">
         {start === null ? null : playable ? (
@@ -162,6 +174,22 @@ const Paragraph = memo(function Paragraph(props: ParagraphProps) {
             {t("edit.saved")}
           </span>
         ) : null}
+        {selected ? <span className="sr-only">{t("speaker_edit.selected")}</span> : null}
+        {onSpeaker && !field ? (
+          <button
+            type="button"
+            className="rt-edit rt-speaker-change"
+            aria-label={
+              start === null
+                ? t("speaker_edit.change")
+                : t("speaker_edit.change_at", { time: clock(start) })
+            }
+            aria-expanded={menu ? true : false}
+            onClick={() => onSpeaker(block.id)}
+          >
+            {t("speaker_edit.change")}
+          </button>
+        ) : null}
         {onEdit && !field ? (
           <button
             type="button"
@@ -176,6 +204,7 @@ const Paragraph = memo(function Paragraph(props: ParagraphProps) {
           </button>
         ) : null}
       </div>
+      {menu}
       {field}
       {/* A text without times is a paragraph of the file: its lines are kept. */}
       {start === null
@@ -327,6 +356,11 @@ export function RecordTranscript(props: Props) {
   const current: Match | undefined = matches[step.at];
   const jumped = useMemo(() => (jump ? blockAtTime(all, jump.time) : -1), [all, jump]);
   const editing = session ? all.findIndex((block) => block.id === session.block) : -1;
+  // Card 157: paragraphs picked with Ctrl or Shift and a press, and the one whose
+  // "Change speaker" is open. Both are of the paragraph's first phrase.
+  const [selected, setSelected] = useState<ReadonlySet<number>>(() => new Set());
+  const [menu, setMenu] = useState<number | null>(null);
+  const anchor = useRef<number>(undefined);
 
   const [player] = useState(() => createPlayer(doc.phrases));
   useLayoutEffect(() => player.setPhrases(doc.phrases), [player, doc.phrases]);
@@ -501,7 +535,46 @@ export function RecordTranscript(props: Props) {
     return back;
   }
 
+  const selectedAt = all.flatMap((block, i) => (selected.has(block.id) ? [i] : []));
+
+  /** Ctrl toggles a paragraph, Shift takes everything from the last one picked. */
+  function pick(id: number, range: boolean) {
+    const at = all.findIndex((block) => block.id === id);
+    const from = anchor.current === undefined ? -1 : all.findIndex((b) => b.id === anchor.current);
+    setSelected((before) => {
+      const next = new Set(range && from >= 0 ? [] : before);
+      if (range && from >= 0) {
+        for (let i = Math.min(from, at); i <= Math.max(from, at); i += 1) next.add(all[i].id);
+      } else if (!next.delete(id)) next.add(id);
+      return next;
+    });
+    if (!range || from < 0) anchor.current = id;
+  }
+
+  function runSpeakerOp(op: SpeakerOp | null) {
+    if (op) void editor.speakerOp(op);
+  }
+
+  /** The paragraphs, by their places in the text, are given to a speaker. */
+  function give(to: { speakerId: number } | "new", paragraphs: number[]) {
+    setMenu(null);
+    setSelected(new Set());
+    anchor.current = undefined;
+    runSpeakerOp(assign(speechOf(doc, paragraphs), to));
+  }
+
+  function listen(speakerId: number) {
+    const clips = clipsOf(doc, speakerId);
+    if (!clips.length) return;
+    setFollow(true);
+    player.playClips(clips);
+  }
+
   function onTextMouseDown(event: MouseEvent) {
+    // Shift and a press select the text itself; here they pick paragraphs.
+    if ((event.shiftKey || event.ctrlKey || event.metaKey) && event.detail <= 1) {
+      if (!(event.target as Element).closest("input, textarea, select, button")) event.preventDefault();
+    }
     if (event.detail <= 1) hadSelection.current = Boolean(window.getSelection()?.toString());
   }
 
@@ -529,7 +602,17 @@ export function RecordTranscript(props: Props) {
     if (!own.dataset.block || event.ctrlKey || event.altKey || event.metaKey) return;
     const block = all.find((b) => b.id === Number(own.dataset.block));
     if (!block) return;
-    if (event.key === "F2" && block.spans.some(({ phrase }) => phrase.kind === "speech")) {
+    const speaker = speakerForKey(doc, event.key);
+    if (event.key === "Escape" && (selected.size || menu !== null)) {
+      event.preventDefault();
+      setSelected(new Set());
+      setMenu(null);
+    } else if (speaker !== undefined && !event.shiftKey) {
+      // The keys 1 to 9 give the selected paragraphs, else this one, to that speaker.
+      event.preventDefault();
+      const at = all.findIndex((b) => b.id === block.id);
+      give({ speakerId: speaker }, selectedAt.length ? selectedAt : [at]);
+    } else if (event.key === "F2" && block.spans.some(({ phrase }) => phrase.kind === "speech")) {
       event.preventDefault();
       startEdit(block.id);
     } else if (event.key === "Enter" && playable) {
@@ -562,7 +645,14 @@ export function RecordTranscript(props: Props) {
 
   function onTextClick(event: MouseEvent<HTMLDivElement>) {
     // The field and the buttons of editing are not the text to listen to.
-    if ((event.target as Element).closest(".rt-editor, .rt-edit")) return;
+    if ((event.target as Element).closest(".rt-editor, .rt-edit, .rt-speaker-menu")) return;
+    if (event.shiftKey || event.ctrlKey || event.metaKey) {
+      const own = (event.target as Element).closest<HTMLElement>("[data-block]");
+      if (own && !(event.target as Element).closest("button, input, select, textarea")) {
+        pick(Number(own.dataset.block), event.shiftKey);
+      }
+      return;
+    }
     if (!playable) return;
     window.clearTimeout(waiting.current);
     // The second press of a double click selects a word; a first one that was
@@ -840,24 +930,14 @@ export function RecordTranscript(props: Props) {
           {panel ? (
           <aside className="rt-side" aria-label={t("transcript.who")} tabIndex={0}>
             <h3>{t("transcript.who")}</h3>
-            <ul>
-              {who.map((lane) => {
-                const speaker = speakers.get(lane.speaker)!;
-                return (
-                  <li key={lane.speaker} className={`rt-tone-${speaker.tone}`}>
-                    <span className="rt-name" title={speaker.name}>
-                      {speaker.name}
-                    </span>
-                    <span className="rt-strip" aria-hidden="true">
-                      {lane.parts.map((part) => (
-                        <i key={part.left} style={{ left: `${part.left}%`, width: `${part.width}%` }} />
-                      ))}
-                    </span>
-                    <span className="rt-share">{lane.share}%</span>
-                  </li>
-                );
-              })}
-            </ul>
+            <SpeakerList
+              doc={doc}
+              lanes={who}
+              speakers={speakers}
+              onListen={playable ? listen : undefined}
+              canListen={(id) => clipsOf(doc, id).length > 0}
+              onOp={runSpeakerOp}
+            />
           </aside>
           ) : null}
           {offer ? <SpeakersPanel doc={doc} components={props.components} /> : null}
@@ -909,6 +989,24 @@ export function RecordTranscript(props: Props) {
                             ) : null
                           }
                           saved={block.id === edit.saved}
+                          selected={selected.has(block.id)}
+                          onSpeaker={
+                            block.spans.some(({ phrase }) => phrase.kind === "speech")
+                              ? (id) => setMenu((now) => (now === id ? null : id))
+                              : undefined
+                          }
+                          menu={
+                            menu === block.id ? (
+                              <SpeakerMenu
+                                doc={doc}
+                                index={index}
+                                selected={selectedAt}
+                                names={speakers}
+                                onGive={give}
+                                onClose={() => setMenu(null)}
+                              />
+                            ) : null
+                          }
                         />
                       );
                     })

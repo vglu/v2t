@@ -752,5 +752,26 @@
     "busy": "Se están separando los hablantes de otra grabación o el programa se está actualizando. Espere o deténgalo.",
     "no_speech": "No se encontró voz en el audio.",
     "failed": "No se pudieron separar los hablantes. Inténtelo de nuevo; los detalles están en el registro."
+  },
+  "speaker_edit": {
+    "listen": "Escuchar",
+    "listen_aria": "Escuchar a {{name}}",
+    "rename": "Renombrar",
+    "rename_aria": "Renombrar a {{name}}",
+    "name_field": "Nombre de {{name}}",
+    "merge": "Combinar con…",
+    "merge_aria": "Combinar a {{name}} con otro hablante",
+    "change": "Cambiar de hablante",
+    "change_at": "Cambiar el hablante del párrafo en {{time}}",
+    "scope": "Qué párrafos",
+    "scope_paragraph": "Solo este párrafo",
+    "scope_run": "Desde aquí hasta el siguiente cambio de hablante",
+    "scope_selected_one": "El párrafo seleccionado",
+    "scope_selected_few": "Los {{count}} párrafos seleccionados",
+    "scope_selected_many": "Los {{count}} párrafos seleccionados",
+    "scope_selected_other": "Los {{count}} párrafos seleccionados",
+    "new": "Pasar a un hablante nuevo",
+    "close": "Cerrar",
+    "selected": "Seleccionado"
   }
 }

@@ -128,7 +128,7 @@ fn after_letters(text: &str, before: usize) -> usize {
         .map_or(text.len(), |(at, _)| at)
 }
 
-fn next_id(tx: &Connection, record: &str, column: &str) -> Result<i64, StoreError> {
+pub(super) fn next_id(tx: &Connection, record: &str, column: &str) -> Result<i64, StoreError> {
     Ok(tx.query_row(
         &format!("UPDATE records SET {column} = {column} + 1 WHERE id = ?1 RETURNING {column} - 1"),
         [record],

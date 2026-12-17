@@ -752,5 +752,26 @@
     "busy": "Les locuteurs d’un autre enregistrement sont en cours de séparation ou le programme se met à jour. Attendez ou arrêtez.",
     "no_speech": "Aucune parole trouvée dans le son.",
     "failed": "Les locuteurs n’ont pas pu être séparés. Réessayez ; les détails sont dans le journal."
+  },
+  "speaker_edit": {
+    "listen": "Écouter",
+    "listen_aria": "Écouter {{name}}",
+    "rename": "Renommer",
+    "rename_aria": "Renommer {{name}}",
+    "name_field": "Nom de {{name}}",
+    "merge": "Fusionner avec…",
+    "merge_aria": "Fusionner {{name}} avec un autre intervenant",
+    "change": "Changer d’intervenant",
+    "change_at": "Changer l’intervenant du paragraphe à {{time}}",
+    "scope": "Quels paragraphes",
+    "scope_paragraph": "Ce paragraphe seulement",
+    "scope_run": "D’ici jusqu’au prochain changement d’intervenant",
+    "scope_selected_one": "Le paragraphe sélectionné",
+    "scope_selected_few": "Les {{count}} paragraphes sélectionnés",
+    "scope_selected_many": "Les {{count}} paragraphes sélectionnés",
+    "scope_selected_other": "Les {{count}} paragraphes sélectionnés",
+    "new": "Attribuer à un nouvel intervenant",
+    "close": "Fermer",
+    "selected": "Sélectionné"
   }
 }

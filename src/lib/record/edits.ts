@@ -14,12 +14,24 @@ export type EditPorts = {
   apply(recordId: string, baseRevision: number, texts: PhraseText[]): Promise<number>;
   /** Gives the phrases the speakers of a stored separation (card 156). */
   applySeparation(recordId: string, baseRevision: number, separationId: number): Promise<number>;
+  /** Any other operation of Rust's `Op` (card 157: names, merging, moving of speakers). */
+  op(recordId: string, baseRevision: number, op: SpeakerOp): Promise<number>;
   undo(recordId: string): Promise<number>;
   redo(recordId: string): Promise<number>;
   read(recordId: string): Promise<RecordDoc>;
   /** Something typed is not stored yet, or all of it is again. */
   pending(pending: boolean): void;
 };
+
+/** The operations on the speakers of a record, as `apply_record_op` takes them. */
+export type SpeakerOp =
+  | { kind: "renameSpeaker"; speakerId: number; name: string | null }
+  | { kind: "mergeSpeakers"; from: number; into: number }
+  | {
+      kind: "assignSpeaker";
+      phrases: number[];
+      to: { kind: "existing"; speakerId: number } | { kind: "new" };
+    };
 
 export type Session = {
   /** The paragraph: the id of its first phrase. */
@@ -185,6 +197,31 @@ export function createEditor(first: RecordDoc, ports: EditPorts) {
     });
   }
 
+  /** Saves and leaves the field, then makes one change of the document that
+   * can be taken back; `false` when either did not go through. */
+  async function change(make: (recordId: string, revision: number) => Promise<number>) {
+    separating = true;
+    try {
+      if (!(await storeAll())) return false;
+      if (state.session) end();
+      return await enqueue(async () => {
+        for (let attempt = 0; ; attempt += 1) {
+          const { id, revision = 0 } = state.doc;
+          try {
+            await make(id, revision);
+            break;
+          } catch (e) {
+            if (attempt > 1 || !String(e).startsWith("record-revision-conflict")) throw e;
+            set({ doc: await ports.read(id) });
+          }
+        }
+        set({ doc: await ports.read(state.doc.id), saved: null });
+      });
+    } finally {
+      separating = false;
+    }
+  }
+
   function end() {
     baseline = [];
     queued = "";
@@ -259,27 +296,12 @@ export function createEditor(first: RecordDoc, ports: EditPorts) {
     },
     /** Saves and leaves the field, then gives the text its speakers; `false` when
      * either did not go through. */
-    async applySeparation(separationId: number) {
-      separating = true;
-      try {
-        if (!(await storeAll())) return false;
-        if (state.session) end();
-        return await enqueue(async () => {
-          for (let attempt = 0; ; attempt += 1) {
-            const { id, revision = 0 } = state.doc;
-            try {
-              await ports.applySeparation(id, revision, separationId);
-              break;
-            } catch (e) {
-              if (attempt > 1 || !String(e).startsWith("record-revision-conflict")) throw e;
-              set({ doc: await ports.read(id) });
-            }
-          }
-          set({ doc: await ports.read(state.doc.id), saved: null });
-        });
-      } finally {
-        separating = false;
-      }
+    applySeparation(separationId: number) {
+      return change((id, revision) => ports.applySeparation(id, revision, separationId));
+    },
+    /** The same for a change of the speakers by hand (card 157). */
+    speakerOp(op: SpeakerOp) {
+      return change((id, revision) => ports.op(id, revision, op));
     },
     undo: () => step("undo"),
     redo: () => step("redo"),
@@ -314,6 +336,7 @@ const rust: EditPorts = {
       baseRevision,
       op: { kind: "applySeparation", separationId },
     }),
+  op: (recordId, baseRevision, op) => call("apply_record_op", { recordId, baseRevision, op }),
   undo: (recordId) => call("undo_record", { recordId }),
   redo: (recordId) => call("redo_record", { recordId }),
   read: (recordId) => call("read_record", { recordId }),

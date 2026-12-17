@@ -752,5 +752,26 @@
     "busy": "Trwa rozdzielanie mówców innego nagrania albo aktualizacja programu. Poczekaj lub zatrzymaj.",
     "no_speech": "W dźwięku nie znaleziono mowy.",
     "failed": "Nie udało się rozdzielić mówców. Spróbuj ponownie; szczegóły są w dzienniku."
+  },
+  "speaker_edit": {
+    "listen": "Posłuchaj",
+    "listen_aria": "Posłuchaj: {{name}}",
+    "rename": "Zmień nazwę",
+    "rename_aria": "Zmień nazwę: {{name}}",
+    "name_field": "Nazwa: {{name}}",
+    "merge": "Połącz z…",
+    "merge_aria": "Połącz {{name}} z innym mówcą",
+    "change": "Zmień mówcę",
+    "change_at": "Zmień mówcę akapitu o {{time}}",
+    "scope": "Które akapity",
+    "scope_paragraph": "Tylko ten akapit",
+    "scope_run": "Stąd do następnej zmiany mówcy",
+    "scope_selected_one": "Zaznaczony akapit",
+    "scope_selected_few": "Zaznaczone akapity: {{count}}",
+    "scope_selected_many": "Zaznaczone akapity: {{count}}",
+    "scope_selected_other": "Zaznaczone akapity: {{count}}",
+    "new": "Przenieś do nowego mówcy",
+    "close": "Zamknij",
+    "selected": "Zaznaczono"
   }
 }

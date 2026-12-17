@@ -814,3 +814,254 @@ fn an_emptied_phrase_leaves_no_hole_in_the_copied_text() {
 
     assert_eq!(store.clipboard_text(&id, false, "Speaker {n}", "lost").unwrap(), "Helo there. Fine.");
 }
+
+// --- Card 157: names of speakers, merging and moving. ---
+
+/// `(id, name, ordinal)` of every speaker, as the database holds them.
+fn speaker_rows(env: &Env) -> Vec<(i64, Option<String>, i64)> {
+    env.sql()
+        .prepare("SELECT id, name, ordinal FROM speakers ORDER BY id")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+/// `(speaker_id, speaker_manual)` of every phrase, in the order of the document.
+fn phrase_speakers(env: &Env) -> Vec<(Option<i64>, bool)> {
+    env.sql()
+        .prepare("SELECT speaker_id, speaker_manual FROM phrases ORDER BY ord, id")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+/// Six phrases that alternate between two voices, then a third one.
+fn voices() -> Vec<RecordCue> {
+    vec![
+        speech(0, 1_000, "one", Some("Person 1")),
+        speech(1_000, 2_000, "two", Some("Person 2")),
+        speech(2_000, 3_000, "three", Some("Person 1")),
+        speech(3_000, 4_000, "four", Some("Person 2")),
+        speech(4_000, 5_000, "five", Some("Person 1")),
+        speech(5_000, 6_000, "six", Some("Person 3")),
+    ]
+}
+
+fn rename(speaker_id: i64, name: Option<&str>) -> Op {
+    Op::RenameSpeaker { speaker_id, name: name.map(str::to_string) }
+}
+
+#[test]
+fn a_rename_changes_one_row_shows_everywhere_and_is_taken_back_by_one_undo() {
+    let env = Env::new();
+    let store = env.store();
+    let id = edited(&env, &store, voices());
+    let rows = speaker_rows(&env);
+    let phrases = store.read(&id).unwrap().phrases;
+
+    assert_eq!(store.apply(&id, 0, rename(2, Some("  Oleg "))), Ok(1));
+
+    let after = speaker_rows(&env);
+    assert_eq!(after[1], (2, Some("Oleg".to_string()), 2));
+    assert_eq!([&after[0], &after[2]], [&rows[0], &rows[2]]);
+    assert_eq!(store.read(&id).unwrap().phrases, phrases);
+    assert_eq!(
+        store.clipboard_text(&id, false, "Speaker {n}", "").unwrap(),
+        "Speaker 1: one\n\nOleg: two\n\nSpeaker 1: three\n\nOleg: four\n\nSpeaker 1: five\n\nSpeaker 3: six"
+    );
+
+    // Nothing to change: not logged. An empty name is the number again.
+    assert_eq!(store.apply(&id, 1, rename(2, Some("Oleg"))), Ok(1));
+    assert_eq!(store.apply(&id, 1, rename(2, Some("   "))), Ok(2));
+    assert_eq!(speaker_rows(&env), rows);
+    assert_eq!(env.count("ops"), 2);
+
+    store.undo(&id).unwrap();
+    assert_eq!(speaker_rows(&env)[1].1.as_deref(), Some("Oleg"));
+    store.undo(&id).unwrap();
+    assert_eq!(speaker_rows(&env), rows);
+
+    // A speaker that is not there, a name too long.
+    assert!(matches!(store.apply(&id, 4, rename(9, Some("x"))), Err(StoreError::Invalid(_))));
+    assert!(matches!(
+        store.apply(&id, 4, rename(1, Some(&"x".repeat(200)))),
+        Err(StoreError::Invalid(_))
+    ));
+}
+
+#[test]
+fn a_merge_moves_every_phrase_drops_the_second_speaker_and_one_undo_returns_both() {
+    let env = Env::new();
+    let store = env.store();
+    let id = edited(&env, &store, voices());
+    let rows = speaker_rows(&env);
+    let before = store.read(&id).unwrap();
+    let before_rows = phrase_speakers(&env);
+
+    store.apply(&id, 0, Op::MergeSpeakers { from: 2, into: 1 }).unwrap();
+
+    let merged = store.read(&id).unwrap();
+    assert_eq!(merged.speakers.iter().map(|s| s.id).collect::<Vec<_>>(), vec![1, 3]);
+    let speakers: Vec<_> = merged.phrases.iter().map(|p| p.speaker_id).collect();
+    assert_eq!(speakers, vec![Some(1), Some(1), Some(1), Some(1), Some(1), Some(3)]);
+    // One voice now: one paragraph for the first five phrases.
+    assert_eq!(merged.paragraphs.len(), 2);
+
+    store.undo(&id).unwrap();
+    assert_eq!(speaker_rows(&env), rows);
+    assert_eq!(phrase_speakers(&env), before_rows);
+    assert_eq!(store.read(&id).unwrap().phrases, before.phrases);
+    store.redo(&id).unwrap();
+    assert_eq!(store.read(&id).unwrap().speakers.len(), 2);
+    assert_eq!(env.count("ops"), 1);
+
+    for op in [
+        Op::MergeSpeakers { from: 1, into: 1 },
+        Op::MergeSpeakers { from: 9, into: 1 },
+        Op::MergeSpeakers { from: 1, into: 9 },
+    ] {
+        assert!(matches!(store.apply(&id, 3, op), Err(StoreError::Invalid(_))));
+    }
+}
+
+#[test]
+fn moving_three_paragraphs_to_a_new_speaker_gives_it_a_new_number_and_leaves_the_rest() {
+    let env = Env::new();
+    let store = env.store();
+    let id = edited(&env, &store, voices());
+    let rows = speaker_rows(&env);
+    let before = phrase_speakers(&env);
+
+    store
+        .apply(&id, 0, Op::AssignSpeaker { phrases: vec![1, 3, 5], to: AssignTarget::New })
+        .unwrap();
+
+    let after = speaker_rows(&env);
+    assert_eq!(after.len(), 4);
+    assert_eq!(after[..3], rows[..]);
+    assert_eq!(after[3], (4, None, 4));
+    let moved = phrase_speakers(&env);
+    assert_eq!(
+        moved,
+        vec![(Some(4), true), before[1], (Some(4), true), before[3], (Some(4), true), before[5]]
+    );
+
+    store.undo(&id).unwrap();
+    assert_eq!(speaker_rows(&env), rows);
+    assert_eq!(phrase_speakers(&env), before);
+    // A number once given to a speaker is not given to another one.
+    store
+        .apply(&id, 2, Op::AssignSpeaker { phrases: vec![2], to: AssignTarget::New })
+        .unwrap();
+    assert_eq!(speaker_rows(&env)[3], (5, None, 4));
+}
+
+#[test]
+fn a_phrase_is_given_to_an_existing_speaker_by_hand_and_only_a_speech_may_be() {
+    let env = Env::new();
+    let store = env.store();
+    let mut cues = voices();
+    cues.push(lost(6_000, 7_000));
+    let id = edited(&env, &store, cues);
+    let before = phrase_speakers(&env);
+
+    store
+        .apply(&id, 0, Op::AssignSpeaker { phrases: vec![2, 4], to: AssignTarget::Existing { speaker_id: 3 } })
+        .unwrap();
+    assert_eq!(
+        phrase_speakers(&env)[..6],
+        [before[0], (Some(3), true), before[2], (Some(3), true), before[4], before[5]]
+    );
+    store.undo(&id).unwrap();
+    assert_eq!(phrase_speakers(&env), before);
+
+    for op in [
+        Op::AssignSpeaker { phrases: vec![7], to: AssignTarget::New },
+        Op::AssignSpeaker { phrases: vec![99], to: AssignTarget::New },
+        Op::AssignSpeaker { phrases: vec![1], to: AssignTarget::Existing { speaker_id: 9 } },
+        Op::AssignSpeaker { phrases: Vec::new(), to: AssignTarget::New },
+    ] {
+        assert!(matches!(store.apply(&id, 2, op), Err(StoreError::Invalid(_))));
+    }
+    assert_eq!(phrase_speakers(&env), before);
+    assert_eq!(speaker_rows(&env).len(), 3);
+}
+
+#[test]
+fn sixty_splits_of_one_place_keep_every_phrase_in_its_order_with_its_own_number() {
+    let env = Env::new();
+    let store = env.store();
+    let chunks: Vec<String> = (0..61).map(|n| format!("w{n:02}")).collect();
+    let id = edited(&env, &store, vec![speech(0, 61_000, &chunks.join(" "), None), speech(70_000, 71_000, "tail", None)]);
+
+    for done in 0..60 {
+        // The first phrase gives its last word to the place just after it.
+        let kept = 60 - done;
+        let at_char = chunks[..kept].join(" ").chars().count() + 1;
+        store
+            .apply(&id, done as i64, Op::SplitPhrase { phrase_id: 1, at_char })
+            .unwrap();
+    }
+
+    let doc = store.read(&id).unwrap();
+    let mut expected: Vec<&str> = chunks.iter().map(String::as_str).collect();
+    expected.push("tail");
+    assert_eq!(texts(&doc), expected);
+    let ords: Vec<f64> = env
+        .sql()
+        .prepare("SELECT ord FROM phrases ORDER BY ord, id")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert!(ords.windows(2).all(|w| w[0] < w[1]), "{ords:?}");
+    // The whole run is taken back, and the old numbers come with it.
+    for _ in 0..60 {
+        store.undo(&id).unwrap();
+    }
+    assert_eq!(texts(&store.read(&id).unwrap()), vec![chunks.join(" ").as_str(), "tail"]);
+    assert_eq!(env.count("phrases"), 2);
+}
+
+#[test]
+fn a_split_in_the_middle_of_a_word_or_by_an_empty_word_does_not_take_the_wrong_word_time() {
+    let env = Env::new();
+    let store = env.store();
+    let mut new = record(
+        "A",
+        &env.txt("a.txt"),
+        vec![speech(0, 2_000, "Hello there.", None), speech(3_000, 5_000, "Hello there.", None)],
+    );
+    new.words = vec![
+        vec![(0, 400, "Hello".into()), (900, 2_000, "there.".into())],
+        // A word of no letters stands between the two.
+        vec![(3_000, 3_400, "Hello".into()), (3_450, 3_450, "".into()), (3_900, 5_000, "there.".into())],
+    ];
+    let id = store.create_from_job(new).unwrap();
+
+    // Inside "Hello": no word starts there.
+    store.apply(&id, 0, Op::SplitPhrase { phrase_id: 1, at_char: 3 }).unwrap();
+    let doc = store.read(&id).unwrap();
+    assert_eq!(texts(&doc)[..2], ["Hel", "lo there."]);
+    assert_ne!(doc.phrases[0].end_ms, Some(900));
+    let approx: Vec<bool> = env
+        .sql()
+        .prepare("SELECT time_approx FROM phrases ORDER BY ord, id")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(approx, vec![true, true, false]);
+
+    // After "Hello": the next word with letters starts the second part.
+    store.apply(&id, 1, Op::SplitPhrase { phrase_id: 2, at_char: 6 }).unwrap();
+    let doc = store.read(&id).unwrap();
+    assert_eq!(texts(&doc)[2..], ["Hello", "there."]);
+    assert_eq!(times(&doc)[2..], [(Some(3_000), Some(3_900)), (Some(3_900), Some(5_000))]);
+}

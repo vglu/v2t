@@ -61,12 +61,35 @@
 }
 
 .rt-side li {
+  font-size: 12.5px;
+}
+
+.rt-lane {
   display: grid;
   grid-template-columns: minmax(0, 7.5em) minmax(0, 1fr) 3em;
   align-items: center;
   gap: var(--space-2);
   min-height: 20px;
-  font-size: 12.5px;
+}
+
+/* Card 157: listen, rename, merge. */
+.rt-lane-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin: 2px 0 var(--space-1);
+}
+
+.rt-lane-tools button,
+.rt-lane-tools select {
+  min-height: 0;
+  padding: 0 var(--space-2);
+  font: inherit;
+}
+
+.rt-rename {
+  min-width: 0;
+  font: inherit;
 }
 
 .rt-name {
@@ -336,6 +359,45 @@
   .rt-para button.rt-edit {
     visibility: visible;
   }
+}
+
+.rt-para button.rt-speaker-change {
+  margin-left: auto;
+}
+
+.rt-para button.rt-speaker-change + button.rt-edit {
+  margin-left: 0;
+}
+
+.rt-para.rt-selected {
+  background: var(--panel);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.rt-speaker-menu {
+  margin: var(--space-1) 0;
+  padding: var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+  background: var(--panel);
+  font: 13px var(--ui);
+}
+
+.rt-speaker-menu p,
+.rt-speaker-menu fieldset {
+  margin: 0 0 var(--space-1);
+  padding: 0;
+  border: 0;
+}
+
+.rt-speaker-menu label {
+  margin-right: var(--space-3);
+}
+
+.rt-speaker-pick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
 }
 
 .rt-saved {

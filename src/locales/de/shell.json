@@ -752,5 +752,26 @@
     "busy": "Gerade werden die Sprecher einer anderen Aufnahme getrennt oder das Programm wird aktualisiert. Warten Sie oder halten Sie es an.",
     "no_speech": "Im Ton wurde keine Sprache gefunden.",
     "failed": "Die Sprecher konnten nicht getrennt werden. Versuchen Sie es erneut; Einzelheiten stehen im Protokoll."
+  },
+  "speaker_edit": {
+    "listen": "Anhören",
+    "listen_aria": "{{name}} anhören",
+    "rename": "Umbenennen",
+    "rename_aria": "{{name}} umbenennen",
+    "name_field": "Name von {{name}}",
+    "merge": "Zusammenführen mit…",
+    "merge_aria": "{{name}} mit einem anderen Sprecher zusammenführen",
+    "change": "Sprecher ändern",
+    "change_at": "Sprecher des Absatzes bei {{time}} ändern",
+    "scope": "Welche Absätze",
+    "scope_paragraph": "Nur dieser Absatz",
+    "scope_run": "Ab hier bis zum nächsten Sprecherwechsel",
+    "scope_selected_one": "Der ausgewählte Absatz",
+    "scope_selected_few": "Die {{count}} ausgewählten Absätze",
+    "scope_selected_many": "Die {{count}} ausgewählten Absätze",
+    "scope_selected_other": "Die {{count}} ausgewählten Absätze",
+    "new": "Neuem Sprecher zuweisen",
+    "close": "Schließen",
+    "selected": "Ausgewählt"
   }
 }

@@ -39,7 +39,7 @@ pub(crate) use edit::Op;
 mod separation;
 pub(crate) use separation::NewSeparation;
 #[cfg(test)]
-pub(crate) use edit::PhraseText;
+pub(crate) use edit::{AssignTarget, PhraseText};
 
 /// `PRAGMA user_version` this build writes and reads.
 const VERSION: i64 = 1;

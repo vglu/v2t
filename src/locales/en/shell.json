@@ -752,5 +752,26 @@
     "busy": "Speakers of another record are being separated, or the program is being updated. Wait or stop it first.",
     "no_speech": "No speech was found in the audio.",
     "failed": "Speakers could not be separated. Try again; the details are in the log."
+  },
+  "speaker_edit": {
+    "listen": "Listen",
+    "listen_aria": "Listen to {{name}}",
+    "rename": "Rename",
+    "rename_aria": "Rename {{name}}",
+    "name_field": "Name of {{name}}",
+    "merge": "Merge into…",
+    "merge_aria": "Merge {{name}} into another speaker",
+    "change": "Change speaker",
+    "change_at": "Change speaker of the paragraph at {{time}}",
+    "scope": "Which paragraphs",
+    "scope_paragraph": "Only this paragraph",
+    "scope_run": "From here to the next change",
+    "scope_selected_one": "The selected paragraph",
+    "scope_selected_few": "The {{count}} selected paragraphs",
+    "scope_selected_many": "The {{count}} selected paragraphs",
+    "scope_selected_other": "The {{count}} selected paragraphs",
+    "new": "Move to a new speaker",
+    "close": "Close",
+    "selected": "Selected"
   }
 }

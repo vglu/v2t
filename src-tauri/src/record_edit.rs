@@ -31,7 +31,24 @@ pub(crate) enum Op {
     JoinPhrases { a: i64, b: i64 },
     /// The speakers of a stored separation (card 156).
     ApplySeparation { separation_id: i64 },
+    /// Card 157: a speaker gets a name; `None` takes it back to "Speaker N".
+    RenameSpeaker { speaker_id: i64, name: Option<String> },
+    /// Card 157: `from` was the same person as `into`; all its phrases go to `into`.
+    MergeSpeakers { from: i64, into: i64 },
+    /// Card 157: phrases are given to a speaker by hand.
+    AssignSpeaker { phrases: Vec<i64>, to: AssignTarget },
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub(crate) enum AssignTarget {
+    Existing { speaker_id: i64 },
+    /// A new speaker with the next free number: the manual split of one voice.
+    New,
+}
+
+/// The longest name of a speaker, in characters.
+const NAME_LIMIT: usize = 100;
 
 impl Op {
     fn name(&self) -> &'static str {
@@ -40,6 +57,9 @@ impl Op {
             Op::SplitPhrase { .. } => "splitPhrase",
             Op::JoinPhrases { .. } => "joinPhrases",
             Op::ApplySeparation { .. } => "applySeparation",
+            Op::RenameSpeaker { .. } => "renameSpeaker",
+            Op::MergeSpeakers { .. } => "mergeSpeakers",
+            Op::AssignSpeaker { .. } => "assignSpeaker",
         }
     }
 }
@@ -195,10 +215,15 @@ fn word_start(
     }
     let mut counted = 0;
     for (start, _, word) in &words {
+        let own = letters(word);
+        // A word without letters is no place to cut at.
+        if own == 0 {
+            continue;
+        }
         if counted == before {
             return Ok(Some(*start as i64));
         }
-        counted += letters(word);
+        counted += own;
     }
     Ok(None)
 }
@@ -238,9 +263,14 @@ fn split(
         [record],
         |r| r.get(0),
     )?;
+    // The middle of two numbers; after enough splits of one place there is none
+    // left between them, and the whole document is numbered again.
     let ord = match next_of(tx, record, &row)? {
-        Some((_, next)) => (row.ord + next) / 2.0,
-        None => row.ord + 1.0,
+        Some((_, next)) => {
+            let middle = (row.ord + next) / 2.0;
+            (middle > row.ord && middle < next).then_some(middle)
+        }
+        None => Some(row.ord + 1.0),
     };
     let first = PhraseRow {
         text: left.to_string(),
@@ -250,22 +280,155 @@ fn split(
     };
     let second = PhraseRow {
         id: new_id,
-        ord,
+        ord: ord.unwrap_or(row.ord),
         text: right.to_string(),
         start_ms: middle.or(row.start_ms),
         time_approx: row.time_approx || approx,
         ..row.clone()
     };
+    if ord.is_some() {
+        return Ok((
+            Change {
+                put: vec![first, second],
+                ..Change::default()
+            },
+            Change {
+                put: vec![row],
+                delete: vec![new_id],
+                ..Change::default()
+            },
+        ));
+    }
+    let all = phrases_of(tx, record)?;
+    let mut numbered = Vec::with_capacity(all.len() + 1);
+    for old in &all {
+        let mut kept = if old.id == row.id { first.clone() } else { old.clone() };
+        kept.ord = numbered.len() as f64 + 1.0;
+        numbered.push(kept);
+        if old.id == row.id {
+            let mut after = second.clone();
+            after.ord = numbered.len() as f64 + 1.0;
+            numbered.push(after);
+        }
+    }
     Ok((
         Change {
-            put: vec![first, second],
+            put: numbered,
             ..Change::default()
         },
         Change {
-            put: vec![row],
+            put: all,
             delete: vec![new_id],
             ..Change::default()
         },
+    ))
+}
+
+fn speaker_named(speakers: &[SpeakerRow], id: i64) -> Result<usize, StoreError> {
+    speakers
+        .iter()
+        .position(|s| s.id == id)
+        .ok_or_else(|| invalid("there is no such speaker"))
+}
+
+fn rename_speaker(
+    tx: &Connection,
+    record: &str,
+    speaker_id: i64,
+    name: &Option<String>,
+) -> Result<(Change, Change), StoreError> {
+    let speakers = speakers_of(tx, record)?;
+    let at = speaker_named(&speakers, speaker_id)?;
+    let name = name
+        .as_deref()
+        .map(|n| n.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>())
+        .map(|n| n.trim().to_string())
+        .filter(|n| !n.is_empty());
+    if name.as_deref().is_some_and(|n| n.chars().count() > NAME_LIMIT) {
+        return Err(invalid("a name of a speaker is too long"));
+    }
+    if speakers[at].name == name {
+        return Ok((Change::default(), Change::default()));
+    }
+    let mut renamed = speakers.clone();
+    renamed[at].name = name;
+    Ok((
+        Change { speakers: Some(renamed), ..Change::default() },
+        Change { speakers: Some(speakers), ..Change::default() },
+    ))
+}
+
+fn merge_speakers(
+    tx: &Connection,
+    record: &str,
+    from: i64,
+    into: i64,
+) -> Result<(Change, Change), StoreError> {
+    if from == into {
+        return Err(invalid("a speaker is not merged into itself"));
+    }
+    let speakers = speakers_of(tx, record)?;
+    speaker_named(&speakers, from)?;
+    speaker_named(&speakers, into)?;
+    let (mut moved, mut before) = (Vec::new(), Vec::new());
+    for row in phrases_of(tx, record)? {
+        if row.speaker_id == Some(from) {
+            moved.push(PhraseRow {
+                speaker_id: Some(into),
+                speaker_manual: true,
+                ..row.clone()
+            });
+            before.push(row);
+        }
+    }
+    let rest: Vec<SpeakerRow> = speakers.iter().filter(|s| s.id != from).cloned().collect();
+    Ok((
+        Change { put: moved, speakers: Some(rest), ..Change::default() },
+        Change { put: before, speakers: Some(speakers), ..Change::default() },
+    ))
+}
+
+fn assign_speaker(
+    tx: &Connection,
+    record: &str,
+    phrases: &[i64],
+    to: &AssignTarget,
+) -> Result<(Change, Change), StoreError> {
+    if phrases.is_empty() {
+        return Err(invalid("no phrase is named"));
+    }
+    let mut seen = HashSet::new();
+    let mut rows = Vec::new();
+    for id in phrases {
+        if seen.insert(*id) {
+            rows.push(speech(tx, record, *id)?);
+        }
+    }
+    let speakers = speakers_of(tx, record)?;
+    let (target, grown) = match to {
+        AssignTarget::Existing { speaker_id } => {
+            speaker_named(&speakers, *speaker_id)?;
+            (*speaker_id, None)
+        }
+        AssignTarget::New => {
+            let id = super::separation::next_id(tx, record, "next_speaker_id")?;
+            let ordinal = speakers.iter().map(|s| s.ordinal).max().unwrap_or(0) + 1;
+            let mut all = speakers.clone();
+            all.push(SpeakerRow { id, name: None, ordinal, from_separation: None, from_label: None });
+            (id, Some(all))
+        }
+    };
+    let (mut put, mut before) = (Vec::new(), Vec::new());
+    for row in rows {
+        if row.speaker_id != Some(target) || !row.speaker_manual {
+            put.push(PhraseRow { speaker_id: Some(target), speaker_manual: true, ..row.clone() });
+            before.push(row);
+        }
+    }
+    let inverse_speakers = grown.is_some().then_some(speakers);
+    Ok((
+        Change { put, speakers: grown, ..Change::default() },
+        Change { put: before, speakers: inverse_speakers, ..Change::default() },
     ))
 }
 
@@ -437,6 +600,9 @@ impl RecordStore {
             Op::ApplySeparation { separation_id } => {
                 super::separation::apply(&tx, id, *separation_id)?
             }
+            Op::RenameSpeaker { speaker_id, name } => rename_speaker(&tx, id, *speaker_id, name)?,
+            Op::MergeSpeakers { from, into } => merge_speakers(&tx, id, *from, *into)?,
+            Op::AssignSpeaker { phrases, to } => assign_speaker(&tx, id, phrases, to)?,
         };
         if forward.texts.is_empty()
             && forward.put.is_empty()
