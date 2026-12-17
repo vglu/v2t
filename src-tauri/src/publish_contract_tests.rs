@@ -562,6 +562,122 @@ fn p7_webvtt_turned_on_makes_an_own_result_without_vtt_again() {
     }
 }
 
+// ── P7 in the window (ADR 0010, card 160): a hand-changed .txt is kept ──────
+//
+// The window's law has the record store (`recording`); a REST law has none, so the
+// contract test above stays as it is for REST.
+
+/// A window law whose records are kept in `data`.
+fn window_with_records(env: &Env, data: &Path) -> (OutputLaw, std::sync::Arc<crate::record_store::Records>) {
+    let records = std::sync::Arc::new(crate::record_store::Records::open(data, data));
+    (env.window().recording(Some(records.clone())), records)
+}
+
+/// The record the app makes of a published `.txt`, noting the hash of the file as it is now.
+fn record_of(records: &crate::record_store::Records, txt: &Path) {
+    use crate::record_store::{MadeBy, NewRecord, SourceKindOfRecord, VoicesFrom};
+    use crate::transcript_cleanup::{RecordCue, RecordCues};
+    let record = NewRecord {
+        queue_item_id: "row".to_string(),
+        track: 1,
+        title: "Talk".to_string(),
+        source_kind: SourceKindOfRecord::Local,
+        source: "C:\\media\\talk.wav".to_string(),
+        media_path: None,
+        kept_video: None,
+        txt: txt.to_path_buf(),
+        language: Some("en".to_string()),
+        made_by: MadeBy::Local,
+        voices_from: VoicesFrom::Source,
+        duration_ms: Some(1_000),
+        engine: None,
+        model: None,
+        provenance_json: None,
+        cues: RecordCues {
+            cues: vec![RecordCue::Speech {
+                start_ms: 0,
+                end_ms: 1_000,
+                text: "first text".to_string(),
+                speaker: None,
+            }],
+        },
+        words: Vec::new(),
+        collapsed: Vec::new(),
+        sound: None,
+    };
+    records.store().unwrap().create_from_job(record).unwrap();
+}
+
+const CHANGED_LINE: &str =
+    "The text file was changed outside the app, so the new result has a new name.";
+
+#[test]
+fn p7_window_a_text_changed_outside_the_app_is_never_written_over() {
+    for source in SOURCES {
+        let env = Env::new("p7-window-changed");
+        let data = tempfile::tempdir().unwrap();
+        let (law, records) = window_with_records(&env, data.path());
+        let link = source.link(&env);
+        let first = publish(&env, &law, &settings(&env, false), source, &link, "en", "first text");
+        record_of(&records, &first.txt);
+        fs::write(&first.txt, "edited by hand").unwrap();
+        env.restart();
+        let (law, _) = window_with_records(&env, data.path());
+
+        let second = publish(&env, &law, &settings(&env, true), source, &link, "en", "second text");
+
+        assert!(!second.skipped, "{source:?}");
+        // The earlier file is as the person left it, byte for byte.
+        assert_eq!(fs::read(&first.txt).unwrap(), b"edited by hand", "{source:?}");
+        assert_eq!(name_of(&second.txt), SECOND_TXT, "{source:?}");
+        assert!(read(&second.txt).contains("second text"), "{source:?}");
+        assert!(second.journal.contains(CHANGED_LINE), "{source:?}: {}", second.journal);
+        assert!(!vtt_of(&first.txt).exists(), "{source:?}: a .vtt next to the kept file");
+    }
+}
+
+#[test]
+fn p7_window_an_unchanged_text_is_made_again_under_the_same_name() {
+    for source in SOURCES {
+        let env = Env::new("p7-window-unchanged");
+        let data = tempfile::tempdir().unwrap();
+        let (law, records) = window_with_records(&env, data.path());
+        let link = source.link(&env);
+        let first = publish(&env, &law, &settings(&env, false), source, &link, "en", "first text");
+        record_of(&records, &first.txt);
+        env.restart();
+        let (law, _) = window_with_records(&env, data.path());
+
+        let second = publish(&env, &law, &settings(&env, true), source, &link, "en", "second text");
+
+        assert_eq!(second.txt, first.txt, "{source:?}");
+        assert!(!second.skipped, "{source:?}");
+        assert!(!second.journal.contains(CHANGED_LINE), "{source:?}: {}", second.journal);
+        assert_eq!(env.out_names().len(), if source.contract().writes_vtt { 2 } else { 1 }, "{source:?}");
+    }
+}
+
+#[test]
+fn p7_window_a_text_without_a_record_follows_the_old_rule() {
+    // Subtitles save their own record inside `publish_subs_result`, so there is no
+    // "without a record" for them here.
+    for source in SOURCES.into_iter().filter(|s| *s != Source::Subtitles) {
+        let env = Env::new("p7-window-no-record");
+        let data = tempfile::tempdir().unwrap();
+        let (law, _) = window_with_records(&env, data.path());
+        let link = source.link(&env);
+        let first = publish(&env, &law, &settings(&env, false), source, &link, "en", "first text");
+        fs::write(&first.txt, "edited by hand").unwrap();
+        env.restart();
+        let (law, _) = window_with_records(&env, data.path());
+
+        let second = publish(&env, &law, &settings(&env, true), source, &link, "en", "second text");
+
+        assert_eq!(second.txt, first.txt, "{source:?}");
+        assert!(!second.journal.contains(CHANGED_LINE), "{source:?}");
+    }
+}
+
 // ── P8: "make again" takes a new name and leaves the old files ──────────────
 
 #[test]

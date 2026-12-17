@@ -423,7 +423,12 @@
     "replace": "That file holds a result of the app, so it was not replaced. Choose another name.",
     "not_saved": "Your last change is not stored yet, so nothing was exported. Save it and try again.",
     "failed": "Could not save the file. Try another folder or name.",
-    "file_note": "The text file does not have the changes made here. “Export” saves the current text."
+    "file_note": "The text file does not have the changes made here. “Export” saves the current text.",
+    "update": "Update the text file in the folder",
+    "updated": "The text file in the folder is updated: {{path}}",
+    "changed": "The text file was changed outside the program, so it was not replaced. The current text can be saved as “{{name}}”.",
+    "update_as_new": "Save as “{{name}}”",
+    "no_file": "This record has no text file in the folder to update."
   },
   "transcript": {
     "copy_with_times": "Copy with times",

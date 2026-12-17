@@ -30,6 +30,7 @@ let invoked: Array<{ cmd: string; args: unknown }> = [];
 let stored: QueueItem[] = [];
 let doc: RecordDoc | null = record();
 let saved: () => unknown = () => "C:\\Out\\first (2).srt";
+let updated: (args: { saveAsNew: boolean }) => unknown = () => ({ status: "written", path: PATH });
 
 const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 30)));
 
@@ -53,6 +54,7 @@ beforeEach(() => {
     if (cmd === "read_record") return doc;
     if (cmd === "record_clipboard_text") return "plain";
     if (cmd === "export_record") return saved();
+    if (cmd === "update_record_text_file") return updated(args as { saveAsNew: boolean });
     return null;
   });
 });
@@ -201,5 +203,52 @@ describe("the text file of a changed record", () => {
     await open();
     expect(screen.queryByText(note)).toBeNull();
     expect(screen.getByRole("button", { name: "Open text file" })).not.toHaveAccessibleDescription();
+  });
+});
+
+describe("update of the text file in the folder (card 160)", () => {
+  const update = () => screen.getByRole("button", { name: "Update the text file in the folder" });
+  const calls = () => invoked.filter((c) => c.cmd === "update_record_text_file");
+
+  it("asks Rust to write the current text and says which file was updated", async () => {
+    await open();
+    fireEvent.click(update());
+    await settle();
+
+    expect(calls()).toHaveLength(1);
+    expect(calls()[0].args).toMatchObject({ recordId: "rec-1", saveAsNew: false });
+    expect(status()).toHaveTextContent("The text file in the folder is updated: C:\\Out\\first.txt");
+  });
+
+  it("a file changed outside the program is refused, a new name is offered and saved only when asked", async () => {
+    updated = ({ saveAsNew }) =>
+      saveAsNew
+        ? { status: "written", path: "C:\\Out\\first (2).txt" }
+        : { status: "changed", path: "C:\\Out\\first (2).txt" };
+    await open();
+    fireEvent.click(update());
+    await settle();
+
+    expect(status()).toHaveTextContent("changed outside the program, so it was not replaced");
+    expect(status()).toHaveTextContent("“first (2).txt”");
+    expect(calls()).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Save as “first (2).txt”" }));
+    await settle();
+
+    expect(calls()).toHaveLength(2);
+    expect(calls()[1].args).toMatchObject({ saveAsNew: true });
+    expect(status()).toHaveTextContent("The text file in the folder is updated: C:\\Out\\first (2).txt");
+  });
+
+  it("says when the record has no text file", async () => {
+    updated = () => {
+      throw "update-no-file: none";
+    };
+    await open();
+    fireEvent.click(update());
+    await settle();
+
+    expect(status()).toHaveTextContent("has no text file in the folder");
   });
 });

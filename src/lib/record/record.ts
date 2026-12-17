@@ -132,6 +132,28 @@ export function exportRecord(
   });
 }
 
+/** What "Update the text file in the folder" did. `changed`: the file was changed outside the
+ * program and is untouched; `path` is the new name offered for the current text. */
+export type TextFileUpdate = { status: "written" | "changed"; path: string };
+
+/** Writes the record's current text into its text file in the folder, unless that file was
+ * changed outside the program; `saveAsNew` saves under the name that was offered. */
+export function updateRecordTextFile(
+  recordId: string,
+  stamps: boolean,
+  speakerLabel: string,
+  lostLabel: string,
+  saveAsNew: boolean,
+) {
+  return call<TextFileUpdate>("update_record_text_file", {
+    recordId,
+    stamps,
+    speakerLabel,
+    lostLabel,
+    saveAsNew,
+  });
+}
+
 /** Removes the sound a record keeps; its text and times stay. */
 export function deleteRecordAudio(recordId: string) {
   return call<void>("delete_record_audio", { recordId });

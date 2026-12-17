@@ -141,6 +141,8 @@ export const REFUSAL_CODE: Record<string, ErrorCode> = {
   "export-would-replace-result": "unknown",
   "record-no-timings": "unknown",
   "export-failed": "unknown",
+  // Card 160; the result bar says it in its own words.
+  "update-no-file": "unknown",
   // Card 156; the panel of the speakers says each in its own words.
   "speakers-no-audio": "unknown",
   "speakers-not-installed": "unknown",

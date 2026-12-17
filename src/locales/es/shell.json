@@ -423,7 +423,12 @@
     "replace": "Ese archivo contiene un resultado del programa y no se ha reemplazado. Elija otro nombre.",
     "not_saved": "Su último cambio aún no está guardado, así que no se ha exportado nada. Guárdelo e inténtelo de nuevo.",
     "failed": "No se pudo guardar el archivo. Pruebe con otra carpeta u otro nombre.",
-    "file_note": "El archivo de texto no tiene los cambios hechos aquí. «Exportar» guarda el texto actual."
+    "file_note": "El archivo de texto no tiene los cambios hechos aquí. «Exportar» guarda el texto actual.",
+    "update": "Actualizar el archivo de texto de la carpeta",
+    "updated": "El archivo de texto de la carpeta está actualizado: {{path}}",
+    "changed": "El archivo de texto se cambió fuera del programa, así que no se ha reemplazado. El texto actual se puede guardar como «{{name}}».",
+    "update_as_new": "Guardar como «{{name}}»",
+    "no_file": "Este registro no tiene un archivo de texto en la carpeta que se pueda actualizar."
   },
   "transcript": {
     "copy_with_times": "Copiar con tiempos",

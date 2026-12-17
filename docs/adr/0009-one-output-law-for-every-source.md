@@ -35,6 +35,8 @@ call the same `find_finished` / `plan_transcript`.
 - Turning WebVTT off keeps the finished result as it is, `.txt` with time stamps and its `.vtt` (P6).
 - Turning WebVTT on makes an own result without `.vtt` unfinished: it is made again under the same
   name and replaces the `.txt`, a hand edit included (P7). Owner decision (11.12.2026): keep this.
+  For the window this is changed by ADR 0010 (owner decision 14.12.2026): a `.txt` changed outside the
+  app is not replaced, and the new result takes a free name. REST stays as written here.
 - The duplicate by audio hash (card 76) is asked from `job.rs` and follows the same language rule.
 - Time stamps in the `.txt` with WebVTT on are kept for speech recognition, in-app and subtitles
   (P4); OCR has no times.
@@ -46,6 +48,6 @@ call the same `find_finished` / `plan_transcript`.
 - A user who changed the model to get a better text must use "make again" (window) or delete the
   file (REST). Nothing tells them so in the log. A journal line about the difference was offered
   (variant B of the design) and not chosen.
-- An edited `.txt` is replaced when WebVTT is turned on afterwards.
+- An edited `.txt` is replaced when WebVTT is turned on afterwards (REST; for the window see ADR 0010).
 - The rule is held by tests: a later change of P5-P7 shows as a change of expectations, not as a
   side effect.

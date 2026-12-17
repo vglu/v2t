@@ -355,6 +355,85 @@ pub(crate) fn export_record(
     Ok(Some(path))
 }
 
+/// What "Update the text file in the folder" did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Updated {
+    /// The file now holds the record's current text.
+    Written(PathBuf),
+    /// The file was changed outside the app (ADR 0010): it is as it was, and this
+    /// free name is offered for the current text.
+    ChangedOutside { suggested: PathBuf },
+}
+
+const NO_TEXT_FILE: &str = "update-no-file: This record has no text file in the folder";
+
+/// Writes the record's current text into the `.txt` it was published to, unless
+/// that file was changed outside the app: then nothing is written over it. With
+/// `save_as_new` (after the offer) the text goes to a free name beside it, and the
+/// record keeps pointing at the old file.
+pub(crate) fn update_text_file(
+    store: &RecordStore,
+    record_id: &str,
+    stamps: bool,
+    speaker_label: &str,
+    lost_label: &str,
+    save_as_new: bool,
+) -> Result<Updated, String> {
+    let failed = |e: crate::record_store::StoreError| format!("export-failed: {e}");
+    let doc = store.read(record_id).map_err(failed)?;
+    let (stored, published) = store.text_file_state(record_id).map_err(failed)?;
+    let stored = stored.ok_or_else(|| NO_TEXT_FILE.to_string())?;
+    // The stored path is case-folded: the disk knows how the name is written.
+    let path = fs::canonicalize(&stored)
+        .ok()
+        .and_then(|real| plain_path(real.to_str()?).ok())
+        .unwrap_or_else(|| PathBuf::from(&stored));
+    let body = plain_text(&doc, stamps, speaker_label, lost_label);
+
+    let now = path
+        .is_file()
+        .then(|| crate::timed_transcript::sha256_file_hex(&path))
+        .transpose()?;
+    // A file whose hash was never noted cannot be shown to be the app's own.
+    let changed = match (&now, &published) {
+        (Some(now), Some(published)) => now != published,
+        (Some(_), None) => true,
+        (None, _) => false,
+    };
+    if changed {
+        let stem = path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let folder = path.parent().filter(|f| f.is_dir());
+        let suggested = folder
+            .map(|f| f.join(free_name(Some(f), &stem, "txt")))
+            .unwrap_or_else(|| PathBuf::from(free_name(None, &stem, "txt")));
+        if !save_as_new {
+            return Ok(Updated::ChangedOutside { suggested });
+        }
+        let temp = crate::output_names::temp_path_in(suggested.parent().unwrap_or(Path::new(".")), "txt");
+        fs::write(&temp, body.as_bytes()).map_err(|e| format!("export-failed: {e}"))?;
+        // A file that appeared under the name meanwhile is never replaced.
+        return match crate::output_names::publish_file(
+            &temp,
+            &suggested,
+            crate::output_names::WriteMode::NoClobber,
+        ) {
+            Ok(()) => Ok(Updated::Written(suggested)),
+            Err(e) => {
+                let _ = fs::remove_file(&temp);
+                Err(format!("export-failed: {e:?}"))
+            }
+        };
+    }
+    write_atomic(&path, body.as_bytes()).map_err(|e| format!("export-failed: {e}"))?;
+    if let Ok(hash) = crate::timed_transcript::sha256_file_hex(&path) {
+        store.note_text_hash(record_id, &hash).map_err(failed)?;
+    }
+    Ok(Updated::Written(path))
+}
+
 /// What a summary reads when the record of `txt` was changed in the app: its
 /// current text, with times when the record has them. `txt` may also be the
 /// record's own `.vtt` or `.srt`. `None`: the files are read. A record whose

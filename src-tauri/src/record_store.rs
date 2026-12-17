@@ -634,6 +634,14 @@ impl Records {
         })
     }
 
+    /// As [`RecordStore::text_changed_outside`]; a store that did not open knows nothing.
+    pub(crate) fn text_changed_outside(&self, txt: &Path) -> bool {
+        off_runtime(|| {
+            self.store()
+                .is_ok_and(|store| store.text_changed_outside(txt))
+        })
+    }
+
     /// The job wrote these files: no earlier record is their text any more.
     pub(crate) fn release(&self, written: &[&Path]) {
         off_runtime(|| {
@@ -794,6 +802,60 @@ impl RecordStore {
             .query_row("SELECT txt_path FROM records WHERE id = ?1", [id], |row| row.get(0))
             .optional()?
             .ok_or(StoreError::NotFound)
+    }
+
+    /// Whether the text file a record was published to was changed outside the
+    /// app (ADR 0010). No record owns the file, or the file is gone: not known
+    /// to be changed, behave as before. A record owns it but its hash differs
+    /// from the one noted at publication — or none was ever noted, so we cannot
+    /// prove the file is still ours — count it as changed and keep it, matching
+    /// the `Update the text file` command.
+    pub(crate) fn text_changed_outside(&self, txt: &Path) -> bool {
+        let key = path_key(txt);
+        if self.released().contains(&key) {
+            return false;
+        }
+        let published: Option<Option<String>> = self
+            .conn()
+            .query_row(
+                "SELECT txt_sha256 FROM records WHERE txt_path = ?1 LIMIT 1",
+                [&key],
+                |row| row.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten();
+        match (published, crate::timed_transcript::sha256_file_hex(txt).ok()) {
+            // No record owns this file, or the file is gone: not known changed.
+            (None, _) | (_, None) => false,
+            // A record owns it: changed unless the file still hashes to the
+            // hash noted at publication (a missing noted hash never matches).
+            (Some(noted), Some(now)) => noted.as_deref() != Some(now.as_str()),
+        }
+    }
+
+    /// The text file of a record and the hash noted for it at publication.
+    pub(crate) fn text_file_state(
+        &self,
+        id: &str,
+    ) -> Result<(Option<String>, Option<String>), StoreError> {
+        self.conn()
+            .query_row(
+                "SELECT txt_path, txt_sha256 FROM records WHERE id = ?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?
+            .ok_or(StoreError::NotFound)
+    }
+
+    /// The record's text file now holds what the app wrote: note its hash.
+    pub(crate) fn note_text_hash(&self, id: &str, sha256: &str) -> Result<(), StoreError> {
+        self.conn().execute(
+            "UPDATE records SET txt_sha256 = ?1 WHERE id = ?2",
+            params![sha256, id],
+        )?;
+        Ok(())
     }
 
     /// The record of a text file, when its text was changed in the app and the

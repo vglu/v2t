@@ -423,7 +423,12 @@
     "replace": "Esse arquivo contém um resultado do programa e não foi substituído. Escolha outro nome.",
     "not_saved": "A sua última alteração ainda não foi salva, por isso nada foi exportado. Salve-a e tente de novo.",
     "failed": "Não foi possível salvar o arquivo. Tente outra pasta ou outro nome.",
-    "file_note": "O arquivo de texto não tem as alterações feitas aqui. “Exportar” salva o texto atual."
+    "file_note": "O arquivo de texto não tem as alterações feitas aqui. “Exportar” salva o texto atual.",
+    "update": "Atualizar o arquivo de texto da pasta",
+    "updated": "O arquivo de texto da pasta foi atualizado: {{path}}",
+    "changed": "O arquivo de texto foi alterado fora do programa, por isso não foi substituído. O texto atual pode ser salvo como “{{name}}”.",
+    "update_as_new": "Salvar como “{{name}}”",
+    "no_file": "Este registro não tem arquivo de texto na pasta para atualizar."
   },
   "transcript": {
     "copy_with_times": "Copiar com os tempos",

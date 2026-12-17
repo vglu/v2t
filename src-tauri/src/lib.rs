@@ -1016,6 +1016,52 @@ async fn export_record(
     Ok(saved.map(|path| path.to_string_lossy().into_owned()))
 }
 
+/// What "Update the text file in the folder" answers (card 160).
+#[derive(serde::Serialize)]
+#[serde(tag = "status", rename_all = "camelCase")]
+enum TextFileUpdate {
+    Written { path: String },
+    /// The file was changed outside the app and is untouched; `path` is the offered new name.
+    Changed { path: String },
+}
+
+/// Card 160: writes the record's current text into its text file in the folder, unless
+/// that file was changed outside the app. Then nothing is written over it and a new
+/// name is offered; `save_as_new` saves under that name.
+#[tauri::command]
+async fn update_record_text_file(
+    records: tauri::State<'_, Arc<Records>>,
+    record_id: String,
+    stamps: bool,
+    speaker_label: String,
+    lost_label: String,
+    save_as_new: bool,
+) -> Result<TextFileUpdate, String> {
+    let records = records.inner().clone();
+    let done = tauri::async_runtime::spawn_blocking(move || {
+        let store = records
+            .store()
+            .map_err(|_| format!("records-unavailable: {}", record_store::UNAVAILABLE))?;
+        record_export::update_text_file(
+            store,
+            &record_id,
+            stamps,
+            &speaker_label,
+            &lost_label,
+            save_as_new,
+        )
+    })
+    .await
+    .map_err(|e| format!("update task: {e}"))??;
+    let text = |path: std::path::PathBuf| path.to_string_lossy().into_owned();
+    Ok(match done {
+        record_export::Updated::Written(path) => TextFileUpdate::Written { path: text(path) },
+        record_export::Updated::ChangedOutside { suggested } => {
+            TextFileUpdate::Changed { path: text(suggested) }
+        }
+    })
+}
+
 /// "Delete audio" of a record: the sound goes, the text and its times stay.
 #[tauri::command]
 async fn delete_record_audio(
@@ -1515,6 +1561,7 @@ pub fn run() {
             read_record,
             record_clipboard_text,
             export_record,
+            update_record_text_file,
             delete_record_audio,
             apply_record_op,
             record_versions,

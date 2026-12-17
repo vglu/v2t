@@ -423,7 +423,12 @@
     "replace": "Diese Datei enthält ein Ergebnis des Programms und wurde deshalb nicht ersetzt. Wählen Sie einen anderen Namen.",
     "not_saved": "Ihre letzte Änderung ist noch nicht gespeichert, deshalb wurde nichts exportiert. Speichern Sie sie und versuchen Sie es erneut.",
     "failed": "Die Datei konnte nicht gespeichert werden. Versuchen Sie einen anderen Ordner oder Namen.",
-    "file_note": "Die Textdatei enthält die hier gemachten Änderungen nicht. „Exportieren“ speichert den aktuellen Text."
+    "file_note": "Die Textdatei enthält die hier gemachten Änderungen nicht. „Exportieren“ speichert den aktuellen Text.",
+    "update": "Textdatei im Ordner aktualisieren",
+    "updated": "Die Textdatei im Ordner ist aktualisiert: {{path}}",
+    "changed": "Die Textdatei wurde außerhalb des Programms geändert und deshalb nicht ersetzt. Der aktuelle Text kann als „{{name}}“ gespeichert werden.",
+    "update_as_new": "Als „{{name}}“ speichern",
+    "no_file": "Dieser Eintrag hat keine Textdatei im Ordner, die aktualisiert werden könnte."
   },
   "transcript": {
     "copy_with_times": "Mit Zeitangaben kopieren",

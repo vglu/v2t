@@ -423,7 +423,12 @@
     "replace": "Ce fichier contient un résultat du programme, il n’a donc pas été remplacé. Choisissez un autre nom.",
     "not_saved": "Votre dernière modification n’est pas encore enregistrée, rien n’a donc été exporté. Enregistrez-la et réessayez.",
     "failed": "Impossible d’enregistrer le fichier. Essayez un autre dossier ou un autre nom.",
-    "file_note": "Le fichier de texte n’a pas les modifications faites ici. « Exporter » enregistre le texte actuel."
+    "file_note": "Le fichier de texte n’a pas les modifications faites ici. « Exporter » enregistre le texte actuel.",
+    "update": "Mettre à jour le fichier de texte du dossier",
+    "updated": "Le fichier de texte du dossier est à jour : {{path}}",
+    "changed": "Le fichier de texte a été modifié en dehors du programme, il n’a donc pas été remplacé. Le texte actuel peut être enregistré sous « {{name}} ».",
+    "update_as_new": "Enregistrer sous « {{name}} »",
+    "no_file": "Cet enregistrement n’a pas de fichier de texte dans le dossier à mettre à jour."
   },
   "transcript": {
     "copy_with_times": "Copier avec les temps",

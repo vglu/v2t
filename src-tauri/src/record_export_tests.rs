@@ -651,3 +651,73 @@ fn a_renamed_speaker_is_named_in_every_format() {
     assert_eq!(json["speakers"][1]["name"], "Oleg");
     assert_eq!(json["speakers"][0]["name"], Value::Null);
 }
+
+// ── Card 160: "Update the text file in the folder" ──────────────────────────
+
+fn update(env: &Env, id: &str, save_as_new: bool) -> Result<Updated, String> {
+    update_text_file(&env.store, id, false, SPEAKER, LOST, save_as_new)
+}
+
+#[test]
+fn update_writes_the_current_text_into_a_file_the_app_made() {
+    let env = Env::new();
+    let id = env.record("talk", talk());
+    let txt = env.out("talk.txt");
+
+    let done = update(&env, &id, false).unwrap();
+
+    assert_eq!(done, Updated::Written(txt.clone()));
+    let body = env.body(&id, Format::Txt).unwrap();
+    assert_eq!(fs::read_to_string(&txt).unwrap(), body);
+    // The new bytes are now the ones the app knows: a second update is not a refusal.
+    assert_eq!(update(&env, &id, false).unwrap(), Updated::Written(txt));
+}
+
+#[test]
+fn update_refuses_a_text_file_changed_outside_the_app_and_offers_a_new_name() {
+    let env = Env::new();
+    let id = env.record("talk", talk());
+    let txt = env.out("talk.txt");
+    fs::write(&txt, "edited in Notepad").unwrap();
+
+    let refused = update(&env, &id, false).unwrap();
+
+    assert_eq!(
+        refused,
+        Updated::ChangedOutside {
+            suggested: env.out("talk (2).txt")
+        }
+    );
+    assert_eq!(fs::read(&txt).unwrap(), b"edited in Notepad");
+    assert!(!env.out("talk (2).txt").exists(), "a refusal wrote a file");
+}
+
+#[test]
+fn update_under_the_offered_name_keeps_the_changed_file_and_never_takes_a_name_in_use() {
+    let env = Env::new();
+    let id = env.record("talk", talk());
+    let txt = env.out("talk.txt");
+    fs::write(&txt, "edited in Notepad").unwrap();
+    fs::write(env.out("talk (2).txt"), "somebody else").unwrap();
+
+    let done = update(&env, &id, true).unwrap();
+
+    assert_eq!(done, Updated::Written(env.out("talk (3).txt")));
+    assert_eq!(fs::read(&txt).unwrap(), b"edited in Notepad");
+    assert_eq!(fs::read(env.out("talk (2).txt")).unwrap(), b"somebody else");
+    assert_eq!(
+        fs::read_to_string(env.out("talk (3).txt")).unwrap(),
+        env.body(&id, Format::Txt).unwrap()
+    );
+}
+
+#[test]
+fn update_of_a_record_without_a_text_file_says_so() {
+    let env = Env::new();
+    let id = env.record("talk", talk());
+    env.store.release(&[env.out("talk.txt").as_path()]);
+
+    let error = update(&env, &id, false).unwrap_err();
+
+    assert!(error.starts_with("update-no-file"), "{error}");
+}

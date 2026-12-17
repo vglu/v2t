@@ -1,8 +1,8 @@
 # 0010. The record store inside the app is the source of truth for a record
 
 Status: proposed (design `.scratch/v2t-3.0/research/design-records.md` revision 2, cards 145-166;
-independent review: card 142). Not yet agreed by the owner: the change to ADR 0009 P7 below contradicts
-the owner's decision of 2026-12-11 and waits for the owner. Replaces the file-based store of the
+independent review: card 142). The change to ADR 0009 P7 below was agreed by the owner on 2026-12-14
+(it replaces his decision of 2026-12-11 for the window; card 160). Replaces the file-based store of the
 card 89 design (never implemented).
 
 ## Context
@@ -27,8 +27,11 @@ which a later run may replace; speakers were a free string on each line.
   recognition can always be shown and compared; a restore is a new revision.
 - The `.txt` in the result folder is still written after recognition. The store never rewrites it.
   In the window, a result file whose hash differs from the one the record noted at publication is
-  never written over: a new result takes a free name (amends ADR 0009 P7 for the window; REST unchanged).
-  Waits for the owner; until then P7 stays.
+  never written over: a new result takes a free name and the journal says "The text file was changed
+  outside the app, so the new result has a new name." (amends ADR 0009 P7 for the window; REST unchanged).
+  A file without a record, or a record without a noted hash, is judged as before. "Update the text file in
+  the folder" follows the same check: a changed file is refused and a free name is offered; saving under
+  it is a separate step, and a successful update notes the new hash.
 - Copy and Export (TXT, SRT, VTT, JSON) take the current document, subtitles included. This replaces
   the 03.12 rule "subtitles from the original transcript".
 - Every new window record has phrase times: local whisper without WebVTT also writes its JSON in the

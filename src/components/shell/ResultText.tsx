@@ -11,6 +11,7 @@ import { paragraphAt } from "../../lib/briefResult";
 import { LazyBoundary, RecordTranscript } from "../../lazyScreens";
 import type { Media } from "./RecordTranscript";
 import { type Exported, ExportMenu } from "./ExportMenu";
+import { UpdateTextFile, updateTextFile } from "./UpdateTextFile";
 import {
   cancelPlaybackCopy,
   deleteRecordAudio,
@@ -640,6 +641,16 @@ export function ResultText({
               onDone={(result) => setExported(result && { of: record.id, result })}
             />
           ) : null}
+          {record ? (
+            <UpdateTextFile
+              key={`update-${record.id}`}
+              record={record}
+              stamps={stamps}
+              speakerLabel={speakerLabel}
+              lostLabel={lostLabel}
+              onDone={(result) => setExported(result && { of: record.id, result })}
+            />
+          ) : null}
           {record?.hasTimes ? (
             <div className="result-times">
               <label className="result-stamps">
@@ -709,11 +720,26 @@ export function ResultText({
         role="status"
       >
         {shownExport
-          ? shownExport.kind === "saved"
-            ? t("export.saved", { path: plainPath(shownExport.path) })
+          ? "path" in shownExport
+            ? t(`export.${shownExport.kind}`, {
+                path: plainPath(shownExport.path),
+                name: nameAndFolder(plainPath(shownExport.path)).name,
+              })
             : t(`export.${shownExport.kind}`)
           : ""}
       </p>
+      {record && shownExport?.kind === "changed" ? (
+        <button
+          type="button"
+          onClick={() =>
+            void updateTextFile(record, stamps, speakerLabel, lostLabel, true, (result) =>
+              setExported(result && { of: record.id, result }),
+            )
+          }
+        >
+          {t("export.update_as_new", { name: nameAndFolder(plainPath(shownExport.path)).name })}
+        </button>
+      ) : null}
       {summary ? (
         <div className="result-summary">
           {summary}

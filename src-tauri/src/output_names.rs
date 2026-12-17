@@ -91,6 +91,9 @@ pub struct TranscriptPlan {
     pub skip: bool,
     /// The template name, when another name was chosen.
     pub renamed_from: Option<PathBuf>,
+    /// The name of this source holds a text that was changed outside the app (ADR 0010):
+    /// it is kept, and the new result took another name.
+    pub kept_changed_text: bool,
     /// Held until the files are written; commit it then.
     pub claim: Claim,
 }
@@ -140,6 +143,10 @@ pub struct MediaRequest<'a> {
     pub track: u32,
 }
 
+/// Journal line when a text file changed outside the app was not written over.
+pub const CHANGED_OUTSIDE_LINE: &str =
+    "The text file was changed outside the app, so the new result has a new name.";
+
 fn file_label(path: &Path) -> String {
     path.file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -150,6 +157,9 @@ impl TranscriptPlan {
     /// Line for the job log when the template name was not used.
     pub fn journal_line(&self) -> Option<String> {
         let old = self.renamed_from.as_deref()?;
+        if self.kept_changed_text && !self.skip {
+            return Some(CHANGED_OUTSIDE_LINE.to_string());
+        }
         Some(if self.skip {
             format!(
                 "Using the finished {} of this source (not {})",
@@ -1113,9 +1123,11 @@ impl OutputLaw {
                 names,
                 skip: true,
                 renamed_from: (k > 1).then(|| first.txt.clone()),
+                kept_changed_text: false,
                 claim: Claim::none(),
             });
         }
+        let mut kept_changed_text = false;
         for k in 1..=MAX_CANDIDATES {
             let names = transcript_candidate(req, k);
             let taken = in_another_language(&names, req, &owners)
@@ -1130,6 +1142,17 @@ impl OutputLaw {
             if taken {
                 continue;
             }
+            // Window only: a text of this source that was changed outside the app is
+            // kept as it is, and the new result takes the next name.
+            let changed = holder(&names.txt, &me, &owners, &reserved) == Holder::Mine
+                && self
+                    .records
+                    .as_deref()
+                    .is_some_and(|records| records.text_changed_outside(&names.txt));
+            if changed {
+                kept_changed_text = true;
+                continue;
+            }
             let claim = self.claim(
                 &mut reserved,
                 &claimed_files(&names, req),
@@ -1140,6 +1163,7 @@ impl OutputLaw {
                 names,
                 skip: false,
                 renamed_from: (k > 1).then(|| first.txt.clone()),
+                kept_changed_text,
                 claim,
             });
         }
