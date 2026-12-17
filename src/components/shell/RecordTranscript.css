@@ -559,3 +559,66 @@
 .rt-speakers-note {
   color: var(--muted);
 }
+
+/* Card 155: find and replace. */
+.rt-replace {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+  background: var(--panel);
+}
+
+.rt-replace-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.rt-replace-head h3 {
+  margin: 0;
+  font-size: 13px;
+}
+
+.rt-replace-fields {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+}
+
+.rt-replace-options,
+.rt-replace-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+}
+
+.rt-replace-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 14em;
+  overflow-y: auto;
+}
+
+.rt-replace-row {
+  display: flex;
+  gap: var(--space-2);
+  width: 100%;
+  text-align: start;
+  border: 0;
+  background: none;
+}
+
+.rt-replace-row[aria-current="true"] {
+  background: var(--tint);
+}
+
+.rt-replace-time {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}

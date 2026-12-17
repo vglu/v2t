@@ -573,3 +573,25 @@ describe("the saved audio of a record (card 150)", () => {
     expect(screen.getByRole("button", { name: "Удалить звук" })).toBeInTheDocument();
   });
 });
+
+describe("card 155: find and replace beside the text", () => {
+  it("opens the panel, counts the matches over the whole record and brings a phrase into view", async () => {
+    await i18n.changeLanguage("en");
+    render(<RecordTranscript doc={record(200)} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Find and replace" }));
+    const panel = screen.getByRole("region", { name: "Find and replace" });
+    fireEvent.change(within(panel).getByRole("textbox", { name: "Find" }), {
+      target: { value: "number 150." },
+    });
+
+    expect(within(panel).getByTestId("replace-count")).toHaveTextContent("Matches: 1, in 1 phrases");
+    expect(within(panel).getByRole("button", { name: "Replace all (1)" })).toBeEnabled();
+    // The phrase is far from the page: the list is the only place that shows it.
+    expect(screen.getByTestId("result-text")).not.toHaveTextContent("Phrase number 150.");
+    fireEvent.click(within(within(panel).getByRole("list")).getAllByRole("button")[0]);
+    expect(scrolled.some((el) => el.getAttribute("data-phrase") === "150")).toBe(true);
+    // Counting changes nothing.
+    expect(invoked.some((call) => call.cmd === "apply_record_op")).toBe(false);
+  });
+});

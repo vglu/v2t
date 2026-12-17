@@ -440,6 +440,23 @@
     "times_hint": "Dodaje czas przed każdym akapitem.",
     "times_hint_speakers": "Dodaje czas przed każdym akapitem. Nazwy mówców są kopiowane zawsze."
   },
+  "replace": {
+    "open": "Znajdź i zamień",
+    "title": "Znajdź i zamień",
+    "close": "Zamknij",
+    "find": "Znajdź",
+    "with": "Zamień na",
+    "case": "Uwzględnij wielkość liter",
+    "word": "Całe słowo",
+    "hint": "Wpisz, czego szukać. Nic się nie zmieni, dopóki nie naciśniesz Zamień.",
+    "found": "Trafienia: {{n}}, w zdaniach: {{phrases}}",
+    "none": "Brak trafień",
+    "one": "Zamień",
+    "all": "Zamień wszystko ({{n}})",
+    "failed": "Zmiana nie została zapisana.",
+    "list": "Trafienia",
+    "more": "I jeszcze {{n}} trafień, niewyświetlonych"
+  },
   "edit": {
     "edit": "Edytuj",
     "edit_at": "Edytuj akapit od {{time}}",

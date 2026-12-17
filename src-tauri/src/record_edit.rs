@@ -37,6 +37,9 @@ pub(crate) enum Op {
     MergeSpeakers { from: i64, into: i64 },
     /// Card 157: phrases are given to a speaker by hand.
     AssignSpeaker { phrases: Vec<i64>, to: AssignTarget },
+    /// Card 155: every match in the speech of the record gets `replace`. The
+    /// rule of matching is `record_find.rs`.
+    ReplaceAll { find: String, replace: String, case_sensitive: bool, whole_word: bool },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -60,6 +63,7 @@ impl Op {
             Op::RenameSpeaker { .. } => "renameSpeaker",
             Op::MergeSpeakers { .. } => "mergeSpeakers",
             Op::AssignSpeaker { .. } => "assignSpeaker",
+            Op::ReplaceAll { .. } => "replaceAll",
         }
     }
 }
@@ -497,6 +501,35 @@ fn set_texts(
     Ok((forward, inverse))
 }
 
+/// Card 155: the texts of all the speech of the record, changed at once; the
+/// snapshot to take back is the old text of each phrase that changed.
+fn replace_all(
+    tx: &Connection,
+    record: &str,
+    find: &str,
+    replace: &str,
+    case_sensitive: bool,
+    whole_word: bool,
+) -> Result<(Change, Change), StoreError> {
+    let (mut forward, mut inverse) = (Change::default(), Change::default());
+    let Some(finder) = super::find::Finder::new(find, case_sensitive, whole_word) else {
+        return Ok((forward, inverse));
+    };
+    for row in phrases_of(tx, record)? {
+        // A span that was not recognised is data.
+        if row.kind != "speech" {
+            continue;
+        }
+        let (text, count) = finder.replace(&row.text, replace);
+        if count == 0 || text == row.text {
+            continue;
+        }
+        forward.texts.push((row.id, text));
+        inverse.texts.push((row.id, row.text));
+    }
+    Ok((forward, inverse))
+}
+
 /// Makes `change` to the phrases of the record.
 fn run(tx: &Connection, record: &str, change: &Change) -> Result<(), StoreError> {
     if let Some(speakers) = &change.speakers {
@@ -603,6 +636,9 @@ impl RecordStore {
             Op::RenameSpeaker { speaker_id, name } => rename_speaker(&tx, id, *speaker_id, name)?,
             Op::MergeSpeakers { from, into } => merge_speakers(&tx, id, *from, *into)?,
             Op::AssignSpeaker { phrases, to } => assign_speaker(&tx, id, phrases, to)?,
+            Op::ReplaceAll { find, replace, case_sensitive, whole_word } => {
+                replace_all(&tx, id, find, replace, *case_sensitive, *whole_word)?
+            }
         };
         if forward.texts.is_empty()
             && forward.put.is_empty()

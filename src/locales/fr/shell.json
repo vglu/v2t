@@ -440,6 +440,23 @@
     "times_hint": "Ajoute l’heure avant chaque paragraphe.",
     "times_hint_speakers": "Ajoute l’heure avant chaque paragraphe. Les noms des intervenants sont toujours copiés."
   },
+  "replace": {
+    "open": "Rechercher et remplacer",
+    "title": "Rechercher et remplacer",
+    "close": "Fermer",
+    "find": "Rechercher",
+    "with": "Remplacer par",
+    "case": "Respecter la casse",
+    "word": "Mot entier",
+    "hint": "Saisissez ce que vous cherchez. Rien ne change avant d’appuyer sur Remplacer.",
+    "found": "Occurrences : {{n}}, dans {{phrases}} phrases",
+    "none": "Aucune occurrence",
+    "one": "Remplacer",
+    "all": "Tout remplacer ({{n}})",
+    "failed": "La modification n’a pas été enregistrée.",
+    "list": "Occurrences",
+    "more": "Et {{n}} autres occurrences, non listées"
+  },
   "edit": {
     "edit": "Modifier",
     "edit_at": "Modifier le paragraphe à {{time}}",

@@ -37,6 +37,7 @@ import { createPlayer, type Player } from "../../lib/record/player";
 import type { RecordDoc } from "../../lib/record/record";
 import type { ComponentsStore } from "../../lib/useComponents";
 import { EditField } from "./EditField";
+import { FindReplacePanel } from "./FindReplacePanel";
 import { PlayerControls, usePlayerKeys } from "./Player";
 import type { Jump } from "./ResultText";
 import { assign, clipsOf, speakerForKey, speechOf } from "../../lib/record/speakerEdit";
@@ -360,6 +361,8 @@ export function RecordTranscript(props: Props) {
   // "Change speaker" is open. Both are of the paragraph's first phrase.
   const [selected, setSelected] = useState<ReadonlySet<number>>(() => new Set());
   const [menu, setMenu] = useState<number | null>(null);
+  // Card 155: the panel "Find and replace".
+  const [replacing, setReplacing] = useState(false);
   const anchor = useRef<number>(undefined);
 
   const [player] = useState(() => createPlayer(doc.phrases));
@@ -510,6 +513,14 @@ export function RecordTranscript(props: Props) {
       window.removeEventListener("keydown", onKey);
     };
   }, [playable]);
+
+  /** A phrase of the list of matches is brought into view; the sound does not take the view back. */
+  function showPhrase(phrase: number) {
+    const block = blockOf.get(phrase);
+    if (block === undefined) return;
+    setFollow(false);
+    setSpot((before) => ({ block, phrase, turn: (before?.turn ?? 0) + 1 }));
+  }
 
   function backToCurrent() {
     setFollow(true);
@@ -850,6 +861,16 @@ export function RecordTranscript(props: Props) {
           </button>
         </>
       ) : null}
+      {doc.paragraphs.some((p) => p.phraseIds.length > 0) ? (
+        <button
+          type="button"
+          aria-expanded={replacing}
+          aria-controls="rt-replace"
+          onClick={() => setReplacing(!replacing)}
+        >
+          {t("replace.open")}
+        </button>
+      ) : null}
       {panel || offer || video ? (
         <button
           type="button"
@@ -882,6 +903,16 @@ export function RecordTranscript(props: Props) {
         <p className="record-note record-partial" role="alert">
           {t("edit.failed_change")}
         </p>
+      ) : null}
+      {replacing ? (
+        <div id="rt-replace">
+          <FindReplacePanel
+            doc={doc}
+            editor={editor}
+            onShow={showPhrase}
+            onClose={() => setReplacing(false)}
+          />
+        </div>
       ) : null}
       <div className="rt-body">
         {/* Hidden, not removed: the sound goes on. */}

@@ -15,7 +15,7 @@ export type EditPorts = {
   /** Gives the phrases the speakers of a stored separation (card 156). */
   applySeparation(recordId: string, baseRevision: number, separationId: number): Promise<number>;
   /** Any other operation of Rust's `Op` (card 157: names, merging, moving of speakers). */
-  op(recordId: string, baseRevision: number, op: SpeakerOp): Promise<number>;
+  op(recordId: string, baseRevision: number, op: DocOp): Promise<number>;
   undo(recordId: string): Promise<number>;
   redo(recordId: string): Promise<number>;
   read(recordId: string): Promise<RecordDoc>;
@@ -32,6 +32,17 @@ export type SpeakerOp =
       phrases: number[];
       to: { kind: "existing"; speakerId: number } | { kind: "new" };
     };
+
+/** Card 155: every match in the speech of the record is replaced, as one change. */
+export type ReplaceAllOp = {
+  kind: "replaceAll";
+  find: string;
+  replace: string;
+  caseSensitive: boolean;
+  wholeWord: boolean;
+};
+
+export type DocOp = SpeakerOp | ReplaceAllOp;
 
 export type Session = {
   /** The paragraph: the id of its first phrase. */
@@ -302,6 +313,14 @@ export function createEditor(first: RecordDoc, ports: EditPorts) {
     /** The same for a change of the speakers by hand (card 157). */
     speakerOp(op: SpeakerOp) {
       return change((id, revision) => ports.op(id, revision, op));
+    },
+    /** Card 155: "Replace all"; one change, one undo. */
+    replaceAll(op: Omit<ReplaceAllOp, "kind">) {
+      return change((id, revision) => ports.op(id, revision, { kind: "replaceAll", ...op }));
+    },
+    /** Card 155: "Replace" of one match; the new texts of the phrases it is in. */
+    replaceTexts(texts: PhraseText[]) {
+      return change((id, revision) => ports.apply(id, revision, texts));
     },
     undo: () => step("undo"),
     redo: () => step("redo"),

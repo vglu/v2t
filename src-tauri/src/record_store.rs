@@ -35,6 +35,8 @@ use crate::transcript_cleanup::{RecordCue, RecordCues};
 #[path = "record_edit.rs"]
 mod edit;
 pub(crate) use edit::Op;
+#[path = "record_find.rs"]
+mod find;
 #[path = "record_separation.rs"]
 mod separation;
 pub(crate) use separation::NewSeparation;

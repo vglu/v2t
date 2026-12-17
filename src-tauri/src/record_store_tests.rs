@@ -1065,3 +1065,108 @@ fn a_split_in_the_middle_of_a_word_or_by_an_empty_word_does_not_take_the_wrong_w
     assert_eq!(texts(&doc)[2..], ["Hello", "there."]);
     assert_eq!(times(&doc)[2..], [(Some(3_000), Some(3_900)), (Some(3_900), Some(5_000))]);
 }
+
+// --- Card 155: find and replace in all the phrases. ---
+
+fn replace_all(find: &str, replace: &str, case_sensitive: bool, whole_word: bool) -> Op {
+    Op::ReplaceAll {
+        find: find.to_string(),
+        replace: replace.to_string(),
+        case_sensitive,
+        whole_word,
+    }
+}
+
+/// 40 phrases that name "Oleg", one that does not, and a span that was not recognised.
+fn phrases_with_a_name() -> Vec<RecordCue> {
+    let mut cues: Vec<RecordCue> = (0..40)
+        .map(|i| speech(i * 1_000, i * 1_000 + 900, &format!("Said Olge number {i}, then Olge left."), None))
+        .collect();
+    cues.push(speech(40_000, 40_900, "Nobody else.", None));
+    cues.push(lost(41_000, 42_000));
+    cues
+}
+
+#[test]
+fn replace_all_on_40_phrases_is_one_revision_one_snapshot_and_one_undo() {
+    let env = Env::new();
+    let store = env.store();
+    let id = edited(&env, &store, phrases_with_a_name());
+    let original = store.read(&id).unwrap();
+
+    assert_eq!(store.apply(&id, 0, replace_all("olge", "Oleg", false, true)), Ok(1));
+    let doc = store.read(&id).unwrap();
+    assert_eq!(doc.revision, 1);
+    assert_eq!(doc.phrases[0].text, "Said Oleg number 0, then Oleg left.");
+    assert_eq!(doc.phrases[39].text, "Said Oleg number 39, then Oleg left.");
+    assert_eq!(doc.phrases[40].text, "Nobody else.");
+    assert_eq!(times(&doc), times(&original));
+    // One row in the log, whatever the number of phrases.
+    assert_eq!(env.count("ops"), 1);
+    let (kind, forward, inverse): (String, String, String) = env
+        .sql()
+        .query_row("SELECT kind, forward_json, inverse_json FROM ops", [], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
+        .unwrap();
+    assert_eq!(kind, "replaceAll");
+    // The snapshot before holds the old texts of the 40 phrases and no others.
+    assert_eq!(inverse.matches("Olge").count(), 80);
+    assert_eq!(forward.matches("Oleg").count(), 80);
+    assert!(inverse.contains("Said Olge number 17, then Olge left."));
+
+    // One undo takes all of it back, one redo does all again.
+    assert_eq!(store.undo(&id), Ok(2));
+    assert_eq!(store.read(&id).unwrap().phrases, original.phrases);
+    assert_eq!(store.redo(&id), Ok(3));
+    assert_eq!(store.read(&id).unwrap().phrases[17].text, "Said Oleg number 17, then Oleg left.");
+}
+
+#[test]
+fn replace_all_that_finds_nothing_is_not_logged_and_does_not_touch_a_lost_span() {
+    let env = Env::new();
+    let store = env.store();
+    let id = edited(&env, &store, phrases_with_a_name());
+    let before = store.read(&id).unwrap();
+
+    assert_eq!(store.apply(&id, 0, replace_all("", "x", false, false)), Ok(0));
+    assert_eq!(store.apply(&id, 0, replace_all("zebra", "x", false, false)), Ok(0));
+    // Same text in and out: nothing changes either.
+    assert_eq!(store.apply(&id, 0, replace_all("olge", "Olge", false, false)), Ok(0));
+    assert_eq!(store.apply(&id, 0, replace_all("Olge", "Olge", true, false)), Ok(0));
+    assert_eq!(env.count("ops"), 0);
+    assert_eq!(store.read(&id).unwrap(), before);
+
+    // A span that was not recognised is data: a search that takes every "e"
+    // leaves it as it is.
+    assert_eq!(store.apply(&id, 0, replace_all("e", "E", false, false)), Ok(1));
+    let doc = store.read(&id).unwrap();
+    assert_eq!(doc.phrases[41], before.phrases[41]);
+    assert_eq!(doc.phrases[40].text, "Nobody ElsE.");
+}
+
+#[test]
+fn replace_all_after_a_stale_revision_is_refused_and_a_new_edit_ends_redo() {
+    let env = Env::new();
+    let store = env.store();
+    let id = edited(&env, &store, three_phrases());
+    store.apply(&id, 0, set_texts(&[(1, "Hello there.")])).unwrap();
+    assert_eq!(
+        store.apply(&id, 0, replace_all("Fine", "Good", false, true)),
+        Err(StoreError::Conflict)
+    );
+    store.undo(&id).unwrap();
+    store.apply(&id, 2, replace_all("fine", "Good", false, true)).unwrap();
+    let doc = store.read(&id).unwrap();
+    assert!(doc.can_undo && !doc.can_redo);
+    assert_eq!(texts(&doc)[2], "Good.");
+}
+
+#[test]
+fn replace_all_comes_from_the_window_as_json() {
+    let op: Op = serde_json::from_str(
+        r#"{"kind":"replaceAll","find":"a","replace":"b","caseSensitive":true,"wholeWord":false}"#,
+    )
+    .unwrap();
+    assert_eq!(op, replace_all("a", "b", true, false));
+}

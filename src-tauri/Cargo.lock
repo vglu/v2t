@@ -5556,6 +5556,7 @@ dependencies = [
  "lopdf 0.34.0",
  "printpdf",
  "rand 0.8.5",
+ "regex",
  "reqwest 0.12.28",
  "roxmltree",
  "rusqlite",

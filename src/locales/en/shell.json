@@ -440,6 +440,23 @@
     "times_hint": "Adds the time before each paragraph.",
     "times_hint_speakers": "Adds the time before each paragraph. Speaker names are always copied."
   },
+  "replace": {
+    "open": "Find and replace",
+    "title": "Find and replace",
+    "close": "Close",
+    "find": "Find",
+    "with": "Replace with",
+    "case": "Match case",
+    "word": "Whole word",
+    "hint": "Type what to find. Nothing changes until you press Replace.",
+    "found": "Matches: {{n}}, in {{phrases}} phrases",
+    "none": "No matches",
+    "one": "Replace",
+    "all": "Replace all ({{n}})",
+    "failed": "The change was not saved.",
+    "list": "Matches",
+    "more": "And {{n}} more matches, not listed"
+  },
   "edit": {
     "edit": "Edit",
     "edit_at": "Edit the paragraph at {{time}}",

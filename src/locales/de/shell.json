@@ -440,6 +440,23 @@
     "times_hint": "Setzt die Zeit vor jeden Absatz.",
     "times_hint_speakers": "Setzt die Zeit vor jeden Absatz. Die Namen der Sprecher werden immer mitkopiert."
   },
+  "replace": {
+    "open": "Suchen und ersetzen",
+    "title": "Suchen und ersetzen",
+    "close": "Schließen",
+    "find": "Suchen",
+    "with": "Ersetzen durch",
+    "case": "Groß-/Kleinschreibung beachten",
+    "word": "Ganzes Wort",
+    "hint": "Geben Sie ein, was gesucht wird. Erst mit „Ersetzen“ ändert sich etwas.",
+    "found": "Treffer: {{n}}, in {{phrases}} Sätzen",
+    "none": "Keine Treffer",
+    "one": "Ersetzen",
+    "all": "Alle ersetzen ({{n}})",
+    "failed": "Die Änderung wurde nicht gespeichert.",
+    "list": "Treffer",
+    "more": "Und {{n}} weitere Treffer, nicht aufgelistet"
+  },
   "edit": {
     "edit": "Bearbeiten",
     "edit_at": "Absatz bei {{time}} bearbeiten",

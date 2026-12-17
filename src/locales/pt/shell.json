@@ -440,6 +440,23 @@
     "times_hint": "Adiciona o tempo antes de cada parágrafo.",
     "times_hint_speakers": "Adiciona o tempo antes de cada parágrafo. Os nomes dos falantes são sempre copiados."
   },
+  "replace": {
+    "open": "Localizar e substituir",
+    "title": "Localizar e substituir",
+    "close": "Fechar",
+    "find": "Localizar",
+    "with": "Substituir por",
+    "case": "Diferenciar maiúsculas",
+    "word": "Palavra inteira",
+    "hint": "Digite o que procurar. Nada muda até você pressionar Substituir.",
+    "found": "Ocorrências: {{n}}, em {{phrases}} frases",
+    "none": "Nenhuma ocorrência",
+    "one": "Substituir",
+    "all": "Substituir tudo ({{n}})",
+    "failed": "A alteração não foi salva.",
+    "list": "Ocorrências",
+    "more": "E mais {{n}} ocorrências, não listadas"
+  },
   "edit": {
     "edit": "Editar",
     "edit_at": "Editar o parágrafo em {{time}}",

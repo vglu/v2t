@@ -440,6 +440,23 @@
     "times_hint": "Añade la hora antes de cada párrafo.",
     "times_hint_speakers": "Añade la hora antes de cada párrafo. Los nombres de los hablantes se copian siempre."
   },
+  "replace": {
+    "open": "Buscar y reemplazar",
+    "title": "Buscar y reemplazar",
+    "close": "Cerrar",
+    "find": "Buscar",
+    "with": "Reemplazar por",
+    "case": "Distinguir mayúsculas",
+    "word": "Palabra completa",
+    "hint": "Escriba qué buscar. Nada cambia hasta que pulse Reemplazar.",
+    "found": "Coincidencias: {{n}}, en {{phrases}} frases",
+    "none": "Sin coincidencias",
+    "one": "Reemplazar",
+    "all": "Reemplazar todo ({{n}})",
+    "failed": "El cambio no se guardó.",
+    "list": "Coincidencias",
+    "more": "Y {{n}} coincidencias más, sin mostrar"
+  },
   "edit": {
     "edit": "Editar",
     "edit_at": "Editar el párrafo en {{time}}",
