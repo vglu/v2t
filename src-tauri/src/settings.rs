@@ -365,25 +365,11 @@ pub struct AppSettings {
     #[serde(default, rename = "exportWebVtt")]
     pub export_webvtt: bool,
     /// Label speakers as Person 1 / Person 2 via local whisper.cpp tinydiarize (`-tdrz`).
-    /// Experimental; requires `ggml-small.en-tdrz` and WebVTT. English-only — use
+    /// Only the REST API asks for it now (until 4.0); the window no longer offers it, but a
+    /// saved value is kept. Experimental; requires `ggml-small.en-tdrz` and WebVTT. English-only — use
     /// [`label_speakers_effective`] before applying (ignored unless language is `en`).
     #[serde(default, rename = "labelSpeakers")]
     pub label_speakers: bool,
-    /// Post-ASR pyannote diarize (any language). Requires WebVTT, HF token, Python path.
-    #[serde(default, rename = "diarizeSpeakers")]
-    pub diarize_speakers: bool,
-    /// Hugging Face token for gated pyannote models; cleared from disk, stored in keyring.
-    #[serde(default, rename = "hfToken")]
-    pub hf_token: String,
-    /// Path to Python with pyannote installed (venv `python.exe` on Windows).
-    #[serde(default, rename = "diarizePythonPath")]
-    pub diarize_python_path: Option<String>,
-    /// Optional path to `run_diarize.py` (default: resolve next to Python / `tools/diarize`).
-    #[serde(default, rename = "diarizeScriptPath")]
-    pub diarize_script_path: Option<String>,
-    /// When diarize fails: keep transcript without Person tags (default) or fail the job.
-    #[serde(default, rename = "diarizeFailPolicy")]
-    pub diarize_fail_policy: DiarizeFailPolicy,
     /// UI language; `Auto` lets the React layer derive from `navigator.language`.
     #[serde(default)]
     pub ui_language: UiLanguage,
@@ -500,17 +486,6 @@ pub struct AppSettings {
     pub unread_secrets: Vec<SecretSlot>,
 }
 
-/// Behavior when the pyannote diarize sidecar fails.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
-pub enum DiarizeFailPolicy {
-    /// Keep `.txt` / `.vtt` without Person tags; job succeeds with a warning (default).
-    #[default]
-    KeepTranscript,
-    /// Fail the job so the operator can fix token / CUDA / env.
-    FailJob,
-}
-
 /// Behavior when the Brief (design-doc) stage fails after a successful transcription.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -613,11 +588,6 @@ impl Default for AppSettings {
             keep_srt: false,
             export_webvtt: false,
             label_speakers: false,
-            diarize_speakers: false,
-            hf_token: String::new(),
-            diarize_python_path: None,
-            diarize_script_path: None,
-            diarize_fail_policy: DiarizeFailPolicy::KeepTranscript,
             ui_language: UiLanguage::Auto,
             ui_theme: UiTheme::System,
             ui_skin: UiSkin::Auto,
@@ -758,16 +728,18 @@ fn settings_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 pub enum SecretSlot {
     ApiKey,
     GeminiApiKey,
-    HfToken,
     ApiBearerToken,
     BriefApiKey,
 }
 
+/// Where the secrets of removed features sat in `settings.json` (JSON pointers).
+/// They are removed from the file and its copies whenever secrets are.
+const RETIRED_SECRETS: [&str; 1] = ["/hfToken"];
+
 impl SecretSlot {
-    const ALL: [SecretSlot; 5] = [
+    const ALL: [SecretSlot; 4] = [
         Self::ApiKey,
         Self::GeminiApiKey,
-        Self::HfToken,
         Self::ApiBearerToken,
         Self::BriefApiKey,
     ];
@@ -796,7 +768,6 @@ impl SecretSlot {
         match self {
             Self::ApiKey => "/apiKey",
             Self::GeminiApiKey => "/geminiApiKey",
-            Self::HfToken => "/hfToken",
             Self::ApiBearerToken => "/apiServer/bearerToken",
             Self::BriefApiKey => "/briefApiKey",
         }
@@ -806,7 +777,6 @@ impl SecretSlot {
         match self {
             Self::ApiKey => &s.api_key,
             Self::GeminiApiKey => &s.gemini_api_key,
-            Self::HfToken => &s.hf_token,
             Self::ApiBearerToken => &s.api_server.bearer_token,
             Self::BriefApiKey => &s.brief_api_key,
         }
@@ -816,7 +786,6 @@ impl SecretSlot {
         match self {
             Self::ApiKey => &mut s.api_key,
             Self::GeminiApiKey => &mut s.gemini_api_key,
-            Self::HfToken => &mut s.hf_token,
             Self::ApiBearerToken => &mut s.api_server.bearer_token,
             Self::BriefApiKey => &mut s.brief_api_key,
         }
@@ -828,6 +797,8 @@ pub trait SecretStore {
     fn get(&self, slot: SecretSlot) -> Result<Option<String>, String>;
     /// An empty value removes the entry.
     fn set(&self, slot: SecretSlot, value: &str) -> Result<(), String>;
+    /// Forget the secrets of removed features (best effort, errors are not reported).
+    fn forget_retired(&self) {}
 }
 
 /// The real OS credential store.
@@ -838,7 +809,6 @@ impl SecretStore for OsSecretStore {
         match slot {
             SecretSlot::ApiKey => api_key_store::get(),
             SecretSlot::GeminiApiKey => crate::gemini_key_store::get(),
-            SecretSlot::HfToken => crate::hf_token_store::get(),
             SecretSlot::ApiBearerToken => crate::api_token_store::get(),
             SecretSlot::BriefApiKey => crate::brief_key_store::get(),
         }
@@ -848,10 +818,13 @@ impl SecretStore for OsSecretStore {
         match slot {
             SecretSlot::ApiKey => api_key_store::set(value),
             SecretSlot::GeminiApiKey => crate::gemini_key_store::set(value),
-            SecretSlot::HfToken => crate::hf_token_store::set(value),
             SecretSlot::ApiBearerToken => crate::api_token_store::set(value),
             SecretSlot::BriefApiKey => crate::brief_key_store::set(value),
         }
+    }
+
+    fn forget_retired(&self) {
+        crate::hf_token_store::forget();
     }
 }
 
@@ -895,7 +868,29 @@ fn blank_secrets(doc: &mut Value, slots: &[SecretSlot]) -> bool {
             changed = true;
         }
     }
+    for pointer in RETIRED_SECRETS {
+        let Some((parent, key)) = pointer.rsplit_once('/') else {
+            continue;
+        };
+        let parent = if parent.is_empty() {
+            Some(&mut *doc)
+        } else {
+            doc.pointer_mut(parent)
+        };
+        if let Some(object) = parent.and_then(Value::as_object_mut) {
+            changed |= object.remove(key).is_some();
+        }
+    }
     changed
+}
+
+/// Whether the document still holds the secret of a removed feature in plaintext.
+fn holds_retired_secret(doc: &Value) -> bool {
+    RETIRED_SECRETS.iter().any(|pointer| {
+        doc.pointer(pointer)
+            .and_then(Value::as_str)
+            .is_some_and(|secret| !secret.trim().is_empty())
+    })
 }
 
 fn to_file_bytes<T: Serialize>(value: &T) -> Result<Vec<u8>, String> {
@@ -1031,7 +1026,15 @@ pub fn load_with_documents(
             Err(_) => s.unread_secrets.push(slot),
         }
     }
-    if let Some(current) = bytes.as_deref().filter(|_| !redundant_in_file.is_empty()) {
+    store.forget_retired();
+    let retired_in_file = bytes
+        .as_deref()
+        .and_then(|raw| serde_json::from_slice::<Value>(raw).ok())
+        .is_some_and(|doc| holds_retired_secret(&doc));
+    if let Some(current) = bytes
+        .as_deref()
+        .filter(|_| !redundant_in_file.is_empty() || retired_in_file)
+    {
         if let Err(e) = remove_from_file(path, current, &redundant_in_file) {
             eprintln!("[v2t] could not remove migrated keys from the settings file: {e}");
         }

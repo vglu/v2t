@@ -36,8 +36,6 @@ const SWITCHES = [
   "useSubtitlesWhenAvailable",
   "keepSrt",
   "keepMediaInfo",
-  "labelSpeakers",
-  "diarizeSpeakers",
   "generateBrief",
 ] as const;
 
@@ -48,9 +46,6 @@ const SOLVED_IN: Partial<Record<Reason, SettingKey>> = {
   webvttOff: "exportWebVtt",
   languageNotEnglish: "language",
   localWhisperOnly: "transcriptionMode",
-  diarizeReplacesSpeakerLabels: "diarizeSpeakers",
-  diarizeNeedsToken: "hfToken",
-  diarizeNeedsPython: "diarizePythonPath",
   briefNeedsAudio: "generateBrief",
   briefSavedOn: "generateBrief",
   needsSubtitles: "useSubtitlesWhenAvailable",
@@ -79,7 +74,6 @@ function blocked(s: AppSettings, field: (typeof SWITCHES)[number]): Note[] {
   // `visionInput`, `linkOnly` and the REST rule are about one input, not a setting.
   if (!code || code === "visionInput" || code === "linkOnly") return [];
   if (code === "restSpeakerLabelsNeedWebvtt") return [];
-  if (code === "diarizeNeedsToken" && s.unreadSecrets?.includes("hfToken")) return [];
   // A saved "on" stops the subtitles even where no summary comes out of it.
   if (code === "briefNeedsAudio" && !summariesMade(s)) return [reason("briefSavedOn")];
   return [reason(code)];

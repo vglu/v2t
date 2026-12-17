@@ -146,20 +146,6 @@ pub(crate) fn cases() -> Vec<Case> {
             },
             false,
         ),
-        // (g) local, pyannote replaces tinydiarize.
-        local(
-            "g",
-            AppSettings {
-                export_webvtt: true,
-                label_speakers: true,
-                language: Some("en".into()),
-                diarize_speakers: true,
-                hf_token: "test-token".into(),
-                diarize_python_path: Some("python".into()),
-                ..base()
-            },
-            false,
-        ),
         // (h) local, no WebVTT.
         local(
             "h",

@@ -472,14 +472,9 @@ fn g0_s_files_keep_the_speaker_on_a_marker_cue() {
         segment(0, 2_000, "Hello there."),
         segment(2_000, 5_000, &lost_loop_marker(2_000, 5_000)),
     ]);
-    crate::diarize::merge_diarize_turns(
-        &mut transcript.segments,
-        &[crate::diarize::DiarizeTurn {
-            start_ms: 0,
-            end_ms: 6_000,
-            speaker: "Person 1".to_string(),
-        }],
-    );
+    for segment in &mut transcript.segments {
+        segment.speaker = Some("Person 1".to_string());
+    }
 
     write_transcript_pair(&txt, &transcript, true).unwrap();
 

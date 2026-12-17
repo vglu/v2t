@@ -22,7 +22,6 @@ export const SETTINGS_GROUPS = [
   "recognition",
   "summary",
   "download",
-  "speakers",
   "images",
   "developer",
   "appearance",
@@ -100,22 +99,18 @@ const removed = (
  * can fill in or switch on is in place. */
 function modeAllows(
   settings: AppSettings,
-  field: "diarizeSpeakers" | "labelSpeakers" | "generateBrief" | "keepMediaInfo",
+  field: "generateBrief" | "keepMediaInfo",
 ): boolean {
   const ready: AppSettings = {
     ...settings,
     exportWebVtt: true,
     language: "en",
-    hfToken: "x",
-    diarizePythonPath: "x",
-    diarizeSpeakers: false,
     [field]: true,
   };
   return effectiveSettings(ready, "url")[field];
 }
 
 const subtitlesTaken: Visibility = (s) => effectiveSettings(s, "url").useSubtitlesWhenAvailable;
-const speakersCanRun: Visibility = (s) => modeAllows(s, "diarizeSpeakers");
 
 const onlineRecognition: Visibility = (s) => s.transcriptionMode === "httpApi";
 const localRecognition: Visibility = (s) => s.transcriptionMode === "localWhisper";
@@ -192,19 +187,9 @@ const drafts: Record<keyof AppSettings, Draft> = {
   subtitlePriorityLangs: advanced("subtitlePriorityLangs", "download", "text", subtitlesTaken),
   keepSrt: advanced("keepSrt", "result", "toggle", subtitlesTaken),
   exportWebVtt: advanced("exportWebVtt", "result", "toggle"),
-  labelSpeakers: advanced("labelSpeakers", "speakers", "toggle", (s) =>
-    modeAllows(s, "labelSpeakers"),
-  ),
-  diarizeSpeakers: advanced("diarizeSpeakers", "speakers", "toggle", speakersCanRun),
-  hfToken: advanced("hfToken", "speakers", "secret", speakersCanRun),
-  diarizePythonPath: advanced("diarizePythonPath", "speakers", "path", speakersCanRun),
-  diarizeScriptPath: advanced("diarizeScriptPath", "speakers", "path", speakersCanRun),
-  diarizeFailPolicy: advanced(
-    "diarizeFailPolicy",
-    "speakers",
-    "select",
-    (s) => effectiveSettings(s, "url").diarizeSpeakers,
-  ),
+  // Card 161: the window has no control for it any more, but the REST API still takes
+  // `labelSpeakers` until 4.0, so the saved value stays in the file and in memory.
+  labelSpeakers: fileOnly("recognition", "toggle"),
   uiLanguage: simple("uiLanguage", "appearance", "select"),
   uiTheme: simple("uiTheme", "appearance", "select"),
   uiSkin: simple("uiSkin", "appearance", "select"),

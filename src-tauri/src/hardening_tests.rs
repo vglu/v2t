@@ -299,27 +299,14 @@ fn system_programs_are_taken_from_the_system_directory() {
     }
 }
 
-#[test]
-fn diarize_script_is_never_taken_from_the_working_directory() {
-    let exe = if cfg!(windows) { r"C:\app\v2t.exe" } else { "/app/v2t" };
-    let candidates = crate::diarize::diarize_script_candidates(Some(Path::new(exe)));
-    assert!(!candidates.is_empty());
-    for c in &candidates {
-        assert!(c.is_absolute(), "relative candidate {c:?} depends on the working directory");
-    }
-    assert!(crate::diarize::diarize_script_candidates(None).is_empty());
-}
-
 // Card 131, A: paths of programs and folders sent by the window with a job.
 
 type Setter = fn(&mut crate::settings::AppSettings, String);
 
-const PATH_FIELDS: [Setter; 6] = [
+const PATH_FIELDS: [Setter; 4] = [
     |s, p| s.ffmpeg_path = Some(p),
     |s, p| s.yt_dlp_path = Some(p),
     |s, p| s.whisper_cli_path = Some(p),
-    |s, p| s.diarize_python_path = Some(p),
-    |s, p| s.diarize_script_path = Some(p),
     |s, p| s.whisper_models_dir = Some(p),
 ];
 

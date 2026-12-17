@@ -78,8 +78,6 @@ const NULLABLE: ReadonlySet<SettingKey> = new Set([
   "language",
   "whisperCliPath",
   "whisperModelsDir",
-  "diarizePythonPath",
-  "diarizeScriptPath",
 ]);
 const FOLDERS: ReadonlySet<SettingKey> = new Set(["whisperModelsDir"]);
 
@@ -95,7 +93,6 @@ const ADVANCED_GROUPS: SettingsGroup[] = [
   "result",
   "summary",
   "download",
-  "speakers",
   "images",
   "developer",
 ];
@@ -138,12 +135,6 @@ const FIELD_ORDER: SettingKey[] = [
   "ytDlpJsRuntimes",
   "ytDlpPath",
   "ffmpegPath",
-  "diarizeSpeakers",
-  "labelSpeakers",
-  "hfToken",
-  "diarizePythonPath",
-  "diarizeScriptPath",
-  "diarizeFailPolicy",
 ];
 const place = (key: SettingKey) => {
   const at = FIELD_ORDER.indexOf(key);
@@ -375,11 +366,6 @@ export function SettingsScreen({
           ["vulkan", t("local_whisper.accel.vulkan")],
           ["cpu", t("local_whisper.accel.cpu")],
         ]);
-      case "diarizeFailPolicy":
-        return of([
-          ["keepTranscript", t("output.diarize_fail_keep")],
-          ["failJob", t("output.diarize_fail_job")],
-        ]);
       case "visionMode":
         return of([
           ["disabled", t("vision.mode_disabled")],
@@ -442,7 +428,6 @@ export function SettingsScreen({
       kind: entry.control,
       ...words,
       hint: chosenHint(key) ?? words.hint,
-      more: key === "diarizeSpeakers" ? t("catalog.diarizeSpeakers.more") : undefined,
       stored:
         entry.control === "toggle"
           ? Boolean(value)

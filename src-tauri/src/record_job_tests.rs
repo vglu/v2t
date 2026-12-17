@@ -149,11 +149,9 @@ impl Env {
             kept_video,
             audio,
         };
-        publish_recognized_track(law, &sink, plan, facts, recognized, None, None, |t| async {
-            Ok(t)
-        })
-        .await
-        .unwrap();
+        publish_recognized_track(law, &sink, plan, facts, recognized, None, None)
+            .await
+            .unwrap();
         txt
     }
 }
@@ -353,7 +351,6 @@ impl Env {
         settings: &AppSettings,
         detected: Option<&str>,
         (transcript, cues): (TimedTranscript, Option<RecordCues>),
-        speaker_added_later: Option<&str>,
     ) {
         let law = self.law(Some(records.clone()));
         let sink = self.sink();
@@ -395,25 +392,9 @@ impl Env {
             cues,
             words: WordLog::default(),
         };
-        publish_recognized_track(
-            &law,
-            &sink,
-            plan,
-            facts,
-            recognized,
-            None,
-            None,
-            |mut transcript| async move {
-                if let Some(name) = speaker_added_later {
-                    for segment in &mut transcript.segments {
-                        segment.speaker = Some(name.to_string());
-                    }
-                }
-                Ok(transcript)
-            },
-        )
-        .await
-        .unwrap();
+        publish_recognized_track(&law, &sink, plan, facts, recognized, None, None)
+            .await
+            .unwrap();
     }
 
     fn value(&self, sql: &str) -> Option<String> {
@@ -482,10 +463,7 @@ impl Env {
             kept_video: None,
             audio: None,
         };
-        publish_recognized_track(&law, &sink, plan, facts, recognized, None, None, |t| async {
-            Ok(t)
-        })
-        .await?;
+        publish_recognized_track(&law, &sink, plan, facts, recognized, None, None).await?;
         Ok(txt)
     }
 
@@ -728,7 +706,7 @@ async fn a_local_plain_job_writes_the_same_txt_and_a_record_with_times() {
         let outcome = local_run(scratch.path(), set_12(window), window).await.outcome;
         let env = Env::new();
         let records = env.records();
-        env.publish(&records, &settings, None, (outcome.transcript, outcome.record_cues), None)
+        env.publish(&records, &settings, None, (outcome.transcript, outcome.record_cues))
             .await;
         let txt = fs::read_dir(env.out())
             .unwrap()
@@ -763,7 +741,7 @@ async fn a_record_made_without_webvtt_exports_subtitles_with_times_and_names() {
     let outcome = local_run(scratch.path(), set_12(true), true).await.outcome;
     let env = Env::new();
     let records = env.records();
-    env.publish(&records, &settings, None, (outcome.transcript, outcome.record_cues), None)
+    env.publish(&records, &settings, None, (outcome.transcript, outcome.record_cues))
         .await;
     assert!(fs::read_dir(env.out())
         .unwrap()
@@ -815,25 +793,6 @@ fn http(language: Option<&str>) -> AppSettings {
 }
 
 #[tokio::test]
-async fn labels_added_after_recognition_reach_the_record_and_a_lost_span_gets_none() {
-    let env = Env::new();
-    let records = env.records();
-    env.publish(&records, &http(Some("en")), None, speech_and_a_lost_span(), Some("Person 1"))
-        .await;
-
-    let store = records.store().unwrap();
-    let id = store.list("row-1").unwrap()[0].id.clone();
-    let doc = store.read(&id).unwrap();
-    let speakers: Vec<(&str, bool)> = doc
-        .phrases
-        .iter()
-        .map(|p| (p.kind.as_str(), p.speaker_id.is_some()))
-        .collect();
-    assert_eq!(speakers, [("speech", true), ("speech", true), ("lost", false)]);
-    assert_eq!(env.value("SELECT method FROM separations").as_deref(), Some("pyannote"));
-}
-
-#[tokio::test]
 async fn labels_the_source_gave_stay_source_voices() {
     let env = Env::new();
     let records = env.records();
@@ -844,7 +803,7 @@ async fn labels_the_source_gave_stay_source_voices() {
             *speaker = Some("Speaker 1".to_string());
         }
     }
-    env.publish(&records, &http(Some("en")), None, (transcript, cues), None)
+    env.publish(&records, &http(Some("en")), None, (transcript, cues))
         .await;
 
     assert_eq!(env.value("SELECT method FROM separations").as_deref(), Some("source-voice"));
@@ -866,7 +825,7 @@ async fn the_record_language_is_what_was_decoded() {
     ] {
         let env = Env::new();
         let records = env.records();
-        env.publish(&records, &settings, detected, speech_and_a_lost_span(), None)
+        env.publish(&records, &settings, detected, speech_and_a_lost_span())
             .await;
         for table in ["records", "recognitions"] {
             assert_eq!(

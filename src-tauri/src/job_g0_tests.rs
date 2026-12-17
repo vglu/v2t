@@ -48,7 +48,6 @@ d 9a7d774195112f507c8a93dbddcaf165fda7726c19cb38ce643afff2937be5be
 e 28d8c854bc783e39484a0379baab1be15e361bff3ceeaec5dfccb70786fcf42d
 f cecde16eb9b66c8bdf5a5c99050b67c4f55314900680db1e7bef51522369fb31
 f2 cecde16eb9b66c8bdf5a5c99050b67c4f55314900680db1e7bef51522369fb31
-g ea7ac0586993f073c4e78d8d453ac039089e74ea020a6a8a86d972672b777698
 h 3480e668d770a4cbf0e8b5430dbe5c4ce6e84e61541c1a375a8ede49edb10d10
 "##,
     );
@@ -118,7 +117,7 @@ fn run(temperature: f64, vad: bool) -> crate::timed_transcript::AsrDecodeRun {
 #[test]
 fn g0_p_provenance_and_the_record_language() {
     let mut actual = String::new();
-    for name in ["a", "d", "f", "g"] {
+    for name in ["a", "d", "f"] {
         let case = case(name);
         let provenance =
             build_asr_provenance(&case.settings, &[run(0.0, false), run(0.2, true)]).unwrap();
@@ -160,7 +159,6 @@ fn g0_p_provenance_and_the_record_language() {
 a {"mode":"httpApi","model":"whisper-1","temperature":null,"conditionOnPreviousText":true,"suppressNst":true,"vadEnabled":null,"exportWebvtt":true,"decodeRuns":[{"temperature":0.0,"selected":true,"conditionOnPreviousText":true,"isolatedClip":false,"suppressNst":true,"vadEnabled":false},{"temperature":0.2,"selected":true,"conditionOnPreviousText":true,"isolatedClip":false,"suppressNst":true,"vadEnabled":true,"vadModel":"vad.bin","vadMinSpeechMs":300}]}
 d {"mode":"localWhisper","model":"base","temperature":null,"conditionOnPreviousText":true,"suppressNst":true,"vadEnabled":null,"exportWebvtt":true,"decodeRuns":[{"temperature":0.0,"selected":true,"conditionOnPreviousText":true,"isolatedClip":false,"suppressNst":true,"vadEnabled":false},{"temperature":0.2,"selected":true,"conditionOnPreviousText":true,"isolatedClip":false,"suppressNst":true,"vadEnabled":true,"vadModel":"vad.bin","vadMinSpeechMs":300}]}
 f {"mode":"localWhisper","model":"small.en-tdrz","language":"en","temperature":null,"conditionOnPreviousText":true,"suppressNst":true,"vadEnabled":null,"exportWebvtt":true,"decodeRuns":[{"temperature":0.0,"selected":true,"conditionOnPreviousText":true,"isolatedClip":false,"suppressNst":true,"vadEnabled":false},{"temperature":0.2,"selected":true,"conditionOnPreviousText":true,"isolatedClip":false,"suppressNst":true,"vadEnabled":true,"vadModel":"vad.bin","vadMinSpeechMs":300}]}
-g {"mode":"localWhisper","model":"base","language":"en","temperature":null,"conditionOnPreviousText":true,"suppressNst":true,"vadEnabled":null,"exportWebvtt":true,"decodeRuns":[{"temperature":0.0,"selected":true,"conditionOnPreviousText":true,"isolatedClip":false,"suppressNst":true,"vadEnabled":false},{"temperature":0.2,"selected":true,"conditionOnPreviousText":true,"isolatedClip":false,"suppressNst":true,"vadEnabled":true,"vadModel":"vad.bin","vadMinSpeechMs":300}]}
 doc c language " en "
 doc f2 language " EN "
 "##,

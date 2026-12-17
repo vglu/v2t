@@ -7,8 +7,8 @@
 //! `url`, the size and the SHA-256 together.
 //!
 //! Models that 2.x offered (`tiny`, `base`, `medium`, `large-v3`) are pinned too, under their old
-//! file names. Only `small.en-tdrz` has no SHA-256: it stays "picked up from 2.x" (old file name,
-//! SHA-1, no address) and is never downloaded.
+//! file names. Only `small.en-tdrz` has no SHA-256 (old file name, SHA-1, no address, never
+//! downloaded); since card 161 it is kept apart from the list, for the REST API only.
 
 use serde::Serialize;
 
@@ -112,21 +112,6 @@ macro_rules! pinned {
     };
 }
 
-macro_rules! from_2x {
-    ($id:expr, $file:expr, $sha1:expr, $mem:expr, $purpose:expr) => {
-        WhisperModelCatalogEntry {
-            id: $id,
-            file_name: $file,
-            size_bytes: 0,
-            url: "",
-            sha256_hex: "",
-            sha1_hex: $sha1,
-            min_memory_mb: $mem,
-            purpose_key: concat!("settings.models.purpose.", $purpose),
-        }
-    };
-}
-
 pub const WHISPER_MODEL_CATALOG: &[WhisperModelCatalogEntry] = &[
     pinned!("large-v3-turbo", "ggml-large-v3-turbo.bin", 1624555275, "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69", 3000, "fast_accurate"),
     pinned!("large-v3-turbo-q8_0", "ggml-large-v3-turbo-q8_0.bin", 874188075, "317eb69c11673c9de1e1f0d459b253999804ec71ac4c23c17ecf5fbe24e259a1", 2200, "balanced_light"),
@@ -143,10 +128,22 @@ pub const WHISPER_MODEL_CATALOG: &[WhisperModelCatalogEntry] = &[
     pinned!("base", "ggml-base.bin", 147951465, "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe", 450, "weak_pc"),
     pinned!("medium", "ggml-medium.bin", 1533763059, "6c14d5adee5f86394037b4e4e8b59f1673b6cee10e3cf0b11bbdbee79c156208", 2200, "middle"),
     pinned!("large-v3", "ggml-large-v3.bin", 3095033483, "64d182b440b98d5203c4f9bd541544d84c605196c4f7b845dfa11fb23594d1e2", 4000, "max_accuracy"),
-    // English tinydiarize model for experimental Person 1 / Person 2 labels (`-tdrz`). No SHA-256
-    // is known for it: picked up from the old folder by its SHA-1, never downloaded.
-    from_2x!("small.en-tdrz", "ggml-small.en-tdrz.bin", "b6c6e7e89af1a35c08e6de56b66ca6a02a2fdfa1", 1000, "english_speakers"),
 ];
+
+/// English tinydiarize model for the Person 1 / Person 2 labels (`-tdrz`) that the REST API can still
+/// ask for (until 4.0). It is not in [`WHISPER_MODEL_CATALOG`], so the window neither lists nor offers
+/// it, but [`catalog_entry`] still finds it: a file already in the models folder is used by REST.
+/// No SHA-256 is known for it: it is picked up from the old folder by its SHA-1, never downloaded.
+pub const REST_SPEAKERS_MODEL: WhisperModelCatalogEntry = WhisperModelCatalogEntry {
+    id: "small.en-tdrz",
+    file_name: "ggml-small.en-tdrz.bin",
+    size_bytes: 0,
+    url: "",
+    sha256_hex: "",
+    sha1_hex: "b6c6e7e89af1a35c08e6de56b66ca6a02a2fdfa1",
+    min_memory_mb: 1000,
+    purpose_key: "",
+};
 
 /// Silero VAD ggml used by whisper.cpp `--vad` for cleaner timed cues. A separate component of the
 /// catalog: it is not a speech model and is not offered as one.
@@ -165,6 +162,9 @@ pub fn catalog_entry(model_id: &str) -> Option<&'static WhisperModelCatalogEntry
     let key = model_id.trim();
     if key.eq_ignore_ascii_case(SILERO_VAD_MODEL.id) {
         return Some(&SILERO_VAD_MODEL);
+    }
+    if key.eq_ignore_ascii_case(REST_SPEAKERS_MODEL.id) {
+        return Some(&REST_SPEAKERS_MODEL);
     }
     WHISPER_MODEL_CATALOG
         .iter()

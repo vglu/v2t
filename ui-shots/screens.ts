@@ -277,7 +277,6 @@ const settingsScreens: Record<string, Screen> = {
   "settings-group-download": settingsGroup("useSubtitlesWhenAvailable", {
     generateBrief: true,
   }),
-  "settings-group-speakers": settingsGroup("diarizeSpeakers", { language: "ru" }),
   "settings-group-images": settingsGroup("visionMode", { visionMode: "gemini", geminiApiKey: "" }),
   "settings-rest-off": settingsGroup("apiServer"),
   "settings-rest-on": rest(true),

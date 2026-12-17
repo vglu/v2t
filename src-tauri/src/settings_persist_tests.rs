@@ -16,13 +16,12 @@ use crate::settings::{
 const SLOTS: [SecretSlot; 3] = [
     SecretSlot::ApiKey,
     SecretSlot::GeminiApiKey,
-    SecretSlot::HfToken,
+    SecretSlot::ApiBearerToken,
 ];
-/// Entries of the fake store: `SLOTS` plus the REST token (`rest_secrets_tests`).
-const ENTRIES: [SecretSlot; 5] = [
+/// Entries of the fake store: `SLOTS` plus the Brief key.
+const ENTRIES: [SecretSlot; 4] = [
     SecretSlot::ApiKey,
     SecretSlot::GeminiApiKey,
-    SecretSlot::HfToken,
     SecretSlot::ApiBearerToken,
     SecretSlot::BriefApiKey,
 ];
@@ -33,11 +32,13 @@ fn index(slot: SecretSlot) -> usize {
 
 #[derive(Default)]
 struct FakeStore {
-    entries: RefCell<[Option<String>; 5]>,
+    entries: RefCell<[Option<String>; 4]>,
     get_fails: bool,
     set_fails: bool,
     /// `set` reports success but nothing is stored.
     set_is_lost: bool,
+    /// `forget_retired` was called (the secrets of removed features are dropped).
+    forgot_retired: std::cell::Cell<bool>,
 }
 
 impl FakeStore {
@@ -80,6 +81,10 @@ impl SecretStore for FakeStore {
         }
         Ok(())
     }
+
+    fn forget_retired(&self) {
+        self.forgot_retired.set(true);
+    }
 }
 
 struct Fixture {
@@ -107,7 +112,7 @@ impl Fixture {
         s.filename_template = "mine-{title}.{ext}".into();
         s.api_key = keys[0].into();
         s.gemini_api_key = keys[1].into();
-        s.hf_token = keys[2].into();
+        s.api_server.bearer_token = keys[2].into();
         fs::write(self.path(), serde_json::to_string_pretty(&s).unwrap()).unwrap();
     }
 
@@ -199,7 +204,7 @@ fn unread_mark_survives_the_webview_round_trip_and_stays_off_disk() {
     let wire = serde_json::to_value(&loaded).unwrap();
     assert_eq!(
         wire["unreadSecrets"],
-        serde_json::json!(["apiKey", "geminiApiKey", "hfToken", "apiBearerToken", "briefApiKey"])
+        serde_json::json!(["apiKey", "geminiApiKey", "apiBearerToken", "briefApiKey"])
     );
 
     save_to(&fx.path(), &store, &through_webview(&loaded)).unwrap();
@@ -230,13 +235,13 @@ fn unread_and_empty_does_not_drop_the_key_that_is_only_in_the_file() {
     store.get_fails = false;
     loaded.api_key.clear();
     loaded.gemini_api_key.clear();
-    loaded.hf_token.clear();
+    loaded.api_server.bearer_token.clear();
     save_to(&fx.path(), &store, &loaded).unwrap();
 
     let file = json_at(&fx.path());
     assert_eq!(file["apiKey"], "sk-file");
     assert_eq!(file["geminiApiKey"], "gm-file");
-    assert_eq!(file["hfToken"], "hf-file");
+    assert_eq!(file["apiServer"]["bearerToken"], "hf-file");
     assert_eq!(store.snapshot(), [None, None, None]);
 }
 
@@ -259,7 +264,7 @@ fn unavailable_store_still_saves_other_settings_and_keeps_file_only_keys() {
     assert_eq!(file["filenameTemplate"], "changed-{title}.{ext}");
     assert_eq!(file["apiKey"], "sk-file");
     assert_eq!(file["geminiApiKey"], "gm-file");
-    assert_eq!(file["hfToken"], "hf-file");
+    assert_eq!(file["apiServer"]["bearerToken"], "hf-file");
 }
 
 #[test]
@@ -311,7 +316,10 @@ fn cleared_field_without_unread_mark_still_deletes_the_entry() {
         store.entry(SecretSlot::GeminiApiKey).as_deref(),
         Some("gm-key")
     );
-    assert_eq!(store.entry(SecretSlot::HfToken).as_deref(), Some("hf-tok"));
+    assert_eq!(
+        store.entry(SecretSlot::ApiBearerToken).as_deref(),
+        Some("hf-tok")
+    );
 }
 
 // ── Reading the file ─────────────────────────────────────────────────────────
@@ -503,7 +511,7 @@ fn no_copy_keeps_plaintext_of_a_key_that_is_in_the_store() {
     let mut s = AppSettings::default();
     s.api_key = "sk-stale".into();
     s.gemini_api_key = "gm-stale".into();
-    s.hf_token = "hf-stale".into();
+    s.api_server.bearer_token = "hf-stale".into();
 
     save_to(&fx.path(), &store, &s).unwrap();
 
@@ -525,7 +533,10 @@ fn migrated_keys_are_removed_from_the_file_and_its_copies() {
 
     assert_eq!(loaded.api_key, "sk-file");
     assert_eq!(store.entry(SecretSlot::ApiKey).as_deref(), Some("sk-file"));
-    assert_eq!(store.entry(SecretSlot::HfToken).as_deref(), Some("hf-file"));
+    assert_eq!(
+        store.entry(SecretSlot::ApiBearerToken).as_deref(),
+        Some("hf-file")
+    );
     for key in ["sk-file", "gm-file", "hf-file"] {
         assert_eq!(fx.file_names_containing(key), Vec::<String>::new());
     }
@@ -641,8 +652,6 @@ fn write_2x_file(fx: &Fixture, full: bool) -> serde_json::Value {
             "whisperModelsDir": "Z:/made-up/models",
             "whisperModel": "small",
             "geminiApiKey": "gm-made-up",
-            "hfToken": "hf-made-up",
-            "diarizePythonPath": "Z:/made-up/python.exe",
             "profileId": "custom"
         });
         for (key, value) in more.as_object().unwrap() {
@@ -753,7 +762,7 @@ fn card79_the_2x_file_is_copied_once_without_the_keys() {
     save_to(&fx.path(), &store, &loaded).unwrap();
 
     assert_eq!(json_at(&pre_schema_copy(&fx)), copy);
-    for key in ["sk-made-up", "gm-made-up", "hf-made-up"] {
+    for key in ["sk-made-up", "gm-made-up"] {
         assert_eq!(fx.file_names_containing(key), Vec::<String>::new());
     }
 }
@@ -834,4 +843,76 @@ fn failed_file_rewrite_during_migration_does_not_fail_load() {
 
     assert_eq!(loaded.api_key, "sk-file");
     assert_eq!(json_at(&fx.path())["apiKey"], "sk-file");
+}
+
+// ── Card 161: the old speaker methods are gone from the settings ─────────────
+
+/// The fields of the removed pyannote speaker separation, as an older build wrote them.
+const OLD_SPEAKER_FIELDS: [&str; 5] = [
+    "diarizeSpeakers",
+    "hfToken",
+    "diarizePythonPath",
+    "diarizeScriptPath",
+    "diarizeFailPolicy",
+];
+
+/// A file of a build that still had the "Speakers" group, with every field set.
+fn write_file_with_old_speaker_fields(fx: &Fixture, token: &str) {
+    let mut doc = serde_json::to_value(AppSettings::default()).unwrap();
+    doc["filenameTemplate"] = "mine-{title}.{ext}".into();
+    doc["exportWebVtt"] = true.into();
+    doc["labelSpeakers"] = true.into();
+    doc["diarizeSpeakers"] = true.into();
+    doc["hfToken"] = token.into();
+    doc["diarizePythonPath"] = "Z:/made-up/python.exe".into();
+    doc["diarizeScriptPath"] = "Z:/made-up/run_diarize.py".into();
+    doc["diarizeFailPolicy"] = "failJob".into();
+    fs::write(fx.path(), serde_json::to_vec_pretty(&doc).unwrap()).unwrap();
+}
+
+#[test]
+fn card161_a_file_with_every_old_speaker_field_opens_and_none_comes_back() {
+    let fx = Fixture::new();
+    write_file_with_old_speaker_fields(&fx, "");
+    let store = FakeStore::default();
+
+    let loaded = load_from(&fx.path(), &store).unwrap();
+    assert_eq!(loaded.filename_template, "mine-{title}.{ext}");
+    // The REST option stays; the window no longer sets it.
+    assert!(loaded.label_speakers && loaded.export_webvtt);
+    let wire = serde_json::to_value(&loaded).unwrap();
+    for field in OLD_SPEAKER_FIELDS {
+        assert!(wire.get(field).is_none(), "{field} is sent to the window");
+    }
+
+    save_to(&fx.path(), &store, &through_webview(&loaded)).unwrap();
+
+    let file = json_at(&fx.path());
+    for field in OLD_SPEAKER_FIELDS {
+        assert!(file.get(field).is_none(), "{field} came back into the file");
+    }
+    assert_eq!(file["labelSpeakers"], true);
+    assert_eq!(file["filenameTemplate"], "mine-{title}.{ext}");
+    let reopened = load_from(&fx.path(), &store).unwrap();
+    assert_eq!(reopened, loaded);
+}
+
+#[test]
+fn card161_a_plaintext_hugging_face_token_leaves_the_file_and_its_copies() {
+    let fx = Fixture::new();
+    write_file_with_old_speaker_fields(&fx, "hf-old-token");
+    fs::write(fx.backup(), fs::read(fx.path()).unwrap()).unwrap();
+    let store = FakeStore::default();
+
+    let loaded = load_from(&fx.path(), &store).unwrap();
+
+    assert!(store.forgot_retired.get(), "the leftover entry of the credential store is dropped");
+    assert!(fx.file_names_containing("hf-old-token").is_empty());
+    // Nothing else of the file was lost by the clean-up.
+    assert_eq!(loaded.filename_template, "mine-{title}.{ext}");
+    assert_eq!(json_at(&fx.path())["filenameTemplate"], "mine-{title}.{ext}");
+
+    // A later save of the loaded settings does not leave the token in a copy either.
+    save_to(&fx.path(), &store, &loaded).unwrap();
+    assert!(fx.file_names_containing("hf-old-token").is_empty());
 }

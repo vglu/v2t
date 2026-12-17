@@ -33,7 +33,6 @@ function mockBackend(patch: Partial<AppSettings>) {
     ...defaultAppSettings,
     outputDir: "C:\\Out",
     apiKey: "made-up-api-key",
-    hfToken: "made-up-hf",
     ...patch,
   };
   const info = () => ({

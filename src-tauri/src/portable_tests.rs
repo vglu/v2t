@@ -111,7 +111,6 @@ fn saving_settings_and_keys_leaves_the_portable_folder_untouched() {
     let mut s = AppSettings::default();
     s.api_key = "sk-portable-key".into();
     s.gemini_api_key = "gm-portable-key".into();
-    s.hf_token = "hf-portable-token".into();
     save_to(&config, &store, &s).unwrap();
     let mut loaded = load_from(&config, &store).unwrap();
     loaded.filename_template = "other-{title}.{ext}".into();
@@ -120,7 +119,7 @@ fn saving_settings_and_keys_leaves_the_portable_folder_untouched() {
     assert_eq!(listing(&exe_dir), before, "something was written beside the program");
     assert_eq!(before, vec!["portable.txt".to_string(), "v2t.exe".to_string()]);
     let text = fs::read_to_string(&config).unwrap();
-    for key in ["sk-portable-key", "gm-portable-key", "hf-portable-token"] {
+    for key in ["sk-portable-key", "gm-portable-key"] {
         assert!(!text.contains(key), "{key} is in settings.json");
     }
     assert_eq!(store.get(SecretSlot::ApiKey).unwrap().as_deref(), Some("sk-portable-key"));

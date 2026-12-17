@@ -48,7 +48,7 @@
       "step3": "Copie o resumo ou as tarefas, ou abra o PDF. Uma gravação pronta tem o botão “Fazer o resumo”.",
       "wrong_title": "Se o resumo estiver errado",
       "wrong": "Confira com o texto da gravação. Você pode pedir que seja escrito de novo com “Fazer o resumo de novo”, também depois de escolher outro serviço.",
-      "speakers": "O programa não descobre os nomes de quem fala: se os rótulos de falantes estiverem ativados, eles são “Pessoa 1”, “Pessoa 2”."
+      "speakers": "O programa não descobre os nomes reais de quem fala. Em um registro pronto, “Separar locutores” marca as vozes como “Falante 1”, “Falante 2”, e os nomes você mesmo escolhe."
     },
     "files": {
       "nav": "O que é salvo e onde",
@@ -97,7 +97,7 @@
       "more_title": "Para resumos e modos especiais",
       "item1": "O programa não grava chamadas nem a tela: ele pega arquivos e links prontos.",
       "item2": "Um texto convertido tem erros, principalmente em nomes, números e com ruído.",
-      "item3": "Ele não descobre quem são os falantes. Só pode marcar “Pessoa 1”, “Pessoa 2”, e isso exige uma configuração à parte.",
+      "item3": "Ele não sabe quem são os falantes. Em um registro pronto, “Separar locutores” (um download único, depois funciona neste computador) marca as vozes como “Falante 1”, “Falante 2”; os nomes você mesmo escolhe.",
       "item4": "O modo “dentro do programa” é para gravações curtas e gera só o texto.",
       "item5": "De imagens e PDF só se pega o texto, e só se isso estiver ativado nas configurações.",
       "item6": "Publicações de fotos do TikTok não podem ser baixadas. Um vídeo privado ou removido também não.",

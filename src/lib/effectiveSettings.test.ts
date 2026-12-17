@@ -15,7 +15,6 @@ import {
 const FIELDS = [
   "exportWebVtt",
   "labelSpeakers",
-  "diarizeSpeakers",
   "generateBrief",
   "keepMediaInfo",
   "useSubtitlesWhenAvailable",

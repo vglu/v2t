@@ -27,7 +27,6 @@ fn name(slot: SecretSlot) -> &'static str {
         SecretSlot::BriefApiKey => "brief",
         SecretSlot::ApiKey => "api",
         SecretSlot::GeminiApiKey => "gemini",
-        SecretSlot::HfToken => "hf",
         SecretSlot::ApiBearerToken => "rest",
     }
 }

@@ -14,7 +14,6 @@ use crate::phrase_snap;
 use crate::speech_edges;
 use crate::decode_plan::{DecodePlan, EngineKind};
 use crate::deps;
-use crate::diarize;
 use crate::effective_settings::{effective_settings, unmet_requests, SourceKind};
 use crate::media_info;
 use crate::model_download;
@@ -1344,16 +1343,8 @@ pub async fn run_transcribe_stage(
                         )?;
                         std::fs::create_dir_all(&models_dir)
                             .map_err(|e| format!("create models dir: {e}"))?;
-                        let diarize_on = diarize::diarize_speakers_effective(&settings);
                         let label_speakers = track_plan.tdrz();
-                        if diarize_on && settings.label_speakers {
-                            pipeline::emit_pipeline_text(
-                                &sink,
-                                &job_id,
-                                "speakers",
-                                "tinydiarize skipped: post-ASR pyannote diarize is enabled (keeps your ASR language).",
-                            );
-                        } else if settings.label_speakers
+                        if settings.label_speakers
                             && settings.export_webvtt
                             && !label_speakers
                         {
@@ -1528,45 +1519,8 @@ pub async fn run_transcribe_stage(
             .as_ref()
             .is_some_and(DecodePlan::is_local)
             .then_some(&cancel);
-        let label_speakers = |transcript: TimedTranscript| async {
-            if !diarize::diarize_speakers_effective(&settings) {
-                return Ok(transcript);
-            }
-            emit_progress(
-                &sink,
-                &job_id,
-                "diarize",
-                &format!("Diarizing speakers {track}/{n_tracks}…"),
-            );
-            diarize::apply_diarize_to_transcript(
-                &settings,
-                wav_path,
-                &work_dir,
-                transcript,
-                &cancel,
-                |msg| {
-                    pipeline::emit_pipeline_text(&sink, &job_id, "diarize", msg);
-                },
-            )
-            .await
-            .map_err(|e| {
-                if e != pipeline::JOB_CANCELLED_MSG {
-                    emit_subtask_status(&sink, &job_id, track, "error", Some(e.clone()));
-                }
-                e
-            })
-        };
-        publish_recognized_track(
-            &law,
-            &sink,
-            plan,
-            facts,
-            recognized,
-            info_doc.as_ref(),
-            stop,
-            label_speakers,
-        )
-        .await?;
+        publish_recognized_track(&law, &sink, plan, facts, recognized, info_doc.as_ref(), stop)
+            .await?;
 
         // Cleanup stable checkpoints only after the required output pair is saved.
         if let Some(dir) = outcome.chunk_checkpoint_dir.as_ref() {
@@ -2657,8 +2611,7 @@ struct RecognizedTrack<'a> {
 }
 
 /// The step after recognition: speaker labels, the result files, then the record.
-#[allow(clippy::too_many_arguments)]
-async fn publish_recognized_track<L, F>(
+async fn publish_recognized_track(
     law: &OutputLaw,
     sink: &SinkHandle,
     plan: TranscriptPlan,
@@ -2666,29 +2619,14 @@ async fn publish_recognized_track<L, F>(
     recognized: Recognized,
     info_doc: Option<&media_info::MediaInfoDocument>,
     stop: Option<&CancellationToken>,
-    label_speakers: L,
-) -> Result<PathBuf, String>
-where
-    L: FnOnce(TimedTranscript) -> F,
-    F: std::future::Future<Output = Result<TimedTranscript, String>>,
-{
+) -> Result<PathBuf, String> {
     let Recognized {
         transcript,
         cues,
         words,
     } = recognized;
-    let speakers: Vec<Option<String>> = transcript
-        .segments
-        .iter()
-        .map(|segment| segment.speaker.clone())
-        .collect();
-    let transcript = label_speakers(transcript).await?;
-    // The only labelling after recognition is pyannote's.
-    let voices_from = if transcript.segments.iter().map(|s| &s.speaker).eq(&speakers) {
-        VoicesFrom::Source
-    } else {
-        VoicesFrom::Pyannote
-    };
+    // The recognition or the subtitles name the speakers; nothing labels them afterwards.
+    let voices_from = VoicesFrom::Source;
     let export_webvtt = facts.settings.export_webvtt;
 
     emit_progress(
@@ -3057,22 +2995,17 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
-    fn card10_pyannote_checkpoint_tracks_selected_model() {
+    fn card10_checkpoint_tracks_selected_model() {
         let dir = tempfile::tempdir().unwrap();
         let wav = dir.path().join("audio.wav");
         std::fs::write(&wav, b"test audio").unwrap();
         let mut settings = AppSettings {
             transcription_mode: TranscriptionMode::LocalWhisper,
             export_webvtt: true,
-            label_speakers: true,
             language: Some(" EN ".into()),
-            diarize_speakers: true,
-            hf_token: "test-token".into(),
-            diarize_python_path: Some("python".into()),
             whisper_model: "base".into(),
             ..AppSettings::default()
         };
-        assert!(diarize::diarize_speakers_effective(&settings));
         assert_eq!(plan_model(&settings), "base");
         let base_key = stable_checkpoint_key(&wav, &settings, None).unwrap();
         settings.whisper_model = "large-v3-turbo".into();
@@ -3107,9 +3040,8 @@ mod tests {
         )
         .unwrap();
         assert_ne!(tdrz_key, legacy);
-        settings.diarize_speakers = true;
-        settings.hf_token = "test-token".into();
-        settings.diarize_python_path = Some("python".into());
+        // The same model file without speaker labels is a different decode.
+        settings.label_speakers = false;
         assert_ne!(
             tdrz_key,
             stable_checkpoint_key(&wav, &settings, None).unwrap()
@@ -3245,9 +3177,7 @@ mod tests {
         let provenance = build_asr_provenance(&settings, &[]).unwrap();
         assert_eq!(provenance.model, "small.en-tdrz");
         assert_eq!(provenance.language.as_deref(), Some("en"));
-        settings.diarize_speakers = true;
-        settings.hf_token = "test-token".into();
-        settings.diarize_python_path = Some("python".into());
+        settings.label_speakers = false;
         assert_eq!(build_asr_provenance(&settings, &[]).unwrap().model, "base");
         settings.export_webvtt = false;
         let provenance = build_asr_provenance(&settings, &[]).unwrap();

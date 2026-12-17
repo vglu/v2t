@@ -1,6 +1,6 @@
 /**
  * Card 103: the advanced level of the settings screen for recognition, results,
- * links, speakers and summaries. The real <App/> with a replaced Tauri transport.
+ * links and summaries. The real <App/> with a replaced Tauri transport.
  */
 import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
@@ -20,7 +20,7 @@ type Words = Record<string, string>;
 const words = en.screen as unknown as { reason: Words; paid: Words };
 const catalog = en.catalog as unknown as Record<string, { label: string; hint: string }>;
 
-const GROUPS: SettingsGroup[] = ["recognition", "result", "download", "speakers", "summary"];
+const GROUPS: SettingsGroup[] = ["recognition", "result", "download", "summary"];
 
 function mockBackend(patch: Partial<AppSettings>) {
   file = {
@@ -28,7 +28,6 @@ function mockBackend(patch: Partial<AppSettings>) {
     outputDir: "C:\\Out",
     apiKey: "made-up-api-key",
     geminiApiKey: "made-up-gemini",
-    hfToken: "made-up-hf",
     briefApiKey: "made-up-brief",
     ...patch,
   };
@@ -116,11 +115,6 @@ const own: Partial<AppSettings> = {
   briefBaseUrl: "http://127.0.0.1:11434/v1",
   briefOpenaiModel: "m",
 };
-const diarize: Partial<AppSettings> = {
-  exportWebVtt: true,
-  diarizePythonPath: "C:\\py.exe",
-};
-
 const CASES: Partial<Record<keyof AppSettings, Case>> = {
   transcriptionMode: { enter: "localWhisper", expected: "localWhisper" },
   apiBaseUrl: { enter: "https://example.test/v1", expected: "https://example.test/v1" },
@@ -147,16 +141,6 @@ const CASES: Partial<Record<keyof AppSettings, Case>> = {
   subtitlePriorityLangs: { enter: "de, en", expected: ["de", "en"] },
   downloadMinIntervalMs: { enter: "30", expected: 30000 },
   downloadJitterMs: { enter: "7", expected: 7000 },
-  labelSpeakers: { with: local, expected: true },
-  diarizeSpeakers: { with: diarize, expected: true },
-  hfToken: { enter: "hf_new", expected: "hf_new" },
-  diarizePythonPath: { enter: "C:\\venv\\python.exe", expected: "C:\\venv\\python.exe" },
-  diarizeScriptPath: { enter: "C:\\run.py", expected: "C:\\run.py" },
-  diarizeFailPolicy: {
-    with: { ...diarize, diarizeSpeakers: true },
-    enter: "failJob",
-    expected: "failJob",
-  },
   geminiApiKey: { with: gemini, enter: "new-google", expected: "new-google" },
   generateBrief: { with: gemini, expected: true },
   briefDocMode: { with: gemini, enter: "fdd", expected: "fdd" },
@@ -238,7 +222,6 @@ describe("settings of 2.x with a profile", () => {
         profileId,
         exportWebVtt: true,
         labelSpeakers: true,
-        diarizeSpeakers: true,
         generateBrief: true,
         keepDownloadedVideo: true,
         whisperModel: "large-v3",
@@ -269,21 +252,6 @@ describe("settings of 2.x with a profile", () => {
 describe("why a switch cannot work is said next to it", () => {
   const cases: Array<[string, Partial<AppSettings>, string, string]> = [
     ["no recognition key", { apiKey: "" }, "transcriptionMode", "recognitionNeedsKey"],
-    ["WebVTT off", { ...local, language: "en" }, "labelSpeakers", "webvttOff"],
-    [
-      "not English",
-      { ...local, exportWebVtt: true, language: "ru" },
-      "labelSpeakers",
-      "languageNotEnglish",
-    ],
-    [
-      "speakers are separated instead",
-      { ...local, ...diarize, diarizeSpeakers: true },
-      "labelSpeakers",
-      "diarizeReplacesSpeakerLabels",
-    ],
-    ["no token", { ...diarize, hfToken: "" }, "diarizeSpeakers", "diarizeNeedsToken"],
-    ["no Python", { exportWebVtt: true }, "diarizeSpeakers", "diarizeNeedsPython"],
     [
       "summary needs sound",
       { ...gemini, generateBrief: true },
@@ -319,8 +287,8 @@ describe("why a switch cannot work is said next to it", () => {
   });
 
   it("says nothing when the switch can work", async () => {
-    await openAdvanced({ ...local, ...diarize, language: "en" });
-    for (const key of ["transcriptionMode", "diarizeSpeakers", "useSubtitlesWhenAvailable"]) {
+    await openAdvanced({ ...local, exportWebVtt: true, language: "en" });
+    for (const key of ["transcriptionMode", "exportWebVtt", "useSubtitlesWhenAvailable"]) {
       for (const reason of Object.values(words.reason)) {
         expect(setting(key)).not.toHaveTextContent(reason);
       }
@@ -386,12 +354,11 @@ describe("the groups", () => {
       group.result,
       group.summary,
       group.download,
-      group.speakers,
       group.images,
       group.developer,
     ]);
     expect(groupOf(group.recognition)).toHaveAttribute("open");
-    expect(groupOf(group.speakers)).not.toHaveAttribute("open");
+    expect(groupOf(group.images)).not.toHaveAttribute("open");
   });
 
   it("opens the group of a field that was asked for", async () => {
@@ -506,9 +473,6 @@ describe("why ready subtitles are not taken", () => {
 
 describe("a reason leads to the field that solves it", () => {
   it.each([
-    ["WebVTT off", { ...local, language: "en" }, "labelSpeakers", "exportWebVtt"],
-    ["no token", { ...diarize, hfToken: "" }, "diarizeSpeakers", "hfToken"],
-    ["no Python", { exportWebVtt: true }, "diarizeSpeakers", "diarizePythonPath"],
     [
       "summaries on",
       { ...gemini, generateBrief: true },
@@ -560,16 +524,6 @@ describe("plain words", () => {
     fireEvent.change(list, { target: { value: "fdd" } });
     await settle();
     expect(setting("briefDocMode").querySelector(".hint")).toHaveTextContent(more.doc_hint.fdd);
-  });
-
-  it("keeps the long explanation of speaker separation behind More", async () => {
-    await openAdvanced(diarize);
-    const details = setting("diarizeSpeakers").querySelector("details")!;
-    expect(details).not.toHaveAttribute("open");
-    for (const word of ["pyannote", "Hugging Face", "huggingface.co"]) {
-      expect(details).toHaveTextContent(word);
-      expect(catalog.diarizeSpeakers.hint).not.toContain(word);
-    }
   });
 
   it("says what leaves the computer for summaries, and to whom", async () => {

@@ -181,7 +181,7 @@ impl DecodePlan {
                 vad_model,
             } => KeyInputs {
                 mode: "localWhisper",
-                // Legacy keys cannot distinguish pyannote from tinydiarize. Leave the old
+                // Legacy keys cannot distinguish a tinydiarize run from a plain one. Leave the old
                 // directories untouched and start a fresh, mode-specific checkpoint set.
                 // v5 (card 14): chunk checkpoints hold the raw decode, not a collapsed one.
                 provider_scope: format!(

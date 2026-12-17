@@ -48,7 +48,7 @@
       "step3": "Skopiuj podsumowanie lub zadania albo otwórz PDF. Gotowe nagranie ma przycisk „Zrób podsumowanie”.",
       "wrong_title": "Gdy podsumowanie jest błędne",
       "wrong": "Sprawdź je z tekstem nagrania. Możesz kazać napisać je od nowa przyciskiem „Zrób podsumowanie ponownie”, także po wybraniu innej usługi.",
-      "speakers": "Program nie ustala imion mówców: jeśli etykiety mówców są włączone, to „Osoba 1”, „Osoba 2”."
+      "speakers": "Program nie ustala prawdziwych imion mówców. W gotowym nagraniu „Rozdziel mówców” oznacza głosy jako „Mówca 1”, „Mówca 2”, a imiona nadajesz sam."
     },
     "files": {
       "nav": "Co gdzie się zapisuje",
@@ -97,7 +97,7 @@
       "more_title": "Dla podsumowań i trybów specjalnych",
       "item1": "Program nie nagrywa rozmów ani ekranu: bierze gotowe pliki i linki.",
       "item2": "Tekst po zamianie ma błędy, zwłaszcza w imionach, liczbach i przy szumie.",
-      "item3": "Nie rozpoznaje, kim są mówcy. Może tylko oznaczyć „Osoba 1”, „Osoba 2”, a to wymaga osobnej konfiguracji.",
+      "item3": "Nie wie, kim są mówcy. W gotowym nagraniu „Rozdziel mówców” (jednorazowe pobranie, potem działa na tym komputerze) oznacza głosy jako „Mówca 1”, „Mówca 2”; imiona nadajesz sam.",
       "item4": "Tryb „w programie” jest przeznaczony do krótkich nagrań i daje tylko tekst.",
       "item5": "Z obrazów i PDF brany jest tylko tekst, i tylko jeśli włączono to w ustawieniach.",
       "item6": "Wpisów ze zdjęciami z TikToka nie da się pobrać. Prywatnego ani usuniętego filmu też nie.",

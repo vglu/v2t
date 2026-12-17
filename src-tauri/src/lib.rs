@@ -51,7 +51,6 @@ mod component_fault_tests;
 mod decode_matrix_tests;
 mod decode_plan;
 pub mod deps;
-mod diarize;
 mod doc_extract;
 pub mod effective_settings;
 mod failed_links;

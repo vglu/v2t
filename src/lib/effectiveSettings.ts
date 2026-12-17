@@ -17,9 +17,6 @@ export type ReasonCode =
   | "webvttOff"
   | "languageNotEnglish"
   | "localWhisperOnly"
-  | "diarizeReplacesSpeakerLabels"
-  | "diarizeNeedsToken"
-  | "diarizeNeedsPython"
   | "briefNeedsAudio"
   | "needsSubtitles"
   | "linkOnly"
@@ -29,7 +26,6 @@ export type ReasonCode =
 type Flag =
   | "exportWebVtt"
   | "labelSpeakers"
-  | "diarizeSpeakers"
   | "generateBrief"
   | "keepMediaInfo"
   | "useSubtitlesWhenAvailable"
@@ -51,7 +47,7 @@ export type EffectiveSettings = Pick<AppSettings, Flag> & {
 
 type Block = ReasonCode | null;
 
-/** tinydiarize (`small.en-tdrz`) is English-only; never enable it for other languages. */
+/** Speaker labels (REST only, `small.en-tdrz`) are English-only; never enable them for other languages. */
 export function speakersAllowedForLanguage(language: string | null | undefined): boolean {
   return (language ?? "").trim().toLowerCase() === "en";
 }
@@ -63,16 +59,6 @@ export function labelSpeakersEffective(
   language: string | null | undefined,
 ): boolean {
   return Boolean(exportWebVtt && labelSpeakers && speakersAllowedForLanguage(language));
-}
-
-/** Why pyannote diarize cannot run with these settings. */
-export function diarizeBlock(
-  settings: Pick<AppSettings, "exportWebVtt" | "hfToken" | "diarizePythonPath">,
-): Block {
-  if (!settings.exportWebVtt) return "webvttOff";
-  if (!settings.hfToken.trim()) return "diarizeNeedsToken";
-  if (!settings.diarizePythonPath?.trim()) return "diarizeNeedsPython";
-  return null;
 }
 
 export function effectiveSettings(saved: AppSettings, source: SourceKind): EffectiveSettings {
@@ -89,17 +75,13 @@ export function effectiveSettings(saved: AppSettings, source: SourceKind): Effec
 
   const exportWebVtt = gate("exportWebVtt", ocr);
 
-  const diarizeBlocked = transcriptPairOnly ?? diarizeBlock(saved);
-  const diarizeRuns = saved.diarizeSpeakers && !diarizeBlocked;
   let labelsBlocked: Block = transcriptPairOnly;
   if (!labelsBlocked) {
     if (!saved.exportWebVtt) labelsBlocked = "webvttOff";
-    else if (diarizeRuns) labelsBlocked = "diarizeReplacesSpeakerLabels";
     else if (saved.transcriptionMode !== "localWhisper") labelsBlocked = "localWhisperOnly";
     else if (!speakersAllowedForLanguage(saved.language)) labelsBlocked = "languageNotEnglish";
   }
   const labelSpeakers = gate("labelSpeakers", labelsBlocked);
-  const diarizeSpeakers = gate("diarizeSpeakers", diarizeBlocked);
 
   const generateBrief = gate("generateBrief", transcriptPairOnly);
   const keepMediaInfo = gate("keepMediaInfo", transcriptPairOnly);
@@ -133,7 +115,6 @@ export function effectiveSettings(saved: AppSettings, source: SourceKind): Effec
   return {
     exportWebVtt,
     labelSpeakers,
-    diarizeSpeakers,
     generateBrief,
     keepMediaInfo,
     useSubtitlesWhenAvailable,
@@ -173,7 +154,6 @@ export function quickToggleWebVtt(saved: AppSettings): AppSettings {
   return {
     ...saved,
     exportWebVtt: false,
-    diarizeSpeakers: false,
     labelSpeakers: false,
     generateBrief: false,
   };

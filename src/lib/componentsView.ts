@@ -122,7 +122,6 @@ const PURPOSES = [
   "light_saving",
   "weak_pc",
   "weakest",
-  "english_speakers",
   "vad",
 ] as const;
 

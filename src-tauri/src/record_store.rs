@@ -268,15 +268,12 @@ impl MadeBy {
 pub(crate) enum VoicesFrom {
     /// The recognition or the subtitles named them.
     Source,
-    /// pyannote, after recognition.
-    Pyannote,
 }
 
 impl VoicesFrom {
     fn method(self) -> &'static str {
         match self {
             VoicesFrom::Source => "source-voice",
-            VoicesFrom::Pyannote => "pyannote",
         }
     }
 }

@@ -48,7 +48,7 @@
       "step3": "Kopieren Sie die Zusammenfassung oder die Aufgaben oder öffnen Sie das PDF. Eine fertige Aufnahme hat die Taste „Zusammenfassung erstellen“.",
       "wrong_title": "Wenn die Zusammenfassung nicht stimmt",
       "wrong": "Prüfen Sie sie am Text der Aufnahme. Mit „Zusammenfassung neu erstellen“ lassen Sie sie neu schreiben, auch nach der Wahl eines anderen Dienstes.",
-      "speakers": "Das Programm findet die Namen der Sprecher nicht heraus: Sind Sprecherlabels eingeschaltet, heißen sie „Person 1“, „Person 2“."
+      "speakers": "Das Programm findet die echten Namen der Sprecher nicht heraus. In einer fertigen Aufnahme markiert „Sprecher trennen“ die Stimmen als „Sprecher 1“, „Sprecher 2“; die Namen vergeben Sie selbst."
     },
     "files": {
       "nav": "Was wo gespeichert wird",
@@ -97,7 +97,7 @@
       "more_title": "Für Zusammenfassungen und Sonderarten",
       "item1": "Das Programm nimmt keine Anrufe und keinen Bildschirm auf: Es nimmt fertige Dateien und Links.",
       "item2": "Ein umgewandelter Text hat Fehler, besonders bei Namen, Zahlen und mit Rauschen.",
-      "item3": "Es erkennt nicht, wer die Sprecher sind. Es kann nur „Person 1“, „Person 2“ markieren, und das braucht eine eigene Einrichtung.",
+      "item3": "Es weiß nicht, wer die Sprecher sind. In einer fertigen Aufnahme markiert „Sprecher trennen“ (einmaliger Download, danach läuft es auf diesem Computer) die Stimmen als „Sprecher 1“, „Sprecher 2“; die Namen vergeben Sie selbst.",
       "item4": "Die Art „im Programm“ ist für kurze Aufnahmen gedacht und erzeugt nur den Text.",
       "item5": "Aus Bildern und PDF wird nur der Text genommen, und nur wenn das in den Einstellungen eingeschaltet ist.",
       "item6": "TikTok-Fotobeiträge lassen sich nicht laden. Ein privates oder entferntes Video auch nicht.",

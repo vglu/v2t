@@ -101,7 +101,6 @@
     "secret": {
       "apiKey": "Klucz API",
       "geminiApiKey": "Klucz API Gemini",
-      "hfToken": "Token Hugging Face",
       "apiBearerToken": "Token REST API",
       "briefApiKey": "Klucz usługi podsumowań"
     }

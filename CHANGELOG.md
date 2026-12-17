@@ -57,6 +57,7 @@ Nothing was removed without a working replacement.
 | The checkbox for percent lines in the log | The percent is on the job itself; the log has no percent lines (the log file does not change) |
 | The Deno / Node buttons | What yt-dlp needs is installed in Components; the field for JavaScript runtimes stays in advanced settings |
 | The "Gemini free tier" checkbox | A clear error and the next step when the limit is exceeded |
+| The old speaker settings: the tinydiarize switch and **Separate speakers (pyannote)** with its Hugging Face token, Python path, script path and failure choice; the `tools/diarize` folder; the `small.en-tdrz` model in the list of models | **Separate speakers** on a record (local, no token, no Python). The REST option `labelSpeakers` stays until 4.0 and still uses `small.en-tdrz` if the file is in the models folder. A settings file that still has the old fields opens without an error; the fields are dropped at the next save, and a Hugging Face token left in the credential store or in a copy of the settings file is deleted |
 | Unused code and texts nobody sees | Nothing is needed: a person cannot see them; functions REST uses were kept |
 
 **Kept on purpose:** the recognition mode **Inside the app** is still there. It is to be removed only after local recognition ships inside the installers and works on a clean computer; that is not yet true.

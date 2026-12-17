@@ -48,7 +48,7 @@
       "step3": "Copy the summary or the tasks, or open the PDF. A finished record has the button “Make a summary”.",
       "wrong_title": "If the summary is wrong",
       "wrong": "Check it against the text of the recording. You can have it written again with “Make the summary again”, also after choosing another service.",
-      "speakers": "The app does not find out the names of the speakers: if speaker labels are switched on, they are “Person 1”, “Person 2”."
+      "speakers": "The app does not find out the real names of the speakers. In a finished record, “Separate speakers” marks the voices “Speaker 1”, “Speaker 2”, and you can rename them yourself."
     },
     "files": {
       "nav": "What is saved where",
@@ -97,7 +97,7 @@
       "more_title": "For summaries and special modes",
       "item1": "The app does not record calls or the screen: it takes ready files and links.",
       "item2": "A transcribed text has mistakes, especially in names, numbers and with noise.",
-      "item3": "It does not recognise who the speakers are. It can only mark “Person 1”, “Person 2”, and that needs separate setup.",
+      "item3": "It does not know who the speakers are. In a finished record, “Separate speakers” (a one-time download, then it works on this computer) marks the voices “Speaker 1”, “Speaker 2”; the names you give yourself.",
       "item4": "The “inside the app” mode is meant for short recordings and makes the text only.",
       "item5": "From images and PDF only the text is taken, and only if that is switched on in the settings.",
       "item6": "TikTok photo posts cannot be downloaded. Neither can a video that is private or removed.",

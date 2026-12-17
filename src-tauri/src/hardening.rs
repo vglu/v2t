@@ -118,8 +118,6 @@ pub(crate) fn check_window_settings(
         ("ffmpeg", &window.ffmpeg_path),
         ("yt-dlp", &window.yt_dlp_path),
         ("whisper-cli", &window.whisper_cli_path),
-        ("diarize python", &window.diarize_python_path),
-        ("diarize script", &window.diarize_script_path),
         ("whisper models folder", &window.whisper_models_dir),
     ];
     for (label, value) in local {

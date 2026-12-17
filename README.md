@@ -78,7 +78,7 @@ The app window needs Microsoft WebView2, which Windows 11 and an updated Windows
 v2t works on your computer. Nothing is sent without your key and your permission.
 
 - **Settings and the list of records** stay on your computer.
-- **Keys** (the recognition service, the summary service, Gemini, Hugging Face, the REST token) are kept in the operating-system credential store (Windows Credential Manager, macOS Keychain), not in `settings.json`. The Gemini key is also kept out of error texts. 
+- **Keys** (the recognition service, the summary service, Gemini, the REST token) are kept in the operating-system credential store (Windows Credential Manager, macOS Keychain), not in `settings.json`. The Gemini key is also kept out of error texts. 
 - **A link:** the app contacts the site the video is on, to download it.
 - **Speech recognition:** on this computer the sound is not sent anywhere. With an online service, the sound goes to that service.
 - **A summary:** the service you chose gets the text of the recording, screenshots from the video and the file name. The sound is not sent to the summary service. A service on this computer (for example Ollama) keeps everything here. Nothing is chosen for you.
@@ -133,8 +133,7 @@ Checked by automated tests and tools in the repository (unit tests, browser test
 | A call summary | Choose **Summary**, add the recording, start. The first time you choose a summary service and allow the send. Check the summary against the text: it can miss or invent things. |
 | A summary from a text you already have | Open the finished record or use **From ready text or subtitles…**, then **Make summary**. No recording is needed. |
 | Subtitles with timing | **Settings → Show advanced settings → Results → Save text with timestamps**. A `.vtt` file appears beside the `.txt`. |
-| Who spoke when, English | Switch on the speaker labels (needs timestamps and the language set to English): the cues say Person 1, Person 2. Real names are not found. |
-| Who spoke when, another language | **Separate speakers** (pyannote): see the Hugging Face section below. Needs a one-time setup. |
+| Who spoke when | Open a finished record that keeps its audio and press **Separate speakers**. It works in any language, on this computer, after a one-time download; you can rename the voices. Real names are not found. |
 | A whole playlist or a Castbox show | Paste the link. One text per video or episode. |
 | A folder of recordings | Drop the folder or use **Folder…**. Only video and audio are taken from a folder; the screen says what was left out. |
 | Text from pictures, scans or PDF | Switch on **Pictures and documents** in Settings and give a Google key. The pictures go to Gemini. |
@@ -154,33 +153,10 @@ Settings save each field as you change it. The simple level shows the main choic
 | Speech recognition | On this computer, an online service, or inside the app (short clips only; kept in 3.0, see Limitations) |
 | Summaries | Who writes the summaries: this computer, Gemini or your own address |
 | Links and YouTube | YouTube sign-in, pauses between downloads |
-| Speakers | Person 1 / Person 2 labels, pyannote |
 | Pictures and documents | Gemini text from images and PDF |
 | For developers | REST API, allowed folders, notification addresses, log |
 | Look and language | Theme, look, language |
 | Components | yt-dlp, Deno, ffmpeg, whisper and models: versions, update, go back, own path |
-
----
-
-## Hugging Face setup for pyannote speaker labels
-
-[Hugging Face](https://huggingface.co/) hosts machine-learning models. v2t uses its token only for the optional **pyannote** step that marks who spoke when, after transcription. You do not need a token for ordinary transcription or for downloading speech models. English speaker labels (tinydiarize) are a separate option that needs no token.
-
-1. Create an account at [Hugging Face Sign Up](https://huggingface.co/join) and sign in.
-2. Open **both** model pages: [pyannote/segmentation-3.0](https://huggingface.co/pyannote/segmentation-3.0) and [pyannote/speaker-diarization-3.1](https://huggingface.co/pyannote/speaker-diarization-3.1). On each page, review and accept the conditions and request access as prompted. These are separate restricted models; access to one does not grant access to the other. The pages say you need to agree to share your Hugging Face information with the model authors.
-3. Open [Access Tokens](https://huggingface.co/settings/tokens), choose **New token**, give it a name, and choose the **read** role. Create and copy the token. See [Hugging Face token documentation](https://huggingface.co/docs/hub/security-tokens).
-4. Set up Python and pyannote using [the diarize setup instructions](tools/diarize/README.md#setup-windows--cuda). The example is for Windows with CUDA: replace the example project path with the folder where you have v2t.
-5. In v2t open **Settings → Show advanced settings**. Under **Results** switch on **Save text with timestamps**. Under **Speakers** switch on **Separate speakers**, paste the token and enter the path to the Python of your virtual environment (on Windows its `.venv\Scripts\python.exe`). If the script is not found automatically, enter the path to `tools/diarize/run_diarize.py`.
-
-Treat the token like a password: never commit it or share it. If it leaks, delete or refresh it under **Manage** on the Access Tokens page, then put the replacement in v2t. v2t stores it in the operating system's credential store.
-
-**Connection and privacy:** pyannote uses the token to load the models from Hugging Face. v2t passes a local WAV file path to the Python script, which runs the pipeline on that file; v2t does not send the audio or the transcript anywhere for it. This does not establish what every installed Python dependency may send.
-
-**Problems?**
-
-- **Access denied or model cannot load:** sign in to the same account the token was made on, check access to **both** model pages, check that the token can read, and save the token again in v2t.
-- **The switch is unavailable:** switch on timestamps and fill in the token and the Python path first.
-- **Transcript has no Person tags:** the settings let you choose whether a failed separation keeps the transcript without tags or fails the job. With the first choice the warning is in the queue log.
 
 ---
 
@@ -227,7 +203,7 @@ A playlist gives one text per video. A private or removed video cannot be downlo
 ## Limitations
 
 - The app does not record calls or the screen: it takes ready files and links. It works only while it is open.
-- A transcribed text has mistakes, especially in names, numbers and with noise. Speaker names are not found; only "Person 1", "Person 2" can be marked, and that needs setup.
+- A transcribed text has mistakes, especially in names, numbers and with noise. Speaker names are not found; **Separate speakers** on a record only marks the voices "Speaker 1", "Speaker 2", and you name them yourself.
 - A summary is written by a neural network and can miss or invent things; check it.
 - Very long cues: with some models, a subtitle can span a long stretch of silence (a known problem, see the changelog).
 - Windows is the main checked platform. macOS builds are produced from the same code but were never checked.

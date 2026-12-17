@@ -180,29 +180,20 @@ describe("card 82: visibility", () => {
     }
     expect(visible("whisperModel", { transcriptionMode: "browserWhisper" })).toBe(true);
     expect(visible("whisperModel", { transcriptionMode: "httpApi" })).toBe(false);
-    expect(visible("labelSpeakers", { transcriptionMode: "localWhisper" })).toBe(true);
-    expect(visible("labelSpeakers", { transcriptionMode: "httpApi" })).toBe(false);
   });
 
   it("hides what the in-app mode never does", () => {
     const browser = { transcriptionMode: "browserWhisper", useSubtitlesWhenAvailable: false } as const;
-    for (const key of ["diarizeSpeakers", "hfToken", "generateBrief", "keepMediaInfo"] as const) {
+    for (const key of ["generateBrief", "keepMediaInfo"] as const) {
       expect(visible(key, browser)).toBe(false);
       expect(visible(key, { transcriptionMode: "httpApi" })).toBe(true);
     }
   });
 
   it("keeps a switch on screen while the user can still make it work", () => {
-    const blocked = { exportWebVtt: false, hfToken: "", diarizePythonPath: null, language: "ru" };
-    expect(visible("diarizeSpeakers", blocked)).toBe(true);
-    expect(visible("hfToken", blocked)).toBe(true);
-    expect(visible("labelSpeakers", { ...blocked, transcriptionMode: "localWhisper" })).toBe(true);
-  });
-
-  it("shows the diarize failure choice only when diarize runs", () => {
-    const ready = { diarizeSpeakers: true, exportWebVtt: true, hfToken: "t", diarizePythonPath: "p" };
-    expect(visible("diarizeFailPolicy", ready)).toBe(true);
-    expect(visible("diarizeFailPolicy", { ...ready, hfToken: "" })).toBe(false);
+    const blocked = { exportWebVtt: false, language: "ru", briefProvider: "gemini" } as const;
+    expect(visible("generateBrief", blocked)).toBe(true);
+    expect(visible("keepMediaInfo", blocked)).toBe(true);
   });
 
   it("shows subtitle details only when subtitles are really taken", () => {

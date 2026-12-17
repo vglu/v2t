@@ -1,24 +1,13 @@
-//! OS credential store for the Hugging Face token (pyannote diarize).
+//! The Hugging Face token belonged to the removed pyannote speaker separation. Nothing reads or
+//! writes it any more; this only deletes the entry an older version left in the OS credential
+//! store.
 
 const SERVICE: &str = "com.v2t.app";
 const ACCOUNT: &str = "hf_token";
 
-pub fn get() -> Result<Option<String>, String> {
-    let entry = keyring::Entry::new(SERVICE, ACCOUNT).map_err(|e| e.to_string())?;
-    match entry.get_password() {
-        Ok(s) if !s.trim().is_empty() => Ok(Some(s)),
-        Ok(_) => Ok(None),
-        Err(keyring::Error::NoEntry) => Ok(None),
-        Err(e) => Err(e.to_string()),
-    }
-}
-
-pub fn set(key: &str) -> Result<(), String> {
-    let entry = keyring::Entry::new(SERVICE, ACCOUNT).map_err(|e| e.to_string())?;
-    if key.trim().is_empty() {
+/// Delete the leftover entry. A missing entry or a store that cannot be reached is not an error.
+pub fn forget() {
+    if let Ok(entry) = keyring::Entry::new(SERVICE, ACCOUNT) {
         let _ = entry.delete_credential();
-        Ok(())
-    } else {
-        entry.set_password(key).map_err(|e| e.to_string())
     }
 }

@@ -131,6 +131,35 @@ fn models_of_2x_keep_their_old_file_names_and_only_the_unpinned_one_is_not_downl
     }
 }
 
+/// Card 161: the window does not list or offer the tinydiarize model, but the REST API (which
+/// keeps `labelSpeakers` until 4.0) still finds it and plans a decode with it.
+#[test]
+fn card161_the_tinydiarize_model_is_for_rest_not_for_the_window() {
+    use crate::decode_plan::DecodePlan;
+    use crate::settings::TranscriptionMode;
+    use crate::whisper_catalog::{list_models_for_ui, REST_SPEAKERS_MODEL};
+
+    assert!(list_models_for_ui().iter().all(|m| m.id != "small.en-tdrz"));
+    assert!(WHISPER_MODEL_CATALOG.iter().all(|e| e.id != "small.en-tdrz"));
+    assert_eq!(catalog_entry("small.en-tdrz"), Some(&REST_SPEAKERS_MODEL));
+    assert_eq!(catalog_entry(" Small.EN-tdrz "), Some(&REST_SPEAKERS_MODEL));
+
+    let settings = AppSettings {
+        transcription_mode: TranscriptionMode::LocalWhisper,
+        export_webvtt: true,
+        label_speakers: true,
+        language: Some("en".into()),
+        whisper_model: "base".into(),
+        ..AppSettings::default()
+    };
+    let plan = DecodePlan::from_settings(&settings, None).unwrap();
+    assert!(plan.tdrz());
+    let dir = tempfile::tempdir().unwrap();
+    let launch = plan.whisper_launch(dir.path()).unwrap();
+    assert_eq!(launch.model.id, "small.en-tdrz");
+    assert!(launch.tdrz);
+}
+
 #[test]
 fn every_entry_has_memory_and_a_purpose_text_in_en_ru_uk() {
     let langs = [
@@ -594,8 +623,8 @@ async fn statuses_list_the_whole_catalog_with_the_default_marked() {
     let default: Vec<_> = list.iter().filter(|m| m.is_default).collect();
     assert_eq!(default.len(), 1);
     assert_eq!(default[0].id, DEFAULT_MODEL_ID);
-    let old = list.iter().find(|m| m.id == "small.en-tdrz").unwrap();
-    assert!(old.legacy_2x && !old.downloadable);
+    // Card 161: the window does not offer the tinydiarize model any more.
+    assert!(list.iter().all(|m| m.id != "small.en-tdrz"));
     let base = list.iter().find(|m| m.id == "base").unwrap();
     assert!(!base.legacy_2x && base.downloadable);
 }

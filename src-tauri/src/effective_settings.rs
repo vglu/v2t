@@ -32,9 +32,6 @@ pub enum ReasonCode {
     LanguageNotEnglish,
     /// tinydiarize is a local Whisper model.
     LocalWhisperOnly,
-    DiarizeReplacesSpeakerLabels,
-    DiarizeNeedsToken,
-    DiarizeNeedsPython,
     /// Brief needs the audio and the video, so subtitles are not enough.
     BriefNeedsAudio,
     /// `.srt` is a copy of the downloaded subtitles.
@@ -63,7 +60,6 @@ pub struct Effective {
     #[serde(rename = "exportWebVtt")]
     pub export_webvtt: bool,
     pub label_speakers: bool,
-    pub diarize_speakers: bool,
     pub generate_brief: bool,
     pub keep_media_info: bool,
     pub use_subtitles_when_available: bool,
@@ -112,22 +108,6 @@ pub fn label_speakers_effective(
     export_webvtt && label_speakers && english(language)
 }
 
-fn diarize_block(settings: &AppSettings) -> Option<ReasonCode> {
-    if !settings.export_webvtt {
-        Some(ReasonCode::WebvttOff)
-    } else if settings.hf_token.trim().is_empty() {
-        Some(ReasonCode::DiarizeNeedsToken)
-    } else if settings
-        .diarize_python_path
-        .as_deref()
-        .map_or(true, |p| p.trim().is_empty())
-    {
-        Some(ReasonCode::DiarizeNeedsPython)
-    } else {
-        None
-    }
-}
-
 fn accurate_block(settings: &AppSettings) -> Option<ReasonCode> {
     (settings.brief_model_profile == BriefModelProfile::Accurate
         && settings.brief_doc_mode != BriefDocMode::Fdd)
@@ -156,13 +136,9 @@ pub fn effective_settings(saved: &AppSettings, source: SourceKind) -> Effective 
 
     let export_webvtt = gate(r, "exportWebVtt", saved.export_webvtt, ocr);
 
-    let diarize_blocked = transcript_pair_only.or_else(|| diarize_block(saved));
-    let diarize_runs = saved.diarize_speakers && diarize_blocked.is_none();
     let labels_blocked = transcript_pair_only.or_else(|| {
         if !saved.export_webvtt {
             Some(ReasonCode::WebvttOff)
-        } else if diarize_runs {
-            Some(ReasonCode::DiarizeReplacesSpeakerLabels)
         } else if saved.transcription_mode != TranscriptionMode::LocalWhisper {
             Some(ReasonCode::LocalWhisperOnly)
         } else if !english(saved.language.as_deref()) {
@@ -172,7 +148,6 @@ pub fn effective_settings(saved: &AppSettings, source: SourceKind) -> Effective 
         }
     });
     let label_speakers = gate(r, "labelSpeakers", saved.label_speakers, labels_blocked);
-    let diarize_speakers = gate(r, "diarizeSpeakers", saved.diarize_speakers, diarize_blocked);
 
     let generate_brief = gate(r, "generateBrief", saved.generate_brief, transcript_pair_only);
     let keep_media_info = gate(r, "keepMediaInfo", saved.keep_media_info, transcript_pair_only);
@@ -214,7 +189,6 @@ pub fn effective_settings(saved: &AppSettings, source: SourceKind) -> Effective 
     Effective {
         export_webvtt,
         label_speakers,
-        diarize_speakers,
         generate_brief,
         keep_media_info,
         use_subtitles_when_available,
@@ -312,7 +286,6 @@ mod tests {
             for key in [
                 "exportWebVtt",
                 "labelSpeakers",
-                "diarizeSpeakers",
                 "generateBrief",
                 "keepMediaInfo",
                 "useSubtitlesWhenAvailable",

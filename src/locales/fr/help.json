@@ -48,7 +48,7 @@
       "step3": "Copiez le résumé ou les tâches, ou ouvrez le PDF. Un enregistrement terminé a le bouton « Faire le résumé ».",
       "wrong_title": "Si le résumé est faux",
       "wrong": "Comparez-le avec le texte de l’enregistrement. Vous pouvez le faire réécrire avec « Refaire le résumé », y compris après avoir choisi un autre service.",
-      "speakers": "Le programme ne trouve pas les noms des intervenants : si les étiquettes d’intervenants sont activées, ce sont « Personne 1 », « Personne 2 »."
+      "speakers": "Le programme ne trouve pas les vrais noms des intervenants. Dans un enregistrement terminé, « Séparer les locuteurs » marque les voix comme « Intervenant 1 », « Intervenant 2 », et vous leur donnez vous-même des noms."
     },
     "files": {
       "nav": "Ce qui est enregistré et où",
@@ -97,7 +97,7 @@
       "more_title": "Pour les résumés et les modes spéciaux",
       "item1": "Le programme n’enregistre ni les appels ni l’écran : il prend des fichiers et des liens déjà prêts.",
       "item2": "Un texte converti a des erreurs, surtout dans les noms, les chiffres et avec du bruit.",
-      "item3": "Il ne reconnaît pas qui sont les intervenants. Il peut seulement marquer « Personne 1 », « Personne 2 », et cela demande une configuration à part.",
+      "item3": "Il ne sait pas qui sont les intervenants. Dans un enregistrement terminé, « Séparer les locuteurs » (un téléchargement unique, ensuite cela marche sur cet ordinateur) marque les voix comme « Intervenant 1 », « Intervenant 2 » ; les noms, vous les donnez vous-même.",
       "item4": "Le mode « dans le programme » est prévu pour des enregistrements courts et ne fait que le texte.",
       "item5": "Des images et des PDF, seul le texte est pris, et seulement si c’est activé dans les réglages.",
       "item6": "Les publications photo de TikTok ne peuvent pas être téléchargées. Une vidéo privée ou supprimée non plus.",

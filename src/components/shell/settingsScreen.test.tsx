@@ -31,7 +31,6 @@ function mockBackend(patch: Partial<AppSettings> = {}) {
     outputDir: "C:\\Out",
     apiKey: "made-up-api-key",
     geminiApiKey: "made-up-gemini",
-    hfToken: "made-up-hf",
     ...patch,
   };
   mockWindows("main");
@@ -172,7 +171,7 @@ describe("a field is saved at once and alone", () => {
     expect(document.body.innerHTML).not.toContain("made-up-api-key");
     await click(timestamps());
     expect(saved[0].apiKey).toBe("made-up-api-key");
-    expect(saved[0].hfToken).toBe("made-up-hf");
+    expect(saved[0].geminiApiKey).toBe("made-up-gemini");
   });
 
   it("saves one part of the REST server and keeps the other parts", async () => {
@@ -242,7 +241,6 @@ describe("two writes at once", () => {
       keepDownloadedVideo: true,
       apiKey: "made-up-api-key",
       geminiApiKey: "made-up-gemini",
-      hfToken: "made-up-hf",
     });
   });
 });
