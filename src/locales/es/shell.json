@@ -854,5 +854,16 @@
     "new": "Pasar a un hablante nuevo",
     "close": "Cerrar",
     "selected": "Seleccionado"
+  },
+  "frames": {
+    "show": "Mostrar fotogramas clave",
+    "hide": "Ocultar fotogramas clave",
+    "making": "Creando fotogramas clave…",
+    "cancel": "Cancelar",
+    "none": "No se encontró ningún cambio de escena en este vídeo.",
+    "failed": "No se pudieron crear los fotogramas clave: {{reason}}",
+    "no_video": "Esta grabación no tiene vídeo.",
+    "frame_at": "Fotograma clave en {{time}}: reproducir desde aquí",
+    "strip": "Fotogramas clave"
   }
 }

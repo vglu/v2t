@@ -605,6 +605,84 @@ const cloud = (screen: Screen): Screen => ({
   state: (s) => screen.state({ ...s, transcriptionMode: "httpApi", apiKey: "made-up" }),
 });
 
+/** A stored record with a video and its key frames (card 166): the frames stand at their paragraphs. */
+const SECOND = 1000;
+const framePicture = (n: number, color: string) =>
+  `data:image/svg+xml;utf8,${encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="320" height="180" fill="${color}"/><text x="24" y="112" font-size="64" fill="white">${n}</text></svg>`,
+  )}`;
+const framesLines = [
+  "Начинаем созвон по выпуску, всем добрый день.",
+  "Сначала посмотрим слайды с планом на неделю.",
+  "Дальше показываю макет нового экрана записи.",
+  "Потом разбираем замечания по установщику.",
+  "В конце договариваемся, кто и что проверяет до четверга.",
+];
+const framesDoc = {
+  id: "rec-frames",
+  title: "Созвон по выпуску",
+  madeBy: "local",
+  hasTimes: true,
+  durationMs: 150 * SECOND,
+  sourceKind: "local",
+  speakers: [],
+  phrases: framesLines.map((text, i) => ({
+    id: i + 1,
+    kind: "speech",
+    startMs: i * 30 * SECOND,
+    endMs: i * 30 * SECOND + 8 * SECOND,
+    text,
+    speakerId: null,
+  })),
+  paragraphs: framesLines.map((_, i) => ({
+    phraseIds: [i + 1],
+    speakerId: null,
+    startMs: i * 30 * SECOND,
+    endMs: i * 30 * SECOND + 8 * SECOND,
+  })),
+};
+const framesScreen = (): Screen => {
+  const base = finished(framesLines.join("\n"), {}, async (page) => {
+    // The frames stand under the text, below the first screen.
+    await page.locator(".rt-frames img").first().waitFor();
+    await page.locator(".rt-frames").nth(1).scrollIntoViewIfNeeded();
+  });
+  return {
+    ...base,
+    state: (s) => {
+      const state = base.state(s);
+      return {
+        ...state,
+        replies: {
+          ...state.replies,
+          read_record_text: framesLines.join("\n"),
+          open_record_for_item: "rec-frames",
+          read_record: framesDoc,
+          open_record_media: {
+            path: "D:\\Video\\release-call.mp4",
+            kind: "video",
+            from: "original",
+          },
+          // The stand has no ffmpeg: the frames are the ones a finished run would have left.
+          record_key_frames: {
+            hasVideo: true,
+            frames: [
+              [12, "#2d6a4f"],
+              [41, "#1d4e89"],
+              [44, "#6a4c93"],
+              [75, "#a4452c"],
+              [118, "#3d405b"],
+            ].map(([at, color]) => ({
+              ms: Number(at) * SECOND,
+              path: framePicture(Number(at), String(color)),
+            })),
+          },
+        },
+      };
+    },
+  };
+};
+
 const resultScreens: Record<string, Screen> = {
   "result-short": withText(finished(shortText), shortText),
   "result-long": withText(finished(longText, { madeBy: "cloud" }), longText),
@@ -640,6 +718,7 @@ const resultScreens: Record<string, Screen> = {
     shortText,
   ),
   "result-missing": finished(null),
+  "record-frames": framesScreen(),
 };
 
 /** The summary of a finished record (card 99); a made-up call. */

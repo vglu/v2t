@@ -146,6 +146,38 @@
   scroll-margin-top: var(--result-bar);
 }
 
+/* Card 166: key frames of the video under the paragraph they belong to. */
+.rt-frames {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+}
+
+.rt-frame {
+  min-height: 0;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+  background: var(--panel);
+  line-height: 0;
+  cursor: pointer;
+}
+
+.rt-frame:disabled {
+  cursor: default;
+}
+
+.rt-frame img {
+  display: block;
+  width: 120px;
+  max-width: 100%;
+  height: auto;
+  min-height: 48px;
+  border-radius: 3px;
+  background: var(--line);
+}
+
 .rt-who {
   display: flex;
   flex-wrap: wrap;

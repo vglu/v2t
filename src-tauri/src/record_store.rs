@@ -1345,7 +1345,9 @@ impl RecordStore {
     /// files are not the store's and are never touched. The paths of the sound
     /// files removed, to take back the window's allowance for them.
     pub(crate) fn delete_record(&self, id: &str) -> Result<Vec<PathBuf>, StoreError> {
-        let paths = self.kept_sound_paths(id)?;
+        let mut paths = self.kept_sound_paths(id)?;
+        // The key frames go with the folder; the window's allowance for them too.
+        paths.extend(frame_files(&self.media_root.join(id).join(FRAMES_DIR)));
         let removed = {
             let conn = self.conn();
             // A copy still being made must not come back after this.
@@ -1361,6 +1363,81 @@ impl RecordStore {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(paths),
             Err(e) => Err(StoreError::Failed(format!("delete record files: {e}"))),
         }
+    }
+}
+
+/// The folder of a record's key frames (card 166), inside the record's own
+/// folder: it is counted in the size and removed with the record (card 165).
+pub(crate) const FRAMES_DIR: &str = "frames";
+
+/// A key frame of a record: the time in the video and the file. The time is the
+/// name of the file (`000012345.jpg` = 12.345 s), so that it survives a restart.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct KeyFrame {
+    pub ms: u64,
+    pub path: String,
+}
+
+/// The `<ms>.jpg` files of a frames folder, by time.
+fn frame_files(dir: &Path) -> Vec<PathBuf> {
+    let mut found: Vec<(u64, PathBuf)> = fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .filter(|e| e.file_type().is_ok_and(|kind| kind.is_file()))
+                .filter_map(|e| {
+                    let path = e.path();
+                    let ms = path.file_stem()?.to_str()?.parse::<u64>().ok()?;
+                    (path.extension()? == "jpg").then_some((ms, path))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    found.sort();
+    found.into_iter().map(|(_, path)| path).collect()
+}
+
+impl RecordStore {
+    /// The key frames the record has, by time. A record without any has none.
+    pub(crate) fn key_frames(&self, id: &str) -> Result<Vec<KeyFrame>, StoreError> {
+        self.exists(id)?;
+        Ok(frame_files(&self.media_root.join(id).join(FRAMES_DIR))
+            .into_iter()
+            .filter_map(|path| {
+                let ms = path.file_stem()?.to_str()?.parse().ok()?;
+                Some(KeyFrame { ms, path: path.to_string_lossy().into_owned() })
+            })
+            .collect())
+    }
+
+    /// Replaces the record's key frames by the `<ms>.jpg` files of `made`. The
+    /// record must still exist: one deleted meanwhile gets no folder back.
+    pub(crate) fn attach_frames(&self, id: &str, made: &Path) -> Result<(), StoreError> {
+        self.exists(id)?;
+        let failed = |e: std::io::Error| StoreError::Failed(format!("save key frames: {e}"));
+        let folder = self.media_root.join(id);
+        let target = folder.join(FRAMES_DIR);
+        fs::create_dir_all(&folder).map_err(failed)?;
+        match fs::remove_dir_all(&target) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(failed(e)),
+        }
+        fs::create_dir_all(&target).map_err(failed)?;
+        for path in frame_files(made) {
+            let Some(name) = path.file_name() else { continue };
+            if let Err(e) = move_file(&path, &target.join(name)) {
+                let _ = fs::remove_dir_all(&target);
+                return Err(failed(e));
+            }
+        }
+        Ok(())
+    }
+
+    /// The video of a record that key frames can be made from.
+    pub(crate) fn frames_source(&self, id: &str) -> Result<Option<PathBuf>, StoreError> {
+        Ok(crate::record_media::video_source(&self.media_files(id)?))
     }
 }
 

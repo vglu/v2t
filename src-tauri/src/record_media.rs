@@ -96,6 +96,15 @@ pub(crate) fn usable_kept_video(files: &MediaFiles) -> Option<PathBuf> {
         .filter(|p| is_video(p))
 }
 
+/// The video a record has to show pictures from (card 166): the original where
+/// it lies, when it is a video, else the kept video of a link. A sound-only
+/// original, a moved one and a playback copy do not count.
+pub(crate) fn video_source(files: &MediaFiles) -> Option<PathBuf> {
+    usable_original(files)
+        .filter(|p| is_video(p))
+        .or_else(|| usable_kept_video(files))
+}
+
 /// A file of the store's own, and only inside the folder of this record.
 pub(crate) fn own_file(entry: &Option<(PathBuf, PathBuf)>) -> Option<PathBuf> {
     let (file, folder) = entry.as_ref()?;

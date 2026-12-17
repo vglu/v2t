@@ -854,5 +854,16 @@
     "new": "Attribuer à un nouvel intervenant",
     "close": "Fermer",
     "selected": "Sélectionné"
+  },
+  "frames": {
+    "show": "Afficher les images clés",
+    "hide": "Masquer les images clés",
+    "making": "Création des images clés…",
+    "cancel": "Annuler",
+    "none": "Aucun changement de scène n’a été trouvé dans cette vidéo.",
+    "failed": "Impossible de créer les images clés : {{reason}}",
+    "no_video": "Cet enregistrement n’a pas de vidéo.",
+    "frame_at": "Image clé à {{time}} : lire à partir d’ici",
+    "strip": "Images clés"
   }
 }

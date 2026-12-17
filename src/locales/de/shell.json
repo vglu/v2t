@@ -854,5 +854,16 @@
     "new": "Neuem Sprecher zuweisen",
     "close": "Schließen",
     "selected": "Ausgewählt"
+  },
+  "frames": {
+    "show": "Schlüsselbilder anzeigen",
+    "hide": "Schlüsselbilder ausblenden",
+    "making": "Schlüsselbilder werden erstellt …",
+    "cancel": "Abbrechen",
+    "none": "In diesem Video wurde kein Szenenwechsel gefunden.",
+    "failed": "Die Schlüsselbilder konnten nicht erstellt werden: {{reason}}",
+    "no_video": "Diese Aufnahme hat kein Video.",
+    "frame_at": "Schlüsselbild bei {{time}}: ab hier abspielen",
+    "strip": "Schlüsselbilder"
   }
 }

@@ -28,7 +28,7 @@ const DEDUP_THRESHOLD: u32 = 10;
 /// Hash grid side: 9×9 grayscale for dHash.
 const HASH_GRID: usize = 9;
 
-async fn run_frame_command(
+pub(crate) async fn run_frame_command(
     command: &mut Command,
     cancel: &CancellationToken,
     stage: &str,
@@ -86,8 +86,35 @@ pub async fn detect_scene_changes(
     video: &Path,
     cancel: &CancellationToken,
 ) -> Result<Vec<f64>, String> {
+    let run = scene_cuts(ffmpeg, video, SCENE_THRESHOLD, cancel).await?;
+    let duration = if run.cuts.is_empty() || !run.ok {
+        probe_duration_secs(ffmpeg, video, cancel).await?
+    } else {
+        None
+    };
+    Ok(scene_times(run.cuts, run.ok, duration))
+}
+
+/// What one ffmpeg scene-detect run reported.
+pub(crate) struct SceneRun {
+    /// Seconds from the start, sorted.
+    pub cuts: Vec<f64>,
+    /// ffmpeg ran to the end of the video.
+    pub ok: bool,
+    /// The last lines ffmpeg wrote, for a message when it did not.
+    pub stderr_tail: String,
+}
+
+/// The scene cuts of `video` whose score is above `threshold`, exactly as
+/// ffmpeg reports them: no padding, no spacing (the caller decides both).
+pub(crate) async fn scene_cuts(
+    ffmpeg: &Path,
+    video: &Path,
+    threshold: f64,
+    cancel: &CancellationToken,
+) -> Result<SceneRun, String> {
     let video_s = video.to_str().ok_or("non-UTF8 video path")?;
-    let filter = format!("select='gt(scene,{SCENE_THRESHOLD})',showinfo");
+    let filter = format!("select='gt(scene,{threshold})',showinfo");
 
     let output = run_frame_command(
         Command::new(ffmpeg).args(["-hide_banner", "-i", video_s, "-vf", &filter, "-an", "-f", "null", "-"]),
@@ -97,13 +124,12 @@ pub async fn detect_scene_changes(
     .await?;
 
     let stderr = String::from_utf8_lossy(&output.stderr);
-    let cuts = parse_showinfo_pts(&stderr);
-    let duration = if cuts.is_empty() || !output.status.success() {
-        probe_duration_secs(ffmpeg, video, cancel).await?
-    } else {
-        None
-    };
-    Ok(scene_times(cuts, output.status.success(), duration))
+    let tail: Vec<&str> = stderr.lines().rev().take(3).collect();
+    Ok(SceneRun {
+        cuts: parse_showinfo_pts(&stderr),
+        ok: output.status.success(),
+        stderr_tail: tail.into_iter().rev().collect::<Vec<_>>().join(" | "),
+    })
 }
 
 /// Frame times from the scene cuts ffmpeg reported.
@@ -535,7 +561,7 @@ fn parse_showinfo_pts(stderr: &str) -> Vec<f64> {
     times
 }
 
-fn enforce_min_gap(times: Vec<f64>, min_gap: f64) -> Vec<f64> {
+pub(crate) fn enforce_min_gap(times: Vec<f64>, min_gap: f64) -> Vec<f64> {
     let mut out = Vec::new();
     for t in times {
         if out

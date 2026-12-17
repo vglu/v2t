@@ -854,5 +854,16 @@
     "new": "Passar para um novo locutor",
     "close": "Fechar",
     "selected": "Selecionado"
+  },
+  "frames": {
+    "show": "Mostrar fotogramas-chave",
+    "hide": "Ocultar fotogramas-chave",
+    "making": "A criar fotogramas-chave…",
+    "cancel": "Cancelar",
+    "none": "Nenhuma mudança de cena foi encontrada neste vídeo.",
+    "failed": "Não foi possível criar os fotogramas-chave: {{reason}}",
+    "no_video": "Esta gravação não tem vídeo.",
+    "frame_at": "Fotograma-chave em {{time}}: reproduzir a partir daqui",
+    "strip": "Fotogramas-chave"
   }
 }

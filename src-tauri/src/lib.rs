@@ -85,6 +85,7 @@ mod queue_persist;
 mod queue_state_tests;
 mod record_audio;
 mod record_export;
+mod record_frames;
 mod record_import;
 mod record_media;
 mod record_playback;
@@ -1210,6 +1211,76 @@ fn cancel_playback_copy(record_id: String) {
     record_playback::cancel(&record_id);
 }
 
+/// Lets the window show each key frame, one file at a time (as the player's file
+/// is allowed), and hands the frames over with the paths in the window's form.
+fn allow_key_frames(
+    app: &tauri::AppHandle,
+    frames: Vec<record_store::KeyFrame>,
+) -> Result<Vec<record_store::KeyFrame>, String> {
+    let scope = app.asset_protocol_scope();
+    frames
+        .into_iter()
+        .map(|frame| {
+            let plain = api_folders::plain_path(&frame.path)
+                .map_err(|_| "record-frames-failed: bad frame path".to_string())?;
+            scope
+                .allow_file(&plain)
+                .map_err(|e| format!("record frames: {e}"))?;
+            Ok(record_store::KeyFrame {
+                ms: frame.ms,
+                path: plain.to_string_lossy().into_owned(),
+            })
+        })
+        .collect()
+}
+
+/// The key frames a record has and whether it has a video to make them from
+/// (card 166). No path comes from the window.
+#[tauri::command]
+async fn record_key_frames(
+    app: tauri::AppHandle,
+    records: tauri::State<'_, Arc<Records>>,
+    record_id: String,
+) -> Result<record_frames::KeyFrames, String> {
+    let (has_video, frames) = with_records(records.inner().clone(), move |store| {
+        Ok((store.frames_source(&record_id)?.is_some(), store.key_frames(&record_id)?))
+    })
+    .await?;
+    Ok(record_frames::KeyFrames {
+        has_video,
+        frames: allow_key_frames(&app, frames)?,
+    })
+}
+
+/// "Show key frames": makes the frames of a record's video (see `record_frames`).
+#[tauri::command]
+async fn extract_record_frames(
+    app: tauri::AppHandle,
+    records: tauri::State<'_, Arc<Records>>,
+    record_id: String,
+) -> Result<record_frames::KeyFrames, String> {
+    let settings = settings::load(&app)?;
+    let ffmpeg = deps::resolve_tool_path(settings.ffmpeg_path.as_deref(), "ffmpeg")
+        .ok_or_else(|| "record-frames-failed: ffmpeg not found".to_string())?;
+    let frames = record_frames::extract(
+        records.inner().clone(),
+        &record_id,
+        &ffmpeg,
+        app.state::<CancellationToken>().inner(),
+    )
+    .await?;
+    Ok(record_frames::KeyFrames {
+        has_video: true,
+        frames: allow_key_frames(&app, frames)?,
+    })
+}
+
+/// "Cancel" while the key frames are made, or the record was left.
+#[tauri::command]
+fn cancel_record_frames(record_id: String) {
+    record_frames::cancel(&record_id);
+}
+
 /// "Locate file…": the system's dialog, opened here, picks the moved original of
 /// a record. `false` when the dialog was closed. No path comes from the window.
 #[tauri::command]
@@ -1591,6 +1662,9 @@ pub fn run() {
             make_playback_copy,
             cancel_playback_copy,
             locate_record_media,
+            record_key_frames,
+            extract_record_frames,
+            cancel_record_frames,
             open_record_media,
             read_brief_result,
             brief_result_clipboard,

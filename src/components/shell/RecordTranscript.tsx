@@ -34,10 +34,12 @@ import {
 import { editorFor, leaveEditor, type SpeakerOp } from "../../lib/record/edits";
 import { historyKey } from "../../lib/record/historyKey";
 import { createPlayer, type Player } from "../../lib/record/player";
+import { frameSeconds, framesByParagraph, type KeyFrame } from "../../lib/record/frames";
 import type { RecordDoc } from "../../lib/record/record";
 import type { ComponentsStore } from "../../lib/useComponents";
 import { EditField } from "./EditField";
 import { FindReplacePanel } from "./FindReplacePanel";
+import { FrameStrip, KeyFramesButton, KeyFramesNote, useKeyFrames } from "./KeyFrames";
 import { VersionsPanel } from "./VersionsPanel";
 import { startSession } from "../../lib/record/versions";
 import { PlayerControls, usePlayerKeys } from "./Player";
@@ -126,11 +128,16 @@ type ParagraphProps = {
   onSpeaker: ((block: number) => void) | undefined;
   /** The menu of "Change speaker", when it is open on this paragraph. */
   menu: ReactNode;
+  /** Card 166: the key frames of the video that belong to this paragraph. */
+  frames: KeyFrame[] | undefined;
+  soundStartMs: number;
+  onFrame: (frame: KeyFrame) => void;
 };
 
 const Paragraph = memo(function Paragraph(props: ParagraphProps) {
   const { player, playable, block, speaker, tone, found, current, at } = props;
   const { onEdit, field, saved, selected, onSpeaker, menu } = props;
+  const { frames, soundStartMs, onFrame } = props;
   const { t } = useTranslation("shell");
   // Only the paragraph that holds the phrase heard, or held it, redraws.
   const now = useSyncExternalStore(player.subscribe, () => {
@@ -235,6 +242,14 @@ const Paragraph = memo(function Paragraph(props: ParagraphProps) {
               ))}
             </p>
           ))}
+      {frames ? (
+        <FrameStrip
+          frames={frames}
+          soundStartMs={soundStartMs}
+          onFrame={onFrame}
+          disabled={!playable}
+        />
+      ) : null}
     </div>
   );
 });
@@ -379,6 +394,26 @@ export function RecordTranscript(props: Props) {
   useLayoutEffect(
     () => player.setSoundStart(soundStart, soundLength),
     [player, soundStart, soundLength],
+  );
+  // Card 166: key frames stand at the paragraph their time falls in.
+  const keyFrames = useKeyFrames(props.doc.id);
+  const frameMap = useMemo(
+    () =>
+      keyFrames.shown
+        ? framesByParagraph(
+            all.map((block) => block.paragraph),
+            keyFrames.frames,
+            media?.soundStartMs ?? 0,
+          )
+        : new Map<number, KeyFrame[]>(),
+    [all, keyFrames.shown, keyFrames.frames, media?.soundStartMs],
+  );
+  const onFrame = useCallback(
+    (frame: KeyFrame) => {
+      setFollow(true);
+      player.seek(frameSeconds(frame, soundStart * 1000));
+    },
+    [player, soundStart],
   );
   const blockOf = useMemo(
     () => new Map(all.flatMap((block, i) => block.spans.map(({ phrase }) => [phrase.id, i] as const))),
@@ -662,7 +697,7 @@ export function RecordTranscript(props: Props) {
 
   function onTextClick(event: MouseEvent<HTMLDivElement>) {
     // The field and the buttons of editing are not the text to listen to.
-    if ((event.target as Element).closest(".rt-editor, .rt-edit, .rt-speaker-menu")) return;
+    if ((event.target as Element).closest(".rt-editor, .rt-edit, .rt-speaker-menu, .rt-frames")) return;
     if (event.shiftKey || event.ctrlKey || event.metaKey) {
       const own = (event.target as Element).closest<HTMLElement>("[data-block]");
       if (own && !(event.target as Element).closest("button, input, select, textarea")) {
@@ -890,6 +925,7 @@ export function RecordTranscript(props: Props) {
           {t("versions.open")}
         </button>
       ) : null}
+      <KeyFramesButton frames={keyFrames} />
       {panel || offer || video ? (
         <button
           type="button"
@@ -910,6 +946,7 @@ export function RecordTranscript(props: Props) {
       className={["rt", video && "rt--video", picture && "rt--picture"].filter(Boolean).join(" ")}
     >
       {toolsSlot === undefined ? tools : toolsSlot && createPortal(tools, toolsSlot)}
+      <KeyFramesNote frames={keyFrames} />
       {jump && jumped < 0 ? (
         <p className="record-note record-partial" role="status">
           {t("result.place_not_found")}
@@ -1063,6 +1100,9 @@ export function RecordTranscript(props: Props) {
                               ? (id) => setMenu((now) => (now === id ? null : id))
                               : undefined
                           }
+                          frames={frameMap.get(index)}
+                          soundStartMs={media?.soundStartMs ?? 0}
+                          onFrame={onFrame}
                           menu={
                             menu === block.id ? (
                               <SpeakerMenu

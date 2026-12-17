@@ -147,6 +147,9 @@ export const REFUSAL_CODE: Record<string, ErrorCode> = {
   "record-audio-failed": "unknown",
   "record-audio-not-link": "unknown",
   "export-failed": "unknown",
+  // Card 166; the strip of key frames says each in its own words.
+  "record-no-video": "unknown",
+  "record-frames-failed": "unknown",
   // Card 160; the result bar says it in its own words.
   "update-no-file": "unknown",
   // Card 156; the panel of the speakers says each in its own words.

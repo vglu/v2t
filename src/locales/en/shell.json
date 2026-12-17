@@ -854,5 +854,16 @@
     "new": "Move to a new speaker",
     "close": "Close",
     "selected": "Selected"
+  },
+  "frames": {
+    "show": "Show key frames",
+    "hide": "Hide key frames",
+    "making": "Making key frames…",
+    "cancel": "Cancel",
+    "none": "No scene changes found in this video.",
+    "failed": "Could not make key frames: {{reason}}",
+    "no_video": "This record has no video.",
+    "frame_at": "Key frame at {{time}}: play from here",
+    "strip": "Key frames"
   }
 }

@@ -854,5 +854,16 @@
     "new": "Przenieś do nowego mówcy",
     "close": "Zamknij",
     "selected": "Zaznaczono"
+  },
+  "frames": {
+    "show": "Pokaż klatki kluczowe",
+    "hide": "Ukryj klatki kluczowe",
+    "making": "Tworzenie klatek kluczowych…",
+    "cancel": "Anuluj",
+    "none": "W tym wideo nie znaleziono zmiany sceny.",
+    "failed": "Nie udało się utworzyć klatek kluczowych: {{reason}}",
+    "no_video": "Ten zapis nie ma wideo.",
+    "frame_at": "Klatka kluczowa w {{time}}: odtwórz od tego miejsca",
+    "strip": "Klatki kluczowe"
   }
 }
