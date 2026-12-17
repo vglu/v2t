@@ -225,8 +225,9 @@ export const defaultAppSettings: AppSettings = {
   keepDownloadedAudio: false,
   keepMediaInfo: false,
   downloadedAudioFormat: "original",
-  apiBaseUrl: "https://api.openai.com/v1",
-  apiModel: "whisper-1",
+  // Card 162: new settings point at Groq (`src/lib/cloudService.ts`).
+  apiBaseUrl: "https://api.groq.com/openai/v1",
+  apiModel: "whisper-large-v3-turbo",
   apiKey: "",
   language: null,
   recursiveFolderScan: false,

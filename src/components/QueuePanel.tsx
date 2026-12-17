@@ -84,6 +84,8 @@ type Props = {
   onOpenOutputSettings?: () => void;
   /** Opens the settings where who recognises the speech is chosen. */
   onOpenEngineSettings?: () => void;
+  /** Moves online recognition from OpenAI to Groq (card 162). */
+  onSwitchToGroq?: () => void;
   /** Open the settings on the field that solves a failure (card 102). */
   onOpenSetting?: (key: keyof AppSettings | "components") => void;
   /** The components and their downloads, for a failure one of them solves (card 116). */
@@ -207,6 +209,7 @@ export function QueuePanel({
   ytDlpAvailable = true,
   onOpenOutputSettings,
   onOpenEngineSettings,
+  onSwitchToGroq,
   onOpenSetting,
   components,
   onPersistSettings,
@@ -2097,6 +2100,7 @@ export function QueuePanel({
             signIn={settings}
             settings={settings}
             onSwitchLocal={onOpenEngineSettings}
+            onSwitchToGroq={onSwitchToGroq}
             onOpenSetting={onOpenSetting}
             components={components}
             onStop={() => {

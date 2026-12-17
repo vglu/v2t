@@ -5,6 +5,7 @@ import { QueuePanel } from "./components/QueuePanel";
 import type { SettingFocus } from "./components/shell/SettingsScreen";
 import { HelpSheet, LazyBoundary, preloadScreens, SettingsScreen } from "./lazyScreens";
 import type { Blocker, FixTarget } from "./lib/addInput";
+import { CLOUD_FIELD, switchToGroq } from "./lib/cloudService";
 import { useFieldSaves, type SettingsChange } from "./lib/fieldSaves";
 import { useComponents } from "./lib/useComponents";
 import { ReadinessPanel } from "./components/ReadinessPanel";
@@ -568,6 +569,12 @@ export default function App() {
           onOpenSetting={focusSetting}
           components={componentsStore}
           onOpenEngineSettings={() => focusSetting("transcriptionMode")}
+          onSwitchToGroq={() =>
+            // The key is cleared in the same save; the field then asks for the new one.
+            void fieldSaves
+              .save(CLOUD_FIELD, "groq", switchToGroq)
+              .then(() => focusSetting("apiKey"))
+          }
           onPersistSettings={persistSettings}
         />
       </main>

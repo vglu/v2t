@@ -120,6 +120,36 @@ fn consent_is_for_one_kind_and_one_host() {
     assert!(gate.require(outgoing_recognition(&speech).as_ref()).is_err());
 }
 
+/// Card 162: "Switch to Groq" changes the host, so the sound is not sent until the
+/// user allows that host; the consent for OpenAI does not carry over.
+#[test]
+fn consent_for_openai_does_not_cover_groq_after_the_switch() {
+    let dir = tempfile::tempdir().unwrap();
+    let gate = Gate::new(store(dir.path()));
+    let openai = AppSettings {
+        transcription_mode: TranscriptionMode::HttpApi,
+        api_base_url: "https://api.openai.com/v1".to_string(),
+        api_model: "whisper-1".to_string(),
+        ..AppSettings::default()
+    };
+    store(dir.path()).grant(SendKind::Recognition, "api.openai.com").unwrap();
+    gate.require(outgoing_recognition(&openai).as_ref()).unwrap();
+
+    let groq = AppSettings {
+        api_base_url: crate::cloud_service::GROQ_BASE_URL.to_string(),
+        api_model: crate::cloud_service::GROQ_MODEL.to_string(),
+        ..openai
+    };
+    let ask = outgoing_recognition(&groq).unwrap();
+    assert_eq!((ask.kind, ask.host.as_str()), (SendKind::Recognition, "api.groq.com"));
+    let refused = gate.require(Some(&ask)).unwrap_err();
+    assert!(refused.starts_with(CONSENT_REQUIRED) && refused.contains("api.groq.com"), "{refused}");
+    assert_eq!(pending(&gate, &groq, &["talk.mp3".to_string()], false), vec![ask.clone()]);
+
+    store(dir.path()).grant(SendKind::Recognition, "api.groq.com").unwrap();
+    gate.require(Some(&ask)).unwrap();
+}
+
 #[test]
 fn a_local_address_needs_no_consent() {
     let dir = tempfile::tempdir().unwrap();

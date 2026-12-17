@@ -108,7 +108,14 @@
     "where_key_body_provider": "Потрібен постачальник із <code>POST …/audio/transcriptions</code> у стилі OpenAI та JSON із полем <code>text</code>.",
     "where_key_body_openai": "<strong>OpenAI:</strong> <a>ключі API</a>, базова адреса <code>https://api.openai.com/v1</code>, модель, наприклад, <code>whisper-1</code>.",
     "where_key_warning": "Ставтеся до ключа як до пароля: не передавайте його і не вставляйте в публічні чати чи git.",
-    "credential_store_hint": "Ключ API зберігається в системному сховищі облікових даних (Windows Credential Manager, macOS Keychain, Secret Service у Linux). У файлі налаштувань лежать лише інші параметри (ключа відкритим текстом там немає)."
+    "credential_store_hint": "Ключ API зберігається в системному сховищі облікових даних (Windows Credential Manager, macOS Keychain, Secret Service у Linux). У файлі налаштувань лежать лише інші параметри (ключа відкритим текстом там немає).",
+    "retiring_notice": "OpenAI вимикає цю модель 26 лютого 2027 року. Після цього онлайн-розшифровка через OpenAI дає текст без часу фраз. Перейдіть на Groq (потрібен ключ Groq) або на розшифровку на цьому комп’ютері.",
+    "switch_groq": "Перейти на Groq",
+    "preset_label": "Онлайн-сервіс",
+    "preset_groq": "Groq",
+    "preset_openai": "OpenAI",
+    "preset_custom": "Інша адреса",
+    "preset_hint": "Готовий вибір підставляє адресу й модель. У кожного сервісу свій ключ: коли обираєте інший сервіс, збережений ключ видаляється, і ви вводите новий. Звук іде до цього сервісу, і спершу програма спитає вашої згоди."
   },
   "audio_format": {
     "original": "Оригінальний (bestaudio / копія потоку, без перекодування)",

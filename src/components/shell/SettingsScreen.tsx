@@ -5,7 +5,7 @@
  * the log have blocks of their own (card 104).
  */
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { serviceLabel } from "../../lib/addInput";
 import { briefServiceReady, isLocalAddress } from "../../lib/briefService";
@@ -22,6 +22,7 @@ import {
 import type { SettingKey } from "../../lib/settingsFocus";
 import { SPEECH_LANGUAGE_OPTIONS } from "../../lib/speechLanguages";
 import type { AppSettings, GpuInfo, WhisperModelMeta } from "../../types/settings";
+import { CloudServiceField } from "./CloudService";
 import { ComponentsSection, type ComponentsProps } from "./ComponentsSection";
 import { LicensesSection } from "./LicensesSection";
 import { LogSettings } from "./LogSettings";
@@ -604,6 +605,14 @@ export function SettingsScreen({
         return signIn();
       case "briefProvider":
         return service();
+      case "apiKey":
+        // The ready choice of the service stands above its key (card 162).
+        return (
+          <Fragment key="apiKey">
+            <CloudServiceField settings={settings} saves={saves} />
+            {box("apiKey", <SettingControlView control={generic(entry)} saves={saves} />)}
+          </Fragment>
+        );
       case "apiServer":
         return box("apiServer", <RestSettings settings={settings} saves={saves} server={rest} />);
       default:

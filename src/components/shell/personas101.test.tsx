@@ -154,7 +154,7 @@ describe("a failed record", () => {
   });
 
   it.each([
-    ["Transcription API error 401: nope", { transcriptionMode: "httpApi", apiKey: "k" }, "The service OpenAI did not accept the key"],
+    ["Transcription API error 401: nope", { transcriptionMode: "httpApi", apiKey: "k", apiBaseUrl: "https://api.openai.com/v1" }, "The service OpenAI did not accept the key"],
     ["Brief generation failed: Gemini error 403 Forbidden: API key not valid", {}, "The service Gemini did not accept the key"],
     ["Brief generation failed: Choose the service for Brief / FDD in Settings → Brief / FDD.", {}, "The summary service is not set up"],
   ] as const)("names the service: %s", async (detail, over, words) => {

@@ -10,6 +10,7 @@ import {
 import { paragraphAt } from "../../lib/briefResult";
 import { LazyBoundary, RecordTranscript } from "../../lazyScreens";
 import type { Media } from "./RecordTranscript";
+import { CloudModelNotice } from "./CloudService";
 import { type Exported, ExportMenu } from "./ExportMenu";
 import { UpdateTextFile, updateTextFile } from "./UpdateTextFile";
 import {
@@ -360,6 +361,8 @@ type Props = {
   onReveal: (path: string) => void;
   /** Opens the choice of who recognises the speech. */
   onSwitchLocal?: () => void;
+  /** Moves online recognition to Groq and asks for its key (card 162). */
+  onSwitchToGroq?: () => void;
   /** Shows and marks the paragraph said at a time. */
   jump?: Jump;
   /** Told when the file read has no words in it. */
@@ -381,6 +384,7 @@ export function ResultText({
   onOpenFile,
   onReveal,
   onSwitchLocal,
+  onSwitchToGroq,
   jump,
   onNoSpeech,
   onRecord,
@@ -756,6 +760,10 @@ export function ResultText({
         </div>
       ) : null}
       {problemNote}
+      {/* Card 162: the cloud model this text came from is being turned off. */}
+      {origin === "cloud" ? (
+        <CloudModelNotice settings={settings} onSwitch={onSwitchToGroq} />
+      ) : null}
       {origin ? (
         <p className="record-note result-origin" data-testid="text-origin">
           {origin === "cloud" && item.madeByHost

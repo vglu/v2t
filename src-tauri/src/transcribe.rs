@@ -687,7 +687,10 @@ async fn transcribe_wav_http_once(
     };
 
     if !status.is_success() {
-        let tail: String = body.chars().take(800).collect();
+        // Redact the key before truncating: a server that echoes the
+        // Authorization header back must not leak it into the job's error.
+        let safe = if key.is_empty() { body.clone() } else { body.replace(key, "[redacted]") };
+        let tail: String = safe.chars().take(800).collect();
         let msg = format!("Transcription API error {}: {}", status.as_u16(), tail);
         if ask_times && status.is_server_error() {
             return TranscribeAttempt::ServerError(status.as_u16(), msg, asked_wait);

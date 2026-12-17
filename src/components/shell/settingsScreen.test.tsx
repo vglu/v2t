@@ -124,7 +124,10 @@ describe("the settings screen", () => {
       .filter((e) => e.key !== "cookiesProfile" && e.key !== "whisperAcceleration")
       .map((e) => e.key)
       .sort();
-    expect(shownIn("settings-advanced").filter((k) => k !== "whisperAcceleration")).toEqual(expected);
+    // The ready choice of the online service (card 162) is not a field of the catalogue.
+    expect(
+      shownIn("settings-advanced").filter((k) => k !== "whisperAcceleration" && k !== "cloudService"),
+    ).toEqual(expected);
   });
 
   it("has no way into an old window: everything it did is on this screen", async () => {

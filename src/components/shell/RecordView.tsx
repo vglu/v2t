@@ -82,6 +82,8 @@ type Props = {
   /** Who recognises the speech and who writes summaries, for a finished record. */
   settings: AppSettings;
   onSwitchLocal?: () => void;
+  /** Moves online recognition to Groq; the key is then asked for (card 162). */
+  onSwitchToGroq?: () => void;
   /** Opens the settings on the field that solves a failure. */
   onOpenSetting?: (key: SettingKey | "components") => void;
   /** The components and their downloads; a failure of one is solved here (card 116). */
@@ -129,6 +131,7 @@ export function RecordView({
   signIn,
   settings,
   onSwitchLocal,
+  onSwitchToGroq,
   onOpenSetting,
   components,
   onStop,
@@ -396,6 +399,7 @@ export function RecordView({
       onOpenFile={onOpenFile}
       onReveal={onReveal}
       onSwitchLocal={onSwitchLocal}
+      onSwitchToGroq={onSwitchToGroq}
       onNoSpeech={onNoSpeech}
       onRecord={onRecord}
       {...more}

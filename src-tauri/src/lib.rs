@@ -33,6 +33,9 @@ mod brief_input_tests;
 #[cfg(test)]
 mod send_consent_tests;
 #[cfg(test)]
+mod cloud_groq_tests;
+mod cloud_service;
+#[cfg(test)]
 mod test_http;
 pub mod brief_pdf;
 pub mod brief_pipeline;

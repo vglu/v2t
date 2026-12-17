@@ -108,7 +108,14 @@
     "where_key_body_provider": "Use a provider with OpenAI-style <code>POST …/audio/transcriptions</code> and JSON with a <code>text</code> field.",
     "where_key_body_openai": "<strong>OpenAI:</strong> <a>API keys</a>, base <code>https://api.openai.com/v1</code>, model e.g. <code>whisper-1</code>.",
     "where_key_warning": "Treat the key like a password: do not share it or paste it into public chats or git.",
-    "credential_store_hint": "API key is saved in the OS credential store (Windows Credential Manager, macOS Keychain, Secret Service on Linux). The settings file keeps other options only (no key in plain text)."
+    "credential_store_hint": "API key is saved in the OS credential store (Windows Credential Manager, macOS Keychain, Secret Service on Linux). The settings file keeps other options only (no key in plain text).",
+    "retiring_notice": "OpenAI turns off this model on 26 February 2027. After that, cloud recognition through OpenAI gives text without phrase times. Switch to Groq (needs a Groq key) or to recognition on this computer.",
+    "switch_groq": "Switch to Groq",
+    "preset_label": "Online service",
+    "preset_groq": "Groq",
+    "preset_openai": "OpenAI",
+    "preset_custom": "Another address",
+    "preset_hint": "A ready choice fills in the address and the model. Each service has its own key: choosing another service removes the saved key, and you enter the new one. The sound goes to that service, and the app asks for your consent first."
   },
   "audio_format": {
     "original": "Original (bestaudio / stream copy, no re-encode)",

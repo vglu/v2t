@@ -28,6 +28,7 @@ Version 3.0 is a new interface written from scratch, a components manager, a loc
 
 ### Changed
 
+- **Online recognition now points at Groq by default** (model `whisper-large-v3-turbo`), with a choice of Groq, OpenAI or another address in Settings. OpenAI turns off `whisper-1` on 26 February 2027; until then a notice in Settings and on a finished record offers **Switch to Groq**. Saved settings are not rewritten. **Not tried with a real Groq key.**
 - **Settings save each field as you change it.** There is no Save button and no draft window; a field that could not be saved says so at the field. A settings file that cannot be read no longer wipes the settings or the keys.
 - **Browser cookies only by explicit choice.** The old default read Firefox without asking. Now "Auto" means "not chosen" and the app tells you once. Cookie paths are cut out of yt-dlp messages.
 - **A file of another recording is never overwritten**, in the window and over REST: the result gets `name (2).txt`. Audio and video follow the same rule. A failed write of the text-and-subtitles pair keeps the old pair or the new text, not half.

@@ -108,7 +108,14 @@
     "where_key_body_provider": "Utilisez un fournisseur avec <code>POST …/audio/transcriptions</code> au style OpenAI et du JSON avec un champ <code>text</code>.",
     "where_key_body_openai": "<strong>OpenAI :</strong> <a>clés d’API</a>, base <code>https://api.openai.com/v1</code>, modèle par ex. <code>whisper-1</code>.",
     "where_key_warning": "Traitez la clé comme un mot de passe : ne la partagez pas et ne la collez pas dans des discussions publiques ni dans git.",
-    "credential_store_hint": "La clé d’API est enregistrée dans le coffre d’identifiants du système (Gestionnaire d’identification de Windows, Trousseau macOS, Secret Service sous Linux). Le fichier de réglages ne garde que les autres options (aucune clé en clair)."
+    "credential_store_hint": "La clé d’API est enregistrée dans le coffre d’identifiants du système (Gestionnaire d’identification de Windows, Trousseau macOS, Secret Service sous Linux). Le fichier de réglages ne garde que les autres options (aucune clé en clair).",
+    "retiring_notice": "OpenAI désactive ce modèle le 26 février 2027. Ensuite, la conversion en texte en ligne via OpenAI donne un texte sans les temps des phrases. Passez à Groq (une clé Groq est nécessaire) ou à la conversion en texte sur cet ordinateur.",
+    "switch_groq": "Passer à Groq",
+    "preset_label": "Service en ligne",
+    "preset_groq": "Groq",
+    "preset_openai": "OpenAI",
+    "preset_custom": "Autre adresse",
+    "preset_hint": "Un choix prêt remplit l’adresse et le modèle. Chaque service a sa propre clé : choisir un autre service supprime la clé enregistrée, et vous saisissez la nouvelle. Le son part vers ce service, et le programme demande d’abord votre accord."
   },
   "audio_format": {
     "original": "Original (bestaudio / copie du flux, sans réencodage)",
