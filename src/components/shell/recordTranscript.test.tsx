@@ -226,7 +226,7 @@ describe("a finished record with a stored record", () => {
     expect(within(bar).getByRole("button", { name: "Copy text" })).toBeInTheDocument();
     expect(within(bar).getByRole("checkbox", { name: "Copy with times" })).toBeInTheDocument();
     expect(within(bar).getByRole("searchbox", { name: "Find in text" })).toBeInTheDocument();
-    expect(within(bar).getByRole("button", { name: "Hide panel" })).toBeInTheDocument();
+    expect(within(bar).getByRole("button", { name: "Hide side panel" })).toBeInTheDocument();
   });
 
   it("says what copying with times changes", async () => {
@@ -352,18 +352,18 @@ describe("the text of a long record", () => {
     expect(panel()).toHaveTextContent("Speaker 1");
     expect(panel()).toHaveTextContent("50%");
 
-    const button = screen.getByRole("button", { name: "Hide panel" });
+    const button = screen.getByRole("button", { name: "Hide side panel" });
     button.focus();
     fireEvent.click(button);
     expect(panel()).toBeNull();
     expect(button).toHaveFocus();
-    expect(button).toHaveAccessibleName("Show panel");
+    expect(button).toHaveAccessibleName("Show side panel");
     expect(button).toHaveAttribute("aria-expanded", "false");
 
     cleanup();
     render(<RecordTranscript doc={record(4, 2)} />);
     expect(panel()).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Show panel" }));
+    fireEvent.click(screen.getByRole("button", { name: "Show side panel" }));
     expect(panel()).not.toBeNull();
   });
 });

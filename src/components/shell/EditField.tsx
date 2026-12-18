@@ -22,7 +22,9 @@ function joinPutIn(before: string, after: string, caret: number, from: number) {
 
 export function EditField({ editor, onDone }: Props) {
   const { t } = useTranslation("shell");
-  const { session, failed } = useSyncExternalStore(editor.subscribe, editor.snapshot);
+  const { session, failed, saved } = useSyncExternalStore(editor.subscribe, editor.snapshot);
+  // "Saved" is on show: Save has nothing left to save, Cancel still puts back.
+  const stored = saved !== null && saved === session?.block && !failed;
   const field = useRef<HTMLTextAreaElement>(null);
   const text = session?.text ?? "";
   /** Where the selection began when the last input was about to be made. */
@@ -123,11 +125,11 @@ export function EditField({ editor, onDone }: Props) {
         </p>
       ) : null}
       <div className="rt-edit-row">
-        <button type="button" onClick={close}>
-          {t("edit.save")}
+        <button type="button" title={t(stored ? "edit.done_hint" : "edit.save_hint")} onClick={close}>
+          {t(stored ? "edit.done" : "edit.save")}
         </button>
-        <button type="button" onClick={cancel}>
-          {t("edit.cancel")}
+        <button type="button" title={t("edit.cancel_hint")} onClick={cancel}>
+          {t(stored ? "edit.revert" : "edit.cancel")}
         </button>
         <span className="rt-edit-note" id="rt-edit-note">
           {t("edit.keys")} {t("edit.kept")}

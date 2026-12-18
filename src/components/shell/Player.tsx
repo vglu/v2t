@@ -19,7 +19,12 @@ export function PlayerControls({ player, durationMs }: { player: Player; duratio
     hint: "play_keys" | "back_keys" | "forward_keys",
     press: () => void,
   ) => (
-    <button type="button" title={t(`player.${hint}`)} aria-label={t(`player.${name}`)} onClick={press}>
+    <button
+      type="button"
+      title={name === "back" || name === "forward" ? `${t(`player.${name}`)}. ${t(`player.${hint}`)}` : t(`player.${hint}`)}
+      aria-label={t(`player.${name}`)}
+      onClick={press}
+    >
       <span aria-hidden="true">{icon}</span>
     </button>
   );

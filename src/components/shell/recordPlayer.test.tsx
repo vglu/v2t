@@ -133,6 +133,41 @@ const key = (code: string, more: KeyboardEventInit = {}, target: Element = docum
   fireEvent.keyDown(target, { code, ...more });
 
 describe("the player of a record", () => {
+  // Card 169: small helps for the person who has not met the player yet.
+  it("says on the text that a press listens, and for how long the skip buttons go", async () => {
+    await open();
+
+    const line = phrase(2).closest("p")!;
+    expect(line).toHaveAttribute("title", "Click to listen from here");
+    expect(document.querySelector(".rt-text--playable")).not.toBeNull();
+    expect(screen.getByRole("button", { name: "Back 10 seconds" })).toHaveAttribute(
+      "title",
+      "Back 10 seconds. J (10 seconds), ← (5 seconds)",
+    );
+    expect(screen.getByRole("button", { name: "Forward 10 seconds" })).toHaveAttribute(
+      "title",
+      "Forward 10 seconds. L (10 seconds), → (5 seconds)",
+    );
+  });
+
+  it("tells the side panel from the video by what each one hides", async () => {
+    media = () => VIDEO;
+    await open();
+
+    const panel = screen.getByRole("button", { name: "Hide side panel" });
+    expect(panel).toHaveAttribute(
+      "title",
+      "Hides the whole side column: video, player and speakers. The sound keeps playing.",
+    );
+    const video = screen.getByRole("button", { name: "Hide video" });
+    expect(video).toHaveAttribute("title", "Hides only the picture. The player stays and the sound keeps playing.");
+    fireEvent.click(video);
+    expect(screen.getByRole("button", { name: "Show video" })).toHaveAttribute(
+      "title",
+      "Shows the picture again.",
+    );
+  });
+
   it("asks by the record alone and plays what Rust allowed", async () => {
     await open();
 
@@ -338,7 +373,7 @@ describe("the player of a record", () => {
     expect(video).toBeVisible();
     pauses = 0;
 
-    fireEvent.click(screen.getByRole("button", { name: "Hide panel" }));
+    fireEvent.click(screen.getByRole("button", { name: "Hide side panel" }));
     expect(player()).toBe(video);
     expect(video).not.toBeVisible();
     expect(pauses).toBe(0);
@@ -348,7 +383,7 @@ describe("the player of a record", () => {
     cleanup();
     await open();
     expect(player()).not.toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "Show panel" }));
+    fireEvent.click(screen.getByRole("button", { name: "Show side panel" }));
     expect(player()).toBeVisible();
   });
 

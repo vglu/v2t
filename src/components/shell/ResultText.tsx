@@ -758,7 +758,7 @@ export function ResultText({
       {fileGone ? redoNote : null}
       {/* The file keeps what recognition wrote. */}
       {record?.revision && !fileGone ? (
-        <p className="record-note record-partial" id="result-file-note">
+        <p className="record-note record-partial result-origin" id="result-file-note">
           {t("export.file_note")}
         </p>
       ) : null}

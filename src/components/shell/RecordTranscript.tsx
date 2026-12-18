@@ -231,6 +231,7 @@ const Paragraph = memo(function Paragraph(props: ParagraphProps) {
             <p
               key={run[0].phrase.id}
               className={run[0].phrase.kind === "lost" ? "rt-lost" : undefined}
+              title={playable && run[0].phrase.kind !== "lost" ? t("player.click_hint") : undefined}
             >
               {run.map(({ phrase, from }, i) => (
                 <Fragment key={phrase.id}>
@@ -894,7 +895,7 @@ export function RecordTranscript(props: Props) {
             disabled={!doc.canUndo}
             onClick={() => void editor.undo()}
           >
-            <span aria-hidden="true">↶</span>
+            <span aria-hidden="true">↶ {t("edit.undo")}</span>
           </button>
           <button
             type="button"
@@ -904,7 +905,7 @@ export function RecordTranscript(props: Props) {
             disabled={!doc.canRedo}
             onClick={() => void editor.redo()}
           >
-            <span aria-hidden="true">↷</span>
+            <span aria-hidden="true">↷ {t("edit.redo")}</span>
           </button>
         </>
       ) : null}
@@ -938,6 +939,7 @@ export function RecordTranscript(props: Props) {
           className="rt-toggle"
           aria-expanded={!hidden}
           aria-controls="rt-panel"
+          title={t(hidden ? "transcript.panel_show_hint" : "transcript.panel_hide_hint")}
           onClick={togglePanel}
         >
           {t(hidden ? "transcript.panel_show" : "transcript.panel_hide")}
@@ -1026,10 +1028,15 @@ export function RecordTranscript(props: Props) {
                     }}
                   />
                   {video ? (
-                    <button type="button" className="rt-video-toggle" onClick={() => {
-                      holdPlace();
-                      setVideoOff(!videoOff);
-                    }}>
+                    <button
+                      type="button"
+                      className="rt-video-toggle"
+                      title={t(videoOff ? "player.show_video_hint" : "player.hide_video_hint")}
+                      onClick={() => {
+                        holdPlace();
+                        setVideoOff(!videoOff);
+                      }}
+                    >
                       {t(videoOff ? "player.show_video" : "player.hide_video")}
                     </button>
                   ) : null}

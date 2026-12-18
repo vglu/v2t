@@ -144,7 +144,7 @@ for (const [width, height] of [
     const before = await reading(page);
     expect(before).not.toBeNull();
     let top = before!.top;
-    for (const button of ["Hide panel", "Show panel", "Hide panel", "Show panel"]) {
+    for (const button of ["Hide side panel", "Show side panel", "Hide side panel", "Show side panel"]) {
       top = await stays(page, button, before!.id, top);
     }
     // Twice there and back does not creep away.
@@ -186,7 +186,7 @@ for (const [width, height] of [
     await page.mouse.click(x, y);
     await expect(page.locator(".rt-now")).toHaveAttribute("data-phrase", String(id));
     await page.keyboard.press("k");
-    for (const button of ["Hide panel", "Show panel"]) {
+    for (const button of ["Hide side panel", "Show side panel"]) {
       await page.getByRole("button", { name: button }).click();
       await page.waitForTimeout(400);
       expect((await place(page, id)).seen, `the phrase played, after "${button}"`).toBe(true);

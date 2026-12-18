@@ -2,6 +2,8 @@
 import { clearMocks, mockConvertFileSrc, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { row, settings as base } from "../../lib/queueLifecycle/testPorts";
 import type { RecordDoc, RecordPhrase } from "../../lib/record/record";
@@ -288,7 +290,7 @@ describe("editing the text of a record", () => {
     expect(within(paragraph("00:00:00")).getByText("Saved")).toBeTruthy();
     expect(calls("record_edits_pending")).toEqual([{ pending: true }, { pending: false }]);
 
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
     await settle();
     expect(noField()).toBeNull();
     expect(document.activeElement).toBe(paragraph("00:00:00"));
@@ -298,6 +300,56 @@ describe("editing the text of a record", () => {
     fireEvent.click(within(text()).getByText("Hello there."));
     await settle(350);
     expect(audio().currentTime).toBe(0);
+  });
+
+  // Card 169: after "Saved", what the two buttons do is said, not guessed.
+  it("says what Done and Put back do once the text is saved", async () => {
+    await open();
+    await edit();
+    expect(screen.getByRole("button", { name: "Save" })).toHaveAttribute("title", "Saves the text and closes the field.");
+    expect(screen.queryByRole("button", { name: "Done" })).toBeNull();
+    type("Hello there. How are you?");
+    await settle(1_200);
+    expect(within(paragraph("00:00:00")).getByText("Saved")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    const done = screen.getByRole("button", { name: "Done" });
+    expect(done).toHaveAttribute("title", "The text is already saved. This only closes the field.");
+    const revert = screen.getByRole("button", { name: "Put back" });
+    expect(revert).toHaveAttribute(
+      "title",
+      "Closes the field and puts the paragraph back as it was before you began to edit.",
+    );
+    // Typing again makes it a plain Save once more.
+    type("Hello there. How are we?");
+    expect(screen.getByRole("button", { name: "Save" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+  });
+
+  it("tells undo and redo of the text from the steps through the search", async () => {
+    await open();
+    await edit();
+    type("Hello there. How are you?");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await settle();
+    const undo = screen.getByRole("button", { name: "Undo" });
+    const redo = screen.getByRole("button", { name: "Redo" });
+    expect(undo).toHaveTextContent("Undo");
+    expect(redo).toHaveTextContent("Redo");
+    expect(undo).toHaveAttribute("title", "Undo the last change to the text (Ctrl+Z)");
+    expect(redo).toHaveAttribute("title", "Redo the change to the text (Ctrl+Y)");
+  });
+
+  it("makes Edit a button that is easy to hit", async () => {
+    await open();
+    const button = within(paragraph("00:00:00")).getByRole("button", { name: /^Edit/ });
+    expect(button).toHaveClass("rt-edit");
+    const css = readFileSync(resolve(__dirname, "RecordTranscript.css"), "utf8");
+    const rule = css.match(/\.rt-para button\.rt-edit \{([^}]*)\}/)?.[1] ?? "";
+    expect(Number(rule.match(/min-height:\s*(\d+)px/)?.[1])).toBeGreaterThanOrEqual(32);
+    // The note under the field is read at 14px in full ink, not a small grey aside.
+    const note = css.match(/\.rt-edit-note \{([^}]*)\}/)?.[1] ?? "";
+    expect(Number(note.match(/font:\s*(\d+)px/)?.[1])).toBeGreaterThanOrEqual(14);
+    expect(note).toContain("color: var(--ink)");
   });
 
   it("saves on leaving the field, and Ctrl+Enter closes it", async () => {
@@ -331,7 +383,7 @@ describe("editing the text of a record", () => {
     await edit();
     type("Hello there. How are you?");
     await settle(1_200);
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByRole("button", { name: "Put back" }));
     await settle();
     expect(noField()).toBeNull();
     expect(within(text()).getByText("Helo there.")).toBeTruthy();
