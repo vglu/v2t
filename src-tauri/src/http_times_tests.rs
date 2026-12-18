@@ -23,12 +23,36 @@ fn verbose(text: &str) -> String {
     )
 }
 
-/// A track over the upload cap: three chunks, at 0, 300 and 600 s.
-async fn split(
+/// Writes the audio of every chunk but one, where the run is cut off.
+struct CutOffAt(u32);
+
+impl ChunkCutter for CutOffAt {
+    async fn cut_chunk(&mut self, spec: &ChunkSpec, out: &Path) -> Result<(), String> {
+        if spec.index == self.0 {
+            return Err("connection lost".to_string());
+        }
+        ShortCut.cut_chunk(spec, out).await
+    }
+}
+
+fn launch_of(server: &MockServer, shadow_timings: bool) -> HttpLaunch {
+    HttpLaunch {
+        times_refused: Default::default(),
+        base_url: server.url.clone(),
+        model: "whisper-1".to_string(),
+        language: None,
+        export_webvtt: false,
+        shadow_timings,
+    }
+}
+
+/// A track over the upload cap: three chunks, at 0, 300 and 600 s. The same
+/// `dir` is the same track and the same checkpoints.
+async fn run_track<C: ChunkCutter>(
+    cutter: &mut C,
     dir: &Path,
-    server: &MockServer,
-    shadow_timings: bool,
-) -> (TimedTranscribeOutcome, WordLog) {
+    launch: &HttpLaunch,
+) -> (Result<TimedTranscribeOutcome, String>, WordLog) {
     let wav = dir.join("long.wav");
     std::fs::File::create(&wav)
         .unwrap()
@@ -36,24 +60,39 @@ async fn split(
         .unwrap();
     let work = dir.join("work");
     std::fs::create_dir_all(&work).unwrap();
-    let launch = HttpLaunch {
-        base_url: server.url.clone(),
-        model: "whisper-1".to_string(),
-        language: None,
-        export_webvtt: false,
-        shadow_timings,
-    };
-    let (outcome, words) = crate::word_log::capture(transcribe_wav_maybe_split_with(
-        &mut ShortCut,
+    crate::word_log::capture(transcribe_wav_maybe_split_with(
+        cutter,
         &wav,
         &work,
         &dir.join("checkpoints"),
-        &launch,
+        launch,
         "test-key",
         &CancellationToken::new(),
     ))
-    .await;
+    .await
+}
+
+async fn split(
+    dir: &Path,
+    server: &MockServer,
+    shadow_timings: bool,
+) -> (TimedTranscribeOutcome, WordLog) {
+    let (outcome, words) = run_track(&mut ShortCut, dir, &launch_of(server, shadow_timings)).await;
     (outcome.unwrap(), words)
+}
+
+fn speech_starts(outcome: &TimedTranscribeOutcome) -> Vec<u64> {
+    outcome
+        .record_cues
+        .as_ref()
+        .expect("phrase times")
+        .cues
+        .iter()
+        .map(|cue| match cue {
+            RecordCue::Speech { start_ms, .. } => *start_ms,
+            other => panic!("{other:?}"),
+        })
+        .collect()
 }
 
 fn asked_for_times(server: &MockServer) -> Vec<bool> {
@@ -145,4 +184,109 @@ async fn a_refusal_is_repeated_plain_and_the_other_chunks_go_plain() {
     assert_eq!(outcome.transcript.text, "part\n\npart\n\npart");
     assert_eq!(outcome.record_cues, None);
     assert!(words.untimed().unwrap().contains("HTTP 400"), "{:?}", words.untimed());
+}
+
+/// Card 168: the run is cut off at the last chunk and started again. The chunks
+/// it saved bring their times from `chunk-N.times.json`, so the record has the
+/// times of every chunk, and only the missing chunk is sent.
+#[tokio::test]
+async fn a_retry_after_a_cut_off_keeps_the_times_of_the_saved_chunks() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = MockServer::start(|_, n| Reply::ok(verbose(["one", "two", "three"][n])));
+    let launch = launch_of(&server, true);
+
+    let (first, _) = run_track(&mut CutOffAt(2), dir.path(), &launch).await;
+    assert!(first.is_err());
+    assert_eq!(server.requests().len(), 2);
+    let saved = dir.path().join("checkpoints");
+    assert!(saved.join("chunk-0.txt").is_file());
+    assert!(saved.join("chunk-0.times.json").is_file());
+
+    let (second, _) = run_track(&mut ShortCut, dir.path(), &launch).await;
+    let second = second.unwrap();
+    assert_eq!(server.requests().len(), 3, "only the missing chunk is sent");
+    assert_eq!(second.transcript.text, "one\n\ntwo\n\nthree");
+    assert_eq!(speech_starts(&second), [1_000, 301_000, 601_000]);
+}
+
+/// A checkpoint set of an older run has no times file: it is read as before.
+#[tokio::test]
+async fn a_saved_chunk_without_a_times_file_is_used_as_before() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = MockServer::start(|_, n| Reply::ok(verbose(["one", "two", "three"][n])));
+    let launch = launch_of(&server, true);
+    let (first, _) = run_track(&mut CutOffAt(2), dir.path(), &launch).await;
+    assert!(first.is_err());
+    let saved = dir.path().join("checkpoints");
+    std::fs::remove_file(saved.join("chunk-0.times.json")).unwrap();
+    std::fs::write(saved.join("chunk-1.times.json"), "not json").unwrap();
+
+    let (second, _) = run_track(&mut ShortCut, dir.path(), &launch).await;
+    let second = second.unwrap();
+    assert_eq!(second.transcript.text, "one\n\ntwo\n\nthree");
+    assert_eq!(second.record_cues, None);
+    assert_eq!(server.requests().len(), 3);
+}
+
+/// Card 168: the next track of the job does not ask the provider again.
+#[tokio::test]
+async fn after_a_refusal_the_next_track_is_not_asked_for_times() {
+    let first_dir = tempfile::tempdir().unwrap();
+    let second_dir = tempfile::tempdir().unwrap();
+    let server = MockServer::start(|request, _| {
+        if request.body.contains("verbose_json") {
+            Reply::status(400, "unsupported response_format")
+        } else {
+            Reply::ok(r#"{"text":"part"}"#)
+        }
+    });
+    let launch = launch_of(&server, true);
+
+    let (first, _) = run_track(&mut ShortCut, first_dir.path(), &launch).await;
+    first.unwrap();
+    let (second, _) = run_track(&mut ShortCut, second_dir.path(), &launch).await;
+    second.unwrap();
+
+    assert_eq!(
+        asked_for_times(&server),
+        [true, false, false, false, false, false, false]
+    );
+}
+
+/// The handle is the job's: a launch of another job asks again.
+#[tokio::test]
+async fn a_refusal_is_not_kept_for_the_next_job() {
+    let first_dir = tempfile::tempdir().unwrap();
+    let second_dir = tempfile::tempdir().unwrap();
+    let server = MockServer::start(|request, _| {
+        if request.body.contains("verbose_json") {
+            Reply::status(400, "unsupported response_format")
+        } else {
+            Reply::ok(r#"{"text":"part"}"#)
+        }
+    });
+    run_track(&mut ShortCut, first_dir.path(), &launch_of(&server, true))
+        .await
+        .0
+        .unwrap();
+    run_track(&mut ShortCut, second_dir.path(), &launch_of(&server, true))
+        .await
+        .0
+        .unwrap();
+
+    let asked = asked_for_times(&server);
+    assert_eq!(asked.iter().filter(|asked| **asked).count(), 2);
+}
+
+/// Not blocking (QA 147): after a 5xx the plain request is sent once; two
+/// failures in a row end the job.
+#[tokio::test]
+async fn two_server_errors_in_a_row_fail_the_job_with_one_plain_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = MockServer::start(|_, _| Reply::status(503, "down"));
+    let (outcome, _) = run_track(&mut ShortCut, dir.path(), &launch_of(&server, true)).await;
+
+    assert!(outcome.is_err());
+    // Three tries for times, then one plain request.
+    assert_eq!(asked_for_times(&server), [true, true, true, false]);
 }

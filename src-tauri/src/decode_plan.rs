@@ -84,9 +84,30 @@ pub(crate) struct WhisperLaunch {
     pub shadow_timings: bool,
 }
 
+/// Whether the provider has refused the request for times (`verbose_json`).
+///
+/// One handle is shared by the tracks of a job (card 168): after a refusal the
+/// next tracks go plain at once and are not uploaded twice. It is not kept
+/// between jobs: a refusal can be a passing state of the provider or the
+/// effect of a setting, and a job that asks again costs one request.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct TimesRefused(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl TimesRefused {
+    pub(crate) fn get(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub(crate) fn set(&self) {
+        self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 /// The fields of the HTTP request: the raw settings (P6).
 #[derive(Debug, Clone)]
 pub(crate) struct HttpLaunch {
+    /// Shared by the tracks of a job; a plan gives a fresh one.
+    pub times_refused: TimesRefused,
     pub base_url: String,
     pub model: String,
     /// Trimmed; `None` when empty.
@@ -248,6 +269,7 @@ impl DecodePlan {
             return None;
         };
         Some(HttpLaunch {
+            times_refused: TimesRefused::default(),
             base_url: base_url.clone(),
             model: model.clone(),
             language: self.trimmed_language(),

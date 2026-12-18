@@ -1228,6 +1228,8 @@ pub async fn run_transcribe_stage(
     let acceleration = crate::whisper_accel::Acceleration::new(settings.whisper_acceleration);
     // The language of the first track transcribed here with "auto" (card 135).
     let mut detected_language: Option<String> = None;
+    // One for the job: a provider that refused times (HTTP) is not asked again by its other tracks.
+    let times_refused = crate::decode_plan::TimesRefused::default();
 
     for (ti, wav_s) in artifact.wav_paths.iter().enumerate() {
         if cancel.is_cancelled() {
@@ -1318,7 +1320,8 @@ pub async fn run_transcribe_stage(
                     let checkpoint_dir = resolve_stable_checkpoint_dir(&app, wav_path, track_plan)?;
                     match track_plan.kind() {
                 EngineKind::Http => match track_plan.http_launch() {
-                    Some(launch) => {
+                    Some(mut launch) => {
+                        launch.times_refused = times_refused.clone();
                         let (result, built) =
                             crate::word_log::capture(transcribe::transcribe_wav_maybe_split(
                                 wav_path,

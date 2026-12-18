@@ -56,6 +56,7 @@ async fn recognise(
     key: &str,
 ) -> (Result<TimedTranscribeOutcome, String>, WordLog) {
     let launch = HttpLaunch {
+        times_refused: Default::default(),
         base_url: base_url.to_string(),
         model: model.to_string(),
         language: Some("ru".to_string()),

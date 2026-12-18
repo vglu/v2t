@@ -239,11 +239,14 @@ impl CheckpointFormat {
                         runs: Vec::new(),
                     }))
                 } else {
+                    // The times of the record, saved beside the text (card 168).
+                    // A missing or unreadable file only costs the times.
+                    let shadow = transcribe::read_times_checkpoint(path);
                     Ok(transcribe::read_plain_checkpoint(path)?.map(|text| ResumedChunk {
                         chunk: DecodedChunk {
                             start_ms: spec.start_ms,
                             duration_ms: spec.duration_ms,
-                            body: ChunkBody::Plain { text, shadow: None },
+                            body: ChunkBody::Plain { text, shadow },
                             samples: Vec::new(),
                         },
                         runs: Vec::new(),
@@ -268,6 +271,8 @@ impl CheckpointFormat {
                 if export_webvtt {
                     write_timed_checkpoint(path, &decode.transcript, spec.start_ms)
                 } else {
+                    // The times go first: a chunk with a `.txt` has them if it ever had.
+                    transcribe::write_times_checkpoint(path, &decode.transcript.segments)?;
                     crate::settings_file::write_atomic(path, decode.transcript.text.as_bytes())
                         .map_err(|e| format!("write checkpoint: {e}"))
                 }
@@ -370,8 +375,15 @@ pub(crate) async fn run_split<C: ChunkCutter, D: ChunkDecoder>(
         let checkpoint = profile.format.path(checkpoint_dir, index, export_webvtt);
         if let Some(resumed) = profile.format.read(&checkpoint, spec, export_webvtt)? {
             // Card 145: its words are not saved, and no other chunk may give them.
-            if let ChunkBody::Timed(saved) = &resumed.chunk.body {
-                word_log::heard(WordLog::default(), resumed.chunk.start_ms, &saved.segments);
+            match &resumed.chunk.body {
+                ChunkBody::Timed(saved) => {
+                    word_log::heard(WordLog::default(), resumed.chunk.start_ms, &saved.segments);
+                }
+                ChunkBody::Plain {
+                    shadow: Some(segments),
+                    ..
+                } => word_log::heard(WordLog::default(), resumed.chunk.start_ms, segments),
+                ChunkBody::Plain { .. } => {}
             }
             runs.extend(resumed.runs);
             chunks.push(resumed.chunk);

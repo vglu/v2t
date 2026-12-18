@@ -219,6 +219,7 @@ async fn g0_f_http_plain_resume_joins_the_txt_checkpoints() {
         dir.path(),
         &checkpoints,
         &HttpLaunch {
+            times_refused: Default::default(),
             shadow_timings: false,
             base_url: "http://127.0.0.1:9/v1".to_string(),
             model: "whisper-1".to_string(),

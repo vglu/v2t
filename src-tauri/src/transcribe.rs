@@ -348,18 +348,17 @@ pub async fn transcribe_wav_file(
 
 /// One piece of a track, as the launch asks. With `shadow_timings` (card 147)
 /// the text is that of a plain request and the segments are for the record
-/// only. A provider that refuses is asked once more the plain way, and `refused`
-/// keeps the rest of the track plain. After a 5xx that plain request is sent
+/// only. A provider that refuses is asked once more the plain way, and
+/// `launch.times_refused` keeps the rest of the job plain. After a 5xx that plain request is sent
 /// once, with no retries: its error is the job's.
 async fn transcribe_piece(
     wav_path: &Path,
     launch: &HttpLaunch,
     api_key: &str,
-    refused: &mut bool,
     cancel: &CancellationToken,
 ) -> Result<TimedTranscript, String> {
     let language = launch.language.as_deref();
-    if launch.shadow_timings && !*refused {
+    if launch.shadow_timings && !launch.times_refused.get() {
         let request = transcribe_wav_file_inner(
             wav_path,
             &launch.base_url,
@@ -379,7 +378,8 @@ async fn transcribe_piece(
             Ok(transcript) => return Ok(transcript),
             Err(RequestFailure::Error(message)) => return Err(message),
             Err(RequestFailure::Refused(status)) => {
-                *refused = true;
+                // The job's other tracks go plain at once (card 168).
+                launch.times_refused.set();
                 crate::word_log::note_untimed(format!(
                     "the provider refused the request for times (HTTP {status})"
                 ));
@@ -837,6 +837,36 @@ pub(crate) fn read_plain_checkpoint(path: &Path) -> Result<Option<String>, Strin
     }
 }
 
+/// `chunk-{i}.times.json` next to `chunk-{i}.txt` (card 168).
+fn times_checkpoint_path(text_path: &Path) -> PathBuf {
+    text_path.with_extension("times.json")
+}
+
+/// Saves the record's times of a plain chunk, relative to the chunk: a JSON array
+/// of `TimedSegment` (camelCase `startMs`, `endMs`, `text`), as the segments of a
+/// timed checkpoint. A chunk without times leaves no file (and drops a stale one).
+pub(crate) fn write_times_checkpoint(
+    text_path: &Path,
+    segments: &[TimedSegment],
+) -> Result<(), String> {
+    let path = times_checkpoint_path(text_path);
+    if segments.is_empty() {
+        let _ = fs::remove_file(&path);
+        return Ok(());
+    }
+    let json = serde_json::to_vec(segments).map_err(|e| format!("times checkpoint: {e}"))?;
+    crate::settings_file::write_atomic(&path, &json)
+        .map_err(|e| format!("write times checkpoint: {e}"))
+}
+
+/// The times saved by [`write_times_checkpoint`]; `None` when there is no usable file.
+pub(crate) fn read_times_checkpoint(text_path: &Path) -> Option<Vec<TimedSegment>> {
+    let body = fs::read_to_string(times_checkpoint_path(text_path)).ok()?;
+    serde_json::from_str::<Vec<TimedSegment>>(&body)
+        .ok()
+        .filter(|segments| !segments.is_empty())
+}
+
 /// If WAV is large, split with ffmpeg into ~8 min PCM chunks, transcribe each, join text.
 ///
 /// `work_dir` holds temporary chunk WAV files. `checkpoint_dir` is a stable app-data
@@ -888,7 +918,7 @@ async fn transcribe_wav_maybe_split_with<C: ChunkCutter>(
     let duration_sec = layout.duration_sec;
     if !layout.split {
         let mut transcript =
-            transcribe_piece(wav_path, launch, api_key, &mut false, cancel).await?;
+            transcribe_piece(wav_path, launch, api_key, cancel).await?;
         require_timed_segments_for_export(&transcript, export_webvtt, "HTTP API")?;
         // Taken out first: the files and the report see a plain transcript.
         let shadow = launch
@@ -925,7 +955,6 @@ async fn transcribe_wav_maybe_split_with<C: ChunkCutter>(
         launch,
         api_key,
         cancel,
-        refused: false,
     };
     let split = run_split(
         SplitRun {
@@ -954,8 +983,6 @@ struct HttpChunkDecoder<'a> {
     launch: &'a HttpLaunch,
     api_key: &'a str,
     cancel: &'a CancellationToken,
-    /// The provider refused the request for times once.
-    refused: bool,
 }
 
 impl ChunkDecoder for HttpChunkDecoder<'_> {
@@ -964,7 +991,6 @@ impl ChunkDecoder for HttpChunkDecoder<'_> {
             wav,
             self.launch,
             self.api_key,
-            &mut self.refused,
             self.cancel,
         )
         .await?;

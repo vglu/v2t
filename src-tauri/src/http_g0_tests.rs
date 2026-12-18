@@ -30,6 +30,7 @@ fn seg(start_ms: u64, end_ms: u64, text: &str) -> TimedSegment {
 /// model `whisper-1`, no language.
 fn http_launch(base_url: &str, export_webvtt: bool) -> HttpLaunch {
     HttpLaunch {
+        times_refused: Default::default(),
         base_url: base_url.to_string(),
         model: "whisper-1".to_string(),
         language: None,
