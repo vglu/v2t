@@ -715,7 +715,7 @@ fn read_shadow(out_base: &Path, tdrz: bool) -> Option<Vec<TimedSegment>> {
     let json_path = out_base.with_extension("json");
     let parsed = read_text_file_lossy(&json_path)
         .ok()
-        .and_then(|body| parse_whisper(&body, tdrz, true).ok());
+        .and_then(|body| parse_whisper(&body, tdrz).ok());
     let _ = std::fs::remove_file(&json_path);
     parsed.map(|(transcript, _)| transcript.segments)
 }
@@ -1011,16 +1011,14 @@ pub fn parse_whisper_json_with_quality(
     body: &str,
     label_speakers: bool,
 ) -> Result<(TimedTranscript, Vec<SegmentQualitySample>), String> {
-    parse_whisper(body, label_speakers, false)
+    parse_whisper(body, label_speakers)
 }
 
-/// `keep_instant`: tokens of no length count too. The record's shadow needs
-/// them, as its words must be those of the text file; the WebVTT parse drops
-/// them, as it always has.
+/// Tokens of no length (from == to) count too: their words are in the text
+/// file, so they must be in the cues and in the record's words (card 167).
 fn parse_whisper(
     body: &str,
     label_speakers: bool,
-    keep_instant: bool,
 ) -> Result<(TimedTranscript, Vec<SegmentQualitySample>), String> {
     let root: WhisperJsonRoot = serde_json::from_str(body)
         .map_err(|e| format!("Local Whisper WebVTT export failed: invalid JSON ({e})"))?;
@@ -1034,7 +1032,7 @@ fn parse_whisper(
     let words = if label_speakers {
         words_from_whisper_segments_labeled(raw_segments)?
     } else {
-        words_from_whisper_segments(raw_segments, keep_instant)
+        words_from_whisper_segments(raw_segments)
     };
 
     let segments = if !words.is_empty() {
@@ -1176,13 +1174,10 @@ fn strip_speaker_turn_markers(text: &str) -> String {
     cleaned.trim().to_string()
 }
 
-fn words_from_whisper_segments(
-    raw_segments: &[WhisperJsonSegment],
-    keep_instant: bool,
-) -> Vec<TimedWord> {
+fn words_from_whisper_segments(raw_segments: &[WhisperJsonSegment]) -> Vec<TimedWord> {
     let mut token_timings: Vec<(String, u64, u64)> = Vec::new();
     for (index, segment) in raw_segments.iter().enumerate() {
-        token_timings.extend(segment_token_timings(segment, index, keep_instant));
+        token_timings.extend(segment_token_timings(segment, index));
     }
     merge_whisper_tokens_into_words(&token_timings)
 }
@@ -1201,7 +1196,6 @@ const TOKEN_OUTSIDE_SEGMENT_TOLERANCE_MS: u64 = 250;
 fn segment_token_timings(
     segment: &WhisperJsonSegment,
     index: usize,
-    keep_instant: bool,
 ) -> Vec<(String, u64, u64)> {
     let Some(tokens) = segment.tokens.as_ref() else {
         return Vec::new();
@@ -1213,7 +1207,7 @@ fn segment_token_timings(
             continue;
         }
         let instant = || {
-            let offsets = token.offsets.as_ref().filter(|o| keep_instant && o.to == o.from)?;
+            let offsets = token.offsets.as_ref().filter(|o| o.to == o.from)?;
             let at = offsets.from.max(0) as u64;
             Some((at, at))
         };
@@ -1277,7 +1271,7 @@ fn words_from_whisper_segments_labeled(
         let speaker = Some(format!("Person {person}"));
         let cleaned = strip_speaker_turn_markers(segment.text.as_deref().unwrap_or(""));
         let mut from_tokens =
-            merge_whisper_tokens_into_words(&segment_token_timings(segment, index, false));
+            merge_whisper_tokens_into_words(&segment_token_timings(segment, index));
         for word in &mut from_tokens {
             word.speaker = speaker.clone();
         }
@@ -2877,6 +2871,40 @@ mod tests {
         assert!(timed.text.contains("Hello everyone."));
     }
 
+    /// Card 167: whisper-cli gives some tokens no length (from == to). Their
+    /// words belong to the cue text, as they do to the .txt file.
+    #[test]
+    fn a_token_of_no_length_stays_in_the_cue_text() {
+        let json = r#"{"transcription":[{
+            "offsets": {"from": 0, "to": 2000},
+            "text": " Hello a brave world",
+            "tokens": [
+                {"text": " Hello", "offsets": {"from": 0, "to": 400}},
+                {"text": " a", "offsets": {"from": 500, "to": 500}},
+                {"text": " brave", "offsets": {"from": 500, "to": 900}},
+                {"text": " wor", "offsets": {"from": 1000, "to": 1000}},
+                {"text": "ld", "offsets": {"from": 1000, "to": 1400}}
+            ]}]}"#;
+        for label in [false, true] {
+            let timed = parse_whisper_json(json, label).unwrap();
+            let words: Vec<String> = timed
+                .segments
+                .iter()
+                .flat_map(|s| {
+                    crate::timed_transcript::extract_voice_speaker(&s.text)
+                        .1
+                        .split_whitespace()
+                        .map(str::to_string)
+                        .collect::<Vec<_>>()
+                })
+                .collect();
+            assert_eq!(words, ["Hello", "a", "brave", "world"], "label={label}");
+            assert!(timed.segments.iter().all(|s| s.end_ms > s.start_ms));
+            let starts: Vec<u64> = timed.segments.iter().map(|s| s.start_ms).collect();
+            assert!(starts.windows(2).all(|w| w[0] <= w[1]));
+        }
+    }
+
     #[test]
     fn parses_whisper_json_with_seconds_fields() {
         let json = r#"{
@@ -3122,7 +3150,7 @@ mod tests {
         if labeled {
             words_from_whisper_segments_labeled(raw).unwrap()
         } else {
-            words_from_whisper_segments(raw, false)
+            words_from_whisper_segments(raw)
         }
     }
 

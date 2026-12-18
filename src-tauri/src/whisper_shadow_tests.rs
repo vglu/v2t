@@ -288,7 +288,7 @@ fn only_a_window_launch_without_webvtt_adds_the_json_output() {
 }
 
 /// whisper-cli gives some tokens no length. The text has their words, so the
-/// record must have them too. The WebVTT parse stays as it was.
+/// record must have them too, and so must the WebVTT parse (card 167).
 #[tokio::test]
 async fn a_token_without_length_keeps_its_word_in_the_record() {
     let dir = tempfile::tempdir().unwrap();
@@ -307,5 +307,5 @@ async fn a_token_without_length_keeps_its_word_in_the_record() {
     only.json = Some(json.clone());
     let run = local_run(dir.path(), vec![only], true).await;
     assert_eq!(speech(&run.outcome), [(0, 1_500, "Open the lid now.")]);
-    assert_eq!(parse_whisper_json(&json, false).unwrap().text, "Open lid now");
+    assert_eq!(parse_whisper_json(&json, false).unwrap().text, "Open the lid now.");
 }
