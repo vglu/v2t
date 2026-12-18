@@ -5,6 +5,9 @@ description = "Portable video/audio to text (v2t)"
 authors = ["you"]
 license = "MIT"
 edition = "2021"
+# ort 2.0.0-rc.15 (voice embeddings, card 158) needs Rust 1.92. Pin the minimum so a
+# downgraded CI toolchain fails with a clear message instead of a cryptic build error.
+rust-version = "1.92"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 

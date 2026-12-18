@@ -35,6 +35,9 @@ jobs:
       - name: Unit tests
         run: npm run test:run
 
+      - name: Third-party licenses up to date
+        run: node scripts/gen-third-party.mjs --check
+
   rust:
     name: Rust (src-tauri)
     runs-on: ubuntu-latest
