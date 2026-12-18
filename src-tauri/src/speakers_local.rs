@@ -104,6 +104,21 @@ impl SpeakerSeparator for LocalSeparator {
     }
 }
 
+#[async_trait]
+impl crate::speaker_split::Decoder for LocalSeparator {
+    async fn to_wav(&self, audio: &Path, dest: &Path, cancel: &CancellationToken) -> Result<(), SeparationError> {
+        let mut convert = Command::new(&self.ffmpeg);
+        convert
+            .args(["-nostdin", "-y", "-i"])
+            .arg(audio)
+            .args(["-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", "-threads"])
+            .arg(threads(std::thread::available_parallelism().map_or(1, usize::from)).to_string())
+            .arg(dest);
+        let folder = dest.parent().unwrap_or_else(|| Path::new("."));
+        run_background(convert, folder, cancel, &|_| {}).await.map(drop)
+    }
+}
+
 const SOUND: &str = "audio.wav";
 const SEGMENTATION: &str = "segmentation.onnx";
 const EMBEDDING: &str = "embedding.onnx";
@@ -158,7 +173,7 @@ const TOLD_LINES: usize = 3;
 
 /// Runs one program below the priority of everything else, with what it starts. Cancel and the
 /// end of the app end it. `on_line` gets each line of the error stream as it comes.
-async fn run_background(
+pub(crate) async fn run_background(
     mut command: Command,
     folder: &Path,
     cancel: &CancellationToken,

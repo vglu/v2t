@@ -44,7 +44,7 @@ import { VersionsPanel } from "./VersionsPanel";
 import { startSession } from "../../lib/record/versions";
 import { PlayerControls, usePlayerKeys } from "./Player";
 import type { Jump } from "./ResultText";
-import { assign, clipsOf, speakerForKey, speechOf } from "../../lib/record/speakerEdit";
+import { assign, type Clip, clipsOf, speakerForKey, speechOf } from "../../lib/record/speakerEdit";
 import { SpeakerList } from "./SpeakerList";
 import { SpeakerMenu } from "./SpeakerMenu";
 import { SpeakersPanel } from "./SpeakersPanel";
@@ -620,6 +620,12 @@ export function RecordTranscript(props: Props) {
     player.playClips(clips);
   }
 
+  function listenClips(clips: Clip[]) {
+    if (!clips.length) return;
+    setFollow(true);
+    player.playClips(clips);
+  }
+
   function onTextMouseDown(event: MouseEvent) {
     // Shift and a press select the text itself; here they pick paragraphs.
     if ((event.shiftKey || event.ctrlKey || event.metaKey) && event.detail <= 1) {
@@ -1042,6 +1048,8 @@ export function RecordTranscript(props: Props) {
               onListen={playable ? listen : undefined}
               canListen={(id) => clipsOf(doc, id).length > 0}
               onOp={runSpeakerOp}
+              settle={() => editor.settled()}
+              onListenClips={playable ? listenClips : undefined}
             />
           </aside>
           ) : null}

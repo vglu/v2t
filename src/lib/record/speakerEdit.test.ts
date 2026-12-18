@@ -1,7 +1,17 @@
 /** Card 157: what a change of speaker reaches. */
 import { describe, expect, it } from "vitest";
 import type { RecordDoc } from "./record";
-import { assign, clipsOf, paragraphsOf, speakerForKey, speechOf } from "./speakerEdit";
+import {
+  assign,
+  canSplit,
+  clipsOf,
+  offerClips,
+  offeredParagraphs,
+  paragraphsOf,
+  speakerForKey,
+  speechOf,
+  stillOffered,
+} from "./speakerEdit";
 
 /** One phrase per paragraph; `0` is a span that was not recognised. */
 function talk(...who: number[]): RecordDoc {
@@ -94,5 +104,37 @@ describe("the phrases and the keys", () => {
     doc.phrases[0].startMs = null;
     doc.phrases[1].endMs = 60_000;
     expect(clipsOf(doc, 1)).toEqual([{ id: 2, startMs: 1_000, endMs: 9_000 }]);
+  });
+});
+
+/** Card 158: what is offered when a speaker is split in two. */
+describe("the offer of a split", () => {
+  it("is possible only with the record's own sound and two phrases with times", () => {
+    const doc = talk(1, 1, 2);
+    expect(canSplit(doc, 1)).toBe(false);
+    doc.hasAudioCopy = true;
+    expect(canSplit(doc, 1)).toBe(true);
+    expect(canSplit(doc, 2)).toBe(false);
+    doc.phrases[1].startMs = null;
+    expect(canSplit(doc, 1)).toBe(false);
+  });
+
+  it("keeps only what is still the speaker's and counts the paragraphs", () => {
+    const doc = talk(1, 1, 2, 1, 1);
+    expect(stillOffered(doc, 1, [2, 3, 4, 99])).toEqual([2, 4]);
+    doc.paragraphs = [
+      { phraseIds: [1, 2], speakerId: 1, startMs: 0, endMs: 1_900 },
+      { phraseIds: [3], speakerId: 2, startMs: 2_000, endMs: 2_900 },
+      { phraseIds: [4, 5], speakerId: 1, startMs: 3_000, endMs: 4_900 },
+    ];
+    expect(offeredParagraphs(doc, [2, 4, 5])).toBe(2);
+    expect(offeredParagraphs(doc, [])).toBe(0);
+  });
+
+  it("plays up to five of the offered phrases, spread over all of them", () => {
+    const doc = talk(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2);
+    expect(offerClips(doc, [2, 3, 4]).map((c) => c.id)).toEqual([2, 3, 4]);
+    const ids = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+    expect(offerClips(doc, ids).map((c) => c.id)).toEqual([1, 3, 6, 8, 10]);
   });
 });

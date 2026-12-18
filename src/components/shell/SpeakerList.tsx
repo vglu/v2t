@@ -5,8 +5,10 @@
 import { type KeyboardEvent, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { SpeakerOp } from "../../lib/record/edits";
+import type { Clip } from "../../lib/record/speakerEdit";
 import type { Lane } from "../../lib/record/layout";
 import type { RecordDoc } from "../../lib/record/record";
+import { SpeakerSplit } from "./SpeakerSplit";
 
 type Props = {
   doc: RecordDoc;
@@ -18,9 +20,13 @@ type Props = {
   /** The speaker has a phrase with times to play. */
   canListen: (speakerId: number) => boolean;
   onOp: (op: SpeakerOp) => void;
+  /** Card 158: waits until what was typed is stored. */
+  settle?: () => Promise<unknown>;
+  /** Card 158: plays the phrases that are offered to a new speaker. */
+  onListenClips?: (clips: Clip[]) => void;
 };
 
-export function SpeakerList({ doc, lanes, speakers, onListen, canListen, onOp }: Props) {
+export function SpeakerList({ doc, lanes, speakers, onListen, canListen, onOp, settle, onListenClips }: Props) {
   const { t } = useTranslation("shell");
   const [renaming, setRenaming] = useState<number | null>(null);
   const [draft, setDraft] = useState("");
@@ -124,6 +130,16 @@ export function SpeakerList({ doc, lanes, speakers, onListen, canListen, onOp }:
                 </select>
               ) : null}
             </div>
+            <SpeakerSplit
+              doc={doc}
+              speakerId={lane.speaker}
+              name={speaker.name}
+              settle={settle}
+              onListen={onListenClips}
+              onMove={(phrases) =>
+                onOp({ kind: "assignSpeaker", phrases, to: { kind: "new" } })
+              }
+            />
           </li>
         );
       })}

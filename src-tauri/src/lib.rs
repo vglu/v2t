@@ -98,9 +98,14 @@ mod rest_folders_tests;
 mod rest_secrets_tests;
 mod scan;
 mod session_log;
+mod speaker_split;
+mod speaker_split_commands;
 mod speakers;
 mod speakers_commands;
 mod speakers_local;
+mod voice_cluster;
+mod voice_embed;
+mod wav16;
 pub mod settings;
 mod settings_file;
 #[cfg(test)]
@@ -1686,6 +1691,7 @@ pub fn run() {
             components_commands::components_remove,
             speakers_commands::separate_speakers,
             speakers_commands::cancel_speaker_separation,
+            speaker_split_commands::propose_speaker_split,
             models_commands::models_statuses,
             models_commands::models_install,
             models_commands::models_cancel,

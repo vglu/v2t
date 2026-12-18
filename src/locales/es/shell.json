@@ -855,6 +855,27 @@
     "close": "Cerrar",
     "selected": "Seleccionado"
   },
+  "speaker_split": {
+    "start": "Intentar dividir a este hablante en dos",
+    "start_aria": "Intentar dividir a {{name}} en dos",
+    "preparing": "Buscando una segunda voz…",
+    "running": "Buscando una segunda voz… {{percent}}%",
+    "stop": "Detener",
+    "proposal_one": "{{count}} párrafo parece otra voz. ¿Pasarlo a un hablante nuevo?",
+    "proposal_few": "{{count}} párrafos parecen otra voz. ¿Pasarlos a un hablante nuevo?",
+    "proposal_many": "{{count}} párrafos parecen otra voz. ¿Pasarlos a un hablante nuevo?",
+    "proposal_other": "{{count}} párrafos parecen otra voz. ¿Pasarlos a un hablante nuevo?",
+    "listen": "Escucharlos",
+    "listen_aria": "Escuchar los párrafos que parecen otra voz",
+    "move": "Pasar a un hablante nuevo",
+    "dismiss": "Ahora no",
+    "one_voice": "Estos párrafos suenan como una sola voz. No hay nada que dividir.",
+    "too_few": "Este hablante tiene muy pocos párrafos con tiempos para distinguirlos.",
+    "no_audio": "Dividir a un hablante necesita el audio de la grabación. Vuelva a crear la grabación.",
+    "busy": "Ya se están separando hablantes, o se está actualizando el programa. Espere o deténgalo antes.",
+    "not_installed": "El programa que distingue las voces no está instalado. Instálelo con «Separar hablantes».",
+    "failed": "No se pudo dividir al hablante. Inténtelo de nuevo; los detalles están en el registro."
+  },
   "frames": {
     "show": "Mostrar fotogramas clave",
     "hide": "Ocultar fotogramas clave",

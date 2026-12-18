@@ -159,6 +159,9 @@ export const REFUSAL_CODE: Record<string, ErrorCode> = {
   "speakers-cancelled": "unknown",
   "speakers-no-speech": "unknown",
   "speakers-failed": "unknown",
+  // Card 158; the speakers list says each in its own words.
+  "split-too-few": "unknown",
+  "split-one-voice": "unknown",
   "records-unavailable": "recordsUnavailable",
   "transcript-missing": "fileGone",
   "transcript-too-large": "resultUnreadable",

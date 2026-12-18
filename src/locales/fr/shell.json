@@ -855,6 +855,27 @@
     "close": "Fermer",
     "selected": "Sélectionné"
   },
+  "speaker_split": {
+    "start": "Essayer de scinder cet intervenant en deux",
+    "start_aria": "Essayer de scinder {{name}} en deux",
+    "preparing": "Recherche d’une seconde voix…",
+    "running": "Recherche d’une seconde voix… {{percent}} %",
+    "stop": "Arrêter",
+    "proposal_one": "{{count}} paragraphe ressemble à une autre voix. L’attribuer à un nouvel intervenant ?",
+    "proposal_few": "{{count}} paragraphes ressemblent à une autre voix. Les attribuer à un nouvel intervenant ?",
+    "proposal_many": "{{count}} paragraphes ressemblent à une autre voix. Les attribuer à un nouvel intervenant ?",
+    "proposal_other": "{{count}} paragraphes ressemblent à une autre voix. Les attribuer à un nouvel intervenant ?",
+    "listen": "Les écouter",
+    "listen_aria": "Écouter les paragraphes qui ressemblent à une autre voix",
+    "move": "Attribuer à un nouvel intervenant",
+    "dismiss": "Pas maintenant",
+    "one_voice": "Ces paragraphes sonnent comme une seule voix. Rien à scinder.",
+    "too_few": "Cet intervenant a trop peu de paragraphes horodatés pour les distinguer.",
+    "no_audio": "Scinder un intervenant demande le son de l’enregistrement. Refaites l’enregistrement.",
+    "busy": "Des intervenants sont déjà en cours de séparation, ou le programme est en cours de mise à jour. Attendez ou arrêtez-le d’abord.",
+    "not_installed": "Le programme qui distingue les voix n’est pas installé. Installez-le avec « Séparer les intervenants ».",
+    "failed": "Impossible de scinder l’intervenant. Réessayez ; les détails sont dans le journal."
+  },
   "frames": {
     "show": "Afficher les images clés",
     "hide": "Masquer les images clés",

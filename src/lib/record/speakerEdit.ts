@@ -79,3 +79,44 @@ export function clipsOf(doc: RecordDoc, speakerId: number): Clip[] {
   // The middle ones of the first, the half and the last third: not all from one place.
   return [0, Math.floor((own.length - 1) / 2), own.length - 1].map((i) => own[i]);
 }
+
+// --- Card 158: "Try to split this speaker in two" ---
+
+/** The speaker has two phrases with times, and the record has its own sound to tell them by. */
+export function canSplit(doc: RecordDoc, speakerId: number): boolean {
+  if (!doc.hasAudioCopy) return false;
+  return (
+    doc.phrases.filter(
+      (p) => p.kind === "speech" && p.speakerId === speakerId && p.startMs !== null && p.endMs !== null,
+    ).length >= 2
+  );
+}
+
+/** What was offered, and still the speaker's: the text may have been changed while Rust listened. */
+export function stillOffered(doc: RecordDoc, speakerId: number, offered: readonly number[]): number[] {
+  const own = new Set(
+    doc.phrases.filter((p) => p.kind === "speech" && p.speakerId === speakerId).map((p) => p.id),
+  );
+  return offered.filter((id) => own.has(id));
+}
+
+/** How many paragraphs hold a phrase that is offered. */
+export function offeredParagraphs(doc: RecordDoc, phrases: readonly number[]): number {
+  const offered = new Set(phrases);
+  return doc.paragraphs.filter((p) => p.phraseIds.some((id) => offered.has(id))).length;
+}
+
+/** The most phrases that "Listen" of an offer plays, spread over all of them. */
+export const OFFER_CLIPS = 5;
+
+/** A few of the offered phrases, spread over the record, to hear before agreeing. */
+export function offerClips(doc: RecordDoc, phrases: readonly number[]): Clip[] {
+  const offered = new Set(phrases);
+  const own = doc.phrases.flatMap((p) =>
+    offered.has(p.id) && p.startMs !== null && p.endMs !== null
+      ? [{ id: p.id, startMs: p.startMs, endMs: Math.min(p.endMs, p.startMs + CLIP_MAX_MS) }]
+      : [],
+  );
+  if (own.length <= OFFER_CLIPS) return own;
+  return Array.from({ length: OFFER_CLIPS }, (_, i) => own[Math.round((i * (own.length - 1)) / (OFFER_CLIPS - 1))]);
+}

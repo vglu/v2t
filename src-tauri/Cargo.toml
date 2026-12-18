@@ -56,6 +56,12 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 async-trait = "0.1"
 which = "7"
 tempfile = "3"
+# Card 158: voice vectors of the phrases. onnxruntime is NOT bundled: it is loaded from the one that
+# the `speakers` component already ships (load-dynamic), so there is no second runtime. API level 24
+# is what the shipped runtime (1.28) is asked for.
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-24"] }
+# Kaldi-style fbank, pure Rust (MIT): no cmake or libclang in the build, unlike `knf-rs`.
+kaldi-native-fbank = "0.1"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

@@ -87,6 +87,26 @@
   font: inherit;
 }
 
+/* Card 158: try to split this speaker in two. */
+.rt-split {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  margin: 0 0 var(--space-1);
+}
+
+.rt-split p {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.rt-split button {
+  min-height: 0;
+  padding: 0 var(--space-2);
+  font: inherit;
+}
+
 .rt-rename {
   min-width: 0;
   font: inherit;

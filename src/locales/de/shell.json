@@ -855,6 +855,27 @@
     "close": "Schließen",
     "selected": "Ausgewählt"
   },
+  "speaker_split": {
+    "start": "Diesen Sprecher in zwei aufteilen",
+    "start_aria": "{{name}} in zwei Sprecher aufteilen",
+    "preparing": "Suche nach einer zweiten Stimme…",
+    "running": "Suche nach einer zweiten Stimme… {{percent}}%",
+    "stop": "Anhalten",
+    "proposal_one": "{{count}} Absatz klingt nach einer anderen Stimme. Einem neuen Sprecher zuweisen?",
+    "proposal_few": "{{count}} Absätze klingen nach einer anderen Stimme. Einem neuen Sprecher zuweisen?",
+    "proposal_many": "{{count}} Absätze klingen nach einer anderen Stimme. Einem neuen Sprecher zuweisen?",
+    "proposal_other": "{{count}} Absätze klingen nach einer anderen Stimme. Einem neuen Sprecher zuweisen?",
+    "listen": "Anhören",
+    "listen_aria": "Die Absätze anhören, die nach einer anderen Stimme klingen",
+    "move": "Neuem Sprecher zuweisen",
+    "dismiss": "Jetzt nicht",
+    "one_voice": "Diese Absätze klingen nach einer Stimme. Es gibt nichts zu teilen.",
+    "too_few": "Dieser Sprecher hat zu wenige Absätze mit Zeitangaben zum Unterscheiden.",
+    "no_audio": "Zum Aufteilen eines Sprechers wird der Ton der Aufnahme gebraucht. Erstellen Sie die Aufnahme neu.",
+    "busy": "Sprecher werden bereits getrennt, oder das Programm wird aktualisiert. Warten Sie oder halten Sie es an.",
+    "not_installed": "Das Programm zum Unterscheiden von Stimmen ist nicht installiert. Installieren Sie es über „Sprecher trennen“.",
+    "failed": "Der Sprecher konnte nicht aufgeteilt werden. Versuchen Sie es erneut; Einzelheiten stehen im Protokoll."
+  },
   "frames": {
     "show": "Schlüsselbilder anzeigen",
     "hide": "Schlüsselbilder ausblenden",

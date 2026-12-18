@@ -855,6 +855,27 @@
     "close": "Fechar",
     "selected": "Selecionado"
   },
+  "speaker_split": {
+    "start": "Tentar dividir este locutor em dois",
+    "start_aria": "Tentar dividir {{name}} em dois",
+    "preparing": "Procurando uma segunda voz…",
+    "running": "Procurando uma segunda voz… {{percent}}%",
+    "stop": "Parar",
+    "proposal_one": "{{count}} parágrafo parece outra voz. Passá-lo para um novo locutor?",
+    "proposal_few": "{{count}} parágrafos parecem outra voz. Passá-los para um novo locutor?",
+    "proposal_many": "{{count}} parágrafos parecem outra voz. Passá-los para um novo locutor?",
+    "proposal_other": "{{count}} parágrafos parecem outra voz. Passá-los para um novo locutor?",
+    "listen": "Ouvi-los",
+    "listen_aria": "Ouvir os parágrafos que parecem outra voz",
+    "move": "Passar para um novo locutor",
+    "dismiss": "Agora não",
+    "one_voice": "Estes parágrafos soam como uma só voz. Não há o que dividir.",
+    "too_few": "Este locutor tem poucos parágrafos com tempos para distingui-los.",
+    "no_audio": "Dividir um locutor exige o áudio da gravação. Faça a gravação de novo.",
+    "busy": "Os locutores já estão sendo separados, ou o programa está sendo atualizado. Aguarde ou pare antes.",
+    "not_installed": "O programa que distingue as vozes não está instalado. Instale-o em «Separar locutores».",
+    "failed": "Não foi possível dividir o locutor. Tente de novo; os detalhes estão no registro."
+  },
   "frames": {
     "show": "Mostrar fotogramas-chave",
     "hide": "Ocultar fotogramas-chave",

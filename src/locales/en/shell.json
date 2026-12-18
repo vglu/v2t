@@ -855,6 +855,27 @@
     "close": "Close",
     "selected": "Selected"
   },
+  "speaker_split": {
+    "start": "Try to split this speaker in two",
+    "start_aria": "Try to split {{name}} in two",
+    "preparing": "Listening for a second voice…",
+    "running": "Listening for a second voice… {{percent}}%",
+    "stop": "Stop",
+    "proposal_one": "{{count}} paragraph looks like a different voice. Move it to a new speaker?",
+    "proposal_few": "{{count}} paragraphs look like a different voice. Move them to a new speaker?",
+    "proposal_many": "{{count}} paragraphs look like a different voice. Move them to a new speaker?",
+    "proposal_other": "{{count}} paragraphs look like a different voice. Move them to a new speaker?",
+    "listen": "Listen to them",
+    "listen_aria": "Listen to the paragraphs that look like a different voice",
+    "move": "Move to a new speaker",
+    "dismiss": "Not now",
+    "one_voice": "These paragraphs sound like one voice. Nothing to split.",
+    "too_few": "This speaker has too few paragraphs with times to tell apart.",
+    "no_audio": "Splitting a speaker needs the record's audio. Make the record again.",
+    "busy": "Speakers are being told apart already, or the program is being updated. Wait or stop it first.",
+    "not_installed": "The program that tells voices apart is not installed. Install it with \"Separate speakers\".",
+    "failed": "Could not split the speaker. Try again; the details are in the log."
+  },
   "frames": {
     "show": "Show key frames",
     "hide": "Hide key frames",

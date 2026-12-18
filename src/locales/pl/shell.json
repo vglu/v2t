@@ -855,6 +855,27 @@
     "close": "Zamknij",
     "selected": "Zaznaczono"
   },
+  "speaker_split": {
+    "start": "Spróbuj podzielić tego mówcę na dwóch",
+    "start_aria": "Spróbuj podzielić „{{name}}” na dwóch",
+    "preparing": "Szukanie drugiego głosu…",
+    "running": "Szukanie drugiego głosu… {{percent}}%",
+    "stop": "Zatrzymaj",
+    "proposal_one": "{{count}} akapit brzmi jak inny głos. Przenieść go do nowego mówcy?",
+    "proposal_few": "{{count}} akapity brzmią jak inny głos. Przenieść je do nowego mówcy?",
+    "proposal_many": "{{count}} akapitów brzmi jak inny głos. Przenieść je do nowego mówcy?",
+    "proposal_other": "{{count}} akapitów brzmi jak inny głos. Przenieść je do nowego mówcy?",
+    "listen": "Posłuchaj ich",
+    "listen_aria": "Posłuchaj akapitów, które brzmią jak inny głos",
+    "move": "Przenieś do nowego mówcy",
+    "dismiss": "Nie teraz",
+    "one_voice": "Te akapity brzmią jak jeden głos. Nie ma czego dzielić.",
+    "too_few": "Ten mówca ma za mało akapitów z czasami, by je rozróżnić.",
+    "no_audio": "Podział mówcy wymaga dźwięku nagrania. Utwórz nagranie od nowa.",
+    "busy": "Mówcy są już rozdzielani albo program się aktualizuje. Poczekaj lub zatrzymaj to najpierw.",
+    "not_installed": "Program rozróżniający głosy nie jest zainstalowany. Zainstaluj go przez „Rozdziel mówców”.",
+    "failed": "Nie udało się podzielić mówcy. Spróbuj ponownie; szczegóły są w dzienniku."
+  },
   "frames": {
     "show": "Pokaż klatki kluczowe",
     "hide": "Ukryj klatki kluczowe",

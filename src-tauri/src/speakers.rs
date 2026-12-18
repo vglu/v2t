@@ -120,7 +120,7 @@ pub(crate) async fn separate_record(
     with_store(records, move |store| store.add_separation(&id, &separation)).await
 }
 
-async fn with_store<T: Send + 'static>(
+pub(crate) async fn with_store<T: Send + 'static>(
     records: Arc<Records>,
     work: impl FnOnce(&RecordStore) -> Result<T, StoreError> + Send + 'static,
 ) -> Result<T, SeparationError> {
