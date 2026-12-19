@@ -671,7 +671,7 @@ fn card79_new_installation_transcribes_locally_into_documents() {
 
     let wire = serde_json::to_value(&s).unwrap();
     assert_eq!(wire["transcriptionMode"], "localWhisper");
-    assert_eq!(wire["whisperModel"], "large-v3-turbo");
+    assert_eq!(wire["whisperModel"], "large-v3-turbo-q8_0");
     assert_eq!(wire["outputDir"], documents.join("v2t").to_str().unwrap());
     assert_eq!(wire["language"], serde_json::Value::Null);
     assert_eq!(wire["uiTheme"], "system");

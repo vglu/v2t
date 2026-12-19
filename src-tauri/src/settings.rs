@@ -643,7 +643,7 @@ impl AppSettings {
         Self {
             output_dir: documents.and_then(|d| d.join("v2t").to_str().map(String::from)),
             transcription_mode: TranscriptionMode::LocalWhisper,
-            whisper_model: "large-v3-turbo".to_string(),
+            whisper_model: crate::whisper_catalog::DEFAULT_MODEL_ID.to_string(),
             // No service for Brief until the user chooses one.
             brief_provider: BriefProviderKind::NotChosen,
             ..Self::default()

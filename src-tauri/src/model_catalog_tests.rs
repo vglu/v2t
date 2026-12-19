@@ -103,12 +103,14 @@ fn every_downloadable_entry_is_pinned_and_checked_by_sha256() {
 }
 
 #[test]
-fn ids_are_unique_and_the_default_is_turbo() {
+fn ids_are_unique_and_the_default_is_the_bundled_q8_turbo() {
     let mut seen = std::collections::HashSet::new();
     for e in WHISPER_MODEL_CATALOG {
         assert!(seen.insert(e.id.to_ascii_lowercase()), "{} twice", e.id);
     }
-    assert_eq!(DEFAULT_MODEL_ID, "large-v3-turbo");
+    // Owner decision 2026-12-19: the compressed turbo ships with the Standard build, so a new
+    // installation works at once without downloading a model.
+    assert_eq!(DEFAULT_MODEL_ID, "large-v3-turbo-q8_0");
     assert!(catalog_entry(DEFAULT_MODEL_ID).unwrap().downloadable());
 }
 

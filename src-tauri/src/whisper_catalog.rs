@@ -90,8 +90,9 @@ impl WhisperModelCatalogEntry {
     }
 }
 
-/// What a new installation starts with. An existing settings file is never changed to it.
-pub const DEFAULT_MODEL_ID: &str = "large-v3-turbo";
+/// What a new installation starts with: the compressed turbo, which the Standard build ships, so the
+/// app works at once without a model download. An existing settings file is never changed to it.
+pub const DEFAULT_MODEL_ID: &str = "large-v3-turbo-q8_0";
 
 // The commit is a literal here because `concat!` needs one.
 macro_rules! pinned {
