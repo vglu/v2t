@@ -878,9 +878,11 @@ describe("the notice above the screens", () => {
 describe("the choice of a model", () => {
   const radios = () => within(section()).getAllByRole("radio") as HTMLInputElement[];
 
-  it("marks the chosen one, recommends turbo and saves another choice", async () => {
+  it("marks the chosen one, recommends the bundled q8_0 turbo and saves another choice", async () => {
+    world.models.push(model("large-v3-turbo-q8_0", ready));
     await openSection();
-    expect(row("large-v3-turbo")).toHaveTextContent(words.model.recommended);
+    expect(row("large-v3-turbo-q8_0")).toHaveTextContent(words.model.recommended);
+    expect(row("large-v3-turbo")).not.toHaveTextContent(words.model.recommended);
     expect(radios().find((r) => r.checked)?.value).toBe("large-v3-turbo");
     await click(radios().find((r) => r.value === "small")!);
     expect(world.settings.whisperModel).toBe("small");
@@ -917,7 +919,7 @@ describe("the choice of a model", () => {
     noButton("small.en-tdrz", "download");
     expect(world.settings.whisperModel).toBe("small.en-tdrz");
     await click(within(section()).getByRole("button", { name: words.model.use_recommended }));
-    expect(world.settings.whisperModel).toBe("large-v3-turbo");
+    expect(world.settings.whisperModel).toBe("large-v3-turbo-q8_0");
   });
 });
 

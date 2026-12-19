@@ -4,7 +4,7 @@ import type { ModelErrorView, ModelStatus } from "../types/models";
 import type { AppSettings } from "../types/settings";
 
 export const VAD_ID = "silero-vad";
-export const RECOMMENDED_MODEL = "large-v3-turbo";
+export const RECOMMENDED_MODEL = "large-v3-turbo-q8_0";
 /** The components of whisper-cli (ADR 0006): the processor build and the Vulkan build (Windows). */
 export const WHISPER_CLI = "whisper-cli";
 export const WHISPER_VULKAN = "whisper-cli-vulkan";
