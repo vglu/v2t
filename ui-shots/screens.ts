@@ -65,7 +65,7 @@ const absent = {
 const tools = (over: Record<string, unknown> = {}) => [
   component("yt-dlp", "2026.12.06", 23, over),
   component("deno", "2.9.8", 41, over),
-  component("ffmpeg", "n9.1-10", 171, over),
+  component("ffmpeg", "n9.1-7", 171, over),
 ];
 const model = (id: string, purpose: string, size: number, memory: number, over: Record<string, unknown> = {}) => ({
   id,

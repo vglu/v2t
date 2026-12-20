@@ -31,20 +31,20 @@
     },
     {
       "name": "ffmpeg",
-      "version": "n9.1-10-g918444b930",
-      "url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-05-12-43/ffmpeg-n9.1-10-g918444b930-win64-lgpl-9.1.zip",
-      "size": 178512753,
-      "sha256": "ddf6b6a601601e050aaf24e203a78c02475bead6a3681318c53ed7b8349540e9",
+      "version": "n9.1-7-gb19b76de55",
+      "url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-9.1.zip",
+      "size": 178485182,
+      "sha256": "b6542fbb6d391bab3c52f77210e2403b3804b90241c3099f8497d8f4ca772536",
       "archive": "zip",
       "files": [
-        "ffmpeg-n9.1-10-g918444b930-win64-lgpl-9.1/bin/ffmpeg.exe",
-        "ffmpeg-n9.1-10-g918444b930-win64-lgpl-9.1/bin/ffprobe.exe"
+        "ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-9.1/bin/ffmpeg.exe",
+        "ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-9.1/bin/ffprobe.exe"
       ],
-      "entry": "ffmpeg-n9.1-10-g918444b930-win64-lgpl-9.1/bin/ffmpeg.exe",
+      "entry": "ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-9.1/bin/ffmpeg.exe",
       "probe_args": ["-version"],
       "license": "LGPL-2.1-or-later",
       "license_file": "licenses/ffmpeg-LGPL-2.1-or-later.txt",
-      "source_url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/tag/autobuild-2026-12-05-12-43"
+      "source_url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/tag/autobuild-2026-11-30-12-45"
     },
     {
       "name": "whisper-cli",

@@ -41,7 +41,7 @@ export const LATIN_TECH_TOKENS: ReadonlySet<string> = new Set([
   "ggml-small-q5_1.bin", "ggml-small.bin", "ggml-small.en-tdrz.bin", "ggml-base-q5_1.bin",
   "ggml-base.bin", "ggml-tiny-q5_1.bin", "ggml-tiny.bin", "Silero",
   // The version of the pinned ffmpeg build.
-  "n9.1-10",
+  "n9.1-7",
   // Addresses and paths as typed.
   "youtube.com", "tiktok.com", "huggingface.co", "github.com", "ggml-org", "tools/diarize", "huggingface.co/settings/tokens",
   "ggml-org/whisper.cpp", "audio/transcriptions", "/audio/transcriptions", "tools/diarize/requirements.txt",

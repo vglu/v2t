@@ -9,9 +9,9 @@ the list without any file on disk:
 |---|---|---|---|
 | yt-dlp | 2026.12.06 | `yt-dlp.exe` | 23 634 477 B |
 | Deno | 2.9.8 | `deno.exe` | 42 917 472 B (zip) |
-| ffmpeg LGPL | n9.1-10-g918444b930 | `ffmpeg.exe`, `ffprobe.exe` | 178 512 753 B (zip) |
+| ffmpeg LGPL | n9.1-7-gb19b76de55 | `ffmpeg.exe`, `ffprobe.exe` | 178 485 182 B (zip) |
 | whisper-cli (CPU) | 1.9.6 | `whisper-cli.exe` | 1 121 350 B (zip) |
-| **Total** | | 5 files | **246 186 052 B ≈ 234.8 MiB** |
+| **Total** | | 5 files | **246 158 481 B ≈ 234.8 MiB** |
 
 Not counted: the program itself, the VAD model and the speech model. Only entries for every
 platform or for `windows-x64` are taken, and none with `"bundle": false` (ADR 0006).
@@ -45,7 +45,7 @@ program by hand. Not done here.
 ## Build it locally
 
 1. Put the four downloads (the last part of each manifest URL: `yt-dlp.exe`,
-   `deno-x86_64-pc-windows-msvc.zip`, `ffmpeg-n9.1-10-g918444b930-win64-lgpl-9.1.zip`,
+   `deno-x86_64-pc-windows-msvc.zip`, `ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-9.1.zip`,
    `whisper-cli-v1.9.6-windows-x64-cpu.zip`) into
    `src-tauri/bundle-cache/`, or pass another folder with `--from`. The script never downloads.
 2. `npm run bundle:prepare` (or `node scripts/prepare-bundle.mjs --from <folder>`). Size and SHA-256

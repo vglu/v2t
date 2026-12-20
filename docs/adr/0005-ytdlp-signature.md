@@ -36,7 +36,7 @@ the sums are recorded in card 112 (`## Answer`).
   the update fails with a network error; nothing wrong is installed, because the sum is pinned.
 - No LGPL ffmpeg for macOS was found at a primary source (evermeet.cx is GPL and Intel only;
   osxexperts was unreachable). No macOS ffmpeg entry: an owner decision or card 124.
-- The ffmpeg archive keeps a folder (`ffmpeg-n9.1-10-g918444b930-win64-lgpl-9.1/bin/`); `files` and
+- The ffmpeg archive keeps a folder (`ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-9.1/bin/`); `files` and
   `entry` use that nested path. A new autobuild changes the folder name: the entry is changed with it.
 
 ## Consequences

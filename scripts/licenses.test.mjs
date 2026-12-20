@@ -54,6 +54,22 @@ test("the licenses of the manifest are the ones of research/28 §3", () => {
   assert.equal(by["whisper-cli-vulkan"], "MIT AND (Apache-2.0 OR MIT)");
 });
 
+test("the ffmpeg pin is an LGPL build on a month-end autobuild tag (BtbN prunes the daily tags after ~2 weeks)", () => {
+  const f = manifest.components.find((c) => c.name === "ffmpeg");
+  const m = /\/releases\/download\/autobuild-(\d{4})-(\d{2})-(\d{2})-\d{2}-\d{2}\/([^/]+)$/.exec(f.url);
+  assert.ok(m, `ffmpeg url is a dated autobuild asset: ${f.url}`);
+  const [, y, mo, d, file] = m;
+  assert.match(file, /-win64-lgpl-\d+\.\d+\.zip$/, "static LGPL build, never -gpl");
+  assert.ok(!/-gpl/.test(file.replace("-lgpl", "")), "no GPL build");
+  assert.ok(file.includes(f.version), "file name carries the manifest version");
+  const lastDay = new Date(Date.UTC(Number(y), Number(mo), 0)).getUTCDate();
+  assert.equal(Number(d), lastDay, "month-end tags are kept by the upstream; daily ones are deleted");
+  const folder = file.replace(/\.zip$/, "");
+  assert.deepEqual(f.files, [`${folder}/bin/ffmpeg.exe`, `${folder}/bin/ffprobe.exe`]);
+  assert.equal(f.entry, `${folder}/bin/ffmpeg.exe`);
+  assert.ok(f.source_url.endsWith(f.url.split("/")[7]), "source_url points at the same tag");
+});
+
 test("whisper.cpp carries the real MIT text of the build (LICENSES.txt of the archives), not a placeholder", () => {
   for (const file of ["licenses/whisper.cpp-MIT.txt", "licenses/whisper-cli-vulkan-LICENSES.txt"]) {
     const text = readFileSync(join(root, file), "utf8");
