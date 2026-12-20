@@ -2,12 +2,13 @@
 
 A desktop app (**Tauri 2**) that turns **video, audio and links** into text. It can also write a short **summary of a call**: what was decided, who does what, what is still open.
 
-**Latest published release: [v2.0.26](https://github.com/vglu/v2t/releases/tag/v2.0.26)** (2026-11-26). Version **3.0 is not published yet**: this page describes the 3.0 code. What was and was not checked is stated honestly below.
+**Latest published release: [v2.0.26](https://github.com/vglu/v2t/releases/tag/v2.0.26)** (2026-11-26). Version **3.0 is not published yet**: this page describes the 3.0 code. It is planned to come out first as **3.0.0-beta** (a GitHub pre-release), and as 3.0.0 after live checks. What was and was not checked is stated honestly below.
 
 [Demo video](https://youtu.be/cInVpU3ErlQ) · [Changelog](CHANGELOG.md) · [Releases](https://github.com/vglu/v2t/releases)
 
 <!-- Screenshots: not inserted. The pictures of the screens are kept outside git (.scratch/screens).
-     Add the chosen ones here before the release, with no personal data in them. -->
+     A person adds the chosen ones here before the release, with no personal data in them.
+     No pictures are inserted on purpose: none of them exists in the repository. -->
 
 ---
 
@@ -44,13 +45,13 @@ A file of another recording is never overwritten: a number is added to the name 
 | Windows, no installation | **Portable** ZIP (`v2t-<version>-portable-x64.zip`) | Same contents as Standard. Unpack to any folder and run `v2t.exe`. No self-update. Settings and data still live in `%APPDATA%\com.v2t.app`, shared with an installed copy. | Not built |
 | Mac with Apple Silicon or Intel | **macOS Lite** (`.dmg`) | The program only. | Not built, **macOS has never been checked** (no compile check, no run) |
 | Mac, with components inside | macOS Standard | | **Does not exist yet**: the components list holds Windows programs only |
-| Windows MSI, Linux `.deb` / AppImage | as in earlier releases | | Kept for now, may be dropped; not checked for 3.0 |
+| Windows MSI, Linux `.deb` / AppImage | as in earlier releases | | Kept (owner decision), **experimental and not checked** for 3.0; the project targets Windows and macOS |
 
 Every file of a release is listed in `SHA256SUMS` (check with `sha256sum -c SHA256SUMS`, on Windows `Get-FileHash <file>`). The source of that version and the license texts are beside it. Install is for the current user and needs no administrator rights (this is set in the installer settings; it was not tried on a clean computer).
 
 ### Speech recognition on this computer: what is missing
 
-New installations start with recognition **on this computer** (model `large-v3-turbo`, about 1.5 GB, downloaded on first use). For that the app needs the **whisper** program (`whisper-cli`). **It is not inside any installer of this version and is not in the list of components yet**: the builds exist (they ran once on GitHub, not on a real computer or a video card), but they are not published at an address the app can download from. Until then:
+New installations start with recognition **on this computer** (model `large-v3-turbo-q8_0`, the compressed turbo, downloaded on first use; the installer is meant to carry it later, but it does not yet). For that the app needs the **whisper** program (`whisper-cli`). **It is not inside any installer of this version and is not in the list of components yet**: the builds exist (they ran once on GitHub, not on a real computer or a video card), but they are not published at an address the app can download from. Until then:
 
 - point the app to your own `whisper-cli` in Settings, **or**
 - choose an online recognition service in Settings (it needs your key, and the sound then goes to that service, see Privacy).
@@ -98,7 +99,9 @@ v2t has no account and no server of its own: it contacts only the sites, service
 3.0 is a new interface written from scratch. Full list: [CHANGELOG.md](CHANGELOG.md).
 
 - Two scenarios on the first screen: **Get text** and **Summary**. The setup wizard and the profiles Simple / Quality / Power are gone: you start with no wizard, and everything the wizard did is in **Settings** and **Components**.
-- Local recognition is the default for new installations; a cloud service is a choice in Settings.
+- Local recognition (model `large-v3-turbo-q8_0`) is the default for new installations; a cloud service is a choice in Settings. **Groq** replaces OpenAI `whisper-1`, which is turned off on 26 February 2027.
+- A **record screen**: the text beside a player, edit a phrase by hand, **find and replace with a preview**, **versions** of the text and a before / after compare, speaker names (merge, split, keys 1-9), key frames of the video beside the text, the size of a record on disk and deleting it. A text file you corrected by hand is never overwritten.
+- **Separate speakers** works on a record on this computer; it can also split one speaker into two by the voice of each phrase (the guard values are **not tuned on live recordings**). The old methods (tinydiarize, pyannote) are gone from the window.
 - A **Components** screen: versions, update, go back to the previous version, check sums.
 - Summaries through Gemini or **any OpenAI-compatible address, a local one included**; long recordings are summarised in parts, nothing is cut off. A summary can be made from any ready `.txt`, `.srt` or `.vtt`, without the video.
 - Eight interface languages. English, Russian and Ukrainian are the reference; German, Spanish, French, Polish and Portuguese are **machine-translated and not yet checked by native speakers**.
@@ -118,6 +121,7 @@ Checked by automated tests and tools in the repository (unit tests, browser test
 - A clean Windows computer: install without administrator rights, first run without a network, upgrade from 2.x (NSIS and MSI), uninstall.
 - macOS: any build or run.
 - The speech program with a real video card (CUDA, Vulkan) and the automatic fall-back to the processor.
+- The finished window on real recordings: the record screen (player, editing, versions, speakers, key frames) was covered by tests and stand screenshots, not by a full live pass. Splitting one speaker into two was not tried on a real recording; a real Groq request was not made.
 - Screen readers (NVDA, VoiceOver). Keyboard use and contrast were checked by tools.
 - Summaries by a local model; summaries of a very long recording.
 - Whether people who are not technical can use it without help (planned, not done; the two persona walk-throughs were made by agents, not by people).
@@ -133,7 +137,9 @@ Checked by automated tests and tools in the repository (unit tests, browser test
 | A call summary | Choose **Summary**, add the recording, start. The first time you choose a summary service and allow the send. Check the summary against the text: it can miss or invent things. |
 | A summary from a text you already have | Open the finished record or use **From ready text or subtitles…**, then **Make summary**. No recording is needed. |
 | Subtitles with timing | **Settings → Show advanced settings → Results → Save text with timestamps**. A `.vtt` file appears beside the `.txt`. |
-| Who spoke when | Open a finished record that keeps its audio and press **Separate speakers**. It works in any language, on this computer, after a one-time download; you can rename the voices. Real names are not found. |
+| Who spoke when | Open a finished record that keeps its audio and press **Separate speakers**. It works in any language, on this computer, after a one-time download; you can rename, merge and split the voices. Real names are not found. If one voice was found but there are two, the split by voice may help (not tuned on live recordings). |
+| Replace a word everywhere | In the record, find and replace: see the preview, then apply; one Undo returns it. Older versions of the text can be restored or compared. |
+| A picture from the video next to the text | In the record, the key frames button (needs the video file and ffmpeg). |
 | A whole playlist or a Castbox show | Paste the link. One text per video or episode. |
 | A folder of recordings | Drop the folder or use **Folder…**. Only video and audio are taken from a folder; the screen says what was left out. |
 | Text from pictures, scans or PDF | Switch on **Pictures and documents** in Settings and give a Google key. The pictures go to Gemini. |
@@ -178,7 +184,7 @@ Why a link failed is written on the record: `[botCheck]` means YouTube asks to c
 
 ## Recognition modes
 
-- **On this computer** (whisper.cpp). The default for new installs. No key, no cost, the recording does not leave the computer. Needs the whisper program and a model (see "What to download"). Models are downloaded on request with a checked sum; larger ones are more exact and slower. `large-v3-turbo` (about 1.5 GB) is the default; it was chosen from the catalog as the default; on one recording it took about three times longer than `small` and was surer of the language, and accuracy was **not measured against a reference text**.
+- **On this computer** (whisper.cpp). The default for new installs. No key, no cost, the recording does not leave the computer. Needs the whisper program and a model (see "What to download"). Models are downloaded on request with a checked sum; larger ones are more exact and slower. `large-v3-turbo-q8_0` (the compressed turbo; smaller, faster on a weak computer, a small loss of accuracy) is the default and the "recommended" mark. The full `large-v3-turbo` (about 1.5 GB) can still be chosen. On one recording the full turbo took about three times longer than `small` and was surer of the language; accuracy of either was **not measured against a reference text**, and `q8_0` itself was **not compared** with the full turbo.
   - Graphics card acceleration (Windows): Auto, CUDA (NVIDIA), Vulkan (NVIDIA, AMD, Intel) or processor only. If an accelerated run fails, the app repeats once on the processor and says so. This path was **not tried on a real video card**.
   - **Ukrainian with automatic language detection can be taken for Russian** on some recordings. Choose the language of the recording instead of Auto; the Components screen warns about this.
 - **An online service** (an OpenAI-compatible `…/audio/transcriptions` address). In Settings you pick **Groq** (the default for new settings; model `whisper-large-v3-turbo`), **OpenAI** or another address. Each service has its own key, kept in the credential store; choosing another service removes the saved key. Large files are split when the service has a size limit. OpenAI turns off `whisper-1` on 26 February 2027 and its replacement gives no phrase times, so the app shows a notice with a **Switch to Groq** button; saved settings are never changed on their own.

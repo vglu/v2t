@@ -2,18 +2,27 @@
 
 Формат основан на [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/).
 
-## [3.0.0] - 2026-12-11
+## [3.0.0-beta] - Unreleased
 
-Version 3.0 is a new interface written from scratch, a components manager, a local speech engine as the default, and a safer REST API. **It is not published.** The version files still say 2.0.26 and are bumped at release time ([docs/RELEASE.md](docs/RELEASE.md)). "Not checked" below means nobody ran it on a real computer for this release.
+Version 3.0 is a new interface written from scratch, a components manager, a local speech engine as the default, a record screen with a player and editing, and a safer REST API. **It is not published.** It is to come out **first as 3.0.0-beta** (a GitHub pre-release); **3.0.0** follows after the live checks below are done. The version files are bumped to `3.0.0-beta` at release time ([docs/RELEASE.md](docs/RELEASE.md)); the date is set then. "Not checked" below means nobody ran it on a real computer for this release.
 
 ### Added
 
 - **New interface.** The first screen has two scenarios, **Get text** and **Summary**, with one queue and one list of records. Every record has its own scenario. A finished record shows its text with **Copy text** (plain text, no timestamps; a setting copies it with timestamps), says whether the speech was transcribed here, by an online service, or taken from the video's own subtitles, and can make a summary later. You can remove one record, continue a stopped one, or make a finished one again.
 - **Look.** Light, dark and system themes, and two looks (Paper, Studio). The window works from 360 to 1600 px wide and at 800×600.
-- **No setup wizard needed.** A new installation starts with local recognition (model `large-v3-turbo`) and the results folder `Documents\v2t`. No summary service is chosen for you.
+- **No setup wizard needed.** A new installation starts with local recognition (model `large-v3-turbo-q8_0`, the compressed turbo: smaller, faster on a weak computer, a small loss of accuracy; it is also the "recommended" mark in Components and the pick of the memory hint) and the results folder `Documents\v2t`. No summary service is chosen for you.
 - **Help in plain words** (English, Russian, Ukrainian), with links into the settings: what goes to the internet, what is saved where, YouTube sign-in, limits, what to do when something fails.
 - **Components** (Settings → Show advanced settings → Components): what the program needs besides itself, with versions and sizes. One button downloads what a first text lacks. Update, update all, **go back to the previous version**, delete, or set your own path. Every download is pinned by address, size and SHA-256; a file that fails the check is thrown away; a new version is installed aside and switched in only after it passes a test run. When a job fails because a component is missing, the error offers the button that fixes it. The list now holds yt-dlp, Deno and ffmpeg (LGPL build).
-- **Separate speakers** on a record that keeps its audio: a button beside the text tells who said what, on this computer, in any language. It needs a one-time download of about 63 MB (sherpa-onnx with the pyannote segmentation and WeSpeaker voice models, pinned and removable in Settings → Components). The run can be stopped; speakers set by hand are kept and the text as it was is saved as a version. Built for Windows; the macOS files are pinned but **not run on a Mac**.
+- **Record screen** (a list of records, then one record with text, player and editing): the text beside a player; click a phrase to play it; edit a phrase by hand with Save / Cancel and Undo / Redo; hide the side panel or the video; hints on the buttons. Phrase times are kept for every new record. Export of the corrected text. A file or link that cannot be played is explained in words.
+- **Separate speakers (who speaks when)** on a record that keeps its audio: a button beside the text tells who said what, on this computer, in any language. It needs a one-time download of about 63 MB (the sherpa-onnx program with voice models, pinned and removable in Settings → Components). The run can be stopped; speakers set by hand are kept and the text as it was is saved as a version. Built for Windows; the macOS files are pinned but **not run on a Mac**.
+- **Split one speaker into two.** When the program heard one voice but there are two, it compares a voice vector of every phrase (the `embedding.onnx` model run through the `ort` crate on the speakers component's own runtime) and offers two speakers, or says there is no second voice. It acts only above guards (the second voice has at least 15% of the speech and 3 turns, the two centres are different enough, phrases of at least 1 s). **The thresholds were not tuned on live recordings** and the split was **not tried on a real recording of two voices** (see "Not checked"). Design: [ADR 0013](docs/adr/0013-voice-embeddings-for-speaker-split.md).
+- **Speaker names, merge and split.** Give a speaker a name (it goes into every export and the clipboard), merge two speakers into one, give a phrase to another speaker, and keys **1–9** to assign the chosen phrase to a speaker.
+- **Find and replace with a preview** in the text of a record: shows what will change before anything changes; one step, one Undo. Matching rules are the same in the window and in the core (shared test cases).
+- **Versions of a record and compare.** Every big change keeps a version (the last 20 automatic ones and every one you save by hand; the original is always there). Restore any version, or compare the current text with one word by word (before / after).
+- **A hand-corrected `.txt` is never overwritten.** If you changed the text file outside the app, a new run writes a new name `name (2).txt` and says so in the journal.
+- **Online recognition after `whisper-1`:** a choice of Groq or OpenAI (see Changed).
+- **Disk size of a record and deleting.** Settings show how much records take; delete one record (the exact text can be exported first), delete all kept sound at once, or delete what is no longer in the list. The queue never deletes files. A setting decides whether sound is kept. For a link record the sound can be downloaded again.
+- **Key frames of the video beside the text.** A button takes one frame where the picture changes (at most one per 10 s, up to 120, small JPEG) with ffmpeg; a frame stands by its paragraph, a click plays that place. Frames count in the record size and are deleted with the record.
 - **Speech models** with a catalog: pinned SHA-256, resumable downloads, a check for free disk space before the download, a hint to pick a smaller model for a weak computer, a warning to set the language explicitly for Ukrainian, and Silero VAD (finds where speech is, so subtitle times are more exact). A damaged file is reported and replaced only on request.
 - **Graphics card acceleration** choice (Auto, CUDA, Vulkan, processor). If an accelerated run fails, the app repeats once on the processor and says it will be slower. Built into the code and tested with fakes; **not tried on a real video card**.
 - **whisper-cli build workflow** (whisper.cpp 1.9.6): builds for Windows (processor, Vulkan) and macOS. It ran once on GitHub and all four builds passed. The files are **not in the components list and not in the installers yet**.
@@ -28,7 +37,9 @@ Version 3.0 is a new interface written from scratch, a components manager, a loc
 
 ### Changed
 
-- **Online recognition now points at Groq by default** (model `whisper-large-v3-turbo`), with a choice of Groq, OpenAI or another address in Settings. OpenAI turns off `whisper-1` on 26 February 2027; until then a notice in Settings and on a finished record offers **Switch to Groq**. Saved settings are not rewritten. **Not tried with a real Groq key.**
+- **Online recognition now points at Groq by default** (model `whisper-large-v3-turbo`), with a choice of Groq, OpenAI or another address in Settings. OpenAI turns off `whisper-1` on 26 February 2027 and its replacement gives no phrase times; until then a notice in Settings and on a finished record offers **Switch to Groq** (the old key is cleared in the same save; permission to send is asked again for the new address). Saved settings are not rewritten. **Not tried with a real Groq key.**
+- **The default model is `large-v3-turbo-q8_0`**, not the full `large-v3-turbo` (owner decision, 2026-12-19). It is the default of a new installation, the "recommended" mark and the **Take recommended** button in Components, and the first choice of the memory hint (the full turbo no longer shows as "best by memory" but can still be chosen by hand). Saved settings of an existing installation are not rewritten. The Standard installer is meant to carry this model, but **it is not in the installer yet** (see Known problems).
+- **Separate speakers: the old methods are gone from the window.** The tinydiarize switch and the pyannote method (Python, Hugging Face token, script path) were removed; only the local **Separate speakers** and the split above remain. The REST option `labelSpeakers` stays until 4.0.
 - **Settings save each field as you change it.** There is no Save button and no draft window; a field that could not be saved says so at the field. A settings file that cannot be read no longer wipes the settings or the keys.
 - **Browser cookies only by explicit choice.** The old default read Firefox without asking. Now "Auto" means "not chosen" and the app tells you once. Cookie paths are cut out of yt-dlp messages.
 - **A file of another recording is never overwritten**, in the window and over REST: the result gets `name (2).txt`. Audio and video follow the same rule. A failed write of the text-and-subtitles pair keeps the old pair or the new text, not half.
@@ -58,10 +69,16 @@ Nothing was removed without a working replacement.
 | The checkbox for percent lines in the log | The percent is on the job itself; the log has no percent lines (the log file does not change) |
 | The Deno / Node buttons | What yt-dlp needs is installed in Components; the field for JavaScript runtimes stays in advanced settings |
 | The "Gemini free tier" checkbox | A clear error and the next step when the limit is exceeded |
-| The old speaker settings: the tinydiarize switch and **Separate speakers (pyannote)** with its Hugging Face token, Python path, script path and failure choice; the `tools/diarize` folder; the `small.en-tdrz` model in the list of models | **Separate speakers** on a record (local, no token, no Python). The REST option `labelSpeakers` stays until 4.0 and still uses `small.en-tdrz` if the file is in the models folder. A settings file that still has the old fields opens without an error; the fields are dropped at the next save, and a Hugging Face token left in the credential store or in a copy of the settings file is deleted |
+| The old speaker settings: the tinydiarize switch and **Separate speakers (pyannote)** with its Hugging Face token, Python path, script path and failure choice; the `tools/diarize` folder; the `small.en-tdrz` model in the list of models | **Separate speakers** on a record (local, no token, no Python; the pyannote method itself is gone, the sherpa-onnx licence line stays only as attribution for the local separation). The REST option `labelSpeakers` stays until 4.0 and still uses `small.en-tdrz` if the file is in the models folder. A settings file that still has the old fields opens without an error; the fields are dropped at the next save, and a Hugging Face token left in the credential store or in a copy of the settings file is deleted |
 | Unused code and texts nobody sees | Nothing is needed: a person cannot see them; functions REST uses were kept |
 
-**Kept on purpose:** the recognition mode **Inside the app** is still there. It is to be removed only after local recognition ships inside the installers and works on a clean computer; that is not yet true.
+**Kept on purpose:** the recognition mode **Inside the app** is still there. The beta ships with it. It is to be removed before the final 3.0.0, only after local recognition ships inside the installers and has been checked on a clean computer; that is not yet true.
+
+### Fixed
+
+- **A hand-corrected text file was overwritten** by a later run. Now the window compares the file with the sum noted when it was written; if it changed outside, the new text goes to `name (2).txt` and the journal says so. REST and already finished records are unchanged.
+- **Subtitles (`.vtt`) lost words of zero length** (in one test 153 of 159 words came out) and glued the next word to the previous one ("braveld"). Such words are now kept in both the plain and the speaker-marked modes. Side effect that is expected: a `.vtt` written again can differ from an old one, and so can the sum used by the check above. **Not checked on a live recording** (`.vtt` against `.txt`, word by word).
+- **An online service lost phrase times** after a cut-off and retry (the saved chunks came back with no times), and one refusal of phrase times was forgotten on the next track of the same job. Times of saved chunks are now kept in a small file beside each chunk (an old chunk without one is read as before), and a refusal is remembered for the whole job. Accepted side effect (owner, 2026-12-19): three server errors in a row on the first track also turn phrase times off for the rest of that job; the text is not affected. **Not tried against a real provider** (cut and resume, a refusal on a multi-track job).
 
 ### REST API
 
@@ -69,7 +86,10 @@ The API keeps its behaviour. Security holes were closed, and a few things became
 
 ### Known problems
 
-- **Local recognition needs whisper, which is not in the installers or the components list.** A clean install cannot make its first text locally until it is added (or an own `whisper-cli` is set, or an online service is used).
+- **Local recognition needs whisper, which is not in the installers or the components list.** A clean install cannot make its first text locally until it is added (or an own `whisper-cli` is set, or an online service is used). The speech model `large-v3-turbo-q8_0` is also **not yet in the installer** (it is downloaded on first use); that the installer then uses the carried model and does not download the full turbo is **not checked**.
+- **Splitting one speaker into two** may split wrongly or find no second voice: guard values are not tuned on live recordings, and the test voices in Russian and Ukrainian are synthetic (English voice reading transliterated text). It uses a release-candidate version of the `ort` crate (2.0.0-rc.15).
+- A speaker renamed by hand on a record where the separation made the speaker can lose the name if the separation is run again.
+- **The MSI installer and the Linux builds** are kept but are experimental and not checked.
 - **Ukrainian speech can be detected as Russian** with automatic language, on some recordings. Setting the language to Ukrainian fixes the one recording that showed it.
 - **Long subtitle cues:** with the voice-activity filter and the `small` model, one cue can cover up to about 77 seconds of mostly silence. Seen with the bare speech program; **not checked inside the app**, which builds cues from words in a different way.
 - Silent recordings give an empty text; what the app shows for it was **not checked**.
@@ -80,6 +100,11 @@ The API keeps its behaviour. Security holes were closed, and a few things became
 - Installers, Portable ZIP, the release workflow, a clean Windows computer, upgrade from 2.x, uninstall, SmartScreen and Smart App Control behaviour.
 - macOS: any build or run.
 - CUDA and Vulkan on a real video card.
+- **The live window as a whole** for the record screen cards (player, editing, find and replace, versions, speakers, key frames, deleting): tests and screenshots of a stand were run, a try copy was used by the owner, but a full pass of the finished window on real recordings was not done. In particular: real paste from the clipboard into the edit field; key frames through the asset protocol in `tauri dev`; the player at 800×600 with the new Undo / Redo labels (the toolbar may wrap in ru, uk, de, fr, pl); screenshots of all eight languages in light and dark.
+- **Splitting one speaker into two on a real recording**, and the guard values on live records; the test voices in ru and uk are synthetic.
+- A real **Groq** request (needs a key) and the OpenAI notice after 26 February 2027 (its wording is open).
+- A real provider run for the saved phrase times after a cut-off, and a refusal on a multi-track job.
+- A `.vtt` against the `.txt` word by word on a live recording (plain and speaker-marked).
 - Screen readers (NVDA, VoiceOver).
 - Summaries by a local model and of very long recordings.
 - People using it without help; the translations by native speakers.
@@ -577,7 +602,7 @@ Domain spot-check (opening phrase “bulk upload”): Teams / OpenAI / `large-v3
 [1.1.1]: https://github.com/vglu/v2t/releases/tag/v1.1.1
 [1.1.0]: https://github.com/vglu/v2t/releases/tag/v1.1.0
 [1.0.0]: https://github.com/vglu/v2t/releases/tag/v1.0.0
-[3.0.0]: https://github.com/vglu/v2t/releases/tag/v3.0.0
+[3.0.0-beta]: https://github.com/vglu/v2t/releases/tag/v3.0.0-beta
 [2.0.26]: https://github.com/vglu/v2t/releases/tag/v2.0.26
 [2.0.25]: https://github.com/vglu/v2t/releases/tag/v2.0.25
 [2.0.24]: https://github.com/vglu/v2t/releases/tag/v2.0.24
