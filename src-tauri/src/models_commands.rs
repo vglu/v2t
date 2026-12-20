@@ -172,7 +172,7 @@ mod tests {
         let a = memory_advice("large-v3-turbo", 8000).unwrap();
         assert!(a.fits);
         assert_eq!(a.suggested, None);
-        assert_eq!(a.best.unwrap().id, "large-v3-turbo");
+        assert_eq!(a.best.unwrap().id, "large-v3-turbo-q8_0");
     }
 
     #[test]

@@ -199,7 +199,8 @@ fn every_entry_has_memory_and_a_purpose_text_in_en_ru_uk() {
 #[test]
 fn pick_by_memory_takes_the_best_model_that_fits() {
     let id = |mb| pick_model_for_memory(mb).map(|e| e.id);
-    assert_eq!(id(8000), Some("large-v3-turbo"));
+    // Owner decision 2026-12-19: where both turbo builds fit, the recommended (default) q8_0 wins.
+    assert_eq!(id(8000), Some("large-v3-turbo-q8_0"));
     assert_eq!(id(2500), Some("large-v3-turbo-q8_0"));
     assert_eq!(id(1800), Some("large-v3-turbo-q5_0"));
     assert_eq!(id(1600), Some("medium-q5_0"));
@@ -208,6 +209,11 @@ fn pick_by_memory_takes_the_best_model_that_fits() {
     assert_eq!(id(400), Some("base-q5_1"));
     assert_eq!(id(250), Some("tiny-q5_1"));
     assert_eq!(id(100), None);
+}
+
+#[test]
+fn the_best_pick_on_a_roomy_machine_is_the_default_model() {
+    assert_eq!(pick_model_for_memory(64000).map(|e| e.id), Some(DEFAULT_MODEL_ID));
 }
 
 #[test]

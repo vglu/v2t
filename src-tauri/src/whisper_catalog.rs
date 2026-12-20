@@ -172,10 +172,10 @@ pub fn catalog_entry(model_id: &str) -> Option<&'static WhisperModelCatalogEntry
         .find(|e| e.id.eq_ignore_ascii_case(key))
 }
 
-/// Best first. Only pinned (downloadable) models are offered by a choice by memory.
+/// Best first (the recommended default q8_0 ranks above the full turbo). Only pinned (downloadable) models are offered by a choice by memory.
 const PREFERENCE: &[&str] = &[
-    "large-v3-turbo",
     "large-v3-turbo-q8_0",
+    "large-v3-turbo",
     "large-v3-turbo-q5_0",
     "medium-q5_0",
     "small",
