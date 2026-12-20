@@ -1,7 +1,7 @@
 {
   "name": "v2t",
   "private": true,
-  "version": "3.0.0",
+  "version": "3.0.0-beta",
   "license": "MIT",
   "type": "module",
   "scripts": {
