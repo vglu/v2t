@@ -2,9 +2,9 @@
 
 Формат основан на [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/).
 
-## [3.0.0-beta] - Unreleased
+## [3.0.0] - Unreleased
 
-Version 3.0 is a new interface written from scratch, a components manager, a local speech engine as the default, a record screen with a player and editing, and a safer REST API. **It is not published.** It is to come out **first as 3.0.0-beta** (a GitHub pre-release); **3.0.0** follows after the live checks below are done. The version files are bumped to `3.0.0-beta` at release time ([docs/RELEASE.md](docs/RELEASE.md)); the date is set then. "Not checked" below means nobody ran it on a real computer for this release.
+Version 3.0 is a new interface written from scratch, a components manager, a local speech engine as the default, a record screen with a player and editing, and a safer REST API. **It is not published.** It comes out **first as a GitHub pre-release** (tag `v3.0.0`, marked pre-release) so the live checks below can be done on it; the pre-release label is removed once they pass. The version files say `3.0.0`; the date is set at release time ([docs/RELEASE.md](docs/RELEASE.md)). "Not checked" below means nobody ran it on a real computer for this release.
 
 ### Added
 
@@ -602,7 +602,7 @@ Domain spot-check (opening phrase “bulk upload”): Teams / OpenAI / `large-v3
 [1.1.1]: https://github.com/vglu/v2t/releases/tag/v1.1.1
 [1.1.0]: https://github.com/vglu/v2t/releases/tag/v1.1.0
 [1.0.0]: https://github.com/vglu/v2t/releases/tag/v1.0.0
-[3.0.0-beta]: https://github.com/vglu/v2t/releases/tag/v3.0.0-beta
+[3.0.0]: https://github.com/vglu/v2t/releases/tag/v3.0.0
 [2.0.26]: https://github.com/vglu/v2t/releases/tag/v2.0.26
 [2.0.25]: https://github.com/vglu/v2t/releases/tag/v2.0.25
 [2.0.24]: https://github.com/vglu/v2t/releases/tag/v2.0.24
