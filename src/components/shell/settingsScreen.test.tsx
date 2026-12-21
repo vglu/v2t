@@ -299,17 +299,17 @@ describe("what a person sees (QA and personas of card 102)", () => {
     expect(field.querySelector("details")).toHaveTextContent(answer);
   });
 
-  it("keeps one language for the header switcher and the screen", async () => {
+  it("has the language of the interface here, and no switcher in the frame", async () => {
     await openSettings();
-    const header = screen.getByTestId("header-language-switcher") as HTMLSelectElement;
-    expect(header).toHaveAccessibleName("Language");
-    const field = () => within(setting("uiLanguage")).getByRole("combobox");
-    fireEvent.change(field(), { target: { value: "en" } });
+    expect(screen.queryByTestId("header-language-switcher")).toBeNull();
+    const field = within(setting("uiLanguage")).getByRole("combobox");
+    expect(setting("uiLanguage").closest('[data-testid="settings-simple"]')).not.toBeNull();
+    fireEvent.change(field, { target: { value: "en" } });
     await settle();
-    expect(header).toHaveValue("en");
-    fireEvent.change(header, { target: { value: "auto" } });
+    expect(field).toHaveValue("en");
+    fireEvent.change(field, { target: { value: "auto" } });
     await settle();
-    expect(field()).toHaveValue("auto");
+    expect(field).toHaveValue("auto");
   });
 
   it("keeps the warning about the account behind 'More'", async () => {

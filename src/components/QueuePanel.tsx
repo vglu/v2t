@@ -1,6 +1,14 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import type { TFunction } from "i18next";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { useTranslation } from "react-i18next";
 import {
   type Blocker,
@@ -21,7 +29,6 @@ import {
 } from "../lib/jobs";
 import {
   briefFromTranscript,
-  openSessionLog,
   resolveCastboxChannel,
   saveFailedLinks,
   expandMediaPaths,
@@ -70,7 +77,7 @@ import {
   type SkipReport,
 } from "./shell/AddScreen";
 import { processingOf, waitsForConsent } from "./shell/processing";
-import { RecordFeed } from "./shell/RecordFeed";
+import { type FrameNavItem, RecordFeed } from "./shell/RecordFeed";
 import { type RecordPrimary, RecordView } from "./shell/RecordView";
 import type { ComponentsStore } from "../lib/useComponents";
 import { Wave } from "./shell/StatusMark";
@@ -103,6 +110,14 @@ type Props = {
   startRequest?: number;
   /** Whether a record is being worked on: what it uses must not be replaced meanwhile. */
   onBusyChange?: (busy: boolean) => void;
+  /** The frame of the app (card 204): the feed stands in its left column, with the name over it and places under it. */
+  frame?: {
+    host: HTMLElement | null;
+    brand: ReactNode;
+    nav: readonly FrameNavItem[];
+    /** A record or "new" was chosen in the feed. */
+    onChosen: () => void;
+  };
 };
 
 const MAX_LOG = 200;
@@ -219,6 +234,7 @@ export function QueuePanel({
   logLinesRef,
   startRequest = 0,
   onBusyChange,
+  frame,
 }: Props) {
   const { t } = useTranslation("queue");
   const { t: tShell } = useTranslation("shell");
@@ -242,7 +258,6 @@ export function QueuePanel({
   const [gpuFellBack, setGpuFellBack] = useState<ReadonlySet<string>>(new Set());
   /** The row whose Retry could not delete its old files. */
   const [retryError, setRetryError] = useState<QueueItem | null>(null);
-  const [logVisible, setLogVisible] = useState(false);
   useEffect(() => {
     if (logLinesRef) logLinesRef.current = logLines;
   }, [logLines, logLinesRef]);
@@ -1169,18 +1184,6 @@ export function QueuePanel({
     setChoice((current) => (current === item.id ? next : current));
   }
 
-  function copyLog() {
-    void navigator.clipboard.writeText(logLines.join("\n"));
-    appendLog(t("msg.log_copied"));
-  }
-
-  async function openLogFile() {
-    const ok = await openSessionLog();
-    if (!ok) {
-      appendLog(t("msg.session_log_unavailable"));
-    }
-  }
-
   async function revealTranscriptInFolder(path: string) {
     try {
       const { revealItemInDir } = await import("@tauri-apps/plugin-opener");
@@ -1529,6 +1532,7 @@ export function QueuePanel({
   });
 
   const choose = (id: string) => {
+    frame?.onChosen();
     setJobFocus(null);
     setChoice(id);
     setSheetOpen(false);
@@ -1777,6 +1781,9 @@ export function QueuePanel({
         open={sheetOpen}
         onClose={() => setSheetOpen(false)}
         footer={feedFooter}
+        brand={frame?.brand}
+        nav={frame?.nav}
+        host={frame?.host}
       />
 
       <div className="shell-main">
@@ -2219,38 +2226,13 @@ export function QueuePanel({
           ) : null}
         </div>
 
+        {/* The log is read in Help → Diagnostics (card 204); here it is only kept, out of sight. */}
         <div className="log-panel">
-          <div className="log-header">
-            <button
-              type="button"
-              className="log-toggle"
-              aria-expanded={logVisible}
-              aria-controls="queue-log-body"
-              onClick={() => setLogVisible((v) => !v)}
-            >
-              {logVisible ? tShell("processing.details_hide") : tShell("processing.details_show")}
-            </button>
-            {logVisible ? (
-              <div className="log-header-actions">
-                <button type="button" onClick={() => void openLogFile()}>
-                  {t("log.open_file")}
-                </button>
-                <button type="button" onClick={copyLog}>
-                  {t("log.copy")}
-                </button>
-              </div>
-            ) : null}
-          </div>
           <pre
-            className={logVisible ? "log-body" : "log-body sr-only"}
+            className="log-body sr-only"
             id="queue-log-body"
             data-testid="queue-log"
-            // A box that scrolls is reached with the keyboard too.
-            tabIndex={logVisible ? 0 : undefined}
-            // Named for the screen reader; folded, it is out of reach (copy uses the state, not the DOM).
-            role={logVisible ? "region" : undefined}
-            aria-label={logVisible ? t("log.region") : undefined}
-            aria-hidden={logVisible ? undefined : true}
+            aria-hidden="true"
           >
             {visibleLogLines.length === 0 ? t("log.empty") : visibleLogLines.join("\n")}
           </pre>

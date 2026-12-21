@@ -73,6 +73,10 @@
     "revoke_named": "Revoke: {{what}}, {{to}}",
     "failed": "Could not revoke. Try again."
   },
+  "frame": {
+    "nav": "Sections",
+    "components": "Components"
+  },
   "feed": {
     "label": "Records",
     "close": "Close",

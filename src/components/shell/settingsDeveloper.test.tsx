@@ -193,7 +193,7 @@ describe("REST: the token", () => {
     const last = () => saved[saved.length - 1];
     expect(last().apiServer.port).toBe(9999);
     const byField = last().apiServer.bearerToken;
-    fireEvent.change(screen.getByTestId("header-language-switcher"), { target: { value: "de" } });
+    fireEvent.change(within(setting("uiLanguage")).getByRole("combobox"), { target: { value: "de" } });
     await settle();
     expect(last().uiLanguage).toBe("de");
     return [byField, last().apiServer.bearerToken];
@@ -220,12 +220,12 @@ describe("REST: the token", () => {
 });
 
 describe("REST: the state", () => {
-  it("says off, with the version, and neither is in the header", async () => {
+  it("says off, with the version, and neither is in the frame", async () => {
     await openAdvanced();
     expect(screen.getByTestId("rest-status")).toHaveTextContent("Off");
     expect(screen.getByTestId("rest-version")).toHaveTextContent("3.0.0");
     expect(screen.queryByTestId("api-status")).toBeNull();
-    expect(document.querySelector(".app-header")).not.toHaveTextContent("3.0.0");
+    expect(document.querySelector(".app-frame > .side-host")).not.toHaveTextContent("3.0.0");
     expect(calls.map((c) => c.cmd)).not.toContain("api_server_apply");
   });
 

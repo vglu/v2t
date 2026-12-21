@@ -143,7 +143,6 @@ describe("a completed Acquire answer keeps the transcript path", () => {
       });
       expect(argsOf("cancel_queue_job")).toEqual({ jobId: `${item.id}:brief` });
     });
-    await user.click(screen.getByRole("button", { name: /^details/i }));
     expect(await screen.findByText(/Brief: cancelled for brief-retry/)).toBeInTheDocument();
     expect(screen.getByTestId(`job-status-${item.id}`)).toHaveTextContent("done");
     expect(screen.getByRole("button", { name: "Make a summary" })).toBeEnabled();
@@ -179,7 +178,6 @@ describe("a completed Acquire answer keeps the transcript path", () => {
     await screen.findByText("brief-refused");
     openRecord("brief-refused");
     await user.click(screen.getByRole("button", { name: "Make a summary" }));
-    await user.click(screen.getByRole("button", { name: /^details/i }));
 
     await waitFor(() => expect(screen.getByTestId("queue-log")).toHaveTextContent(shown), {
       timeout: WAIT_MS,

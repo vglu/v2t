@@ -73,6 +73,10 @@
     "revoke_named": "Cofnij zgodę: {{what}}, {{to}}",
     "failed": "Nie udało się cofnąć. Spróbuj ponownie."
   },
+  "frame": {
+    "nav": "Sekcje",
+    "components": "Komponenty"
+  },
   "feed": {
     "label": "Nagrania",
     "close": "Zamknij",

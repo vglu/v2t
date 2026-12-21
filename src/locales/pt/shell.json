@@ -73,6 +73,10 @@
     "revoke_named": "Retirar: {{what}}, {{to}}",
     "failed": "Não foi possível retirar. Tente de novo."
   },
+  "frame": {
+    "nav": "Seções",
+    "components": "Componentes"
+  },
   "feed": {
     "label": "Gravações",
     "close": "Fechar",

@@ -12,6 +12,10 @@ export type Screen = {
   before?: (page: Page, settings: AppSettings) => Promise<void>;
   /** Only these skins; the whole matrix when absent. */
   skins?: ReadonlyArray<"paper" | "studio">;
+  /** Only these sizes; the matrix sizes when absent. */
+  sizes?: ReadonlyArray<{ width: number; height: number }>;
+  /** Only these languages; the matrix languages when absent. */
+  languages?: ReadonlyArray<"en" | "ru" | "uk">;
 };
 
 const readyDeps: DependencyReport = {
@@ -219,7 +223,12 @@ const emitDrag = (page: Page, event: string) =>
     emit(name, { paths: ["D:\\a\\one.mp4"], position: { x: 1, y: 1 } });
   }, event);
 
-const openSettings = (page: Page) => page.getByTestId("open-preferences-header").click();
+/** A place of the left column; in a narrow window it is inside the sheet. */
+async function openPlace(page: Page, testId: string) {
+  await showFeed(page);
+  await page.getByTestId(testId).click();
+}
+const openSettings = (page: Page) => openPlace(page, "open-preferences-header");
 
 /** One folding block of the advanced level (card 103), opened and at the top. */
 const settingsGroup = (field: string, over: Partial<AppSettings> = {}): Screen => ({
@@ -1073,7 +1082,7 @@ const stateScreens: Record<string, Screen> = {
 const helpSection = (id: string): Screen => ({
   state: (s) => backend(s),
   open: async (page) => {
-    await page.getByTestId("open-help").click();
+    await openPlace(page, "open-help");
     await page.getByTestId(`help-nav-${id}`).click();
   },
 });
@@ -1209,7 +1218,20 @@ const rawScreens: Record<string, Screen> = {
     state: withRecords,
     open: async (page) => {
       await page.getByTestId("queue-row").first().waitFor({ state: "attached" });
-      await page.locator(".log-toggle").click();
+    },
+  },
+  // Card 204: the frame at the three widths of the plan (≥1100, 760–1099, <760), and the low window.
+  frame: {
+    state: withRecords,
+    languages: ["en"],
+    sizes: [
+      { width: 1280, height: 800 },
+      { width: 900, height: 700 },
+      { width: 800, height: 600 },
+      { width: 375, height: 800 },
+    ],
+    open: async (page) => {
+      await page.getByTestId("queue-row").first().waitFor({ state: "attached" });
     },
   },
   records: {
@@ -1282,7 +1304,7 @@ const rawScreens: Record<string, Screen> = {
   help: {
     state: (s) => backend(s),
     open: async (page) => {
-      await page.getByTestId("open-help").click();
+      await openPlace(page, "open-help");
     },
   },
 };

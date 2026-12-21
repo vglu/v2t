@@ -216,21 +216,11 @@ progress {
 
 .app-root {
   width: 100%;
-  max-width: 1200px;
   min-height: 100vh;
   display: flex;
   flex-direction: column;
   margin: 0 auto;
   padding: var(--space-4) var(--space-5) var(--space-6);
-}
-
-.app-header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  min-height: 44px;
-  margin-bottom: var(--space-4);
 }
 
 .app-brand {
@@ -239,7 +229,7 @@ progress {
   gap: 10px;
 }
 
-.app-header h1 {
+.app-brand h1 {
   margin: 0;
   font: 700 18px/1.2 var(--display);
   letter-spacing: var(--track);
@@ -289,15 +279,6 @@ progress {
   }
 }
 
-/* The actions share the header row with the brand, so they wrap one by one. */
-.app-header-actions {
-  display: contents;
-}
-
-.app-header-actions button {
-  padding-inline: 8px;
-}
-
 .api-server-pip {
   content: "";
   width: 7px;
@@ -309,12 +290,6 @@ progress {
 
 .api-server-pip--on {
   background: var(--ok);
-}
-
-/* The first of the actions: they stand at the end of the header row. */
-select.app-lang-select {
-  width: 84px;
-  margin-left: auto;
 }
 
 /* ───────── notices ───────── */
@@ -3166,7 +3141,6 @@ button.summary-time {
 @media (min-width: 760px) {
   .app-root {
     height: 100vh;
-    padding-bottom: var(--space-3);
   }
 
   .main-workspace {
@@ -3221,12 +3195,8 @@ button.summary-time {
 
 /* A low window (800×600): the main action stays in sight. */
 @media (min-width: 760px) and (max-height: 700px) {
-  .app-header,
   .readiness-compact {
     margin-bottom: var(--space-2);
-  }
-
-  .readiness-compact {
     min-height: 0;
     padding-block: 6px;
   }
@@ -3361,10 +3331,6 @@ button.summary-time {
 @media (max-height: 700px) {
   .app-root {
     padding-top: var(--space-3);
-  }
-
-  .app-header {
-    margin-bottom: var(--space-3);
   }
 
   .queue-intro {
@@ -3551,14 +3517,6 @@ button.summary-time {
   .field.checkbox,
   .log-filter {
     min-height: 44px;
-  }
-
-  select.app-lang-select {
-    flex: none;
-  }
-
-  .app-header-actions button.ghost {
-    flex: 1 1 auto;
   }
 
   /* The feed becomes a sheet from the bottom. */
@@ -3786,11 +3744,6 @@ button.summary-time {
     order: -1;
   }
 
-  /* One way back from the settings: "Back". */
-  .app-header-actions button[aria-current="page"] {
-    display: none;
-  }
-
   /* A name of a section is not broken inside a word at 360px. */
   .help-toc-link {
     padding-inline: var(--space-1);
@@ -3807,12 +3760,8 @@ button.summary-time {
     padding-top: var(--space-2);
   }
 
-  .app-header,
   .readiness-compact {
     margin-bottom: var(--space-2);
-  }
-
-  .readiness-compact {
     min-height: 0;
     padding-block: var(--space-1);
   }
@@ -3868,7 +3817,7 @@ button.summary-time {
   }
 
   /* The way of transcription and the records buttons share one row. */
-  .app-root > .readiness-compact:has(+ .main-workspace[data-view="queue"]) {
+  .app-body > .readiness-compact:has(+ .main-workspace[data-view="queue"]) {
     position: relative;
     z-index: 1;
     align-content: center;
@@ -3879,15 +3828,15 @@ button.summary-time {
     line-height: 1.15;
   }
 
-  .app-root > .readiness-compact:has(+ .main-workspace[data-view="queue"]) .readiness-summary-detail {
+  .app-body > .readiness-compact:has(+ .main-workspace[data-view="queue"]) .readiness-summary-detail {
     font-size: 12px;
   }
 
-  .app-root:has(> .readiness-compact + .main-workspace[data-view="queue"]) .shell-topbar {
+  .app-body:has(> .readiness-compact + .main-workspace[data-view="queue"]) .shell-topbar {
     margin-left: calc(42% + var(--space-2));
   }
 
-  .app-root:has(> .readiness-compact) .shell-topbar button {
+  .app-body:has(> .readiness-compact) .shell-topbar button {
     flex: 1 1 auto;
     padding-inline: var(--space-1);
     font-size: 12.5px;
@@ -3952,18 +3901,6 @@ button.summary-time {
   }
 }
 
-/* One row of header: the name is the window's title already. */
-@media (max-width: 439px) and (max-height: 700px) {
-  .app-header h1 {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip: rect(0, 0, 0, 0);
-    white-space: nowrap;
-  }
-}
-
 /* ───────── settings screen (card 102) ───────── */
 
 /* The queue stays mounted behind it; its windows (a question, a drop) still show. */
@@ -3971,7 +3908,7 @@ button.summary-time {
   display: contents;
 }
 
-.main-workspace[data-view="settings"] > .queue-panel > :not(.modal-scrim):not(.drop-overlay) {
+.main-workspace[data-view="settings"] > .queue-panel > :not(.modal-scrim):not(.drop-overlay):not(.shell-topbar) {
   display: none;
 }
 
@@ -4546,4 +4483,122 @@ summary,
   box-sizing: border-box;
   font: inherit;
   resize: vertical;
+}
+
+/* ───────── the frame: the left column and the screen (card 204) ───────── */
+
+/* No bar over the window. The feed, with the name over it and the places under it, is the left column. */
+.app-frame {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
+}
+
+.app-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* Narrow: the column is a sheet (see .feed above), so its place in the page is empty. */
+.side-host {
+  display: contents;
+}
+
+/* The feed stands in the column of the frame, not in the grid of the queue. */
+.app-body .shell {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.feed .app-brand {
+  padding: var(--space-1) var(--space-2) var(--space-2);
+}
+
+.feed .app-brand h1 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.feed-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--line);
+}
+
+button.feed-nav-item {
+  justify-content: flex-start;
+  min-height: 40px;
+  padding: 6px var(--space-3);
+  border-color: transparent;
+  background: none;
+  color: var(--ink);
+  text-align: left;
+}
+
+button.feed-nav-item:hover:not(:disabled) {
+  background: var(--tint);
+}
+
+button.feed-nav-item[aria-current="page"],
+button.feed-nav-item[aria-current="page"]:hover:not(:disabled) {
+  background: var(--tint);
+  box-shadow: inset 3px 0 0 var(--accent);
+  font-weight: 600;
+}
+
+@media (min-width: 760px) {
+  .app-root {
+    padding: 0;
+  }
+
+  .app-frame {
+    grid-template-columns: 200px minmax(0, 1fr);
+  }
+
+  .side-host {
+    display: block;
+    min-width: 0;
+    min-height: 0;
+    border-right: 1px solid var(--line);
+    background: var(--panel);
+  }
+
+  .side-host > .feed {
+    box-sizing: border-box;
+    height: 100%;
+    border: 0;
+    border-radius: 0;
+    background: none;
+  }
+
+  .app-body {
+    padding: var(--space-4) var(--space-5) var(--space-3);
+  }
+
+  /* The sheet button is for the narrow window only. */
+  .app-body .shell-topbar {
+    display: none;
+  }
+}
+
+@media (min-width: 1100px) {
+  .app-frame {
+    grid-template-columns: 240px minmax(0, 1fr);
+  }
+}
+
+/* Narrow: places are targets of 44px, and the button of the sheet stays over the settings too. */
+@media (max-width: 759px) {
+  button.feed-nav-item {
+    min-height: 44px;
+  }
+
+  .main-workspace[data-view="settings"] > .queue-panel > .shell-topbar {
+    display: flex;
+  }
 }
