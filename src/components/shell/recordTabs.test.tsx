@@ -21,12 +21,23 @@ const result = {
   date: "2026-12-05",
   summary: "The team agreed on the release.",
   purpose: "",
-  decisions: [],
+  decisions: [{ text: "Ship on Friday", time: "00:12:34" }],
   tasks: [],
   openQuestions: [],
   madeBy: { provider: "gemini", model: "m", host: "generativelanguage.googleapis.com" },
   incomplete: { withoutFrames: false, transcriptGaps: false, note: null, missingParts: [] },
 };
+
+const TIMED = [
+  "WEBVTT",
+  "",
+  "00:00:01.000 --> 00:00:04.000",
+  "Hello everyone.",
+  "",
+  "00:12:30.000 --> 00:12:40.000",
+  "We ship on Friday.",
+  "",
+].join("\n");
 
 let stored: QueueItem[] = [];
 let found: unknown = null;
@@ -126,5 +137,18 @@ describe("the tabs of a record", () => {
     expect(screen.queryByRole("alert")).toBeNull();
     // The text is not repeated under the button: it has its own tab.
     expect(screen.queryByTestId("result-text")).toBeNull();
+  });
+
+  it("leads a time mark of the summary to the Text tab and the place in it", async () => {
+    found = { data: DATA, pdf: null, markdown: null, timed: TIMED };
+    await open();
+    fireEvent.click(tab("Summary"));
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "Show in the text: 00:12:34" }));
+    await settle();
+    expect(tab("Text")).toHaveAttribute("aria-selected", "true");
+    const at = within(screen.getByTestId("result-text")).getByText("We ship on Friday.");
+    expect(at).toHaveClass("result-at");
+    expect(at).toHaveFocus();
   });
 });

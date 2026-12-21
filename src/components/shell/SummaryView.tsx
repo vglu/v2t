@@ -2,12 +2,13 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { sendLines, serviceLabel } from "../../lib/addInput";
-import { loadSummary, type SavedSummary } from "../../lib/briefResult";
+import { loadSummary, type SavedSummary, summaryMarkdown } from "../../lib/briefResult";
 import { briefServiceReady, isLocalAddress } from "../../lib/briefService";
 import { nameAndFolder } from "../../lib/transcriptText";
 import type { QueueItem } from "../../types/queue";
 import type { AppSettings } from "../../types/settings";
 import { plainPath } from "../../lib/plainPath";
+import { ActionMenu } from "./ActionMenu";
 import type { Jump } from "./ResultText";
 
 const TICK_MS = 2000;
@@ -18,7 +19,7 @@ export type TranscriptSlot = { main: boolean; jump?: Jump };
 /** What is saved of the summary, for the state in the head of the record. */
 export type SummaryKept = "none" | "incomplete" | "whole";
 
-type Copied = { what: "summary" | "tasks"; ok: boolean; fresh: boolean };
+type Copied = { what: "summary" | "tasks" | "markdown"; ok: boolean; fresh: boolean };
 
 /** What the summary lacks, by the keys of `summary.lacks`. */
 const lacksOf = ({ incomplete }: SavedSummary["result"]) =>
@@ -47,6 +48,8 @@ type Props = {
   showText?: boolean;
   /** Said once the disk has answered. */
   onKept: (kept: SummaryKept) => void;
+  /** Where the text has its own tab: a time mark leads there (card 213). */
+  onShowInText?: (jump: Jump) => void;
 };
 
 export function SummaryView({
@@ -63,6 +66,7 @@ export function SummaryView({
   transcript,
   showText = true,
   onKept,
+  onShowInText,
 }: Props) {
   const { t } = useTranslation("shell");
   const { t: tQueue } = useTranslation("queue");
@@ -156,7 +160,8 @@ export function SummaryView({
     // A failure is known from the record itself, before the disk is asked.
     if (issue === "summaryFailed") return repeat(main);
     if (saved === undefined) return null;
-    if (saved) return repeat(false);
+    // A summary that is kept has its repeat in the "⋯" list of the screen.
+    if (saved) return null;
     return (
       <div className="summary-repeat">
         <button type="button" aria-describedby="summary-repeat-note" onClick={onRepeat}>
@@ -173,14 +178,18 @@ export function SummaryView({
   const time = (value: string | null) => {
     if (!value) return null;
     const timed = saved?.files.timed;
-    return timed ? (
+    // A mark that leads nowhere is plain time, not a link.
+    return timed && (showText || onShowInText) ? (
       <button
         type="button"
         className="summary-time"
         aria-label={t("summary.show_at", { time: value })}
         onClick={() => {
-          setChosen(true);
-          setJump((last) => ({ time: value, timed, seq: (last?.seq ?? 0) + 1 }));
+          const next = { time: value, timed, seq: (jump?.seq ?? 0) + 1 };
+          if (showText) {
+            setChosen(true);
+            setJump(next);
+          } else onShowInText?.(next);
         }}
       >
         {value}
@@ -208,7 +217,7 @@ export function SummaryView({
   );
 
   /** A copy button; the tick shows on the one that was pressed. */
-  const copyButton = (what: Copied["what"], words: string, more: object) => (
+  const copyButton = (what: "summary" | "tasks", words: string, more: object) => (
     <button type="button" onClick={() => copy(what, words)} {...more}>
       {copied?.ok && copied.fresh && copied.what === what ? (
         <>
@@ -221,7 +230,7 @@ export function SummaryView({
     </button>
   );
 
-  /** Who wrote the summary and where the text went for it. */
+  /** Who wrote the summary and where the text went for it: small print at the foot. */
   function madeBy({ madeBy: by, incomplete }: SavedSummary["result"]) {
     if (!by.host) return null;
     const { name } = serviceLabel(by.host);
@@ -240,6 +249,32 @@ export function SummaryView({
     );
   }
 
+  /** The note and the button of a repeat; before it is pressed it is read. */
+  const repeatInMenu = (close: () => void) => (
+    <>
+      <p className="record-note" id="summary-repeat-note" data-testid="summary-repeat-note">
+        {t("summary.again_note")}
+        {service
+          ? ` ${t(item.briefVideo ? "summary.again_sends_frames" : "summary.again_sends", {
+              to: service,
+            })}`
+          : ready
+            ? ` ${t("add.send.summaryStays")}`
+            : ""}
+      </p>
+      <button
+        type="button"
+        aria-describedby="summary-repeat-note"
+        onClick={() => {
+          close();
+          onRepeat();
+        }}
+      >
+        {t("summary.again")}
+      </button>
+    </>
+  );
+
   function summaryOf({ files, result, clipboard, tasks }: SavedSummary) {
     const lacks = lacksOf(result).map((lack) => t(`summary.lacks.${lack}`));
     const { folder } = nameAndFolder(files.data);
@@ -247,18 +282,122 @@ export function SummaryView({
       .filter((file): file is string => Boolean(file))
       .map((file) => nameAndFolder(file).name);
     const held = copied?.ok ? copied.what : null;
+    const canRepeat = !running && issue !== "summaryNotConfigured" && issue !== "summaryFailed";
+    const markdown = () =>
+      summaryMarkdown(result, {
+        short: t("summary.short"),
+        tasks: t("summary.tasks"),
+        decisions: t("summary.decisions"),
+        questions: t("summary.questions"),
+        none: t("summary.none"),
+        who: (who) => t("summary.who", { who: who ?? t("summary.not_stated") }),
+        due: (due) => t("summary.due", { due: due ?? t("summary.not_stated") }),
+      });
     return (
       <div className="summary-result" data-testid="summary-result">
+        {/* The one thing on top that bears on trust: only when the summary is incomplete. */}
+        {lacks.length > 0 ? (
+          <p className="record-note record-partial" data-testid="summary-incomplete">
+            {t("summary.incomplete", { what: lacks.join("; ") })}
+          </p>
+        ) : null}
         <div className="record-actions result-actions">
-          {copyButton("summary", clipboard, {
-            className: main && !issue ? "primary result-copy" : "result-copy",
-            "aria-describedby": "summary-copy-hint",
-          })}
-          {result.tasks.length > 0 ? copyButton("tasks", tasks, {}) : null}
+          <div className="result-copy-split">
+            {copyButton("summary", clipboard, {
+              className: main && !issue ? "primary result-copy" : "result-copy",
+              "aria-describedby": "summary-copy-hint",
+            })}
+            <ActionMenu
+              id="summary-copy-list"
+              className="result-copy-menu"
+              buttonClassName={main && !issue ? "primary result-copy-more" : "result-copy-more"}
+              ariaLabel={t("result.copy_options")}
+              listLabel={t("result.copy_options")}
+              label={<span aria-hidden="true">▾</span>}
+            >
+              {(close) => (
+                <>
+                  {result.tasks.length > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        close();
+                        copy("tasks", tasks);
+                      }}
+                    >
+                      {t("summary.copy_tasks_lines")}
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      close();
+                      copy("markdown", markdown());
+                    }}
+                  >
+                    {t("summary.copy_markdown")}
+                  </button>
+                </>
+              )}
+            </ActionMenu>
+          </div>
+          <ActionMenu
+            id="summary-open-list"
+            listLabel={t("summary.open")}
+            label={
+              <>
+                {t("summary.open")} <span aria-hidden="true">▾</span>
+              </>
+            }
+          >
+            {(close) => (
+              <>
+                {files.pdf ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      close();
+                      onOpenFile(files.pdf!);
+                    }}
+                  >
+                    {t("summary.open_pdf")}
+                  </button>
+                ) : null}
+                {files.markdown ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      close();
+                      onOpenFile(files.markdown!);
+                    }}
+                  >
+                    {t("summary.open_markdown")}
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={() => {
+                    close();
+                    onReveal(files.pdf ?? files.data);
+                  }}
+                >
+                  {tQueue("actions.show_in_folder")}
+                </button>
+              </>
+            )}
+          </ActionMenu>
+          {canRepeat ? (
+            <ActionMenu
+              id="summary-more-list"
+              className="summary-more"
+              ariaLabel={t("summary.actions")}
+              listLabel={t("summary.actions")}
+              label={<span aria-hidden="true">⋯</span>}
+            >
+              {repeatInMenu}
+            </ActionMenu>
+          ) : null}
         </div>
-        <p className="record-note" id="summary-copy-hint">
-          {t(held ? `summary.held_${held}` : "summary.copy_hint")}
-        </p>
         <p
           className={copied && !copied.ok ? "result-copied" : "sr-only"}
           role="status"
@@ -270,19 +409,18 @@ export function SummaryView({
               ? t("result.copied")
               : ""}
         </p>
-        {madeBy(result)}
-        {lacks.length > 0 ? (
-          <p className="record-note record-partial" data-testid="summary-incomplete">
-            {t("summary.incomplete", { what: lacks.join("; ") })}
-          </p>
-        ) : null}
 
         <section>
           <h3>{t("summary.short")}</h3>
           <p>{result.summary || result.purpose || t("summary.none")}</p>
         </section>
         <section>
-          <h3>{t("summary.tasks")}</h3>
+          <div className="summary-heading">
+            <h3>{t("summary.tasks")}</h3>
+            {result.tasks.length > 0
+              ? copyButton("tasks", tasks, { className: "summary-copy-tasks" })
+              : null}
+          </div>
           {result.tasks.length > 0 ? (
             <ul>
               {result.tasks.map((task, i) => (
@@ -302,25 +440,17 @@ export function SummaryView({
         {items(t("summary.decisions"), result.decisions)}
         {items(t("summary.questions"), result.openQuestions)}
 
-        <div className="record-actions summary-files">
-          {files.pdf ? (
-            <button type="button" onClick={() => onOpenFile(files.pdf!)}>
-              {t("summary.open_pdf")}
-            </button>
-          ) : null}
-          {files.markdown ? (
-            <button type="button" onClick={() => onOpenFile(files.markdown!)}>
-              {t("summary.open_markdown")}
-            </button>
-          ) : null}
-          <button type="button" onClick={() => onReveal(files.pdf ?? files.data)}>
-            {tQueue("actions.show_in_folder")}
-          </button>
+        {/* Small print: who wrote it, where the text went, where the files are. */}
+        <div className="summary-foot" data-testid="summary-foot">
+          {madeBy(result)}
+          <p className="record-note" id="summary-copy-hint">
+            {t(held ? `summary.held_${held}` : "summary.copy_hint")}
+          </p>
+          <p className="record-note">
+            {names.length > 0 ? `${t("summary.saved", { files: names.join(", ") })} ` : ""}
+            <span className="record-path">{plainPath(folder)}</span>
+          </p>
         </div>
-        <p className="record-note">
-          {names.length > 0 ? `${t("summary.saved", { files: names.join(", ") })} ` : ""}
-          <span className="record-path">{plainPath(folder)}</span>
-        </p>
       </div>
     );
   }

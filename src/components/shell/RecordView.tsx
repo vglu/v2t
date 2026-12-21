@@ -32,7 +32,7 @@ import { ErrorBlock } from "./ErrorBlock";
 import { keepsWork, partKey, processingOf, waitsForConsent } from "./processing";
 import { ProcessingPanel } from "./ProcessingPanel";
 import { DeleteRecord } from "./DeleteRecord";
-import { ResultText } from "./ResultText";
+import { type Jump, ResultText } from "./ResultText";
 import { StatusMark } from "./StatusMark";
 import { LazyBoundary, SummaryView } from "../../lazyScreens";
 import type { SummaryKept } from "./SummaryView";
@@ -264,6 +264,13 @@ export function RecordView({
   const pick = (next: RecordTab) => {
     rememberTab(item.id, next);
     bump((n) => n + 1);
+  };
+  // A time mark of the summary: the Text tab opens at that place (card 213).
+  const [leadTo, setLeadTo] = useState<{ of: string; jump: Jump }>();
+  const leadJump = leadTo?.of === `${item.id}\n${ready}` ? leadTo.jump : undefined;
+  const showInText = (jump: Jump) => {
+    setLeadTo({ of: `${item.id}\n${ready}`, jump });
+    pick("text");
   };
   // "Done" only when there is a summary to show (card 201: the one phase of a record).
   const told = entryPhase(
@@ -663,6 +670,7 @@ export function RecordView({
                     onOpenFile={onOpenFile}
                     onReveal={onReveal}
                     showText={summaryScreen}
+                    onShowInText={showInText}
                     transcript={(slot) =>
                       tab === "summary" ? text({ ...slot, summary: null, summaryRunning: false }) : null
                     }
@@ -679,7 +687,10 @@ export function RecordView({
                       {tQueue("msg.summary_not_configured", { label: heading })}
                     </p>
                   ) : null}
-                  {text(summaryScreen ? { summary: null, summaryRunning: false } : {})}
+                  {text({
+                    ...(summaryScreen ? { summary: null, summaryRunning: false } : {}),
+                    jump: leadJump,
+                  })}
                 </>
               ) : null
             }

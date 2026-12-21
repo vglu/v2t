@@ -108,12 +108,20 @@ async function open(panelSettings = settings) {
 }
 
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
-const mains = () => screen.getAllByRole("button").filter((b) => b.classList.contains("primary"));
+// The arrow of the split copy button is the same one action: not counted.
+const mains = () =>
+  screen
+    .getAllByRole("button")
+    .filter((b) => b.classList.contains("primary") && !b.classList.contains("result-copy-more"));
 const summary = () => screen.getByTestId("summary-result");
 const headState = () => document.querySelector(".record-head .state-badge")!;
 const feedState = () => screen.getByTestId("job-status-talk");
 const before = (a: Node, b: Node) =>
   Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+/** Opens a menu of the screen by its button, and tells the list. */
+const openMenu = (name: string | RegExp) => {
+  fireEvent.click(button(name));
+};
 
 describe("a summary being written", () => {
   it.each(["Part 2 of 5…", "Choosing moments: part 2 of 5…"])("names the part from %s", (message) => {
@@ -173,6 +181,7 @@ describe("a finished summary record", () => {
 
   it("says where the documents are and who made them", async () => {
     await open();
+    openMenu("Open");
     expect(button("Open PDF")).toBeEnabled();
     expect(button("Open as text (Markdown)")).toBeEnabled();
     expect(summary()).toHaveTextContent("talk.brief.pdf");
@@ -190,7 +199,8 @@ describe("a finished summary record", () => {
       expect.stringContaining("gemini-test"),
     );
     expect(by).toHaveTextContent("The text was sent to Google over the internet.");
-    expect(before(by, within(summary()).getByRole("heading", { name: "In short" }))).toBe(true);
+    // Service lines are small print at the foot, after the last section.
+    expect(before(within(summary()).getByRole("heading", { name: "Open questions" }), by)).toBe(true);
   });
 
   it("shows the summary and the tasks first, the files after", async () => {
@@ -198,7 +208,9 @@ describe("a finished summary record", () => {
     const heading = (name: string) => within(summary()).getByRole("heading", { name });
     expect(before(heading("In short"), heading("Tasks"))).toBe(true);
     expect(before(heading("Tasks"), heading("Decisions"))).toBe(true);
-    expect(before(heading("Open questions"), button("Open PDF"))).toBe(true);
+    // The documents are one menu in the top row; the saved-files line is at the foot.
+    expect(before(button("Open"), heading("In short"))).toBe(true);
+    expect(before(heading("Open questions"), screen.getByTestId("summary-foot"))).toBe(true);
     expect(button("Copy summary")).toHaveAccessibleDescription(
       "Copies the summary, decisions, tasks and questions.",
     );
@@ -290,6 +302,7 @@ describe("a finished summary record", () => {
       { kind: "summary", host: "generativelanguage.googleapis.com", local: false, parts: ["text"] },
     ];
     await open();
+    openMenu("Summary actions");
     const again = button("Make the summary again");
     expect(again).toHaveAccessibleDescription(
       "The sound is not processed again. The text goes to Google once more; the service may be paid.",
@@ -312,6 +325,7 @@ describe("a finished summary record", () => {
     data = result({ withoutFrames: true, transcriptGaps: true, missingParts: ["markdown"] });
     found = { data: DATA, pdf: PDF, markdown: null, timed: TIMED };
     await open();
+    openMenu("Summary actions");
 
     const note = screen.getByTestId("summary-incomplete");
     expect(note).toHaveTextContent("The summary is incomplete");
@@ -323,7 +337,7 @@ describe("a finished summary record", () => {
     expect(summary()).toHaveTextContent("Ship on Friday");
     expect(button("Copy summary")).toBeEnabled();
     expect(screen.getAllByRole("button", { name: /again/i })).toHaveLength(1);
-    expect(screen.queryByRole("button", { name: /Markdown/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Open as text \(Markdown\)/ })).toBeNull();
   });
 
   it("says why a summary did not work, with one repeat button", async () => {
@@ -358,13 +372,14 @@ describe("a finished summary record", () => {
   });
 
   it.each([
-    ["ru", "Скопировать итоги", "не указан", "Скопировать задачи", "Открыть в виде текста (Markdown)"],
-    ["uk", "Скопіювати підсумки", "не вказано", "Скопіювати завдання", "Відкрити у вигляді тексту (Markdown)"],
-  ])("speaks %s", async (language, copy, nobody, tasks, markdown) => {
+    ["ru", "Скопировать итоги", "не указан", "Скопировать задачи", "Открыть в виде текста (Markdown)", "Открыть"],
+    ["uk", "Скопіювати підсумки", "не вказано", "Скопіювати завдання", "Відкрити у вигляді тексту (Markdown)", "Відкрити"],
+  ])("speaks %s", async (language, copy, nobody, tasks, markdown, opens) => {
     await i18n.changeLanguage(language);
     await open();
     expect(button(copy)).toBeEnabled();
     expect(button(tasks)).toBeEnabled();
+    openMenu(opens);
     expect(button(markdown)).toBeEnabled();
     expect(within(summary()).getAllByTestId("summary-task")[1]).toHaveTextContent(nobody);
   });
@@ -392,5 +407,92 @@ describe("a finished summary record", () => {
     // Without a summary the text is shown, so the fold button hides it.
     expect(screen.getByRole("button", { expanded: true, name: /текст/i })).toBeEnabled();
     if (language === "uk") expect(button(fold)).toBeEnabled();
+  });
+});
+
+describe("the summary screen (card 213)", () => {
+  const heading = (name: string) => within(summary()).getByRole("heading", { name });
+
+  it("keeps the order In short, Tasks, Decisions, Open questions", async () => {
+    await open();
+    const names = ["In short", "Tasks", "Decisions", "Open questions"];
+    for (let i = 1; i < names.length; i++) {
+      expect(before(heading(names[i - 1]), heading(names[i]))).toBe(true);
+    }
+  });
+
+  it("copies from a menu: the main part copies all, the list has tasks and Markdown", async () => {
+    await open();
+    openMenu("Copy options");
+    expect(button("Only tasks (one per line)")).toBeEnabled();
+    fireEvent.click(button("Only tasks (one per line)"));
+    await settle();
+    expect(writeText).toHaveBeenLastCalledWith(TASKS);
+    // The list is closed after a choice, and the focus is back on its button.
+    expect(screen.queryByRole("button", { name: "Only tasks (one per line)" })).toBeNull();
+
+    openMenu("Copy options");
+    fireEvent.click(button("Markdown"));
+    await settle();
+    const markdown = writeText.mock.calls[writeText.mock.calls.length - 1][0];
+    expect(markdown).toContain("# Release call");
+    expect(markdown).toContain("## Tasks");
+    expect(markdown).toContain("- Check the installer");
+    expect(markdown).toContain("Anna");
+    expect(markdown).toContain("## Decisions");
+    expect(summary()).toHaveTextContent("On the clipboard: the summary as Markdown text.");
+  });
+
+  it("puts Copy tasks by the Tasks heading and not in the top row", async () => {
+    await open();
+    const section = heading("Tasks").closest("section")!;
+    expect(within(section).getByRole("button", { name: "Copy tasks" })).toBeEnabled();
+    expect(screen.getAllByRole("button", { name: "Copy tasks" })).toHaveLength(1);
+    expect(before(button("Copy summary"), within(section).getByRole("button", { name: "Copy tasks" }))).toBe(true);
+    expect(before(button("Copy summary"), heading("In short"))).toBe(true);
+  });
+
+  it("opens the documents from one menu: PDF, Markdown, folder", async () => {
+    await open();
+    expect(screen.queryByRole("button", { name: "Open PDF" })).toBeNull();
+    expect(button("Open")).toHaveAttribute("aria-expanded", "false");
+    openMenu("Open");
+    expect(button("Open")).toHaveAttribute("aria-expanded", "true");
+    expect(button("Open PDF")).toBeEnabled();
+    expect(button("Open as text (Markdown)")).toBeEnabled();
+    expect(button("Show in folder")).toBeEnabled();
+  });
+
+  it("closes the Open menu with Escape and gives the focus back", async () => {
+    await open();
+    openMenu("Open");
+    fireEvent.keyDown(button("Open PDF"), { key: "Escape" });
+    expect(screen.queryByRole("button", { name: "Open PDF" })).toBeNull();
+    expect(button("Open")).toHaveFocus();
+  });
+
+  it("keeps the service lines at the foot, small, after every section", async () => {
+    await open();
+    const foot = within(summary()).getByTestId("summary-foot");
+    expect(foot).toHaveTextContent("Written by: Google");
+    expect(foot).toHaveTextContent("The text was sent to Google over the internet.");
+    expect(before(heading("Open questions"), foot)).toBe(true);
+    expect(screen.queryByTestId("summary-incomplete")).toBeNull();
+  });
+
+  it("keeps the warning of an incomplete summary on top, a band of its own", async () => {
+    data = result({ withoutFrames: true });
+    await open();
+    const note = screen.getByTestId("summary-incomplete");
+    expect(before(note, heading("In short"))).toBe(true);
+    expect(before(note, button("Copy summary"))).toBe(true);
+    expect(within(screen.getByTestId("summary-foot")).queryByTestId("summary-incomplete")).toBeNull();
+  });
+
+  it("offers the repeat in the Summary actions menu, with the warning before the button", async () => {
+    await open();
+    expect(screen.queryByRole("button", { name: "Make the summary again" })).toBeNull();
+    openMenu("Summary actions");
+    expect(button("Make the summary again")).toBeEnabled();
   });
 });

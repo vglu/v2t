@@ -4707,3 +4707,51 @@ button.feed-nav-item[aria-current="page"]:hover:not(:disabled) {
     min-height: 44px;
   }
 }
+
+/* Summary screen (card 213): the tasks' copy button by its heading, the service lines as small print. */
+.summary-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-1);
+}
+
+.summary-heading h3 {
+  margin: 0;
+}
+
+.summary-result .summary-copy-tasks {
+  min-height: 32px;
+  padding: 0 var(--space-3);
+  font-size: 13px;
+}
+
+.summary-foot {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+}
+
+.summary-foot .summary-cloud {
+  padding-block: 0;
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.summary-foot .record-note {
+  margin: 0;
+}
+
+.summary-more > button {
+  min-width: 44px;
+}
+
+@media (max-width: 759px) {
+  .summary-result .summary-copy-tasks {
+    min-height: 44px;
+  }
+}
