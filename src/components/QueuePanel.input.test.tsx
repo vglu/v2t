@@ -357,12 +357,12 @@ describe("summaries", () => {
     expect(screen.getByTestId("file-summary")).toHaveTextContent("C:\\Out\\call.brief.pdf");
   });
 
-  it("calls the main button Make summary, and the second one Only add", async () => {
+  it("calls the main button Get summary, and the second one Only add", async () => {
     await open({ geminiApiKey: "key" });
     await press(screen.getByRole("radio", { name: "Summary" }));
     type("https://example.com/a");
 
-    expect(getText()).toHaveTextContent("Make summary");
+    expect(getText()).toHaveTextContent("Get summary");
     expect(screen.getByTestId("add-urls")).toHaveTextContent("Only add");
   });
 

@@ -706,7 +706,6 @@
     "cancel": "Anuluj"
   },
   "add": {
-    "tagline": "Połóż tu nagranie, a głos trafi na stronę.",
     "link": "Link do filmu lub nagrania",
     "drop_title": "Upuść tu pliki lub folder",
     "drop_hint": "Działa w dowolnym miejscu okna.",
@@ -777,7 +776,10 @@
       "whisper": "Zainstaluj zamianę na tekst",
       "setup": "Otwórz ustawienia",
       "summary": "Wybierz usługę"
-    }
+    },
+    "start_summary": "Uzyskaj podsumowanie",
+    "start_texts": "Uzyskaj teksty ({{n}})",
+    "start_summaries": "Uzyskaj podsumowania ({{n}})"
   },
   "batch": {
     "texts_one": "Pobierz teksty: {{count}} nagranie",

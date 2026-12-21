@@ -18,22 +18,13 @@
   "profile": {
     "title": "Ustawienia domyślne",
     "save_to": "Zapisz w",
-    "output": "Wynik",
     "change": "Zmień…",
     "chip_vtt": "Zapisz też tekst z czasem (WebVTT, .vtt)",
     "chip_video": "Zapisz też pobrany film (.mp4)",
     "chip_audio": "Zapisz też wydobyty dźwięk",
     "chip_info": "Zapisz też dane nagrania (.info.json): tytuł, adres, daty, kanał…",
-    "chip_brief": "Po zamianie na tekst utwórz podsumowanie w PDF (decyzje, zadania, zrzuty ekranu). Wymaga pliku VTT i usługi podsumowań. Typ zmienisz na FDD w ustawieniach.",
-    "chip_fdd": "Po zamianie na tekst utwórz funkcjonalny dokument projektowy (FDD) w PDF (reguły biznesowe, słownik, wzory, zrzuty ekranu). Wymaga pliku VTT i usługi podsumowań.",
-    "chip_brief_needs_service": "Dokument wymaga usługi — wybierz ją i uzupełnij w Ustawienia → Podsumowanie / FDD",
-    "brief_privacy_local": "Dokument pisze usługa na tym komputerze: tekst i zrzuty ekranu go nie opuszczają.",
-    "brief_privacy_service": "Dokument wyśle Twój tekst i zrzuty ekranu na adres {{address}}. Włącz to tylko, jeśli jest to dopuszczalne dla Twoich treści.",
-    "chip_brief_needs_key": "Dokument wymaga klucza API Gemini — dodaj go w ustawieniach",
-    "brief_privacy_title": "Informacja o prywatności",
-    "brief_privacy_warning": "Dokument wyśle Twój tekst i zrzuty ekranu do Google Gemini (usługi online). Włącz to tylko, jeśli jest to dopuszczalne dla Twoich treści.",
-    "brief_privacy_confirm": "Rozumiem — włącz",
-    "brief_privacy_cancel": "Anuluj"
+    "save_menu": "Co zapisać",
+    "save_txt": "Tekst (.txt) — zawsze"
   },
   "language": {
     "label": "Język filmu",
@@ -79,8 +70,7 @@
     "vtt": "Napisy",
     "video": "Film",
     "audio": "Dźwięk",
-    "info": "Dane",
-    "brief": "Podsumowanie"
+    "info": "Dane"
   },
   "table": {
     "playlist_header_one": "{{title}} ({{count}} film)",

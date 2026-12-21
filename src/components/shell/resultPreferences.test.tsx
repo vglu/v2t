@@ -72,6 +72,8 @@ async function restart() {
 
 const radio = (name: string) => screen.getByRole("radio", { name }) as HTMLInputElement;
 const chip = (id: string) => screen.getByTestId(`output-chip-${id}`);
+/** Card 206: the switches are in the "What to save" menu; it is opened first. */
+const openSaveMenu = () => click(screen.getByRole("button", { name: /What to save/ }));
 const setting = (key: string) => {
   const found = document.querySelector<HTMLElement>(`[data-setting="${key}"]`);
   if (!found) throw new Error(`no field ${key} on the screen`);
@@ -125,6 +127,7 @@ describe("what to save is one object", () => {
   it("a switch of the screen is the same switch in Settings", async () => {
     mockBackend();
     await start();
+    await openSaveMenu();
     await click(chip("video"));
     expect(file.keepDownloadedVideo).toBe(true);
 
@@ -137,8 +140,9 @@ describe("what to save is one object", () => {
   it("a switch of Settings is the same switch on the screen", async () => {
     mockBackend({ keepMediaInfo: true, keepDownloadedAudio: true });
     await start();
-    expect(chip("info")).toHaveAttribute("aria-pressed", "true");
-    expect(chip("audio")).toHaveAttribute("aria-pressed", "true");
-    expect(chip("video")).toHaveAttribute("aria-pressed", "false");
+    await openSaveMenu();
+    expect(chip("info")).toBeChecked();
+    expect(chip("audio")).toBeChecked();
+    expect(chip("video")).not.toBeChecked();
   });
 });

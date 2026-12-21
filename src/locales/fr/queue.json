@@ -18,22 +18,13 @@
   "profile": {
     "title": "Valeurs par défaut",
     "save_to": "Enregistrer dans",
-    "output": "Sortie",
     "change": "Changer…",
     "chip_vtt": "Enregistrer aussi le texte horodaté (WebVTT, .vtt)",
     "chip_video": "Enregistrer aussi la vidéo téléchargée (.mp4)",
     "chip_audio": "Enregistrer aussi le son extrait",
     "chip_info": "Enregistrer aussi les infos de l’enregistrement (.info.json) : titre, adresse, dates, chaîne…",
-    "chip_brief": "Après la conversion en texte, créer un résumé en PDF (décisions, tâches, captures d’écran). Demande un fichier VTT et un service de résumés. Passez le type à FDD dans les réglages.",
-    "chip_fdd": "Après la conversion en texte, créer un document de conception fonctionnelle (FDD) en PDF (règles métier, glossaire, formules, captures d’écran). Demande un fichier VTT et un service de résumés.",
-    "chip_brief_needs_service": "Le document demande un service : choisissez-le et remplissez-le dans Réglages → Résumé / FDD",
-    "brief_privacy_local": "Le document est écrit par un service de cet ordinateur : le texte et les captures n’en sortent pas.",
-    "brief_privacy_service": "Le document enverra votre texte et vos captures d’écran à {{address}}. N’activez cela que si c’est acceptable pour votre contenu.",
-    "chip_brief_needs_key": "Le document demande une clé d’API Gemini : ajoutez-la dans les réglages",
-    "brief_privacy_title": "Avis de confidentialité",
-    "brief_privacy_warning": "Le document enverra votre texte et vos captures d’écran à Google Gemini (un service en ligne). N’activez cela que si c’est acceptable pour votre contenu.",
-    "brief_privacy_confirm": "Compris, activer",
-    "brief_privacy_cancel": "Annuler"
+    "save_menu": "Quoi enregistrer",
+    "save_txt": "Texte (.txt) — toujours"
   },
   "language": {
     "label": "Langue de la vidéo",
@@ -79,8 +70,7 @@
     "vtt": "Sous-titres",
     "video": "Vidéo",
     "audio": "Son",
-    "info": "Infos",
-    "brief": "Résumé"
+    "info": "Infos"
   },
   "table": {
     "playlist_header_one": "{{title}} ({{count}} vidéo)",

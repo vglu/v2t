@@ -4619,3 +4619,33 @@ button.feed-nav-item[aria-current="page"]:hover:not(:disabled) {
     display: flex;
   }
 }
+
+/* ───────── "What to save" menu (card 206) ───────── */
+/* In the flow of the page: a pinned foot never covers the list. */
+.save-menu-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin-top: var(--space-2);
+}
+
+.save-menu-list label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 44px;
+}
+
+/* One width for both words of the main button, so it does not jump between modes. */
+.add-screen [data-testid="start-queue"] {
+  min-width: 11rem;
+  white-space: nowrap;
+}
+
+.batch-profile-fact--formats {
+  align-items: flex-start;
+}
+
+.save-menu-list {
+  gap: 0;
+}

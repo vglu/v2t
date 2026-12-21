@@ -46,11 +46,6 @@ import { plainPath } from "../lib/plainPath";
 import { modeOf, saveChoiceOf, withMode, withSaveChoice } from "../lib/resultPreferences";
 import { SPEECH_LANGUAGE_OPTIONS } from "../lib/speechLanguages";
 import { speechMismatch } from "../lib/speechMismatch";
-import {
-  confirmBriefPrivacy,
-  quickToggleBrief,
-  quickToggleWebVtt,
-} from "../lib/effectiveSettings";
 import { briefServiceReady, isLocalAddress } from "../lib/briefService";
 import { createQueue, recordTitle } from "../lib/queueLifecycle/queue";
 import { holdingOf } from "../lib/queueLifecycle/scheduler";
@@ -76,6 +71,7 @@ import {
   type SkipReport,
 } from "./shell/AddScreen";
 import { processingOf, waitsForConsent } from "./shell/processing";
+import { SaveMenu, type SaveSwitch } from "./shell/SaveMenu";
 import { SetupLine } from "./shell/SetupLine";
 import { setupNeedFrom } from "../lib/setupNeed";
 import { type FrameNavItem, RecordFeed } from "./shell/RecordFeed";
@@ -1329,95 +1325,17 @@ export function QueuePanel({
 
   // What to save is one object, read the same way by Settings (card 202).
   const toSave = saveChoiceOf(settings);
-  // No TXT plaque (owner decision № 26): the text is always saved; Settings says so.
-  const outputFormatChips = [
-    {
-      id: "vtt",
-      label: t("format.vtt"),
-      kind: "vtt" as const,
-      pressed: toSave.vtt,
-      disabled: !onPersistSettings,
-      title: t("profile.chip_vtt"),
-    },
-    {
-      id: "video",
-      label: t("format.video"),
-      kind: "video" as const,
-      pressed: toSave.video,
-      disabled: !onPersistSettings,
-      title: t("profile.chip_video"),
-    },
-    {
-      id: "audio",
-      label: t("format.audio"),
-      kind: "audio" as const,
-      pressed: toSave.audio,
-      disabled: !onPersistSettings,
-      title: t("profile.chip_audio"),
-    },
-    {
-      id: "info",
-      label: t("format.info"),
-      kind: "info" as const,
-      pressed: toSave.info,
-      disabled: !onPersistSettings,
-      title: t("profile.chip_info"),
-    },
-    {
-      id: "brief",
-      label: settings.briefDocMode === "fdd" ? "FDD" : t("format.brief"),
-      kind: "brief" as const,
-      pressed: toSave.brief,
-      disabled: !onPersistSettings || !briefServiceReady(settings),
-      title: !briefServiceReady(settings)
-        ? settings.briefProvider === "gemini"
-          ? t("profile.chip_brief_needs_key")
-          : t("profile.chip_brief_needs_service")
-        : settings.briefDocMode === "fdd"
-          ? t("profile.chip_fdd")
-          : t("profile.chip_brief"),
-    },
-  ];
-
-  const [briefPrivacyPending, setBriefPrivacyPending] = useState(false);
-
-  const toggleOutputChip = useCallback(
-    (id: "vtt" | "video" | "audio" | "info" | "brief") => {
+  // The text is always saved (owner decision № 26); Settings says so.
+  const toggleSaveSwitch = useCallback(
+    (id: SaveSwitch) => {
       if (!onPersistSettings) return;
-      let next: AppSettings = { ...settings };
-      if (id === "vtt") {
-        next = quickToggleWebVtt(settings);
-      } else if (id === "video") {
-        next = withSaveChoice(settings, { video: !toSave.video });
-      } else if (id === "audio") {
-        next = withSaveChoice(settings, { audio: !toSave.audio });
-      } else if (id === "brief") {
-        const toggled = quickToggleBrief(settings);
-        if (!toggled) {
-          // Show privacy warning first — don't enable yet
-          setBriefPrivacyPending(true);
-          return;
-        }
-        next = toggled;
-        setLooseScenario(next.generateBrief ? "summary" : "text");
-      } else {
-        next = withSaveChoice(settings, { info: !toSave.info });
-      }
-      void onPersistSettings(next);
+      const change = { [id]: !toSave[id] };
+      // Without WebVTT there are no speaker labels to put into it.
+      const next = withSaveChoice(settings, change);
+      void onPersistSettings(id === "vtt" && toSave.vtt ? { ...next, labelSpeakers: false } : next);
     },
-    [onPersistSettings, queue, settings, toSave],
+    [onPersistSettings, settings, toSave],
   );
-
-  const handleBriefPrivacyConfirm = useCallback(() => {
-    if (!onPersistSettings) return;
-    setBriefPrivacyPending(false);
-    setLooseScenario("summary");
-    void onPersistSettings(confirmBriefPrivacy(settings));
-  }, [onPersistSettings, queue, settings]);
-
-  const handleBriefPrivacyCancel = useCallback(() => {
-    setBriefPrivacyPending(false);
-  }, []);
 
   const outputFolderLabel = shortOutputFolder(
     settings.outputDir,
@@ -1586,16 +1504,17 @@ export function QueuePanel({
     startSources.length > 0 ? startSources : startListed.map((it) => it.source),
     startSources.length > 0 ? startSummarises : summaryReady && scenario === "summary",
   );
+  // Two words for one record, a number only for a batch.
+  const wordsOf = startSummarises || makesSummary ? "summary" : "text";
   const counted = () =>
-    tShell(startSummarises ? "batch.summaries" : "batch.texts", { count: startCount });
+    tShell(startSummarises ? "add.start_summaries" : "add.start_texts", { n: startCount });
+  const one = () => (wordsOf === "summary" ? tShell("add.start_summary") : t("btn.start"));
   const startLabel =
     !queueRunning && channels > 0 && startCount > 0
-      ? tShell("batch.with_channel", { start: counted() })
+      ? tShell("batch.with_channel", { start: startCount > 1 ? counted() : one() })
       : !queueRunning && startCount > 1
         ? counted()
-        : makesSummary
-          ? tShell("add.make_summary")
-          : t("btn.start");
+        : one();
 
   const mismatch = speechMismatch(startListed);
   const mismatchWarning = mismatch ? (
@@ -1826,7 +1745,6 @@ export function QueuePanel({
           <header className="queue-intro">
             {items.length === 0 ? <Wave /> : null}
             <h2>{title}</h2>
-            <p>{tShell("add.tagline")}</p>
           </header>
 
           {chosenJob ? null : existingNotices}
@@ -1966,55 +1884,9 @@ export function QueuePanel({
                 </strong>
               </div>
               <div className="batch-profile-fact batch-profile-fact--formats">
-                <span>{t("profile.output")}</span>
-                <div
-                  className="format-plaques"
-                  role="group"
-                  aria-label={t("profile.output")}
-                >
-                  {outputFormatChips.map((chip) => (
-                    <button
-                      key={chip.id}
-                      type="button"
-                      className={[
-                        "format-plaque",
-                        `format-plaque--${chip.kind}`,
-                        chip.pressed ? "format-plaque--on" : "format-plaque--off",
-                      ].join(" ")}
-                      aria-pressed={chip.pressed}
-                      disabled={chip.disabled}
-                      title={chip.title}
-                      data-testid={`output-chip-${chip.id}`}
-                      onClick={() =>
-                        toggleOutputChip(chip.id as "vtt" | "video" | "audio" | "info" | "brief")
-                      }
-                    >
-                      {chip.label}
-                    </button>
-                  ))}
-                </div>
+                <SaveMenu choice={toSave} disabled={!onPersistSettings} onToggle={toggleSaveSwitch} />
               </div>
             </div>
-            {briefPrivacyPending && (
-              <div className="brief-privacy-warning" role="alert">
-                <strong>{t("profile.brief_privacy_title")}</strong>
-                <p>
-                  {settings.briefProvider !== "openaiCompatible"
-                    ? t("profile.brief_privacy_warning")
-                    : isLocalAddress(settings.briefBaseUrl)
-                      ? t("profile.brief_privacy_local")
-                      : t("profile.brief_privacy_service", { address: settings.briefBaseUrl })}
-                </p>
-                <div className="brief-privacy-actions">
-                  <button type="button" onClick={handleBriefPrivacyConfirm}>
-                    {t("profile.brief_privacy_confirm")}
-                  </button>
-                  <button type="button" onClick={handleBriefPrivacyCancel}>
-                    {t("profile.brief_privacy_cancel")}
-                  </button>
-                </div>
-              </div>
-            )}
             {onOpenOutputSettings ? (
               <button
                 type="button"

@@ -706,7 +706,6 @@
     "cancel": "Abbrechen"
   },
   "add": {
-    "tagline": "Legen Sie hier eine Aufnahme ab, und die Stimme landet auf der Seite.",
     "link": "Link zu einem Video oder einer Aufnahme",
     "drop_title": "Dateien oder einen Ordner hier ablegen",
     "drop_hint": "Überall im Fenster geht es.",
@@ -777,7 +776,10 @@
       "whisper": "Umwandlung installieren",
       "setup": "Einstellungen öffnen",
       "summary": "Dienst wählen"
-    }
+    },
+    "start_summary": "Zusammenfassung holen",
+    "start_texts": "Texte holen ({{n}})",
+    "start_summaries": "Zusammenfassungen holen ({{n}})"
   },
   "batch": {
     "texts_one": "Texte holen: {{count}} Eintrag",

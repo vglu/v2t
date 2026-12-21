@@ -99,16 +99,16 @@ describe("a start from the add screen", () => {
 describe("1: the button says how many records it takes", () => {
   it("counts on the add screen and on the record screen", async () => {
     await open();
-    expect(startButton()).toHaveTextContent("Get texts: 3 records");
+    expect(startButton()).toHaveTextContent("Get texts (3)");
     openRecord("two");
-    expect(startButton()).toHaveTextContent("Get texts: 3 records");
+    expect(startButton()).toHaveTextContent("Get texts (3)");
   });
 
   it("counts what the run takes: links of the field, not finished records", async () => {
     stored = [record("one"), record("two"), finished("old")];
     await open();
     type("https://example.com/a");
-    expect(startButton()).toHaveTextContent("Get texts: 3 records");
+    expect(startButton()).toHaveTextContent("Get texts (3)");
 
     await click(startButton());
 
@@ -122,7 +122,7 @@ describe("1: the button says how many records it takes", () => {
       record("link", { kind: "url", source: "https://example.com/x" }),
     ];
     await open(local, { ytDlpAvailable: false });
-    expect(startButton()).toHaveTextContent("Get texts: 2 records");
+    expect(startButton()).toHaveTextContent("Get texts (2)");
     await click(startButton());
     expect(started()).toHaveLength(2);
   });
@@ -130,7 +130,7 @@ describe("1: the button says how many records it takes", () => {
   it("names the summaries when the run makes them", async () => {
     stored = [record("one", { scenario: "summary" }), record("two", { scenario: "summary" })];
     await open({ ...summaryOut, generateBrief: true });
-    expect(startButton()).toHaveTextContent("Texts and summaries: 2 records");
+    expect(startButton()).toHaveTextContent("Get summaries (2)");
   });
 
   it("keeps the label of one record", async () => {
@@ -464,15 +464,14 @@ describe("QA of card 138", () => {
     expect(screen.getByTestId("queue-log")).toHaveTextContent(/summary/i);
   });
 
-  it("the banner of the summary chip does not add summaries to the run", async () => {
+  it("the radio switched during a run does not add summaries to the run", async () => {
     const acquire = held();
     stored = [record("one"), record("two")];
     answers({ acquire_media_item: acquire.reply });
     await open(oneByOne, { onPersistSettings: () => {} });
     await click(startButton());
 
-    await click(screen.getByTestId("output-chip-brief"));
-    await press("I understand — enable");
+    await chooseSummary();
     await acquire.release(completed);
 
     expect(started()).toHaveLength(2);
@@ -520,8 +519,9 @@ describe("QA of card 138", () => {
 
   const channel = "https://castbox.fm/channel/id1";
   it.each([
-    [["one", "two"], "Get texts: 2 records + channel episodes"],
-    [["one"], "Get texts: 1 record + channel episodes"],
+    // Card 206: a number only for a batch, so one known record is "Get text".
+    [["one", "two"], "Get texts (2) + channel episodes"],
+    [["one"], "Get text + channel episodes"],
     [[], "Get text"],
   ])("keeps the known number next to a channel link (%j)", async (ids, label) => {
     stored = ids.map((id) => record(id));
