@@ -31,7 +31,6 @@ import {
   type AppSettings,
   type DependencyReport,
   type ModelValidationResult,
-  type UiLanguage,
 } from "./types/settings";
 import "./App.css";
 
@@ -64,19 +63,6 @@ function withApiToken(settings: AppSettings, bearerToken: string): AppSettings {
   return { ...settings, apiServer: { ...settings.apiServer, bearerToken } };
 }
 
-/** Compact header switcher options. No flag emoji: Windows draws them as two small letters. */
-const HEADER_LANG_OPTIONS: ReadonlyArray<{ value: UiLanguage; label: string }> = [
-  { value: "auto", label: "Auto" },
-  { value: "en", label: "EN" },
-  { value: "uk", label: "UK" },
-  { value: "ru", label: "RU" },
-  { value: "de", label: "DE" },
-  { value: "es", label: "ES" },
-  { value: "fr", label: "FR" },
-  { value: "pl", label: "PL" },
-  { value: "pt", label: "PT" },
-];
-
 /** The first thing a run still lacks, or null. */
 function lackOf(deps: DependencyReport | null, settings: AppSettings): Blocker | null {
   if (!deps) return "setup";
@@ -89,10 +75,13 @@ function lackOf(deps: DependencyReport | null, settings: AppSettings): Blocker |
 
 export default function App() {
   const { t } = useTranslation("common");
+  const { t: tShell } = useTranslation("shell");
   const [settings, setSettings] = useState<AppSettings>(defaultAppSettings);
   const [deps, setDeps] = useState<DependencyReport | null>(null);
   const [settingsHydrated, setSettingsHydrated] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  /** The left column of the frame, where the feed of records stands (card 204). */
+  const [sideHost, setSideHost] = useState<HTMLDivElement | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [documentsPath, setDocumentsPath] = useState<string | null>(null);
   const [appVersion, setAppVersion] = useState<string | null>(null);
@@ -346,7 +335,7 @@ export default function App() {
 
   // Bridge `settings.uiLanguage` → i18next. Runs after settings hydrate
   // (so the very first render already uses the persisted language) and on
-  // any subsequent change from either switcher.
+  // any subsequent change from the settings screen.
   useEffect(() => {
     if (!settingsHydrated && loadError === null) return;
     const lang = settings.uiLanguage;
@@ -363,16 +352,6 @@ export default function App() {
     if (!settingsHydrated) return;
     return applyAppearance(settings.uiTheme, settings.uiSkin);
   }, [settingsHydrated, settings.uiTheme, settings.uiSkin]);
-
-  // Persist immediately when language changes — both switchers (header +
-  // Settings) call this. Language is a meta-setting, sticky-on-click feels
-  // right; user shouldn't have to press the Settings panel's Save button.
-  const handleLanguageChange = useCallback(
-    async (next: UiLanguage) => {
-      await persistSettings({ ...settingsRef.current, uiLanguage: next });
-    },
-    [],
-  );
 
   function saveToast(ok: boolean): string {
     if (ok) return t("toast.saved");
@@ -441,53 +420,49 @@ export default function App() {
     return () => clearTimeout(timer);
   }, []);
 
+  const frame = {
+    host: sideHost,
+    brand: (
+      <div className="app-brand">
+        <span className="brand-wave" aria-hidden>
+          <i /><i /><i /><i /><i />
+        </span>
+        <h1>Video to Text</h1>
+      </div>
+    ),
+    nav: [
+      {
+        key: "components",
+        label: tShell("frame.components"),
+        testId: "open-components",
+        current: view === "settings" && componentsShown,
+        onClick: () => focusSetting("components"),
+      },
+      {
+        key: "settings",
+        label: t("preferences.open"),
+        testId: "open-preferences-header",
+        current: view === "settings" && !componentsShown,
+        buttonRef: prefsButton,
+        onClick: () => openSettings(),
+      },
+      {
+        key: "help",
+        label: t("header.help_label"),
+        testId: "open-help",
+        current: helpOpen,
+        onClick: () => openHelp(),
+      },
+    ],
+    // Choosing a record, or a new one, leaves the settings behind.
+    onChosen: () => setView("queue"),
+  };
+
   return (
     <div className="app-root">
-      <header className="app-header">
-        <div className="app-brand">
-          <span className="brand-wave" aria-hidden>
-            <i /><i /><i /><i /><i />
-          </span>
-          <h1>Video to Text</h1>
-        </div>
-        <div className="app-header-actions">
-          <select
-            className="app-lang-select"
-            data-testid="header-language-switcher"
-            aria-label={t("header.lang_aria")}
-            title={t("header.lang_aria")}
-            value={settings.uiLanguage}
-            onChange={(e) => void handleLanguageChange(e.target.value as UiLanguage)}
-          >
-            {HEADER_LANG_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
-          <button
-            type="button"
-            className="ghost"
-            ref={prefsButton}
-            data-testid="open-preferences-header"
-            aria-current={view === "settings" ? "page" : undefined}
-            onClick={() => openSettings()}
-          >
-            {t("preferences.open")}
-          </button>
-          <button
-            type="button"
-            className="ghost"
-            data-testid="open-help"
-            onClick={() => openHelp()}
-            title={t("header.help_title")}
-            aria-label={t("header.help_aria")}
-          >
-            {t("header.help_label")}
-          </button>
-        </div>
-      </header>
-
+      <div className="app-frame">
+        <div className="side-host" ref={setSideHost} />
+        <div className="app-body">
       {loadError !== null ? (
         <SettingsLoadError
           details={loadError}
@@ -576,8 +551,11 @@ export default function App() {
               .then(() => focusSetting("apiKey"))
           }
           onPersistSettings={persistSettings}
+          frame={frame}
         />
       </main>
+        </div>
+      </div>
 
       <HeldCloseNotice />
 
@@ -588,6 +566,7 @@ export default function App() {
             onClose={() => setHelpOpen(false)}
             onOpenPreferences={openSettings}
             onOpenSetting={focusSetting}
+            logLines={() => logLinesRef.current}
           />
         </LazyBoundary>
       ) : null}

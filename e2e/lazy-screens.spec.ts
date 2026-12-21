@@ -38,7 +38,8 @@ test("help opens as a dialog with the focus on Close, and gives it back", async 
 
 test("switching the language loads its catalog, help included", async ({ page }) => {
   await page.goto("/");
-  await page.getByTestId("header-language-switcher").selectOption("ru");
+  await page.getByTestId("open-preferences-header").click();
+  await page.locator('[data-setting="uiLanguage"] select').selectOption("ru");
   await expect(page.getByTestId("open-preferences-header")).toHaveText("Настройки");
   await expect(page.locator("html")).toHaveAttribute("lang", "ru");
   await page.getByTestId("open-help").click();

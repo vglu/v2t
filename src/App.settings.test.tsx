@@ -89,8 +89,14 @@ async function tick(key: string) {
   await click(within(field).getByRole("checkbox"));
 }
 
+/** The language of the interface is chosen on the settings screen (card 204: it left the header). */
 async function switchLanguage(value: string) {
-  fireEvent.change(screen.getByTestId("header-language-switcher"), { target: { value } });
+  let field = document.querySelector<HTMLElement>('[data-setting="uiLanguage"]');
+  if (!field) {
+    await click(screen.getByTestId("open-preferences-header"));
+    field = document.querySelector<HTMLElement>('[data-setting="uiLanguage"]');
+  }
+  fireEvent.change(within(field!).getByRole("combobox"), { target: { value } });
   await settle();
 }
 
@@ -313,7 +319,8 @@ describe("a new installation: the results folder falls back to Documents (open q
     mockBackend(stored({ outputDir: null, onboardingCompleted: false }));
     render(<App />);
     await settle();
-    await switchLanguage("en");
+    // A whole-file save (the remembered mode); the language field writes only its own key.
+    await click(screen.getByRole("radio", { name: "Summary" }));
     expect(lastSaved()).toMatchObject({ outputDir: "C:\\Docs", onboardingCompleted: false });
   });
 

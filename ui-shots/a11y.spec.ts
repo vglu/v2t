@@ -133,16 +133,19 @@ test("probe: a 3:1 hint low on a long screen is caught (union of scroll position
   expect(found.join("\n")).toContain("color-contrast");
 });
 
-test("log: a long log is a named region that Tab reaches and axe finds focusable", async ({ page }) => {
+test("log: a long log (Help, Diagnostics) is a named region that Tab reaches and axe finds focusable", async ({ page }) => {
   test.setTimeout(90_000);
   await open(page, "home", looks[0], sizes[0]);
-  await page.locator(".log-toggle").click();
+  if (await page.getByTestId("open-records").isVisible()) await page.getByTestId("open-records").click();
+  await page.getByTestId("open-help").click();
+  await page.locator("#help-diagnostics summary").click();
   await page.evaluate(() => {
-    const log = document.querySelector("#queue-log-body")!;
+    const log = document.querySelector("#help-diagnostics .log-body")!;
+    log.id = "help-log-body";
     log.textContent = Array.from({ length: 60 }, (_, i) => `line ${i}`).join("\n");
   });
   const box = await page.evaluate(() => {
-    const log = document.querySelector("#queue-log-body")!;
+    const log = document.querySelector("#help-log-body")!;
     return { scroll: log.scrollHeight, client: log.clientHeight, role: log.getAttribute("role"), name: log.getAttribute("aria-label") };
   });
   expect(box.scroll).toBeGreaterThan(180);
@@ -153,7 +156,7 @@ test("log: a long log is a named region that Tab reaches and axe finds focusable
   let reached = false;
   for (let i = 0; i < 60 && !reached; i++) {
     await page.keyboard.press("Tab");
-    reached = await page.evaluate(() => document.activeElement?.id === "queue-log-body");
+    reached = await page.evaluate(() => document.activeElement?.id === "help-log-body");
   }
   expect(reached, "Tab reaches the log").toBe(true);
 });

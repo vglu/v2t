@@ -24,7 +24,7 @@ type Language = (typeof matrix.languages)[number] | (typeof otherLanguages)[numb
 const combos: Array<{ name: string; language: Language; theme: "light" | "dark"; skin: "paper" | "studio" }> = [];
 for (const name of names) {
   for (const skin of screens[name].skins ?? matrix.skins) {
-    for (const language of matrix.languages) {
+    for (const language of screens[name].languages ?? matrix.languages) {
       for (const theme of matrix.themes) combos.push({ name, language, theme, skin });
     }
   }
@@ -34,7 +34,7 @@ for (const name of names) {
 }
 
 for (const { name, language, theme, skin } of combos) {
-        for (const size of matrix.sizes) {
+        for (const size of screens[name].sizes ?? matrix.sizes) {
           const shot = `${name}--${language}--${theme}-${skin}--${size.width}x${size.height}`;
           test(shot, async ({ page }) => {
             const screen = screens[name];

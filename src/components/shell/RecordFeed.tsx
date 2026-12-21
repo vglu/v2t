@@ -2,12 +2,14 @@ import {
   type KeyboardEvent,
   memo,
   type ReactNode,
+  type Ref,
   useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { feedEntries, subtaskTally, type Tally, tally } from "../../lib/jobs";
 import { recordTitle } from "../../lib/queueLifecycle/queue";
@@ -119,6 +121,17 @@ const FeedItem = memo(function FeedItem({ item, current, percent, onSelect }: It
   );
 });
 
+/** One of the places at the foot of the left column: Components, Settings, Help. */
+export type FrameNavItem = {
+  key: string;
+  label: string;
+  testId: string;
+  onClick: () => void;
+  /** The screen it opened is on show. */
+  current?: boolean;
+  buttonRef?: Ref<HTMLButtonElement>;
+};
+
 type Props = {
   items: readonly QueueItem[];
   selectedId: string | null;
@@ -131,6 +144,12 @@ type Props = {
   open: boolean;
   onClose: () => void;
   footer?: ReactNode;
+  /** The name of the app, over the feed (the frame of the app, card 204). */
+  brand?: ReactNode;
+  /** Places at the foot of the column, under the feed. */
+  nav?: readonly FrameNavItem[];
+  /** The column of the frame the feed stands in; without it the feed stays where it is rendered. */
+  host?: HTMLElement | null;
 };
 
 /** Below this width the feed is a sheet over the screen (same as the CSS breakpoint). */
@@ -161,6 +180,9 @@ export function RecordFeed({
   open,
   onClose,
   footer,
+  brand,
+  nav,
+  host,
 }: Props) {
   const { t } = useTranslation("shell");
   const sheet = useRef<HTMLElement>(null);
@@ -207,7 +229,7 @@ export function RecordFeed({
     if (!modal) onSelect(next.key);
   }
 
-  return (
+  const column = (
     <>
       {open ? <div className="sheet-scrim" data-testid="sheet-scrim" onClick={onClose} /> : null}
       <aside
@@ -219,6 +241,7 @@ export function RecordFeed({
         aria-modal={modal ? "true" : undefined}
         onKeyDown={onKeyDown}
       >
+        {brand}
         <div className="feed-top">
           {items.length === 0 ? null : (
             <button ref={newButton} type="button" className="feed-new" onClick={onNew}>
@@ -265,7 +288,29 @@ export function RecordFeed({
         )}
         <p className="feed-hint">{t("feed.hint")}</p>
         {footer ? <div className="feed-footer">{footer}</div> : null}
+        {nav?.length ? (
+          <nav className="feed-nav" aria-label={t("frame.nav")}>
+            {nav.map((place) => (
+              <button
+                key={place.key}
+                ref={place.buttonRef}
+                type="button"
+                className="feed-nav-item"
+                data-testid={place.testId}
+                aria-current={place.current ? "page" : undefined}
+                onClick={() => {
+                  // A sheet over the screen goes away before the screen it asked for appears.
+                  if (open) onClose();
+                  place.onClick();
+                }}
+              >
+                {place.label}
+              </button>
+            ))}
+          </nav>
+        ) : null}
       </aside>
     </>
   );
+  return host ? createPortal(column, host) : column;
 }

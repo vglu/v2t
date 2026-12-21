@@ -73,6 +73,10 @@
     "revoke_named": "Widerrufen: {{what}}, {{to}}",
     "failed": "Der Widerruf ist fehlgeschlagen. Versuchen Sie es erneut."
   },
+  "frame": {
+    "nav": "Bereiche",
+    "components": "Komponenten"
+  },
   "feed": {
     "label": "Aufnahmen",
     "close": "Schließen",

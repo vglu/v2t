@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { HELP_SECTIONS, type HelpBlock, type HelpSectionId } from "../lib/helpContent";
 import { SETTINGS_CATALOG } from "../lib/settingsCatalog";
 import type { SettingKey } from "../lib/settingsFocus";
+import { LogSettings } from "./shell/LogSettings";
 
 type Props = {
   open: boolean;
@@ -10,6 +11,8 @@ type Props = {
   onOpenPreferences?: () => void;
   /** Shows one field of the settings screen. */
   onOpenSetting?: (key: SettingKey) => void;
+  /** The lines of the log, for Diagnostics. */
+  logLines?: () => string[];
 };
 
 /** Keys of the help are data (`helpContent`), so they are not literals here. */
@@ -22,6 +25,7 @@ export function HelpSheet({
   onClose,
   onOpenPreferences,
   onOpenSetting,
+  logLines,
 }: Props) {
   const { t: help } = useTranslation("help");
   const { t: all } = useTranslation(["settings", "shell"]);
@@ -215,6 +219,11 @@ export function HelpSheet({
                 {blocks.map(block)}
               </section>
             ))}
+            {logLines ? (
+              <div className="help-article" id="help-diagnostics">
+                <LogSettings lines={logLines} testId="help-diagnostics-log" showText />
+              </div>
+            ) : null}
           </div>
         </div>
       </div>
