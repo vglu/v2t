@@ -2061,25 +2061,23 @@ export function QueuePanel({
           ) : null}
           {barButton}
 
+          {/* The three stops stay in sight, only grouped (card 209, decision 4). */}
           {queueRunning ? (
-            <details className="stop-more">
-              <summary>{tShell("processing.more")}</summary>
-              <div>
-                <button type="button" data-testid="stop-all" onClick={() => stop("all")}>
-                  {t("btn.stop_all")}
-                </button>
-                <button type="button" data-testid="stop-downloads" onClick={() => stop("downloads")}>
-                  {t("btn.stop_downloads")}
-                </button>
-                <button
-                  type="button"
-                  data-testid="stop-transcription"
-                  onClick={() => stop("transcription")}
-                >
-                  {t("btn.stop_transcription")}
-                </button>
-              </div>
-            </details>
+            <div className="stop-group" role="group" aria-label={tShell("processing.stop_group")}>
+              <button type="button" data-testid="stop-all" onClick={() => stop("all")}>
+                {t("btn.stop_all")}
+              </button>
+              <button type="button" data-testid="stop-downloads" onClick={() => stop("downloads")}>
+                {t("btn.stop_downloads")}
+              </button>
+              <button
+                type="button"
+                data-testid="stop-transcription"
+                onClick={() => stop("transcription")}
+              >
+                {t("btn.stop_transcription")}
+              </button>
+            </div>
           ) : null}
         </div>
 

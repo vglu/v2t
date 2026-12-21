@@ -2502,18 +2502,39 @@ button.feed-item:focus-visible {
   color: var(--warn);
 }
 
-.stop-more > summary {
-  min-height: 44px;
-  align-content: center;
-  padding: var(--space-1) var(--space-2);
-  cursor: pointer;
-}
-
-.stop-more > div {
+.stop-group {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
-  padding-top: var(--space-2);
+}
+
+.work-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-2);
+  padding: 0;
+  list-style: none;
+}
+
+.work-steps li {
+  display: flex;
+  gap: var(--space-1);
+  align-items: baseline;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-s);
+  color: var(--muted);
+}
+
+.work-steps li[data-state="done"]::before {
+  content: "✓";
+}
+
+.work-steps li[data-state="current"] {
+  border-width: 2px;
+  color: inherit;
+  font-weight: 600;
 }
 
 .record-problem {

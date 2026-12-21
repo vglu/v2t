@@ -115,7 +115,8 @@
     "text_only": "texto pronto, sem resumo",
     "waits_consent": "texto pronto, o resumo espera permissão",
     "incomplete": "resumo incompleto",
-    "no_speech": "nenhuma voz encontrada"
+    "no_speech": "nenhuma voz encontrada",
+    "attention": "Precisa de atenção"
   },
   "errors": {
     "kept": {
@@ -664,6 +665,10 @@
     "part_of_recording": "parte {{n}} de {{total}} da gravação",
     "working": "Trabalho em andamento",
     "stop": "Parar",
+    "steps": {"download": "Download", "transcribe": "Conversão em texto", "summary": "Resumo"},
+    "steps_aria": "Etapas do trabalho",
+    "keep_open": "Você pode deixar a janela aberta e fazer outra coisa. Não a feche: o trabalho será interrompido.",
+    "stop_group": "Parar",
     "stop_keeps": "Você pode continuar a qualquer momento: o que já foi processado é mantido.",
     "stop_restarts": "Se você parar agora, o download começará do início.",
     "stop_restarts_file": "Se você parar agora, esta gravação começará do início.",
