@@ -3,6 +3,7 @@ import type { SummaryReason } from "../types/queue";
 import { paragraphs } from "./transcriptText";
 
 export type BriefResult = {
+  title?: string;
   summary: string;
   purpose: string;
   decisions: Array<{ text: string; time: string | null }>;
@@ -54,6 +55,35 @@ export async function loadSummary(transcriptPath: string): Promise<SavedSummary 
   } catch {
     return null;
   }
+}
+
+/** The words of the section names and the task line, in the language of the screen. */
+export type MarkdownWords = {
+  short: string;
+  tasks: string;
+  decisions: string;
+  questions: string;
+  none: string;
+  who: (who: string | null) => string;
+  due: (due: string | null) => string;
+};
+
+/** The summary as Markdown text, for the clipboard (card 213). */
+export function summaryMarkdown(result: BriefResult, w: MarkdownWords): string {
+  const timed = (text: string, time: string | null) => (time ? `${text} (${time})` : text);
+  const list = (lines: string[]) => (lines.length > 0 ? lines.map((l) => `- ${l}`).join("\n") : w.none);
+  const parts = [
+    result.title ? `# ${result.title}` : "",
+    `## ${w.short}\n\n${result.summary || result.purpose || w.none}`,
+    `## ${w.tasks}\n\n${list(
+      result.tasks.map((task) =>
+        timed(`${task.description} — ${w.who(task.assignee)}; ${w.due(task.deadline)}`, task.time),
+      ),
+    )}`,
+    `## ${w.decisions}\n\n${list(result.decisions.map((d) => timed(d.text, d.time)))}`,
+    `## ${w.questions}\n\n${list(result.openQuestions.map((q) => timed(q.text, q.time)))}`,
+  ];
+  return `${parts.filter(Boolean).join("\n\n")}\n`;
 }
 
 const REASONS: Array<[SummaryReason, RegExp]> = [
