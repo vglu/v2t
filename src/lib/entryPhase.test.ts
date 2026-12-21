@@ -1,5 +1,6 @@
 /** Card 201: one phase of a record, whoever asks. */
 import { describe, expect, it } from "vitest";
+import { shownStatus } from "../components/shell/processing";
 import { entryPhase, summaryStateOf, type EntryPhaseName, type SummaryState } from "./entryPhase";
 import type { QueueItem, StageStatus } from "../types/queue";
 
@@ -112,5 +113,46 @@ describe("summaryStateOf", () => {
     expect(summaryStateOf(sum(), { kept: "none" })).toBe("failed");
     expect(summaryStateOf(sum({ summaryIssue: "summaryFailed", summaryReason: "consent" }), { kept: "none" })).toBe("consent");
     expect(summaryStateOf(sum(), { running: true, kept: "whole" })).toBe("working");
+  });
+});
+
+describe("card 201 boundary", () => {
+  it("a summary record without a transcript path and a failed summary is text only, not done", () => {
+    const r = item("done", "done", {
+      scenario: "summary",
+      summaryIssue: "summaryNotConfigured",
+      transcriptPath: null,
+    });
+    const result = entryPhase(r, summaryStateOf(r));
+    expect(result.phase).toBe("done");
+    expect(result.summary).toBe("failed");
+    expect(result.shown).toBe("text_only");
+    expect(result.shown).not.toBe("done");
+  });
+
+  it("the feed path and the record path say the same word for the same inputs", () => {
+    const items = [
+      item("pending", "pending"),
+      item("done", "pending"),
+      item("running", "pending"),
+      item("done", "error"),
+      item("done", "cancelled"),
+      item("done", "done"),
+      item("done", "done", { noSpeech: true }),
+      item("done", "done", { scenario: "summary" }),
+      item("done", "done", { scenario: "summary", summaryIssue: "summaryNotConfigured" }),
+      item("done", "done", {
+        scenario: "summary",
+        summaryIssue: "summaryFailed",
+        summaryReason: "consent",
+      }),
+    ];
+    for (const r of items) {
+      expect(shownStatus(r)).toBe(entryPhase(r, summaryStateOf(r)).shown);
+    }
+    // Different words come only from different inputs (the live state of an open record).
+    const s = item("done", "done", { scenario: "summary" });
+    expect(shownStatus(s)).toBe("done");
+    expect(entryPhase(s, summaryStateOf(s, { kept: "incomplete" })).shown).toBe("incomplete");
   });
 });

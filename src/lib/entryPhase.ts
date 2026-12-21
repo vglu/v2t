@@ -70,6 +70,11 @@ const SUMMARY_SHOWN: Record<SummaryState, ShownStatus> = {
   consent: "waits_consent",
 };
 
+/**
+ * One phase for a record. The logic is shared by every screen; the inputs may differ:
+ * the open record adds the live summary state (running, kept on disk), the feed does not
+ * (card 208 decides how the feed shows it).
+ */
 export function entryPhase(item: QueueItem, summary: SummaryState): EntryPhase {
   const status = itemStatus(item);
   switch (status) {

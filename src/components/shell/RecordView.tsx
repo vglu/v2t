@@ -186,7 +186,7 @@ export function RecordView({
       ? item.transcriptPath?.trim()
       : undefined;
   // A finished run that heard no words is not a success.
-  const silent = status === "done" && Boolean(item.noSpeech);
+  const silent = entryPhase(item, "none").phase === "no_speech";
   // The text is ready: it is what the screen shows.
   const ready = transcribe.status === "done" && !silent ? result : undefined;
   const failed = acquire.status === "error" ? acquire : transcribe;

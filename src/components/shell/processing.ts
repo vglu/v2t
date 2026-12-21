@@ -4,7 +4,12 @@ import type { JobProgressSnapshot, QueueItem } from "../../types/queue";
 
 export { type ShownStatus, waitsForConsent } from "../../lib/entryPhase";
 
-/** The state of a record as it is told, from what the record itself stores (card 201). */
+/**
+ * The state of a record as it is told, from what the record itself stores (card 201).
+ * Boundary: the feed and the job screen deliberately take the summary state from the
+ * record's fields only (no `known`). The live state (running, incomplete on disk) is
+ * known only to an open record; full parity of the feed is card 208.
+ */
 export const shownStatus = (item: QueueItem): ShownStatus =>
   entryPhase(item, summaryStateOf(item)).shown;
 
