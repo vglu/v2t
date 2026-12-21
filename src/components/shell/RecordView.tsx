@@ -9,6 +9,10 @@ import {
   redactSecrets,
 } from "../../lib/errorCatalog";
 import { entryPhase, summaryStateOf } from "../../lib/entryPhase";
+import { loadSummary } from "../../lib/briefResult";
+import { briefServiceReady } from "../../lib/briefService";
+import { openTab, rememberTab, type RecordTab, summaryTabShown } from "../../lib/recordTabs";
+import { RecordTabs } from "./RecordTabs";
 import { componentFix } from "../../lib/componentFix";
 import { isProbablyWindows } from "../../lib/platform";
 import { plainPath } from "../../lib/plainPath";
@@ -234,6 +238,33 @@ export function RecordView({
     [item.id, ready],
   );
   const kept = found?.of === `${item.id}\n${ready}` ? found.kept : undefined;
+  // A text record may have got a summary later: its tab is then kept, service or none.
+  const [madeLater, setMadeLater] = useState<string>();
+  useEffect(() => {
+    if (!ready || summaryScreen || briefServiceReady(settings)) return;
+    let current = true;
+    void loadSummary(ready).then((saved) => {
+      if (current) setMadeLater(saved ? `${item.id}\n${ready}` : undefined);
+    });
+    return () => {
+      current = false;
+    };
+  }, [ready, summaryScreen, settings, item.id, briefRunning]);
+  const hasSummary = kept === "whole" || kept === "incomplete" || madeLater === `${item.id}\n${ready}`;
+  const tabsShown =
+    Boolean(ready) &&
+    summaryTabShown({
+      scenario: item.scenario,
+      hasSummary,
+      serviceReady: briefServiceReady(settings),
+    });
+  // Memory of the session: a choice is kept per record; a re-render asks it again.
+  const [, bump] = useState(0);
+  const tab: RecordTab = openTab(item, tabsShown);
+  const pick = (next: RecordTab) => {
+    rememberTab(item.id, next);
+    bump((n) => n + 1);
+  };
   // "Done" only when there is a summary to show (card 201: the one phase of a record).
   const told = entryPhase(
     item,
@@ -610,25 +641,49 @@ export function RecordView({
             {t(waitsForConsent(item) ? "processing.summary_waits" : "processing.summary_failed")}
           </p>
         ) : null}
-        {summaryScreen ? (
-          <LazyBoundary>
-            <SummaryView
-              // Another transcript is another summary.
-              key={ready}
-              item={item}
-              path={ready!}
-              settings={settings}
-              main={primary === "open"}
-              running={briefRunning}
-              onStop={onCancelBrief}
-              onRepeat={onBrief}
-              onSetUp={onSetUpSummary}
-              onOpenFile={onOpenFile}
-              onReveal={onReveal}
-              transcript={(slot) => text({ ...slot, summary: null, summaryRunning: false })}
-              onKept={onKept}
-            />
-          </LazyBoundary>
+        {tabsShown ? (
+          <RecordTabs
+            active={tab}
+            onPick={pick}
+            summary={
+              // A summary record keeps its screen mounted: the head asks it what is kept.
+              tab === "summary" || summaryScreen ? (
+                <LazyBoundary>
+                  <SummaryView
+                    // Another transcript is another summary.
+                    key={ready}
+                    item={item}
+                    path={ready!}
+                    settings={settings}
+                    main={primary === "open" && tab === "summary"}
+                    running={briefRunning}
+                    onStop={onCancelBrief}
+                    onRepeat={onBrief}
+                    onSetUp={onSetUpSummary}
+                    onOpenFile={onOpenFile}
+                    onReveal={onReveal}
+                    showText={summaryScreen}
+                    transcript={(slot) =>
+                      tab === "summary" ? text({ ...slot, summary: null, summaryRunning: false }) : null
+                    }
+                    onKept={onKept}
+                  />
+                </LazyBoundary>
+              ) : null
+            }
+            text={
+              tab === "text" ? (
+                <>
+                  {item.summaryIssue === "summaryNotConfigured" ? (
+                    <p className="record-note" role="status">
+                      {tQueue("msg.summary_not_configured", { label: heading })}
+                    </p>
+                  ) : null}
+                  {text(summaryScreen ? { summary: null, summaryRunning: false } : {})}
+                </>
+              ) : null
+            }
+          />
         ) : ready ? (
           <>
             {item.summaryIssue === "summaryNotConfigured" ? (
