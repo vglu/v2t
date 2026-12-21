@@ -33,8 +33,8 @@
     "check_ok": "The service answers.",
     "mode_label": "Document type",
     "mode_fdd": "FDD — Functional Design Document",
-    "mode_brief": "Brief — meeting decisions & actions (default)",
-    "mode_hint": "Brief is meeting minutes style. FDD mirrors a requirements spec (business rules, glossary, formulas).",
+    "mode_brief": "Summary — meeting decisions & actions (default)",
+    "mode_hint": "A summary is in the style of meeting minutes. FDD mirrors a requirements spec (business rules, glossary, formulas).",
     "profile_label": "Quality profile",
     "profile_fast": "Fast — lite model (gemini-3.1-flash-lite)",
     "profile_accurate": "Accurate — full Flash (better for dense UI / ADO / formulas)",
@@ -72,7 +72,7 @@
     },
     "mode_summary": {
       "local": "Runs privately on this computer. One-time setup and model download required.",
-      "browser": "Runs inside the app. Best for short recordings; the first run downloads a model.",
+      "browser": "Runs inside the app. Best for short files; the first run downloads a model.",
       "cloud": "Fastest to set up. Audio is sent to the provider you configure."
     },
     "choice": {
@@ -81,7 +81,7 @@
       "computer_title": "On this computer",
       "computer_body": "Private and offline after a one-time download.",
       "app_title": "Inside the app",
-      "app_body": "No separate installation. Best for shorter recordings."
+      "app_body": "No separate installation. Best for shorter files."
     },
     "browser_warn": "Experimental: needs internet for the first model download; long audio may be slow or run out of memory. If this fails, switch to Cloud API or Local Whisper.",
     "transcription_aria": "Transcription settings",
@@ -191,7 +191,7 @@
   },
   "catalog": {
     "outputDir": { "label": "Results folder", "hint": "Where the ready texts are saved." },
-    "language": { "label": "Speech language", "hint": "The language spoken in the recording. If unsure, let the app detect it." },
+    "language": { "label": "Speech language", "hint": "The language spoken. If unsure, let the app detect it." },
     "uiSkin": { "label": "Style", "hint": "Paper is a soft light background, Studio has more contrast." },
     "uiTheme": { "label": "Theme", "hint": "Light, dark or the same as your system." },
     "uiLanguage": { "label": "Interface language", "hint": "The language of buttons and messages." },
@@ -509,7 +509,7 @@
     "cancel_failed": "It could not be cancelled. Wait until it ends.",
     "loading": "Reading the list…",
     "only_youtube": "Needed only for YouTube links",
-    "source": "Downloaded from {{host}}; your recordings are not sent anywhere.",
+    "source": "Downloaded from {{host}}; your files are not sent anywhere.",
     "load_failed_settings": "The settings could not be read, so the list is not shown.",
     "whisper_unavailable": "This build cannot download it yet. Point to your own copy or choose an online service in the settings.",
     "load_failed": "The list of components could not be read.",

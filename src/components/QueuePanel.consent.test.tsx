@@ -76,14 +76,14 @@ describe("consent before sending", () => {
 
     const dialog = await screen.findByRole("dialog");
     expect(dialog).toHaveTextContent("the file name will be in the title of the summary");
-    expect(dialog).not.toHaveTextContent("The recording itself is not sent");
+    expect(dialog).not.toHaveTextContent("The file itself is not sent");
   });
 
   it("says the recording stays when only text goes", async () => {
     send = { ...withFrames, parts: ["text", "title"] };
     await startOneUrl();
 
-    expect(await screen.findByRole("dialog")).toHaveTextContent("The recording itself is not sent");
+    expect(await screen.findByRole("dialog")).toHaveTextContent("The file itself is not sent");
   });
 
   it("records the consent and then starts", async () => {

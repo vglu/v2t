@@ -238,7 +238,7 @@ describe("each code has its own button", () => {
     await view(row(STALE));
 
     expect(spoken()).toHaveTextContent("Press — we will download the new version.");
-    expect(problem()).toHaveTextContent("from github.com; your recordings are not sent anywhere");
+    expect(problem()).toHaveTextContent("from github.com; your files are not sent anywhere");
     expect(spoken()).not.toHaveTextContent(/Downloading|component|helper/i);
     // Small, after the words about the press.
     const from = within(problem()).getByText(/from github\.com/);

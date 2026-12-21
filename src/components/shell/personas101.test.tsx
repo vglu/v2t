@@ -110,7 +110,7 @@ describe("the first run and the empty feed", () => {
     await open();
 
     expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent(
-      "Nothing here yet. Add your first record",
+      "Nothing here yet. Add your first video or sound",
     );
     expect(screen.queryByTestId("examples")).toBeNull();
   });
@@ -121,7 +121,7 @@ describe("the add screen", () => {
     await open();
 
     expect(screen.getByRole("radio", { name: "Get text" })).toHaveAccessibleDescription(
-      "Only the text of the recording",
+      "Only the text",
     );
     expect(screen.getByRole("radio", { name: "Summary" })).toHaveAccessibleDescription(
       /summary, decisions and tasks; the text is sent to the service you chose/,

@@ -102,7 +102,7 @@
       "apiKey": "API key",
       "geminiApiKey": "Gemini API key",
       "apiBearerToken": "REST API token",
-      "briefApiKey": "Brief service key"
+      "briefApiKey": "Summary service key"
     }
   }
 }

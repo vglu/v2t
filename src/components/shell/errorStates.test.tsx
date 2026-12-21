@@ -86,7 +86,7 @@ describe("the first run", () => {
     });
 
     expect(screen.getByTestId("start-queue")).toBeEnabled();
-    expect(screen.getByTestId("send-line")).toHaveTextContent("the recording is not sent anywhere");
+    expect(screen.getByTestId("send-line")).toHaveTextContent("the file is not sent anywhere");
   });
 
   it("shows no examples once there is a record", async () => {
