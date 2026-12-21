@@ -27,6 +27,7 @@ import { type SignInFields, SignInTrouble } from "../YouTubeSignIn";
 import { ErrorBlock } from "./ErrorBlock";
 import { keepsWork, partKey, processingOf, waitsForConsent } from "./processing";
 import { ProcessingPanel } from "./ProcessingPanel";
+import { DeleteRecord } from "./DeleteRecord";
 import { ResultText } from "./ResultText";
 import { StatusMark } from "./StatusMark";
 import { LazyBoundary, SummaryView } from "../../lazyScreens";
@@ -90,8 +91,6 @@ type Props = {
   /** The components and their downloads; a failure of one is solved here (card 116). */
   components?: ComponentsStore;
   onStop: () => void;
-  /** Saves a remembered choice made on this screen (card 202). */
-  onPersistSettings?: (next: AppSettings) => void | Promise<void>;
   onUseFirefox: (fields: SignInFields) => void;
   onContinue: () => void;
   onRetry: () => void;
@@ -139,7 +138,6 @@ export function RecordView({
   components,
   onStop,
   onUseFirefox,
-  onPersistSettings,
   onContinue,
   onRetry,
   onRedo,
@@ -166,11 +164,13 @@ export function RecordView({
   const subtasks = item.subtasks ?? [];
   const title = recordTitle(item);
   // A link's row is named by the link; its stored record may know the title.
-  const [named, setNamed] = useState<{ of: string; title: string }>();
+  const [named, setNamed] = useState<{ of: string; title: string; doc: RecordDoc }>();
   const onRecord = useCallback(
-    (doc: RecordDoc) => setNamed({ of: item.id, title: doc.title }),
+    (doc: RecordDoc) => setNamed({ of: item.id, title: doc.title, doc }),
     [item.id],
   );
+  // The stored record of this row, once the text has found it (card 211).
+  const stored = named?.of === item.id && named.doc.id ? named.doc : undefined;
   const heading =
     subtasks.length > 0
       ? tQueue("table.playlist_header", { title, count: subtasks.length })
@@ -389,7 +389,6 @@ export function RecordView({
       item={item}
       path={ready!}
       settings={settings}
-      onPersistSettings={onPersistSettings}
       main={primary === "open"}
       summary={summaryAction}
       summaryRunning={briefRunning}
@@ -412,29 +411,53 @@ export function RecordView({
     </p>
   ) : null;
 
+  const added = item.createdAt
+    ? t("record.added", { date: new Date(item.createdAt).toLocaleDateString(i18n.language) })
+    : "";
+  const sourceTip = [
+    `${t(`kind.${item.kind}`)}: ${item.kind === "url" ? item.source : plainPath(item.source)}`,
+    added,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  // "Done · Russian · 24 min": only what is known.
+  const spoken = item.language ?? item.detectedLanguage;
+  const minutes = stored?.durationMs ? Math.max(1, Math.round(stored.durationMs / 60_000)) : 0;
+  const metaMore = [
+    spoken ? tQueue(`language.options.${spoken}`, { defaultValue: spoken }) : "",
+    minutes ? t("record.minutes", { count: minutes }) : "",
+  ].filter(Boolean);
+  const labels = {
+    speakerLabel: t("transcript.speaker", { n: "{n}" }),
+    lostLabel: t("transcript.lost", { from: "{from}", to: "{to}" }),
+  };
+
   return (
     <article className="record">
       <header className="record-head">
-        <p className={`state-label state-badge state--${told}`}>
-          <StatusMark status={told} />
-          <span>{t(`status.${told}`)}</span>
-        </p>
         <p className="sr-only" role="status" aria-live="polite" data-testid="record-announce">
           {announcement}
         </p>
-        {/* Cut after a few lines: the whole of it is in the title. */}
+        {/* One line (card 211): the name, then a short state. The source is in the tooltip. */}
         <h2 data-testid="record-title" title={heading}>{heading}</h2>
-        <p className="record-source" data-testid="record-source">
+        <p className="record-meta" data-testid="record-meta" title={sourceTip}>
+          <span className={`state-label state-badge state--${told}`}>
+            <StatusMark status={told} />
+            <span>{t(`status.${told}`)}</span>
+          </span>
+          {metaMore.map((part) => (
+            <span key={part}> · {part}</span>
+          ))}
+        </p>
+        {/* The same words for a screen reader: a tooltip is not read. */}
+        <p className="sr-only" data-testid="record-source">
           {t(`kind.${item.kind}`)} ·{" "}
           {item.kind === "url" ? (
             item.source
           ) : (
-            // The name is what a person knows the file by; the path is in the tooltip.
             <span title={plainPath(item.source)}>{item.source.split(/[\\/]/).pop() || item.source}</span>
           )}
-          {item.createdAt ? (
-            <> · {t("record.added", { date: new Date(item.createdAt).toLocaleDateString(i18n.language) })}</>
-          ) : null}
+          {added ? <> · {added}</> : null}
         </p>
       </header>
 
@@ -680,10 +703,13 @@ export function RecordView({
       </div>
 
       <div className="record-remove">
-        <button type="button" onClick={onRemove} title={t("record.remove_hint")}>
-          {t("record.remove")}
-        </button>
-        <span>{t("record.remove_hint")}</span>
+        <DeleteRecord
+          key={item.id}
+          record={stored}
+          stamps={settings.copyWithTimestamps}
+          {...labels}
+          onRemove={onRemove}
+        />
       </div>
     </article>
   );

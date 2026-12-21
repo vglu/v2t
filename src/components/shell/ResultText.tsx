@@ -13,7 +13,6 @@ import type { Media } from "./RecordTranscript";
 import { CloudModelNotice } from "./CloudService";
 import { ActionMenu } from "./ActionMenu";
 import { type Exported, ExportMenu } from "./ExportMenu";
-import { DeleteRecord } from "./DeleteRecord";
 import { UpdateTextFile, updateTextFile } from "./UpdateTextFile";
 import {
   cancelPlaybackCopy,
@@ -392,8 +391,6 @@ type Props = {
   item: QueueItem;
   path: string;
   settings: AppSettings;
-  /** Saves what is chosen here; "with times" is the setting `copyWithTimestamps`. */
-  onPersistSettings?: (next: AppSettings) => void | Promise<void>;
   /** Copy is the one main action of a finished record. */
   main: boolean;
   /** "Make a summary", or the way to stop it. */
@@ -420,7 +417,6 @@ export function ResultText({
   item,
   path,
   settings,
-  onPersistSettings,
   main,
   summary,
   summaryRunning,
@@ -449,8 +445,6 @@ export function ResultText({
   const [again, setAgain] = useState(0);
   // Of which record: an answer that comes after another one is opened says nothing of it.
   const [exported, setExported] = useState<{ of: string; result: Exported } | null>(null);
-  // The record was deleted on this screen: the file is shown, and it is said.
-  const [deleted, setDeleted] = useState<string>();
   const [findSlot, setFindSlot] = useState<HTMLDivElement | null>(null);
   const [playerSlot, setPlayerSlot] = useState<HTMLDivElement | null>(null);
   const [bar, setBar] = useState<HTMLDivElement | null>(null);
@@ -476,7 +470,6 @@ export function ResultText({
     let current = true;
     // The record of another file is not this one's, not even for a moment.
     setFound(undefined);
-    setDeleted(undefined);
     void findRecord(item.id, path).then((answer) => {
       if (current) setFound(answer);
     });
@@ -603,8 +596,15 @@ export function ResultText({
     });
   }
 
-  function chooseStamps(next: boolean) {
-    void onPersistSettings?.({ ...settings, copyWithTimestamps: next });
+  /** One copy with or without times; the setting is not touched (card 211). */
+  function copyOnce(recordId: string, withTimes: boolean) {
+    const stored = editing.store(recordId);
+    copyWhenReady(async () => {
+      if (stored && !(await stored)) throw new Error("not saved");
+      const words = await recordClipboardText(recordId, withTimes, speakerLabel, lostLabel);
+      if (words === null) throw new Error("no text");
+      return words;
+    });
   }
 
   // With a record the text is here whatever became of the file; only a gone file matters.
@@ -631,6 +631,24 @@ export function ResultText({
       {t(cloudNow ? "result.redo_note_cloud" : "result.redo_note")}
     </p>
   );
+  // How the speech was written: a cloud text says it above, any other under the text.
+  const originNote = origin ? (
+    <p className="record-note result-origin" data-testid="text-origin">
+      {origin === "cloud" && item.madeByHost
+        ? t("result.origin.cloud_named", {
+            service: written(serviceLabel(item.madeByHost)),
+          })
+        : t(`result.origin.${origin}`)}
+      {origin === "cloud" && cloudNow && onSwitchLocal ? (
+        <>
+          {" "}
+          <button type="button" className="text-link" onClick={onSwitchLocal}>
+            {t("result.switch_local")}
+          </button>
+        </>
+      ) : null}
+    </p>
+  ) : null;
   if (gone) {
     const { name, folder } = nameAndFolder(plainPath(path));
     return (
@@ -689,17 +707,27 @@ export function ResultText({
                 listLabel={t("result.copy_options")}
                 label={<span aria-hidden="true">▾</span>}
               >
-                {() => (
+                {(close) => (
                   <>
-                    {/* The remembered default of the main button: the setting. */}
+                    {/* One-time: the main button and the setting stay as they are. */}
                     <button
                       type="button"
-                      aria-pressed={stamps}
                       aria-describedby="result-stamps-hint"
-                      onClick={() => chooseStamps(!stamps)}
+                      onClick={() => {
+                        close();
+                        copyOnce(record.id, true);
+                      }}
                     >
-                      <span aria-hidden="true">{stamps ? "✓ " : ""}</span>
                       {t("transcript.copy_with_times")}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        close();
+                        copyOnce(record.id, false);
+                      }}
+                    >
+                      {t("transcript.copy_without_times")}
                     </button>
                     <p className="record-note" id="result-stamps-hint">
                       {t(
@@ -790,12 +818,6 @@ export function ResultText({
         </div>
       ) : null}
       {fileGone ? redoNote : null}
-      {/* The file keeps what recognition wrote. */}
-      {record?.revision && !fileGone ? (
-        <p className="record-note record-partial result-origin" id="result-file-note">
-          {t("export.file_note")}
-        </p>
-      ) : null}
       {/* A success is seen on the button; this line only says it aloud. */}
       <p
         className={ticked || !copied ? "sr-only" : "result-copied"}
@@ -851,32 +873,8 @@ export function ResultText({
       {origin === "cloud" ? (
         <CloudModelNotice settings={settings} onSwitch={onSwitchToGroq} />
       ) : null}
-      {origin ? (
-        <p className="record-note result-origin" data-testid="text-origin">
-          {origin === "cloud" && item.madeByHost
-            ? t("result.origin.cloud_named", {
-                service: written(serviceLabel(item.madeByHost)),
-              })
-            : t(`result.origin.${origin}`)}
-          {origin === "cloud" && cloudNow && onSwitchLocal ? (
-            <>
-              {" "}
-              <button type="button" className="text-link" onClick={onSwitchLocal}>
-                {t("result.switch_local")}
-              </button>
-            </>
-          ) : null}
-        </p>
-      ) : null}
-      {mismatch ? (
-        <p className="record-note record-partial" data-testid="text-language">
-          {t("result.language_hint", {
-            language: tQueue(`language.options.${item.language}`, {
-              defaultValue: item.language ?? "",
-            }),
-          })}
-        </p>
-      ) : null}
+      {/* Sent online: said above the text, as it matters. A local origin is under the text. */}
+      {origin === "cloud" ? originNote : null}
       {isOneOfMany(item) ? (
         <p className="record-note" data-testid="text-one-of-many">
           {t("result.one_of_many")}
@@ -885,43 +883,6 @@ export function ResultText({
       {found?.unavailable ? (
         <p className="record-note record-partial" role="status">
           {t("errors.recordsUnavailable.what")} {t("errors.recordsUnavailable.hint")}
-        </p>
-      ) : null}
-      {/* A picture or a document has nothing to hear: no times to promise. */}
-      {record && !record.hasTimes && record.madeBy === "imported" && !isImageOrDocument(item.source) ? (
-        <p className="record-note" data-testid="text-no-times">
-          {t("result.no_times")}
-        </p>
-      ) : null}
-      {record && savedBytes != null ? (
-        <SavedAudio
-          key={record.id}
-          recordId={record.id}
-          bytes={savedBytes}
-          onDelete={sound.release}
-        />
-      ) : null}
-      {record && savedBytes == null && record.sourceKind === "link" ? (
-        <MissingAudio key={record.id} recordId={record.id} onSaved={changed} />
-      ) : null}
-      {record ? (
-        <p className="record-note" data-testid="record-delete">
-          <DeleteRecord
-            key={record.id}
-            record={record}
-            stamps={stamps}
-            speakerLabel={speakerLabel}
-            lostLabel={lostLabel}
-            onDeleted={() => {
-              setFound({ doc: null });
-              setDeleted(record.id);
-            }}
-          />
-        </p>
-      ) : null}
-      {deleted && !record ? (
-        <p className="record-note" data-testid="record-deleted" role="status">
-          {t("result.delete.done")}
         </p>
       ) : null}
       {sound.preparing ? (
@@ -961,11 +922,45 @@ export function ResultText({
       ) : found !== undefined && problem ? null : (
         <p className="record-note">{t("result.loading")}</p>
       )}
-      <p className="record-note">
-        {t("record.saved_as")} <span className="record-path">{plainPath(path)}</span>
-      </p>
-      {/* With the file gone there is no button for the note above to stand by. */}
-      {record?.revision && fileGone ? <p className="record-note">{t("edit.kept")}</p> : null}
+      {/* What the record keeps, in one place under the text (card 211). */}
+      <div className="result-storage" data-testid="result-storage">
+        <p className="record-note">
+          {t("result.stored")} <span className="record-path">{plainPath(path)}</span>
+        </p>
+        {record && savedBytes != null ? (
+          <SavedAudio
+            key={record.id}
+            recordId={record.id}
+            bytes={savedBytes}
+            onDelete={sound.release}
+          />
+        ) : null}
+        {record && savedBytes == null && record.sourceKind === "link" ? (
+          <MissingAudio key={record.id} recordId={record.id} onSaved={changed} />
+        ) : null}
+        {origin !== "cloud" ? originNote : null}
+        {/* The file keeps what recognition wrote. */}
+        {record?.revision && !fileGone ? (
+          <p className="record-note record-partial result-origin" id="result-file-note">
+            {t("export.file_note")}
+          </p>
+        ) : null}
+        {mismatch ? (
+          <p className="record-note record-partial" data-testid="text-language">
+            {t("result.language_hint", {
+              language: tQueue(`language.options.${item.language}`, {
+                defaultValue: item.language ?? "",
+              }),
+            })}
+          </p>
+        ) : null}
+        {/* A picture or a document has nothing to hear: no times to promise. */}
+        {record && !record.hasTimes && record.madeBy === "imported" && !isImageOrDocument(item.source) ? (
+          <p className="record-note" data-testid="text-no-times">
+            {t("result.no_times")}
+          </p>
+        ) : null}
+      </div>
       {/* Last, so that it stays at the foot of the view over the whole text. */}
       <div ref={setPlayerSlot} className="result-player" />
     </div>

@@ -1289,6 +1289,15 @@ const rawScreens: Record<string, Screen> = {
     },
   },
   "record-done": record("done"),
+  // Card 211: the one "Delete record…" and its question.
+  "record-delete": {
+    ...record("done"),
+    open: async (page) => {
+      await record("done").open!(page);
+      await page.locator(".record-remove button").click();
+      await page.getByRole("dialog").waitFor();
+    },
+  },
   "record-error": record("failed"),
   "record-stopped": record("stopped"),
   "record-reused": record("reused"),

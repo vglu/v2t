@@ -347,8 +347,6 @@
   },
   "record": {
     "added": "hinzugefügt am {{date}}",
-    "remove": "Aus der Liste entfernen",
-    "remove_hint": "Gespeicherte Dateien bleiben auf dem Datenträger.",
     "continue": "Weiter",
     "more": "Mehr",
     "stopped_hint": "Gestoppt. Was schon fertig ist, bleibt erhalten, und „Weiter“ macht dort weiter.",
@@ -371,7 +369,8 @@
       "unavailable": "Das Video ist privat oder entfernt. Prüfen Sie den Link im Browser.",
       "unsupported": "Von diesem Link lässt sich nichts herunterladen. Speichern Sie die Datei selbst und fügen Sie sie hinzu.",
       "botCheck": "Die Website möchte sehen, dass Sie ein Mensch sind. Melden Sie sich in den Einstellungen bei der Website an und versuchen Sie es erneut."
-    }
+    },
+    "minutes": "{{count}} Min."
   },
   "result": {
     "label": "Text",
@@ -404,9 +403,9 @@
     "audio_fetching": "Audio wird heruntergeladen …",
     "audio_fetch_failed": "Das Audio konnte nicht heruntergeladen werden. Prüfen Sie den Link und versuchen Sie es erneut.",
     "delete": {
-      "button": "Aufnahme löschen",
+      "button": "Aufnahme löschen…",
       "title": "Diese Aufnahme löschen?",
-      "body": "Änderungen und gespeichertes Audio dieser Aufnahme werden gelöscht. Die Dateien im Ergebnisordner bleiben erhalten.",
+      "body": "Die Aufnahme verschwindet aus der Liste. Die Dateien im Ergebnisordner bleiben erhalten.",
       "export_first": "Zuerst Text exportieren",
       "exporting": "Text wird gespeichert …",
       "exported": "Gespeichert: {{name}}",
@@ -415,7 +414,8 @@
       "confirm": "Löschen",
       "cancel": "Abbrechen",
       "failed": "Die Aufnahme konnte nicht gelöscht werden. Versuchen Sie es erneut.",
-      "done": "Die Aufnahme wurde gelöscht. Die Textdatei im Ordner bleibt erhalten."
+      "done": "Die Aufnahme wurde gelöscht. Die Textdatei im Ordner bleibt erhalten.",
+      "with_audio": "Auch gespeichertes Audio und meine Änderungen löschen"
     },
     "one_of_many": "Das ist nur der Text des letzten Videos. Die anderen liegen im Ordner.",
     "origin": {
@@ -431,7 +431,8 @@
       "outside": "Die Datei liegt außerhalb des Ergebnisordners und wird daher hier nicht angezeigt. Öffnen Sie sie stattdessen.",
       "path_too_long": "Der Pfad dieser Datei ist für das System zu lang. Verschieben Sie die Datei oder kürzen Sie die Ordnernamen.",
       "failed": "Die Arbeit ist getan, aber der Text konnte hier nicht angezeigt werden. Öffnen Sie die Textdatei."
-    }
+    },
+    "stored": "Gespeichert:"
   },
   "export": {
     "button": "Speichern unter",
@@ -470,7 +471,8 @@
     "who": "Wer wann gesprochen hat",
     "lost": "[Dieser Teil wurde nicht in Text umgewandelt: {{from}}–{{to}}]",
     "times_hint": "Setzt die Zeit vor jeden Absatz.",
-    "times_hint_speakers": "Setzt die Zeit vor jeden Absatz. Die Namen der Sprecher werden immer mitkopiert."
+    "times_hint_speakers": "Setzt die Zeit vor jeden Absatz. Die Namen der Sprecher werden immer mitkopiert.",
+    "copy_without_times": "Ohne Zeitangaben kopieren"
   },
   "replace": {
     "open": "Suchen und ersetzen",

@@ -1982,7 +1982,6 @@ export function QueuePanel({
             inRun={runItemIds.has(selected.id)}
             signIn={settings}
             settings={settings}
-            onPersistSettings={onPersistSettings}
             onSwitchLocal={onOpenEngineSettings}
             onSwitchToGroq={onSwitchToGroq}
             onOpenSetting={onOpenSetting}

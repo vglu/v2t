@@ -347,8 +347,6 @@
   },
   "record": {
     "added": "añadido el {{date}}",
-    "remove": "Quitar de la lista",
-    "remove_hint": "Los archivos guardados se quedan en el disco.",
     "continue": "Continuar",
     "more": "Más",
     "stopped_hint": "Detenido. Lo ya hecho se conserva, y «Continuar» sigue desde ahí.",
@@ -371,7 +369,8 @@
       "unavailable": "El vídeo es privado o fue eliminado. Comprueba el enlace en un navegador.",
       "unsupported": "No se puede descargar nada de este enlace. Guarda el archivo tú mismo y añádelo.",
       "botCheck": "El sitio quiere ver que eres una persona. Inicia sesión en el sitio en Ajustes y vuelve a intentarlo."
-    }
+    },
+    "minutes": "{{count}} min"
   },
   "result": {
     "label": "Texto",
@@ -404,9 +403,9 @@
     "audio_fetching": "Descargando audio…",
     "audio_fetch_failed": "No se pudo descargar el audio. Revise el enlace e inténtelo de nuevo.",
     "delete": {
-      "button": "Eliminar grabación",
+      "button": "Eliminar grabación…",
       "title": "¿Eliminar esta grabación?",
-      "body": "Se eliminarán las ediciones y el audio guardado de esta grabación. Los archivos de la carpeta de resultados se quedan.",
+      "body": "La grabación sale de la lista. Los archivos de la carpeta de resultados se quedan.",
       "export_first": "Exportar el texto primero",
       "exporting": "Guardando el texto…",
       "exported": "Guardado: {{name}}",
@@ -415,7 +414,8 @@
       "confirm": "Eliminar",
       "cancel": "Cancelar",
       "failed": "No se pudo eliminar la grabación. Inténtelo de nuevo.",
-      "done": "La grabación se eliminó. El archivo de texto de la carpeta se queda."
+      "done": "La grabación se eliminó. El archivo de texto de la carpeta se queda.",
+      "with_audio": "Eliminar también el audio guardado y mis ediciones"
     },
     "one_of_many": "Este es solo el texto del último vídeo. Los demás están en la carpeta.",
     "origin": {
@@ -431,7 +431,8 @@
       "outside": "El archivo está fuera de la carpeta de resultados, así que no se muestra aquí. Ábrelo en su lugar.",
       "path_too_long": "La ruta de este archivo es demasiado larga para el sistema. Mueve el archivo o acorta los nombres de las carpetas.",
       "failed": "El trabajo está hecho, pero el texto no se pudo mostrar aquí. Abre el archivo de texto."
-    }
+    },
+    "stored": "Guardado:"
   },
   "export": {
     "button": "Guardar como",
@@ -470,7 +471,8 @@
     "who": "Quién habló y cuándo",
     "lost": "[Esta parte no se pasó a texto: {{from}}–{{to}}]",
     "times_hint": "Añade la hora antes de cada párrafo.",
-    "times_hint_speakers": "Añade la hora antes de cada párrafo. Los nombres de los hablantes se copian siempre."
+    "times_hint_speakers": "Añade la hora antes de cada párrafo. Los nombres de los hablantes se copian siempre.",
+    "copy_without_times": "Copiar sin tiempos"
   },
   "replace": {
     "open": "Buscar y reemplazar",

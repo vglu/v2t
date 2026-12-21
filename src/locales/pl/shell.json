@@ -347,8 +347,6 @@
   },
   "record": {
     "added": "dodano {{date}}",
-    "remove": "Usuń z listy",
-    "remove_hint": "Zapisane pliki zostają na dysku.",
     "continue": "Kontynuuj",
     "more": "Więcej",
     "stopped_hint": "Zatrzymano. To, co już zrobione, zostaje, a „Kontynuuj” idzie dalej od tego miejsca.",
@@ -371,7 +369,8 @@
       "unavailable": "Film jest prywatny lub usunięty. Sprawdź link w przeglądarce.",
       "unsupported": "Z tego linku nie da się nic pobrać. Zapisz plik sam i dodaj go.",
       "botCheck": "Strona chce się upewnić, że jesteś człowiekiem. Zaloguj się na stronie w ustawieniach i spróbuj ponownie."
-    }
+    },
+    "minutes": "{{count}} min"
   },
   "result": {
     "label": "Tekst",
@@ -404,9 +403,9 @@
     "audio_fetching": "Pobieranie dźwięku…",
     "audio_fetch_failed": "Nie udało się pobrać dźwięku. Sprawdź link i spróbuj ponownie.",
     "delete": {
-      "button": "Usuń nagranie",
+      "button": "Usuń nagranie…",
       "title": "Usunąć to nagranie?",
-      "body": "Zmiany i zapisany dźwięk tego nagrania zostaną usunięte. Pliki w folderze wyników zostają.",
+      "body": "Nagranie znika z listy. Pliki w folderze wyników zostają.",
       "export_first": "Najpierw wyeksportuj tekst",
       "exporting": "Zapisywanie tekstu…",
       "exported": "Zapisano: {{name}}",
@@ -415,7 +414,8 @@
       "confirm": "Usuń",
       "cancel": "Anuluj",
       "failed": "Nie udało się usunąć nagrania. Spróbuj ponownie.",
-      "done": "Nagranie usunięto. Plik tekstowy w folderze zostaje."
+      "done": "Nagranie usunięto. Plik tekstowy w folderze zostaje.",
+      "with_audio": "Usuń też zapisany dźwięk i moje zmiany"
     },
     "one_of_many": "To tylko tekst ostatniego filmu. Pozostałe są w folderze.",
     "origin": {
@@ -431,7 +431,8 @@
       "outside": "Plik jest poza folderem wyników, więc nie jest tu pokazany. Otwórz go zamiast tego.",
       "path_too_long": "Ścieżka tego pliku jest za długa dla systemu. Przenieś plik lub skróć nazwy folderów.",
       "failed": "Praca jest skończona, ale tekstu nie udało się tu pokazać. Otwórz plik tekstowy."
-    }
+    },
+    "stored": "Zapisano:"
   },
   "export": {
     "button": "Zapisz jako",
@@ -470,7 +471,8 @@
     "who": "Kto i kiedy mówił",
     "lost": "[Tego fragmentu nie zamieniono na tekst: {{from}}–{{to}}]",
     "times_hint": "Dodaje czas przed każdym akapitem.",
-    "times_hint_speakers": "Dodaje czas przed każdym akapitem. Nazwy mówców są kopiowane zawsze."
+    "times_hint_speakers": "Dodaje czas przed każdym akapitem. Nazwy mówców są kopiowane zawsze.",
+    "copy_without_times": "Kopiuj bez czasu"
   },
   "replace": {
     "open": "Znajdź i zamień",

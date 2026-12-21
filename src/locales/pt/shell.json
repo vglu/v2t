@@ -347,8 +347,6 @@
   },
   "record": {
     "added": "adicionado em {{date}}",
-    "remove": "Remover da lista",
-    "remove_hint": "Os arquivos salvos ficam no disco.",
     "continue": "Continuar",
     "more": "Mais",
     "stopped_hint": "Parado. O que já foi feito é mantido, e “Continuar” segue a partir dali.",
@@ -371,7 +369,8 @@
       "unavailable": "O vídeo é privado ou foi removido. Confira o link em um navegador.",
       "unsupported": "Não dá para baixar nada deste link. Salve o arquivo você mesmo e adicione-o.",
       "botCheck": "O site quer ver que você é uma pessoa. Entre no site nas Configurações e tente de novo."
-    }
+    },
+    "minutes": "{{count}} min"
   },
   "result": {
     "label": "Texto",
@@ -404,9 +403,9 @@
     "audio_fetching": "Baixando áudio…",
     "audio_fetch_failed": "Não foi possível baixar o áudio. Verifique o link e tente novamente.",
     "delete": {
-      "button": "Excluir gravação",
+      "button": "Excluir gravação…",
       "title": "Excluir esta gravação?",
-      "body": "As edições e o áudio salvo desta gravação serão excluídos. Os arquivos da pasta de resultados permanecem.",
+      "body": "A gravação sai da lista. Os arquivos da pasta de resultados permanecem.",
       "export_first": "Exportar o texto primeiro",
       "exporting": "Salvando o texto…",
       "exported": "Salvo: {{name}}",
@@ -415,7 +414,8 @@
       "confirm": "Excluir",
       "cancel": "Cancelar",
       "failed": "Não foi possível excluir a gravação. Tente novamente.",
-      "done": "A gravação foi excluída. O arquivo de texto da pasta permanece."
+      "done": "A gravação foi excluída. O arquivo de texto da pasta permanece.",
+      "with_audio": "Excluir também o áudio salvo e minhas edições"
     },
     "one_of_many": "Este é só o texto do último vídeo. Os outros estão na pasta.",
     "origin": {
@@ -431,7 +431,8 @@
       "outside": "O arquivo está fora da pasta de resultados, então não é mostrado aqui. Abra-o no lugar.",
       "path_too_long": "O caminho deste arquivo é longo demais para o sistema. Mova o arquivo ou encurte os nomes das pastas.",
       "failed": "O trabalho está feito, mas o texto não pôde ser mostrado aqui. Abra o arquivo de texto."
-    }
+    },
+    "stored": "Salvo:"
   },
   "export": {
     "button": "Guardar como",
@@ -470,7 +471,8 @@
     "who": "Quem falou e quando",
     "lost": "[Este trecho não foi convertido em texto: {{from}}–{{to}}]",
     "times_hint": "Adiciona o tempo antes de cada parágrafo.",
-    "times_hint_speakers": "Adiciona o tempo antes de cada parágrafo. Os nomes dos falantes são sempre copiados."
+    "times_hint_speakers": "Adiciona o tempo antes de cada parágrafo. Os nomes dos falantes são sempre copiados.",
+    "copy_without_times": "Copiar sem os tempos"
   },
   "replace": {
     "open": "Localizar e substituir",
