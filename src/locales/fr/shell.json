@@ -115,7 +115,8 @@
     "text_only": "texte prêt, sans résumé",
     "waits_consent": "texte prêt, le résumé attend l’autorisation",
     "incomplete": "résumé incomplet",
-    "no_speech": "aucune voix trouvée"
+    "no_speech": "aucune voix trouvée",
+    "attention": "Demande votre attention"
   },
   "errors": {
     "kept": {
@@ -664,6 +665,10 @@
     "part_of_recording": "partie {{n}} sur {{total}} de l’enregistrement",
     "working": "Travail en cours",
     "stop": "Arrêter",
+    "steps": {"download": "Téléchargement", "transcribe": "Conversion en texte", "summary": "Résumé"},
+    "steps_aria": "Étapes du travail",
+    "keep_open": "Vous pouvez laisser la fenêtre ouverte et faire autre chose. Ne la fermez pas : le travail s’arrêterait.",
+    "stop_group": "Arrêter",
     "stop_keeps": "Vous pouvez continuer à tout moment : ce qui est déjà traité est conservé.",
     "stop_restarts": "Si vous arrêtez maintenant, le téléchargement recommencera depuis le début.",
     "stop_restarts_file": "Si vous arrêtez maintenant, cet enregistrement recommencera depuis le début.",

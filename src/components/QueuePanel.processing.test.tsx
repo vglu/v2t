@@ -112,12 +112,15 @@ describe("stopping from the screen", () => {
     expect(screen.getByTestId("queue-panel")).toHaveAttribute("data-queue-running", "true");
   });
 
-  it("'Stop all' stays under 'More'", async () => {
+  it("all three stops are in sight, not hidden under 'More' (card 209, decision 4)", async () => {
     await running();
     openRecord("record-a");
-    const more = screen.getByTestId("stop-all").closest("details")!;
-    expect(within(more).getByText("More")).toBeInTheDocument();
-    expect(more).not.toHaveAttribute("open");
+    const group = screen.getByRole("group", { name: "Stop" });
+    for (const id of ["stop-all", "stop-downloads", "stop-transcription"]) {
+      const button = within(group).getByTestId(id);
+      expect(button).toBeVisible();
+      expect(button.closest("details")).toBeNull();
+    }
   });
 });
 

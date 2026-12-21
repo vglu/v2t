@@ -115,7 +115,8 @@
     "text_only": "Text fertig, keine Zusammenfassung",
     "waits_consent": "Text fertig, die Zusammenfassung wartet auf die Erlaubnis",
     "incomplete": "Zusammenfassung unvollständig",
-    "no_speech": "keine Sprache gefunden"
+    "no_speech": "keine Sprache gefunden",
+    "attention": "Braucht Aufmerksamkeit"
   },
   "errors": {
     "kept": {
@@ -664,6 +665,10 @@
     "part_of_recording": "Teil {{n}} von {{total}} der Aufnahme",
     "working": "Arbeit läuft",
     "stop": "Stoppen",
+    "steps": {"download": "Download", "transcribe": "Umwandlung in Text", "summary": "Zusammenfassung"},
+    "steps_aria": "Arbeitsschritte",
+    "keep_open": "Das Fenster kann offen bleiben, Sie können etwas anderes tun. Nicht schließen: Die Arbeit würde stoppen.",
+    "stop_group": "Anhalten",
     "stop_keeps": "Sie können jederzeit weitermachen: Was schon verarbeitet ist, bleibt erhalten.",
     "stop_restarts": "Wenn Sie jetzt stoppen, beginnt der Download von vorn.",
     "stop_restarts_file": "Wenn Sie jetzt stoppen, beginnt diese Aufnahme von vorn.",

@@ -115,7 +115,8 @@
     "text_only": "tekst gotowy, bez podsumowania",
     "waits_consent": "tekst gotowy, podsumowanie czeka na zgodę",
     "incomplete": "podsumowanie niepełne",
-    "no_speech": "nie znaleziono mowy"
+    "no_speech": "nie znaleziono mowy",
+    "attention": "Wymaga uwagi"
   },
   "errors": {
     "kept": {
@@ -664,6 +665,10 @@
     "part_of_recording": "część {{n}} z {{total}} nagrania",
     "working": "Praca trwa",
     "stop": "Zatrzymaj",
+    "steps": {"download": "Pobieranie", "transcribe": "Zamiana na tekst", "summary": "Podsumowanie"},
+    "steps_aria": "Etapy pracy",
+    "keep_open": "Okno można zostawić otwarte i zająć się czymś innym. Nie zamykaj go: praca zostanie zatrzymana.",
+    "stop_group": "Zatrzymaj",
     "stop_keeps": "Możesz kontynuować w każdej chwili: to, co już przetworzone, zostaje zachowane.",
     "stop_restarts": "Jeśli zatrzymasz teraz, pobieranie zacznie się od początku.",
     "stop_restarts_file": "Jeśli zatrzymasz teraz, to nagranie zacznie się od początku.",

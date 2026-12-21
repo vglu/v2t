@@ -32,6 +32,7 @@ import { type SignInFields, SignInTrouble } from "../YouTubeSignIn";
 import { ErrorBlock } from "./ErrorBlock";
 import { keepsWork, partKey, processingOf, waitsForConsent } from "./processing";
 import { ProcessingPanel } from "./ProcessingPanel";
+import { WorkSteps } from "./WorkSteps";
 import { DeleteRecord } from "./DeleteRecord";
 import { type Jump, ResultText } from "./ResultText";
 import { StatusMark } from "./StatusMark";
@@ -51,11 +52,10 @@ function LanguageSelect({
   onChange: (itemId: string, language: string | null) => void;
 }) {
   const { t } = useTranslation("queue");
-  const fixed =
-    item.acquire.status === "running" ||
-    item.transcribe.status === "running" ||
-    item.transcribe.status === "done" ||
-    item.acquire.status === "unsupported";
+  // The language is chosen before the start (Prepared, Queued); once work began it is fixed.
+  const before = itemStatus(item);
+  // "Waiting" with the download done is a started record that waits for recognition.
+  const fixed = (before !== "pending" && before !== "waiting") || item.acquire.status === "done";
   return (
     <select
       className="queue-language-select"
@@ -281,6 +281,8 @@ export function RecordView({
       summaryScreen && status === "done" ? { running: briefRunning, kept } : {},
     ),
   ).shown;
+  // An error or a stop is one phase: Needs attention (card 201, 209).
+  const attention = entryPhase(item, "none").phase === "attention";
   // What the screen reader hears: a new state or stage, and each quarter.
   const quarter = Math.floor((processing?.percent ?? 0) / 25) * 25;
   const announcement = processing
@@ -482,8 +484,9 @@ export function RecordView({
         <p className="record-meta" data-testid="record-meta" title={sourceTip}>
           <span className={`state-label state-badge state--${told}`}>
             <StatusMark status={told} />
-            <span>{t(`status.${told}`)}</span>
+            <span>{t(attention ? "status.attention" : `status.${told}`)}</span>
           </span>
+          {attention ? <span> · {t(`status.${told}`)}</span> : null}
           {metaMore.map((part) => (
             <span key={part}> · {part}</span>
           ))}
@@ -516,7 +519,15 @@ export function RecordView({
           </div>
         )}
 
-        {processing ? <ProcessingPanel processing={processing} /> : null}
+        {processing ? (
+          <>
+            <WorkSteps
+              processing={processing}
+              withSummary={item.scenario === "summary" || briefRunning}
+            />
+            <ProcessingPanel processing={processing} />
+          </>
+        ) : null}
         {/* A summary alone has its own "Stop Brief" below. */}
         {inRun && !briefRunning && ["pending", "waiting", "running"].includes(status) ? (
           <div className="record-stop">

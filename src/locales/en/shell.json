@@ -115,7 +115,8 @@
     "text_only": "text ready, no summary",
     "waits_consent": "text ready, summary waits for permission",
     "incomplete": "summary incomplete",
-    "no_speech": "no speech found"
+    "no_speech": "no speech found",
+    "attention": "Needs attention"
   },
   "errors": {
     "kept": {
@@ -664,6 +665,10 @@
     "part_of_recording": "part {{n}} of {{total}} of the recording",
     "working": "Work in progress",
     "stop": "Stop",
+    "steps": {"download": "Download", "transcribe": "Transcription", "summary": "Summary"},
+    "steps_aria": "Steps",
+    "keep_open": "You can leave the window open and do something else. Do not close it: the work will stop.",
+    "stop_group": "Stop",
     "stop_keeps": "You can continue at any time: what is already processed is kept.",
     "stop_restarts": "If you stop now, the download will start from the beginning.",
     "stop_restarts_file": "If you stop now, this recording will start from the beginning.",
