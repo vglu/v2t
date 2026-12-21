@@ -32,9 +32,11 @@ type Props = {
   speakerLabel: string;
   lostLabel: string;
   onDone: (result: Exported | null) => void;
+  /** Told when the press is taken: the menu it stands in closes. */
+  onStart?: () => void;
 };
 
-export function UpdateTextFile({ record, stamps, speakerLabel, lostLabel, onDone }: Props) {
+export function UpdateTextFile({ record, stamps, speakerLabel, lostLabel, onDone, onStart }: Props) {
   const { t } = useTranslation("shell");
   const [busy, setBusy] = useState(false);
   return (
@@ -43,6 +45,7 @@ export function UpdateTextFile({ record, stamps, speakerLabel, lostLabel, onDone
       aria-disabled={busy || undefined}
       onClick={async () => {
         if (busy) return;
+        onStart?.();
         setBusy(true);
         try {
           await updateTextFile(record, stamps, speakerLabel, lostLabel, false, onDone);

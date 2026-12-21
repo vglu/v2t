@@ -377,6 +377,8 @@
     "label": "Texte",
     "loading": "Ouverture du texte…",
     "copy": "Copier le texte",
+    "copy_options": "Options de copie",
+    "more_actions": "Autres actions",
     "copied": "Copié",
     "copy_failed": "Impossible de copier. Sélectionnez le texte et copiez-le à la main.",
     "summary": "Faire un résumé",
@@ -432,7 +434,7 @@
     }
   },
   "export": {
-    "button": "Exporter",
+    "button": "Enregistrer sous",
     "list": "Exporter le texte actuel",
     "format": {
       "txt": "Texte (.txt)",
@@ -445,7 +447,7 @@
     "replace": "Ce fichier contient un résultat du programme, il n’a donc pas été remplacé. Choisissez un autre nom.",
     "not_saved": "Votre dernière modification n’est pas encore enregistrée, rien n’a donc été exporté. Enregistrez-la et réessayez.",
     "failed": "Impossible d’enregistrer le fichier. Essayez un autre dossier ou un autre nom.",
-    "file_note": "Le fichier de texte n’a pas les modifications faites ici. « Exporter » enregistre le texte actuel.",
+    "file_note": "Le fichier de texte n’a pas les modifications faites ici. Ouvrez « Enregistrer sous » et choisissez « Mettre à jour le fichier de texte du dossier » pour les y mettre.",
     "update": "Mettre à jour le fichier de texte du dossier",
     "updated": "Le fichier de texte du dossier est à jour : {{path}}",
     "changed": "Le fichier de texte a été modifié en dehors du programme, il n’a donc pas été remplacé. Le texte actuel peut être enregistré sous « {{name}} ».",

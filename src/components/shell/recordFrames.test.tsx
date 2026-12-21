@@ -101,7 +101,15 @@ const listed = (value: KeyFrames) => {
 const sheet = () => screen.getByTestId("result-text");
 const para = (n: number) =>
   within(sheet()).getByText(`Phrase number ${n}.`).closest<HTMLElement>(".rt-para")!;
-const showButton = () => screen.queryByRole("button", { name: "Show key frames" });
+/** The frames are an item of the "⋯" menu: it is opened first. */
+const moreOpen = () => {
+  const more = screen.queryByRole("button", { name: "More actions" });
+  if (more && more.getAttribute("aria-expanded") !== "true") fireEvent.click(more);
+};
+const showButton = () => {
+  moreOpen();
+  return screen.queryByRole("button", { name: "Show key frames" });
+};
 const player = () => screen.getByTestId("record-media") as HTMLMediaElement;
 
 describe("key frames of a record", () => {
@@ -152,6 +160,7 @@ describe("key frames of a record", () => {
     expect(at(2)).toHaveLength(2);
     expect(at(3)).toHaveLength(1);
     expect(at(2)[0]).toContain(encodeURIComponent(frame(13_000).path));
+    moreOpen();
     expect(screen.getByRole("button", { name: "Hide key frames" })).toBeInTheDocument();
   });
 
@@ -174,9 +183,11 @@ describe("key frames of a record", () => {
     await open();
     expect(document.querySelectorAll(".rt-frames img")).toHaveLength(1);
 
+    moreOpen();
     fireEvent.click(screen.getByRole("button", { name: "Hide key frames" }));
     expect(document.querySelectorAll(".rt-frames img")).toHaveLength(0);
 
+    moreOpen();
     fireEvent.click(screen.getByRole("button", { name: "Show key frames" }));
     await settle();
     expect(document.querySelectorAll(".rt-frames img")).toHaveLength(1);

@@ -154,6 +154,7 @@ describe("the player of a record", () => {
     media = () => VIDEO;
     await open();
 
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
     const panel = screen.getByRole("button", { name: "Hide side panel" });
     expect(panel).toHaveAttribute(
       "title",
@@ -373,6 +374,7 @@ describe("the player of a record", () => {
     expect(video).toBeVisible();
     pauses = 0;
 
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
     fireEvent.click(screen.getByRole("button", { name: "Hide side panel" }));
     expect(player()).toBe(video);
     expect(video).not.toBeVisible();
@@ -383,6 +385,7 @@ describe("the player of a record", () => {
     cleanup();
     await open();
     expect(player()).not.toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
     fireEvent.click(screen.getByRole("button", { name: "Show side panel" }));
     expect(player()).toBeVisible();
   });

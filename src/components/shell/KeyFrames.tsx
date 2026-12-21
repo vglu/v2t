@@ -117,25 +117,43 @@ export function useKeyFrames(recordId: string): KeyFramesState {
   return { ...state, show, hide, cancel };
 }
 
-/** The button of the tools bar and the work it starts. */
-export function KeyFramesButton({ frames }: { frames: KeyFramesState }): ReactNode {
+/** While the frames are made: said on the bar, with the way to stop (not in a menu: it must stay in sight). */
+export function KeyFramesBusy({ frames }: { frames: KeyFramesState }): ReactNode {
   const { t } = useTranslation("shell");
-  if (!frames.hasVideo) return null;
-  if (frames.busy) {
-    return (
-      <>
-        <span className="rt-count" role="status">
-          {t("frames.making")}
-        </span>
-        <button type="button" onClick={frames.cancel}>
-          {t("frames.cancel")}
-        </button>
-      </>
-    );
-  }
+  if (!frames.hasVideo || !frames.busy) return null;
+  return (
+    <>
+      <span className="rt-count" role="status">
+        {t("frames.making")}
+      </span>
+      <button type="button" onClick={frames.cancel}>
+        {t("frames.cancel")}
+      </button>
+    </>
+  );
+}
+
+/** The item of the "⋯" menu that shows or hides the frames, or starts making them. */
+export function KeyFramesItem({
+  frames,
+  onPress,
+}: {
+  frames: KeyFramesState;
+  onPress: () => void;
+}): ReactNode {
+  const { t } = useTranslation("shell");
+  if (!frames.hasVideo || frames.busy) return null;
   const shown = frames.shown && frames.frames.length > 0;
   return (
-    <button type="button" aria-pressed={shown} onClick={shown ? frames.hide : frames.show}>
+    <button
+      type="button"
+      aria-pressed={shown}
+      onClick={() => {
+        onPress();
+        if (shown) frames.hide();
+        else frames.show();
+      }}
+    >
       {t(shown ? "frames.hide" : "frames.show")}
     </button>
   );

@@ -11,6 +11,7 @@ import { paragraphAt } from "../../lib/briefResult";
 import { LazyBoundary, RecordTranscript } from "../../lazyScreens";
 import type { Media } from "./RecordTranscript";
 import { CloudModelNotice } from "./CloudService";
+import { ActionMenu } from "./ActionMenu";
 import { type Exported, ExportMenu } from "./ExportMenu";
 import { DeleteRecord } from "./DeleteRecord";
 import { UpdateTextFile, updateTextFile } from "./UpdateTextFile";
@@ -660,24 +661,58 @@ export function ResultText({
       {/* Stays in view while the text is scrolled. */}
       {problem && !record ? null : (
         <div ref={setBar} className="record-actions result-actions result-bar" data-testid="result-bar">
-          <button
-            type="button"
-            className={main ? "primary result-copy" : "result-copy"}
-            disabled={record ? !made : found === undefined || text === undefined}
-            onClick={() => {
-              if (record) copyRecord(record.id);
-              else if (text !== undefined) copy(text);
-            }}
-          >
-            {ticked ? (
-              <>
-                <span aria-hidden="true">✓ </span>
-                {t("result.copied")}
-              </>
-            ) : (
-              t("result.copy")
-            )}
-          </button>
+          <div className="result-copy-split">
+            <button
+              type="button"
+              className={main ? "primary result-copy" : "result-copy"}
+              disabled={record ? !made : found === undefined || text === undefined}
+              onClick={() => {
+                if (record) copyRecord(record.id);
+                else if (text !== undefined) copy(text);
+              }}
+            >
+              {ticked ? (
+                <>
+                  <span aria-hidden="true">✓ </span>
+                  {t("result.copied")}
+                </>
+              ) : (
+                t("result.copy")
+              )}
+            </button>
+            {record?.hasTimes ? (
+              <ActionMenu
+                id="result-copy-list"
+                className="result-copy-menu"
+                buttonClassName={main ? "primary result-copy-more" : "result-copy-more"}
+                ariaLabel={t("result.copy_options")}
+                listLabel={t("result.copy_options")}
+                label={<span aria-hidden="true">▾</span>}
+              >
+                {() => (
+                  <>
+                    {/* The remembered default of the main button: the setting. */}
+                    <button
+                      type="button"
+                      aria-pressed={stamps}
+                      aria-describedby="result-stamps-hint"
+                      onClick={() => chooseStamps(!stamps)}
+                    >
+                      <span aria-hidden="true">{stamps ? "✓ " : ""}</span>
+                      {t("transcript.copy_with_times")}
+                    </button>
+                    <p className="record-note" id="result-stamps-hint">
+                      {t(
+                        record.speakers.length > 0
+                          ? "transcript.times_hint_speakers"
+                          : "transcript.times_hint",
+                      )}
+                    </p>
+                  </>
+                )}
+              </ActionMenu>
+            ) : null}
+          </div>
           {record ? (
             <ExportMenu
               key={record.id}
@@ -686,65 +721,74 @@ export function ResultText({
               speakerLabel={speakerLabel}
               lostLabel={lostLabel}
               onDone={(result) => setExported(result && { of: record.id, result })}
+              more={(close) => (
+                <>
+                  <UpdateTextFile
+                    key={`update-${record.id}`}
+                    record={record}
+                    stamps={stamps}
+                    speakerLabel={speakerLabel}
+                    lostLabel={lostLabel}
+                    onStart={close}
+                    onDone={(result) => setExported(result && { of: record.id, result })}
+                  />
+                  {fileGone ? null : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        close();
+                        onReveal(path);
+                      }}
+                    >
+                      {tQueue("actions.show_in_folder")}
+                    </button>
+                  )}
+                </>
+              )}
             />
-          ) : null}
-          {record ? (
-            <UpdateTextFile
-              key={`update-${record.id}`}
-              record={record}
-              stamps={stamps}
-              speakerLabel={speakerLabel}
-              lostLabel={lostLabel}
-              onDone={(result) => setExported(result && { of: record.id, result })}
-            />
-          ) : null}
-          {record?.hasTimes ? (
-            <div className="result-times">
-              <label className="result-stamps">
-                <input
-                  type="checkbox"
-                  checked={stamps}
-                  aria-describedby="result-stamps-hint"
-                  onChange={(event) => chooseStamps(event.target.checked)}
-                />
-                <span>{t("transcript.copy_with_times")}</span>
-              </label>
-              <span className="result-stamps-hint" id="result-stamps-hint">
-                {t(
-                  record.speakers.length > 0
-                    ? "transcript.times_hint_speakers"
-                    : "transcript.times_hint",
-                )}
-              </span>
-            </div>
-          ) : null}
-          {record ? <div className="result-bar-find" ref={setFindSlot} /> : null}
-        </div>
-      )}
-      <div className="record-actions result-actions">
-        {fileGone ? (
-          <>
-            {redo(false)}
-            <button type="button" className="text-link" onClick={load}>
-              {t("result.check_again")}
+          ) : (
+            <button type="button" onClick={() => onReveal(path)}>
+              {tQueue("actions.show_in_folder")}
             </button>
-          </>
-        ) : (
-          <>
+          )}
+          {/* Kept apart from the menus (card 210, decision 7): the file itself is one press away. */}
+          {fileGone ? null : (
             <button
               type="button"
-              className={main && problem ? "primary" : undefined}
               aria-describedby={record?.revision ? "result-file-note" : undefined}
               onClick={() => onOpenFile(path)}
             >
               {tQueue("actions.open_file")}
             </button>
-            <button type="button" onClick={() => onReveal(path)}>
-              {tQueue("actions.show_in_folder")}
-            </button>
-          </>
-        )}
-      </div>
+          )}
+          {record ? <div className="result-bar-find" ref={setFindSlot} /> : null}
+        </div>
+      )}
+      {(problem && !record) || fileGone ? (
+        <div className="record-actions result-actions">
+          {fileGone ? (
+            <>
+              {redo(false)}
+              <button type="button" className="text-link" onClick={load}>
+                {t("result.check_again")}
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                className={main && problem ? "primary" : undefined}
+                onClick={() => onOpenFile(path)}
+              >
+                {tQueue("actions.open_file")}
+              </button>
+              <button type="button" onClick={() => onReveal(path)}>
+                {tQueue("actions.show_in_folder")}
+              </button>
+            </>
+          )}
+        </div>
+      ) : null}
       {fileGone ? redoNote : null}
       {/* The file keeps what recognition wrote. */}
       {record?.revision && !fileGone ? (

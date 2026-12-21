@@ -82,13 +82,13 @@ async function open() {
   await settle();
 }
 
-const exportButton = () => screen.getByRole("button", { name: "Export" });
+const exportButton = () => screen.getByRole("button", { name: "Save as" });
 const choice = (name: string) => screen.getByRole("button", { name });
 const exported = () => invoked.filter((c) => c.cmd === "export_record");
 const status = () => screen.getByTestId("export-status");
 
 describe("export of a record", () => {
-  it("sits beside Copy text and offers four formats", async () => {
+  it("sits beside Copy text and offers four formats, with the update and the folder under a line", async () => {
     await open();
 
     expect(screen.getByTestId("result-bar")).toContainElement(exportButton());
@@ -99,11 +99,15 @@ describe("export of a record", () => {
     for (const name of ["Text (.txt)", "Subtitles (.srt)", "Subtitles (.vtt)", "Data (.json)"]) {
       expect(choice(name)).toBeEnabled();
     }
+    // Card 210: "Update the file" and "Show in folder" live in this menu.
+    expect(choice("Update the text file in the folder")).toBeEnabled();
+    expect(choice("Show in folder")).toBeEnabled();
   });
 
   it("asks for the chosen format with the stamps setting and says where it was saved", async () => {
     await open();
-    fireEvent.click(screen.getByRole("checkbox", { name: "Copy with times" }));
+    fireEvent.click(screen.getByRole("button", { name: "Copy options" }));
+    fireEvent.click(screen.getByRole("button", { name: "Copy with times" }));
     fireEvent.click(exportButton());
     fireEvent.click(choice("Subtitles (.srt)"));
     await settle();
@@ -167,8 +171,8 @@ describe("export of a record", () => {
   });
 
   it.each([
-    ["en", "Export", "This record has no phrase times. Make it again to get subtitles."],
-    ["ru", "Экспорт", "У этой записи нет времени фраз. Сделайте её заново, чтобы получить субтитры."],
+    ["en", "Save as", "This record has no phrase times. Make it again to get subtitles."],
+    ["ru", "Сохранить как", "У этой записи нет времени фраз. Сделайте её заново, чтобы получить субтитры."],
   ])("turns subtitles off for a record without times and says why (%s)", async (lng, name, why) => {
     doc = record({
       hasTimes: false,
@@ -192,12 +196,13 @@ describe("export of a record", () => {
   it("is not offered for a text without a record", async () => {
     doc = null;
     await open();
-    expect(screen.queryByRole("button", { name: "Export" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Save as" })).toBeNull();
   });
 });
 
 describe("the text file of a changed record", () => {
-  const note = "The text file does not have the changes made here. “Export” saves the current text.";
+  const note =
+    "The text file does not have the changes made here. Open “Save as” and press “Update the text file in the folder” to put them there.";
 
   it("is said to be without the changes, beside the button that opens it", async () => {
     doc = record({ revision: 2 });
@@ -215,7 +220,13 @@ describe("the text file of a changed record", () => {
 });
 
 describe("update of the text file in the folder (card 160)", () => {
-  const update = () => screen.getByRole("button", { name: "Update the text file in the folder" });
+  const update = () => {
+    // The update is one item of "Save as": the list is opened first.
+    if (!screen.queryByRole("group", { name: "Export the current text" })) {
+      fireEvent.click(exportButton());
+    }
+    return screen.getByRole("button", { name: "Update the text file in the folder" });
+  };
   const calls = () => invoked.filter((c) => c.cmd === "update_record_text_file");
 
   it("asks Rust to write the current text and says which file was updated", async () => {

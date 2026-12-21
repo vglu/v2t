@@ -694,6 +694,33 @@ const framesScreen = (): Screen => {
   };
 };
 
+/** Card 210: the panel of a stored text with times: one row, and each of its lists open. */
+/** `list`: the id of the list to open, found by what its button controls (any language). */
+const panelScreen = (list?: string): Screen => {
+  const base = finished(framesLines.join("\n"), {}, async (page) => {
+    await page.getByTestId("result-bar").waitFor();
+    if (list) await page.locator(`[aria-controls="${list}"]`).click();
+  });
+  return {
+    ...base,
+    state: (s) => {
+      const state = base.state(s);
+      return {
+        ...state,
+        replies: {
+          ...state.replies,
+          read_record_text: framesLines.join("\n"),
+          open_record_for_item: "rec-frames",
+          read_record: framesDoc,
+          record_clipboard_text: framesLines.join("\n"),
+          open_record_media: null,
+          record_key_frames: { hasVideo: false, frames: [] },
+        },
+      };
+    },
+  };
+};
+
 const resultScreens: Record<string, Screen> = {
   "result-short": withText(finished(shortText), shortText),
   "result-long": withText(finished(longText, { madeBy: "cloud" }), longText),
@@ -730,6 +757,10 @@ const resultScreens: Record<string, Screen> = {
   ),
   "result-missing": finished(null),
   "record-frames": framesScreen(),
+  "result-panel": panelScreen(),
+  "result-panel-copy": panelScreen("result-copy-list"),
+  "result-panel-save": panelScreen("result-export-list"),
+  "result-panel-more": panelScreen("rt-more-list"),
 };
 
 /** The summary of a finished record (card 99); a made-up call. */

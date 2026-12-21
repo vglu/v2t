@@ -1,7 +1,9 @@
-/** "Export" beside "Copy text": the record's current text as a file (card 149). */
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+/** "Save as ▾" (cards 149, 210): the record's current text as a file, and the other ways
+ * to put it into the result folder: update the file there, show it. */
+import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { editing, type ExportFormat, exportRecord, type RecordDoc } from "../../lib/record/record";
+import { ActionMenu } from "./ActionMenu";
 
 const FORMATS: ExportFormat[] = ["txt", "srt", "vtt", "json"];
 /** These are made of phrase times. */
@@ -28,46 +30,15 @@ type Props = {
   lostLabel: string;
   /** `null`: a new export starts, or the window was closed. */
   onDone: (result: Exported | null) => void;
+  /** More items under the formats, after a line; `close` shuts the list. */
+  more?: (close: () => void) => ReactNode;
 };
 
-export function ExportMenu({ record, stamps, speakerLabel, lostLabel, onDone }: Props) {
+export function ExportMenu({ record, stamps, speakerLabel, lostLabel, onDone, more }: Props) {
   const { t } = useTranslation("shell");
-  const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
-  const button = useRef<HTMLButtonElement>(null);
-  const list = useRef<HTMLDivElement>(null);
-  // Which side the list lines up with when the window is too narrow for the usual one.
-  const [atEnd, setAtEnd] = useState(false);
-
-  useLayoutEffect(() => {
-    // Measured from the usual place each time.
-    if (!open) return setAtEnd(false);
-    if (!list.current || !button.current) return;
-    const own = list.current.getBoundingClientRect();
-    setAtEnd(own.right > innerWidth && button.current.getBoundingClientRect().right >= own.width);
-    // In a small window the page is moved, so that all of the list is seen; the
-    // bar stays at the top of the view, and the list with it.
-    list.current.scrollIntoView?.({ block: "nearest" });
-  }, [open]);
-
-  // A press anywhere else closes the list.
-  useEffect(() => {
-    if (!open) return;
-    const away = (event: PointerEvent) => {
-      if (!box.current?.contains(event.target as Node)) setOpen(false);
-    };
-    document.addEventListener("pointerdown", away);
-    return () => document.removeEventListener("pointerdown", away);
-  }, [open]);
-
-  function close() {
-    setOpen(false);
-    button.current?.focus();
-  }
 
   async function save(format: ExportFormat) {
-    close();
     setBusy(true);
     onDone(null);
     try {
@@ -84,37 +55,20 @@ export function ExportMenu({ record, stamps, speakerLabel, lostLabel, onDone }: 
   }
 
   return (
-    <div
+    <ActionMenu
+      id="result-export-list"
       className="result-export"
-      ref={box}
-      onKeyDown={(event) => {
-        if (!open || event.key !== "Escape") return;
-        event.stopPropagation();
-        close();
-      }}
+      busy={busy}
+      listLabel={t("export.list")}
+      label={
+        <>
+          {t("export.button")}
+          <span aria-hidden="true"> ▾</span>
+        </>
+      }
     >
-      <button
-        ref={button}
-        type="button"
-        aria-expanded={open}
-        aria-controls="result-export-list"
-        // `disabled` would drop the focus the list just gave back.
-        aria-disabled={busy || undefined}
-        onClick={() => {
-          if (!busy) setOpen(!open);
-        }}
-      >
-        {t("export.button")}
-        <span aria-hidden="true"> ▾</span>
-      </button>
-      {open ? (
-        <div
-          ref={list}
-          className={atEnd ? "result-export-list result-export-end" : "result-export-list"}
-          id="result-export-list"
-          role="group"
-          aria-label={t("export.list")}
-        >
+      {(close) => (
+        <>
           {FORMATS.map((format) => {
             const off = !record.hasTimes && TIMED.includes(format);
             return (
@@ -123,7 +77,10 @@ export function ExportMenu({ record, stamps, speakerLabel, lostLabel, onDone }: 
                 type="button"
                 disabled={off}
                 aria-describedby={off ? "result-export-why" : undefined}
-                onClick={() => void save(format)}
+                onClick={() => {
+                  close();
+                  void save(format);
+                }}
               >
                 {t(`export.format.${format}`)}
               </button>
@@ -134,8 +91,14 @@ export function ExportMenu({ record, stamps, speakerLabel, lostLabel, onDone }: 
               {t("export.no_times")}
             </p>
           )}
-        </div>
-      ) : null}
-    </div>
+          {more ? (
+            <>
+              <hr className="result-menu-line" />
+              {more(close)}
+            </>
+          ) : null}
+        </>
+      )}
+    </ActionMenu>
   );
 }
