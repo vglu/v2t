@@ -2,7 +2,7 @@
 import { Fragment } from "react";
 import { useTranslation } from "react-i18next";
 import { createPortal } from "react-dom";
-import type { Blocker, FixTarget, SendLine } from "../../lib/addInput";
+import type { SendLine } from "../../lib/addInput";
 import type { ExpandMediaPathsResult } from "../../lib/invokeSafe";
 import type { QueueItem, Scenario } from "../../types/queue";
 import { plainPath } from "../../lib/plainPath";
@@ -214,32 +214,6 @@ export function SkippedNotice({ report }: { report: SkipReport }) {
           </ul>
           {unnamed > 0 ? <p>{t("add.skipped_more", { count: unnamed })}</p> : null}
         </details>
-      ) : null}
-    </div>
-  );
-}
-
-/** The reason and the way to fix it, instead of a pale button. */
-export function NotReady({
-  what,
-  onFix,
-}: {
-  what: Blocker | "summary";
-  onFix?: (target: FixTarget) => void;
-}) {
-  const { t } = useTranslation("shell");
-  return (
-    <div className="not-ready" role="status" data-testid="not-ready">
-      <p>{t(`add.not_ready.${what}`)}</p>
-      {onFix ? (
-        // A missing summary service is not what stops the screen.
-        <button
-          type="button"
-          className={what === "summary" ? undefined : "primary"}
-          onClick={() => onFix(what)}
-        >
-          {t(`add.fix.${what}`)}
-        </button>
       ) : null}
     </div>
   );

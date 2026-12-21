@@ -69,7 +69,6 @@ import {
   AddedList,
   DropOverlay,
   ExampleCards,
-  NotReady,
   ScenarioSwitch,
   SendLines,
   skipReport,
@@ -77,6 +76,8 @@ import {
   type SkipReport,
 } from "./shell/AddScreen";
 import { processingOf, waitsForConsent } from "./shell/processing";
+import { SetupLine } from "./shell/SetupLine";
+import { setupNeedFrom } from "../lib/setupNeed";
 import { type FrameNavItem, RecordFeed } from "./shell/RecordFeed";
 import { type RecordPrimary, RecordView } from "./shell/RecordView";
 import type { ComponentsStore } from "../lib/useComponents";
@@ -1475,18 +1476,17 @@ export function QueuePanel({
   const startListed = own ? [own].filter(waits) : scopeListed;
   const startable = jobTake ? jobTake.length > 0 : loose.some(canStart);
   // Links are all there is, and nothing can download them.
-  const linksBlocked =
-    !ytDlpAvailable &&
+  const linksNeeded =
     !startable &&
     (chosenJob
       ? // A job has no field of links: what waits, stopped or failed needs the download.
         chosenJob.records.some((it) => it.kind === "url" && it.acquire.status !== "done")
       : pendingUrlCount > 0 || startListed.some((it) => it.kind === "url"));
-  const notReady: Blocker | null = !readinessComplete
-    ? (blocker ?? "setup")
-    : linksBlocked
-      ? "ytdlp"
-      : null;
+  // What the action still needs comes from `setupNeed` alone (card 205).
+  const notReady: Blocker | null = setupNeedFrom(
+    { source: linksNeeded ? "link" : "file" },
+    { lack: readinessComplete ? null : (blocker ?? "setup"), ytDlpFound: ytDlpAvailable },
+  );
   const somethingToTake = startable || (onAdd && pendingUrlCount > 0);
   const startDisabled =
     queueRunning || queueLoad.status === "loading" || busyItemIds.size > 0 || !somethingToTake;
@@ -1628,7 +1628,7 @@ export function QueuePanel({
       : undefined;
 
   const mainButton = notReady ? (
-    <NotReady what={notReady} onFix={onFix} />
+    <SetupLine what={notReady} onFix={onFix} downloads={components} />
   ) : (
     <button
       type="button"
@@ -1686,7 +1686,7 @@ export function QueuePanel({
           {t("btn.add_urls")}
         </button>
       ) : null}
-      {selected || notReady ? null : mainButton}
+      {selected ? null : mainButton}
     </div>
   );
 
@@ -1841,10 +1841,8 @@ export function QueuePanel({
           />
 
           <section className="source-composer">
-            {/* What is lacking comes first: it is the one thing to do. */}
-            {!selected && notReady ? <NotReady what={notReady} onFix={onFix} /> : null}
             {scenario === "summary" && !briefServiceReady(settings) ? (
-              <NotReady what="summary" onFix={fix} />
+              <SetupLine what="summary" onFix={fix} />
             ) : null}
 
             <label className="field url-field">

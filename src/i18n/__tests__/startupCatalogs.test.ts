@@ -20,7 +20,6 @@ describe("the catalogs in the start-up chunk", () => {
   it("still have what the readiness line says before the settings were opened", () => {
     const readiness = fresh.resources.en.readiness as Record<string, unknown>;
     expect(readiness).toHaveProperty("go_to_field");
-    expect(readiness).toHaveProperty("go_to_components");
     expect(readiness).toHaveProperty(["component_name", "ffmpeg"]);
     expect(readiness).toHaveProperty(["component_name", "model"]);
   });

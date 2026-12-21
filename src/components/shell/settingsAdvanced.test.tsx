@@ -500,18 +500,13 @@ describe("a missing summary key while summaries are off", () => {
   });
 });
 
-describe("the setup notice on the settings screen", () => {
-  it("leads to the field and keeps the details short", async () => {
+describe("the line of what is lacking", () => {
+  it("leads to the field", async () => {
     mockBackend({ apiKey: "", transcriptionMode: "httpApi" });
     render(<App />);
     await settle();
-    await click(screen.getByTestId("open-preferences-header"));
-    const button = screen.getByTestId("readiness-open-settings");
-    expect(button).toHaveTextContent(readiness.go_to_field);
-    expect(screen.getByTestId("readiness-panel").querySelector("summary")).toHaveTextContent(
-      /^Details$/,
-    );
-    await click(button);
+    expect(screen.queryByTestId("readiness-panel")).toBeNull();
+    await click(within(screen.getByTestId("not-ready")).getByRole("button"));
     expect(setting("apiKey")).toHaveClass("setting--found");
   });
 });

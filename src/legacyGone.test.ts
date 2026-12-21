@@ -17,7 +17,7 @@ const modules = Object.keys({
 }).map((path) => path.replace(/^.*\//, "").replace(/\.(tsx|ts)$/, ""));
 
 type Tree = { [key: string]: string | Tree };
-const localeFiles = import.meta.glob<Tree>("./locales/*/{readiness,queue}.json", {
+const localeFiles = import.meta.glob<Tree>("./locales/*/{readiness,queue,shell}.json", {
   eager: true,
   import: "default",
 });
@@ -29,13 +29,12 @@ const WIZARD =
 
 describe("the texts no longer send a person to the removed wizard", () => {
   it.each(LANGS)("%s: readiness (folder, key) and the queue banner name Settings only", (lang) => {
-    const readiness = wordsOf(lang, "readiness") as { checks?: Record<string, { hint_missing?: string }> } & Tree;
-    const rows = Object.values(readiness).flatMap((v) => (typeof v === "object" ? Object.values(v) : []));
-    const hints = rows.flatMap((row) =>
-      typeof row === "object" && typeof row.hint_missing === "string" ? [row.hint_missing] : [],
-    );
-    expect(hints.length).toBeGreaterThan(3);
-    for (const hint of hints) expect(hint).not.toMatch(WIZARD);
+    // The rows of the readiness checklist went with the panel (card 205): what is lacking is said
+    // by the lines of the add screen.
+    const add = (wordsOf(lang, "shell") as { add: { not_ready: Tree; fix: Tree } }).add;
+    const lines = [...Object.values(add.not_ready), ...Object.values(add.fix)];
+    expect(lines.length).toBeGreaterThan(3);
+    for (const line of lines) expect(line).not.toMatch(WIZARD);
     // The queue banner (empty_hint.finish_setup_first) was read by no screen: card 109 removed it.
     expect((wordsOf(lang, "queue") as { empty_hint?: unknown }).empty_hint).toBeUndefined();
   });

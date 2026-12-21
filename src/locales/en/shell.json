@@ -900,5 +900,8 @@
     "no_video": "This record has no video.",
     "frame_at": "Key frame at {{time}}: play from here",
     "strip": "Key frames"
+  },
+  "setup": {
+    "components_mark": "Something is missing or can be updated"
   }
 }

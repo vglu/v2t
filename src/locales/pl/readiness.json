@@ -1,82 +1,5 @@
 {
-  "title": "Zanim zaczniesz",
-  "panel_aria": "Lista kontrolna konfiguracji",
-  "ready": {
-    "detail": "Zamiana na tekst: {{mode}}",
-    "mode": {
-      "local": "na tym komputerze",
-      "app": "w programie",
-      "online": "usługa online"
-    },
-    "tool_state": {
-      "ok": "ok",
-      "missing": "brak",
-      "unknown": "nieznane"
-    }
-  },
-  "simple": {
-    "title": "Jeden krok konfiguracji wymaga uwagi",
-    "body": "Popraw go raz, a potem wróć i weź swój tekst.",
-    "local_only_title": "Pliki lokalne są gotowe",
-    "local_only_body": "Zainstaluj yt-dlp, aby obsługiwać linki. Pliki lokalne mogą ruszyć od razu.",
-    "details": "Szczegóły",
-    "step": {
-      "output": "Wybierz folder wyników.",
-      "ffmpeg": "Potrzebny jest program do dźwięku i obrazu.",
-      "ytdlp": "Potrzebny jest program do pobierania linków.",
-      "whisper": "Skonfiguruj zamianę na tekst na tym komputerze: program i model.",
-      "apiKey": "Wpisz klucz usługi online do zamiany na tekst."
-    },
-    "downloading": "Pobieranie: {{names}}",
-    "download_failed": "Pobieranie się nie udało.",
-    "download_failed_old": "Pobieranie się nie udało; poprzednia wersja działa."
-  },
-  "tools_unknown": "Narzędzia: nieznane (uruchom program na komputerze, aby wykryć ffmpeg / yt-dlp)",
-  "tool_hint": "Wskazówka: w <strong>Ustawienia → Zaawansowane</strong> w Windows lub macOS użyj <strong>Pobierz dla mnie ffmpeg i yt-dlp</strong> albo zainstaluj ręcznie.",
-  "open_settings_btn": "Napraw w ustawieniach",
-  "row": {
-    "ffmpeg": {
-      "label": "ffmpeg",
-      "hint_checking": "Sprawdzam… (uruchom program na komputerze)",
-      "hint_ok": "Znaleziono — dźwięk można dopasować.",
-      "hint_missing": "Brak — zainstaluj w ustawieniach lub połóż obok programu."
-    },
-    "ytdlp": {
-      "label": "yt-dlp",
-      "hint_checking": "Sprawdzam…",
-      "hint_ok": "Znaleziono — linki można pobierać.",
-      "hint_missing": "Brak — zainstaluj w ustawieniach lub połóż obok programu."
-    },
-    "output": {
-      "label": "Folder wyników",
-      "hint_missing": "Nie ustawiono — wybierz folder w ustawieniach.",
-      "hint_documents": "Ustawiono — używane są Dokumenty (domyślnie). Teksty zapisują się tutaj.",
-      "hint_custom": "Ustawiono — teksty będą zapisywane tutaj."
-    },
-    "whisper_cli": {
-      "label": "whisper-cli (plik wykonywalny)",
-      "hint_checking": "Sprawdzam…",
-      "hint_ok": "Znaleziono — program lokalny gotowy.",
-      "hint_missing": "Brak — wskaż whisper-cli w ustawieniach (albo połóż whisper-cli / main obok programu)."
-    },
-    "ggml": {
-      "label": "Model Whisper (.bin)",
-      "hint_checking": "Sprawdzam…",
-      "hint_ok": "Sprawdzono na dysku (SHA-1) — gotowy do zamiany na tekst bez internetu.",
-      "hint_missing": "Brak lub suma kontrolna się nie zgadza — użyj w ustawieniach „Pobierz / sprawdź model”."
-    },
-    "wasm_whisper": {
-      "label": "Whisper w programie (WASM)",
-      "hint": "Działa w programie (Transformers.js). Pierwsze zadanie może pobrać model; nie jest potrzebny klucz ani whisper-cli."
-    },
-    "api_key": {
-      "label": "Klucz usługi online",
-      "hint_ok": "Zapisano w bezpiecznym magazynie systemu — usługa online gotowa.",
-      "hint_missing": "Brak — dodaj swój klucz w ustawieniach (nie jest używany z lokalnym Whisper)."
-    }
-  },
   "go_to_field": "Przejdź do pola",
-  "go_to_components": "Otwórz komponenty",
   "component_name": {
     "yt-dlp": "Pobieranie z linków",
     "deno": "Pomocnik dla YouTube",
@@ -86,5 +9,10 @@
     "silero-vad": "Szukanie mowy w nagraniu",
     "speakers": "Rozdzielanie mówców",
     "model": "Model mowy"
+  },
+  "simple": {
+    "downloading": "Pobieranie: {{names}}",
+    "download_failed": "Pobieranie się nie udało.",
+    "download_failed_old": "Pobieranie się nie udało; poprzednia wersja działa."
   }
 }

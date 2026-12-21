@@ -267,13 +267,6 @@ function arrangement(page: Page): Promise<string[]> {
       if (left.right > right.left + 1) found.add("the records are not beside the screen");
       if (innerWidth < 900 && right.width < 480) found.add("the screen beside the records is narrower than 480px");
     }
-    if (innerWidth < 760 && innerHeight <= 660) {
-      const chip = document.querySelector(".readiness-compact");
-      const bar = document.querySelector(".shell-topbar");
-      if (seen(chip) && seen(bar) && Math.abs(chip.getBoundingClientRect().top - bar.getBoundingClientRect().top) > 8) {
-        found.add("the way of transcription and the records buttons are two rows");
-      }
-    }
     // One way back from the settings, not two.
     const current = document.querySelector('[data-testid="open-preferences-header"][aria-current="page"]');
     if (innerWidth < 760 && seen(current) && seen(document.querySelector(".settings-head"))) {

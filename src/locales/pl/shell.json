@@ -900,5 +900,8 @@
     "no_video": "Ten zapis nie ma wideo.",
     "frame_at": "Klatka kluczowa w {{time}}: odtwórz od tego miejsca",
     "strip": "Klatki kluczowe"
+  },
+  "setup": {
+    "components_mark": "Czegoś brakuje lub jest aktualizacja"
   }
 }

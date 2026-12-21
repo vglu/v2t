@@ -1,82 +1,5 @@
 {
-  "title": "Bevor Sie anfangen",
-  "panel_aria": "Checkliste zur Einrichtung",
-  "ready": {
-    "detail": "Umwandlung in Text: {{mode}}",
-    "mode": {
-      "local": "auf diesem Computer",
-      "app": "im Programm",
-      "online": "Online-Dienst"
-    },
-    "tool_state": {
-      "ok": "ok",
-      "missing": "fehlt",
-      "unknown": "unbekannt"
-    }
-  },
-  "simple": {
-    "title": "Ein Einrichtungsschritt braucht Aufmerksamkeit",
-    "body": "Beheben Sie ihn einmal, kommen Sie dann zurück und holen Sie Ihren Text.",
-    "local_only_title": "Lokale Dateien sind bereit",
-    "local_only_body": "Installieren Sie yt-dlp, um Links zu verarbeiten. Lokale Dateien können sofort starten.",
-    "details": "Details",
-    "step": {
-      "output": "Wählen Sie den Ergebnisordner.",
-      "ffmpeg": "Es wird ein Programm für Ton und Video gebraucht.",
-      "ytdlp": "Es wird ein Programm zum Herunterladen von Links gebraucht.",
-      "whisper": "Richten Sie die Umwandlung in Text auf diesem Computer ein: das Programm und ein Modell.",
-      "apiKey": "Geben Sie den Schlüssel des Online-Dienstes für die Umwandlung in Text ein."
-    },
-    "downloading": "Wird heruntergeladen: {{names}}",
-    "download_failed": "Der Download hat nicht funktioniert.",
-    "download_failed_old": "Der Download hat nicht funktioniert; die frühere Version funktioniert."
-  },
-  "tools_unknown": "Werkzeuge: unbekannt (im Desktop-Programm ausführen, um ffmpeg / yt-dlp zu erkennen)",
-  "tool_hint": "Tipp: unter <strong>Einstellungen → Erweitert</strong> unter Windows oder macOS <strong>ffmpeg & yt-dlp für mich herunterladen</strong> verwenden oder manuell installieren.",
-  "open_settings_btn": "In den Einstellungen beheben",
-  "row": {
-    "ffmpeg": {
-      "label": "ffmpeg",
-      "hint_checking": "Wird geprüft … (im Desktop-Programm ausführen)",
-      "hint_ok": "Gefunden — der Ton kann angepasst werden.",
-      "hint_missing": "Fehlt — in den Einstellungen installieren oder neben das Programm legen."
-    },
-    "ytdlp": {
-      "label": "yt-dlp",
-      "hint_checking": "Wird geprüft …",
-      "hint_ok": "Gefunden — Links können heruntergeladen werden.",
-      "hint_missing": "Fehlt — in den Einstellungen installieren oder neben das Programm legen."
-    },
-    "output": {
-      "label": "Ergebnisordner",
-      "hint_missing": "Nicht festgelegt — wählen Sie in den Einstellungen einen Ordner.",
-      "hint_documents": "Festgelegt — es wird „Dokumente“ verwendet (Standard). Die Texte werden hier gespeichert.",
-      "hint_custom": "Festgelegt — die Texte werden hier gespeichert."
-    },
-    "whisper_cli": {
-      "label": "whisper-cli (ausführbare Datei)",
-      "hint_checking": "Wird geprüft …",
-      "hint_ok": "Gefunden — lokales Programm bereit.",
-      "hint_missing": "Fehlt — wählen Sie whisper-cli in den Einstellungen (oder legen Sie whisper-cli / main neben das Programm)."
-    },
-    "ggml": {
-      "label": "Whisper-Modell (.bin)",
-      "hint_checking": "Wird geprüft …",
-      "hint_ok": "Auf dem Datenträger geprüft (SHA-1) — bereit für die Umwandlung ohne Internet.",
-      "hint_missing": "Fehlt oder Prüfsumme stimmt nicht — nutzen Sie in den Einstellungen „Modell herunterladen / prüfen“."
-    },
-    "wasm_whisper": {
-      "label": "Whisper im Programm (WASM)",
-      "hint": "Läuft im Programm (Transformers.js). Der erste Auftrag lädt womöglich das Modell herunter; kein Schlüssel und kein whisper-cli nötig."
-    },
-    "api_key": {
-      "label": "Schlüssel des Online-Dienstes",
-      "hint_ok": "Im sicheren Speicher des Systems gespeichert — Online-Dienst bereit.",
-      "hint_missing": "Fehlt — tragen Sie Ihren Schlüssel in den Einstellungen ein (wird für lokales Whisper nicht gebraucht)."
-    }
-  },
   "go_to_field": "Zum Feld",
-  "go_to_components": "Komponenten öffnen",
   "component_name": {
     "yt-dlp": "Herunterladen von Links",
     "deno": "Helfer für YouTube",
@@ -86,5 +9,10 @@
     "silero-vad": "Sprache in einer Aufnahme finden",
     "speakers": "Sprechertrennung",
     "model": "Sprachmodell"
+  },
+  "simple": {
+    "downloading": "Wird heruntergeladen: {{names}}",
+    "download_failed": "Der Download hat nicht funktioniert.",
+    "download_failed_old": "Der Download hat nicht funktioniert; die frühere Version funktioniert."
   }
 }
