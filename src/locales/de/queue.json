@@ -18,22 +18,13 @@
   "profile": {
     "title": "Voreinstellungen",
     "save_to": "Speichern in",
-    "output": "Ausgabe",
     "change": "Ändern …",
     "chip_vtt": "Auch Text mit Zeitangaben speichern (WebVTT, .vtt)",
     "chip_video": "Auch das heruntergeladene Video speichern (.mp4)",
     "chip_audio": "Auch den herausgelösten Ton speichern",
     "chip_info": "Auch Angaben zur Aufnahme speichern (.info.json): Titel, Adresse, Datum, Kanal …",
-    "chip_brief": "Nach der Umwandlung in Text eine Zusammenfassung als PDF erstellen (Beschlüsse, Aufgaben, Bildschirmfotos). Braucht eine VTT-Datei und einen Zusammenfassungsdienst. Den Typ ändern Sie in den Einstellungen auf FDD.",
-    "chip_fdd": "Nach der Umwandlung in Text ein funktionales Designdokument (FDD) als PDF erstellen (Geschäftsregeln, Glossar, Formeln, Bildschirmfotos). Braucht eine VTT-Datei und einen Zusammenfassungsdienst.",
-    "chip_brief_needs_service": "Das Dokument braucht einen Dienst — wählen und tragen Sie ihn unter Einstellungen → Zusammenfassung / FDD ein",
-    "brief_privacy_local": "Das Dokument schreibt ein Dienst auf diesem Computer: Text und Bildschirmfotos verlassen ihn nicht.",
-    "brief_privacy_service": "Das Dokument sendet Ihren Text und Ihre Bildschirmfotos an {{address}}. Schalten Sie das nur ein, wenn das für Ihre Inhalte in Ordnung ist.",
-    "chip_brief_needs_key": "Das Dokument braucht einen Gemini-API-Schlüssel — tragen Sie ihn in den Einstellungen ein",
-    "brief_privacy_title": "Hinweis zum Datenschutz",
-    "brief_privacy_warning": "Das Dokument sendet Ihren Text und Ihre Bildschirmfotos an Google Gemini (einen Online-Dienst). Schalten Sie das nur ein, wenn das für Ihre Inhalte in Ordnung ist.",
-    "brief_privacy_confirm": "Verstanden — einschalten",
-    "brief_privacy_cancel": "Abbrechen"
+    "save_menu": "Was speichern",
+    "save_txt": "Text (.txt) — immer"
   },
   "language": {
     "label": "Sprache im Video",
@@ -79,8 +70,7 @@
     "vtt": "Untertitel",
     "video": "Video",
     "audio": "Ton",
-    "info": "Angaben",
-    "brief": "Zusammenfassung"
+    "info": "Angaben"
   },
   "table": {
     "playlist_header_one": "{{title}} ({{count}} Video)",

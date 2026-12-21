@@ -192,4 +192,18 @@ export const REMOVED_KEYS: readonly string[] = [
   "settings.btn_save",
   "settings.btn_saving",
   "shell.add.waiting",
+  // Card 206: the summary plaque is gone (the mode is the radio), "What to save" is one menu, no filler line.
+  "queue.profile.chip_brief",
+  "queue.profile.chip_fdd",
+  "queue.profile.chip_brief_needs_service",
+  "queue.profile.chip_brief_needs_key",
+  "queue.profile.brief_privacy_local",
+  "queue.profile.brief_privacy_service",
+  "queue.profile.brief_privacy_title",
+  "queue.profile.brief_privacy_warning",
+  "queue.profile.brief_privacy_confirm",
+  "queue.profile.brief_privacy_cancel",
+  "queue.profile.output",
+  "queue.format.brief",
+  "shell.add.tagline",
 ];

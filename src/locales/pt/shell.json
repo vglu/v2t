@@ -706,7 +706,6 @@
     "cancel": "Cancelar"
   },
   "add": {
-    "tagline": "Coloque uma gravação aqui e a voz vai para a página.",
     "link": "Link de um vídeo ou gravação",
     "drop_title": "Solte aqui arquivos ou uma pasta",
     "drop_hint": "Vale em qualquer lugar da janela.",
@@ -777,7 +776,10 @@
       "whisper": "Instalar a conversão em texto",
       "setup": "Abrir configurações",
       "summary": "Escolher um serviço"
-    }
+    },
+    "start_summary": "Obter resumo",
+    "start_texts": "Obter textos ({{n}})",
+    "start_summaries": "Obter resumos ({{n}})"
   },
   "batch": {
     "texts_one": "Obter textos: {{count}} registo",

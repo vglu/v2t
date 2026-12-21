@@ -413,7 +413,7 @@ describe("QueuePanel", () => {
     expect(screen.getByRole("complementary", { name: "Records" })).toBeVisible();
   });
 
-  it("toggles VTT / Video / Audio chips and persists settings", async () => {
+  it("toggles the VTT / Video / Audio / Details switches of the What to save menu and persists settings", async () => {
     const user = userEvent.setup();
     const onPersistSettings = vi.fn().mockResolvedValue(undefined);
 
@@ -431,9 +431,10 @@ describe("QueuePanel", () => {
       />,
     );
 
-    // Owner decision № 26: the TXT plaque is gone (the text is always saved; Settings says so).
+    // Card 206: the four plaques became one menu. The text is always saved (owner decision № 26).
+    await user.click(screen.getByRole("button", { name: /What to save/ }));
     expect(screen.queryByTestId("output-chip-txt")).toBeNull();
-    expect(screen.getByTestId("output-chip-vtt")).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByTestId("output-chip-vtt")).not.toBeChecked();
 
     await user.click(screen.getByTestId("output-chip-vtt"));
     expect(onPersistSettings).toHaveBeenCalledWith(
@@ -1147,60 +1148,20 @@ describe("QueuePanel", () => {
   });
 });
 
-describe("Brief chip", () => {
-  it("Brief chip is disabled when geminiApiKey is empty", async () => {
-    const settings = { ...settingsFixture, geminiApiKey: "", generateBrief: false };
+describe("the summary is the radio, not a plaque of formats (card 206)", () => {
+  // The plaque "Summary"/"FDD" and its privacy banner are gone with the plaque: the
+  // mode is the radio, and what leaves the computer is told at the start (consent).
+  it("has no summary switch among the formats, whatever the settings", async () => {
+    const settings = { ...settingsFixture, geminiApiKey: "test-key", briefDocMode: "fdd" as const };
     render(
-      <QueuePanel
-        settings={settings}
-        readinessComplete={true}
-        onPersistSettings={vi.fn()}
-        onOpenOutputSettings={undefined}
-      />,
+      <QueuePanel settings={settings} readinessComplete={true} onPersistSettings={vi.fn()} />,
     );
-    const briefChip = screen.getByTestId("output-chip-brief");
-    expect(briefChip).toBeDisabled();
+    expect(screen.queryByTestId("output-chip-brief")).toBeNull();
+    expect(screen.queryByRole("button", { name: "FDD" })).toBeNull();
+    expect(screen.getAllByRole("radio")).toHaveLength(2);
   });
 
-  it("FDD chip label is used when briefDocMode is fdd", async () => {
-    const settings = {
-      ...settingsFixture,
-      geminiApiKey: "test-key",
-      generateBrief: false,
-      briefDocMode: "fdd" as const,
-    };
-    render(
-      <QueuePanel
-        settings={settings}
-        readinessComplete={true}
-        onPersistSettings={vi.fn()}
-        onOpenOutputSettings={undefined}
-      />,
-    );
-    expect(screen.getByTestId("output-chip-brief")).toHaveTextContent("FDD");
-  });
-
-  it("Brief chip is enabled when geminiApiKey is set", async () => {
-    const settings = {
-      ...settingsFixture,
-      geminiApiKey: "test-key",
-      generateBrief: false,
-      briefDocMode: "brief" as const,
-    };
-    render(
-      <QueuePanel
-        settings={settings}
-        readinessComplete={true}
-        onPersistSettings={vi.fn()}
-        onOpenOutputSettings={undefined}
-      />,
-    );
-    const briefChip = screen.getByTestId("output-chip-brief");
-    expect(briefChip).not.toBeDisabled();
-    expect(briefChip).toHaveTextContent("Summary");
-  });
-
-  it("clicking Brief chip when privacy not acknowledged shows privacy warning", async () => {
+  it("the radio writes the mode without a privacy banner of the old plaque", async () => {
     const user = userEvent.setup();
     const onPersist = vi.fn();
     const settings = {
@@ -1210,48 +1171,11 @@ describe("Brief chip", () => {
       briefProviderPrivacyAcknowledged: false,
     };
     render(
-      <QueuePanel
-        settings={settings}
-        readinessComplete={true}
-        onPersistSettings={onPersist}
-        onOpenOutputSettings={undefined}
-      />,
+      <QueuePanel settings={settings} readinessComplete={true} onPersistSettings={onPersist} />,
     );
-    await user.click(screen.getByTestId("output-chip-brief"));
-    // Privacy warning should appear, but onPersist should NOT have been called yet
-    expect(screen.getByRole("alert")).toBeInTheDocument();
-    expect(onPersist).not.toHaveBeenCalled();
-  });
-
-  it("confirming privacy warning enables Brief and VTT", async () => {
-    const user = userEvent.setup();
-    const onPersist = vi.fn();
-    const settings = {
-      ...settingsFixture,
-      geminiApiKey: "test-key",
-      generateBrief: false,
-      exportWebVtt: false,
-      briefProviderPrivacyAcknowledged: false,
-    };
-    render(
-      <QueuePanel
-        settings={settings}
-        readinessComplete={true}
-        onPersistSettings={onPersist}
-        onOpenOutputSettings={undefined}
-      />,
-    );
-    await user.click(screen.getByTestId("output-chip-brief"));
-    // Click confirm button
-    const confirmBtn = screen.getByRole("button", { name: /i understand/i });
-    await user.click(confirmBtn);
-    expect(onPersist).toHaveBeenCalledWith(
-      expect.objectContaining({
-        generateBrief: true,
-        exportWebVtt: true,
-        briefProviderPrivacyAcknowledged: true,
-      }),
-    );
+    await user.click(screen.getByRole("radio", { name: "Summary" }));
+    expect(onPersist).toHaveBeenCalledWith(expect.objectContaining({ generateBrief: true }));
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });
 

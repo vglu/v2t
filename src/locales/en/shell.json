@@ -706,7 +706,6 @@
     "cancel": "Cancel"
   },
   "add": {
-    "tagline": "Put a video or sound here and the voice lands on the page.",
     "link": "Link to a video or sound",
     "drop_title": "Drop files or a folder here",
     "drop_hint": "Anywhere in the window works.",
@@ -777,7 +776,10 @@
       "whisper": "Install transcription",
       "setup": "Open settings",
       "summary": "Choose a service"
-    }
+    },
+    "start_summary": "Get summary",
+    "start_texts": "Get texts ({{n}})",
+    "start_summaries": "Get summaries ({{n}})"
   },
   "batch": {
     "texts_one": "Get texts: {{count}} record",

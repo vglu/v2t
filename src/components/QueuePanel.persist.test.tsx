@@ -1161,11 +1161,12 @@ describe("card 91: the scenario of a record", () => {
   );
 
   it.each([
+    // Card 206: the plaque and its privacy step are gone; the radio writes the mode, and
+    // "confirmed" (the privacy step of the plaque) has no counterpart any more.
     ["turned on", false, true, "summary"],
     ["turned off", true, true, "text"],
-    ["confirmed", false, false, "summary"],
   ])(
-    "the chip, %s, changes the rows not started yet",
+    "the radio, %s, changes the rows not started yet",
     async (_name, generateBrief, acknowledged, scenario) => {
       mockBackend({ load_ui_queue: () => [] });
       render(
@@ -1177,8 +1178,7 @@ describe("card 91: the scenario of a record", () => {
       );
       await settle();
       await addUrl("https://example.com/new");
-      await click(screen.getByTestId("output-chip-brief"));
-      if (!acknowledged) await click(button(/i understand/i));
+      await click(screen.getByRole("radio", { name: generateBrief ? "Get text" : "Summary" }));
       await afterDebounce();
 
       expect(lastSaved()[0].scenario).toBe(scenario);

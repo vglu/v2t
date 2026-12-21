@@ -18,22 +18,13 @@
   "profile": {
     "title": "Padrões",
     "save_to": "Salvar em",
-    "output": "Saída",
     "change": "Alterar…",
     "chip_vtt": "Salvar também o texto com marcação de tempo (WebVTT, .vtt)",
     "chip_video": "Salvar também o vídeo baixado (.mp4)",
     "chip_audio": "Salvar também o áudio extraído",
     "chip_info": "Salvar também os dados da gravação (.info.json): título, endereço, datas, canal…",
-    "chip_brief": "Depois de converter em texto, criar um resumo em PDF (decisões, tarefas, capturas de tela). Precisa de um arquivo VTT e de um serviço de resumos. Mude o tipo para FDD nas Configurações.",
-    "chip_fdd": "Depois de converter em texto, criar um documento de design funcional (FDD) em PDF (regras de negócio, glossário, fórmulas, capturas de tela). Precisa de um arquivo VTT e de um serviço de resumos.",
-    "chip_brief_needs_service": "O documento precisa de um serviço: escolha e preencha em Configurações → Resumo / FDD",
-    "brief_privacy_local": "O documento é escrito por um serviço deste computador: o texto e as capturas não saem dele.",
-    "brief_privacy_service": "O documento enviará o seu texto e as suas capturas de tela para {{address}}. Ative apenas se isso for aceitável para o seu conteúdo.",
-    "chip_brief_needs_key": "O documento precisa de uma chave de API do Gemini: adicione-a nas Configurações",
-    "brief_privacy_title": "Aviso de privacidade",
-    "brief_privacy_warning": "O documento enviará o seu texto e as suas capturas de tela para o Google Gemini (um serviço online). Ative apenas se isso for aceitável para o seu conteúdo.",
-    "brief_privacy_confirm": "Entendi, ativar",
-    "brief_privacy_cancel": "Cancelar"
+    "save_menu": "O que guardar",
+    "save_txt": "Texto (.txt) — sempre"
   },
   "language": {
     "label": "Idioma do vídeo",
@@ -79,8 +70,7 @@
     "vtt": "Legendas",
     "video": "Vídeo",
     "audio": "Áudio",
-    "info": "Dados",
-    "brief": "Resumo"
+    "info": "Dados"
   },
   "table": {
     "playlist_header_one": "{{title}} ({{count}} vídeo)",

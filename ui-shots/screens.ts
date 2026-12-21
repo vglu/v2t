@@ -1202,6 +1202,21 @@ const rawScreens: Record<string, Screen> = {
       await page.locator(".scenario-switch label").nth(1).click();
     },
   },
+  // Card 206: the menu "What to save" opened, in the mode Summary (the second state of the main button).
+  "add-save-menu": {
+    state: (s) => backend({ ...s, geminiApiKey: "made-up", generateBrief: true }),
+    open: async (page) => {
+      await page.getByTestId("url-input").fill("https://youtu.be/demo\nhttps://youtu.be/demo2");
+      await page.locator(".save-menu > button").click();
+    },
+  },
+  // Card 206: a typed link in the mode Get text (the button, with "Only add" beside it).
+  "add-link": {
+    state: (s) => backend(s),
+    open: async (page) => {
+      await page.getByTestId("url-input").fill("https://youtu.be/demo");
+    },
+  },
   "add-playlist": {
     state: (s) => backend(s),
     open: async (page) => {

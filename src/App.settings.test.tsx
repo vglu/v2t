@@ -77,6 +77,14 @@ async function click(element: HTMLElement) {
   await settle();
 }
 
+/** The Subtitles switch lives in the "What to save" menu (card 206): open it, then press the box. */
+async function toggleSubtitles() {
+  const menu = document.querySelector<HTMLElement>(".save-menu > button");
+  if (!menu) throw new Error("no What to save menu");
+  await click(menu);
+  await click(screen.getByTestId("output-chip-vtt"));
+}
+
 async function openAdvanced() {
   await click(screen.getByTestId("open-preferences-header"));
   await click(screen.getByTestId("settings-advanced-toggle"));
@@ -147,7 +155,7 @@ describe("settings that were not read are never written", () => {
     render(<App />);
     await settle();
 
-    await click(screen.getByRole("button", { name: /^Subtitles/ }));
+    await toggleSubtitles();
 
     expect(saved).toEqual([]);
   });
@@ -158,7 +166,7 @@ describe("settings that were not read are never written", () => {
     await settle();
 
     await switchLanguage("de");
-    await click(screen.getByRole("button", { name: /^Subtitles/ }));
+    await toggleSubtitles();
 
     expect(saved).toEqual([]);
   });
@@ -375,7 +383,7 @@ describe("the yt-dlp settings files option", () => {
     await settle();
 
     await switchLanguage("en");
-    await click(screen.getByRole("button", { name: /^Subtitles/ }));
+    await toggleSubtitles();
     await openAdvanced();
     expect(ignoreConfigBox()).not.toBeChecked();
     await tick("keepDownloadedVideo");

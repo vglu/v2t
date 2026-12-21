@@ -18,22 +18,13 @@
   "profile": {
     "title": "Valores por defecto",
     "save_to": "Guardar en",
-    "output": "Salida",
     "change": "Cambiar…",
     "chip_vtt": "Guardar también el texto con tiempos (WebVTT, .vtt)",
     "chip_video": "Guardar también el vídeo descargado (.mp4)",
     "chip_audio": "Guardar también el audio extraído",
     "chip_info": "Guardar también los datos de la grabación (.info.json): título, dirección, fechas, canal…",
-    "chip_brief": "Tras convertir a texto, crear un resumen en PDF (decisiones, tareas, capturas). Necesita un archivo VTT y un servicio de resúmenes. Cambia el tipo a FDD en Ajustes.",
-    "chip_fdd": "Tras convertir a texto, crear un documento de diseño funcional (FDD) en PDF (reglas de negocio, glosario, fórmulas, capturas). Necesita un archivo VTT y un servicio de resúmenes.",
-    "chip_brief_needs_service": "El documento necesita un servicio: elígelo y rellénalo en Ajustes → Resumen / FDD",
-    "brief_privacy_local": "El documento lo escribe un servicio de este ordenador: el texto y las capturas no salen de él.",
-    "brief_privacy_service": "El documento enviará tu texto y tus capturas a {{address}}. Actívalo solo si eso es aceptable para tu contenido.",
-    "chip_brief_needs_key": "El documento necesita una clave de API de Gemini: añádela en Ajustes",
-    "brief_privacy_title": "Aviso de privacidad",
-    "brief_privacy_warning": "El documento enviará tu texto y tus capturas a Google Gemini (un servicio en línea). Actívalo solo si eso es aceptable para tu contenido.",
-    "brief_privacy_confirm": "Entendido, activar",
-    "brief_privacy_cancel": "Cancelar"
+    "save_menu": "Qué guardar",
+    "save_txt": "Texto (.txt) — siempre"
   },
   "language": {
     "label": "Idioma del vídeo",
@@ -79,8 +70,7 @@
     "vtt": "Subtítulos",
     "video": "Vídeo",
     "audio": "Audio",
-    "info": "Datos",
-    "brief": "Resumen"
+    "info": "Datos"
   },
   "table": {
     "playlist_header_one": "{{title}} ({{count}} vídeo)",
