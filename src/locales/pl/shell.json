@@ -845,6 +845,7 @@
     "count": "Ile osób mówiło? (opcjonalnie)",
     "hint": "Jeśli nie wiesz, zostaw puste. Nic nie opuści Twojego komputera.",
     "keeps": "Twoje poprawki i imiona zostaną. Obecny tekst zapisze się jako wersja.",
+    "auto_note": "Rozmówcy zostali rozróżnieni automatycznie. Na karcie „Tekst” zmień nazwę rozmówcy na liście, a tekst się zmieni. Wcześniejsze podsumowanie nie zna imion: zrób je ponownie, aby je zawierało.",
     "start": "Rozdziel mówców",
     "again": "Rozdziel mówców ponownie…",
     "running": "Rozdzielanie mówców… {{percent}}%",

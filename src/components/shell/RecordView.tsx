@@ -13,6 +13,7 @@ import { loadSummary } from "../../lib/briefResult";
 import { briefServiceReady } from "../../lib/briefService";
 import { openTab, rememberTab, type RecordTab, summaryTabShown } from "../../lib/recordTabs";
 import { RecordTabs } from "./RecordTabs";
+import { SpeakersAuto } from "./SpeakersAuto";
 import { componentFix } from "../../lib/componentFix";
 import { isProbablyWindows } from "../../lib/platform";
 import { plainPath } from "../../lib/plainPath";
@@ -647,6 +648,10 @@ export function RecordView({
           <p className="record-note record-partial" role="status">
             {t(waitsForConsent(item) ? "processing.summary_waits" : "processing.summary_failed")}
           </p>
+        ) : null}
+        {/* Summary mode: the speakers are told apart by themselves (card 214). */}
+        {summaryScreen && ready && status === "done" ? (
+          <SpeakersAuto itemId={item.id} path={ready} components={components} />
         ) : null}
         {tabsShown ? (
           <RecordTabs

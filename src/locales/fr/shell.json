@@ -845,6 +845,7 @@
     "count": "Combien de personnes ont parlé ? (facultatif)",
     "hint": "Laissez vide si vous ne savez pas. Rien ne quitte votre ordinateur.",
     "keeps": "Vos corrections et les noms sont conservés. Le texte actuel est enregistré comme version.",
+    "auto_note": "Les locuteurs ont été distingués automatiquement. Dans l’onglet « Texte », renommez-en un dans la liste et le texte change. Un résumé fait plus tôt ne connaît pas les noms : refaites-le pour les inclure.",
     "start": "Séparer les locuteurs",
     "again": "Séparer à nouveau les locuteurs…",
     "running": "Séparation des locuteurs… {{percent}}%",

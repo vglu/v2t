@@ -851,7 +851,70 @@ const summaryScreen = ({ row = {}, saved = callSummary(), key = "made-up", after
   };
 };
 
+/** Card 214: the stored record of the call under its summary, with the speakers told apart or the component missing. */
+const callDoc = (named: boolean) => ({
+  id: "rec-call",
+  title: "Release call",
+  madeBy: "local",
+  hasTimes: true,
+  hasAudioCopy: true,
+  durationMs: 21 * 60 * SECOND,
+  revision: named ? 2 : 0,
+  canUndo: named,
+  canRedo: false,
+  speakers: named
+    ? [
+        { id: 1, name: "Анна", ordinal: 1 },
+        { id: 2, name: null, ordinal: 2 },
+      ]
+    : [],
+  phrases: [
+    { id: 1, kind: "speech", startMs: 5 * SECOND, endMs: 9 * SECOND, text: "Всем привет, начинаем созвон по выпуску.", speakerId: named ? 2 : null },
+    { id: 2, kind: "speech", startMs: 750 * SECOND, endMs: 760 * SECOND, text: "Решили: выпускаем в пятницу.", speakerId: named ? 1 : null },
+  ],
+  paragraphs: [
+    { phraseIds: [1], speakerId: named ? 2 : null, startMs: 5 * SECOND, endMs: 9 * SECOND },
+    { phraseIds: [2], speakerId: named ? 1 : null, startMs: 750 * SECOND, endMs: 760 * SECOND },
+  ],
+});
+const speakersSummaryScreen = (named: boolean): Screen => {
+  const base = summaryScreen({
+    after: async (page) => {
+      if (named) {
+        // The names are renamed on the Text tab; the list of speakers stands beside the text.
+        await page.getByRole("tab").last().click();
+        await page.getByTestId("result-text").waitFor();
+      } else {
+        await page.getByTestId("speakers-auto").waitFor();
+      }
+    },
+  });
+  return {
+    ...base,
+    state: (s) => {
+      const state = base.state(s);
+      return {
+        ...state,
+        replies: {
+          ...state.replies,
+          open_record_for_item: "rec-call",
+          read_record: callDoc(named),
+          record_clipboard_text: call,
+          open_record_media: null,
+          record_key_frames: { hasVideo: false, frames: [] },
+          components_statuses: [
+            ...tools(),
+            component("speakers", "1.0.0", 66, named ? {} : { installed: null, source: null, activeVersion: null, diskBytes: 0, path: null }),
+          ],
+        },
+      };
+    },
+  };
+};
+
 const summaryScreens: Record<string, Screen> = {
+  "speakers-summary-named": speakersSummaryScreen(true),
+  "speakers-summary-offer": speakersSummaryScreen(false),
   "summary-ready": summaryScreen({}),
   "summary-place": summaryScreen({
     after: async (page) => {

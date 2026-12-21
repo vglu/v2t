@@ -845,6 +845,7 @@
     "count": "Wie viele Personen haben gesprochen? (optional)",
     "hint": "Leer lassen, wenn Sie es nicht wissen. Nichts verlässt Ihren Computer.",
     "keeps": "Ihre Änderungen und Namen bleiben erhalten. Der jetzige Text wird als Version gespeichert.",
+    "auto_note": "Sprecher wurden automatisch unterschieden. Benennen Sie auf dem Tab „Text“ einen in der Liste um, dann ändert sich der Text. Eine früher erstellte Zusammenfassung kennt die Namen nicht: Erstellen Sie sie neu, damit sie die Namen enthält.",
     "start": "Sprecher trennen",
     "again": "Sprecher erneut trennen…",
     "running": "Sprecher werden getrennt… {{percent}}%",
