@@ -2,13 +2,16 @@
 
 A desktop app (**Tauri 2**) that turns **video, audio and links** into text. It can also write a short **summary of a call**: what was decided, who does what, what is still open.
 
-**Latest published release: [v2.0.26](https://github.com/vglu/v2t/releases/tag/v2.0.26)** (2026-11-26). Version **3.0 is not published yet**: this page describes the 3.0 code. It is planned to come out first as **3.0.0-beta** (a GitHub pre-release), and as 3.0.0 after live checks. What was and was not checked is stated honestly below.
+**Latest release: [v3.0.0](https://github.com/vglu/v2t/releases/tag/v3.0.0)** — published as a GitHub **pre-release** (a test version). What was and was not checked is stated honestly below. The previous stable release is [v2.0.26](https://github.com/vglu/v2t/releases/tag/v2.0.26) (2026-11-26).
 
 [Demo video](https://youtu.be/cInVpU3ErlQ) · [Changelog](CHANGELOG.md) · [Releases](https://github.com/vglu/v2t/releases)
 
-<!-- Screenshots: not inserted. The pictures of the screens are kept outside git (.scratch/screens).
-     A person adds the chosen ones here before the release, with no personal data in them.
-     No pictures are inserted on purpose: none of them exists in the repository. -->
+| | |
+|---|---|
+| ![Start screen](docs/screenshots/start-light.png) | ![Record screen with player and editing](docs/screenshots/record-light.png) |
+| ![Finished text](docs/screenshots/result-text-light.png) | ![Call summary](docs/screenshots/summary-light.png) |
+
+<sub>Design-prototype renders of the 3.0 screens (themes Paper/Studio, light and dark). They show the look, not a live capture.</sub>
 
 ---
 
