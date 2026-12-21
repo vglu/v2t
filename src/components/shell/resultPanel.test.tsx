@@ -147,7 +147,7 @@ describe("the panel of the finished text (card 210)", () => {
     expect(screen.getByRole("group", { name: "Copy options" })).toBeInTheDocument();
   });
 
-  it("has no 'with times' box on the panel: the choice is in the 'Copy' menu and is the setting", async () => {
+  it("has no 'with times' box on the panel: 'Copy' menu has one-time 'with' and 'without times'", async () => {
     await open();
     expect(within(bar()).queryByRole("checkbox")).toBeNull();
     expect(screen.queryByText(/Adds the time before each paragraph/)).toBeNull();
@@ -158,18 +158,21 @@ describe("the panel of the finished text (card 210)", () => {
     expect(navigator.clipboard.writeText).toHaveBeenLastCalledWith("plain");
 
     fireEvent.click(inBar("Copy options"));
-    const item = screen.getByRole("button", { name: "Copy with times" });
-    expect(item).toHaveAttribute("aria-pressed", "false");
-    fireEvent.click(item);
+    // Neither item is a switch: no pressed state, and no setting is written.
+    for (const name of ["Copy with times", "Copy without times"]) {
+      expect(screen.getByRole("button", { name })).not.toHaveAttribute("aria-pressed");
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Copy with times" }));
     await settle();
-    expect(persisted[persisted.length - 1]?.copyWithTimestamps).toBe(true);
-    expect(screen.getByRole("button", { name: "Copy with times" })).toHaveAttribute("aria-pressed", "true");
+    expect(persisted).toEqual([]);
+    expect(screen.queryByRole("group", { name: "Copy options" })).toBeNull();
+    expect(inBar("Copy options")).toHaveFocus();
   });
 
-  it("takes the default of 'with times' from the one setting", async () => {
+  it("takes the default of the main button from the one setting; the menu items stay one-time", async () => {
     await open({ copyWithTimestamps: true });
     fireEvent.click(inBar("Copy options"));
-    expect(screen.getByRole("button", { name: "Copy with times" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Copy without times" })).toBeEnabled();
     fireEvent.keyDown(screen.getByRole("button", { name: "Copy with times" }), { key: "Escape" });
     expect(screen.queryByRole("group", { name: "Copy options" })).toBeNull();
     expect(inBar("Copy options")).toHaveFocus();

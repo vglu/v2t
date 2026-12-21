@@ -347,8 +347,6 @@
   },
   "record": {
     "added": "added {{date}}",
-    "remove": "Remove from list",
-    "remove_hint": "Saved files stay on disk.",
     "continue": "Continue",
     "more": "More",
     "stopped_hint": "Stopped. What is already done is kept, and Continue goes on from there.",
@@ -371,7 +369,8 @@
       "unavailable": "The video is private or removed. Check the link in a browser.",
       "unsupported": "Nothing can be downloaded from this link. Save the file yourself and add it.",
       "botCheck": "The site wants to see you are a person. Sign in to the site in Settings and retry."
-    }
+    },
+    "minutes": "{{count}} min"
   },
   "result": {
     "label": "Text",
@@ -404,9 +403,9 @@
     "audio_fetching": "Downloading audio…",
     "audio_fetch_failed": "The audio could not be downloaded. Check the link and try again.",
     "delete": {
-      "button": "Delete record",
+      "button": "Delete record…",
       "title": "Delete this record?",
-      "body": "Edits and saved audio of this record will be deleted. The files in the result folder stay.",
+      "body": "The record leaves the list. The files in the result folder stay.",
       "export_first": "Export text first",
       "exporting": "Saving the text…",
       "exported": "Saved: {{name}}",
@@ -415,7 +414,8 @@
       "confirm": "Delete",
       "cancel": "Cancel",
       "failed": "The record could not be deleted. Try again.",
-      "done": "The record is deleted. The text file in the folder stays."
+      "done": "The record is deleted. The text file in the folder stays.",
+      "with_audio": "Also delete the saved audio and my edits"
     },
     "one_of_many": "This is the text of the last video only. The others are in the folder.",
     "origin": {
@@ -431,7 +431,8 @@
       "outside": "The file is outside the results folder, so it is not shown here. Open it instead.",
       "path_too_long": "The path of this file is too long for the system. Move the file or shorten the folder names.",
       "failed": "The work is done, but the text could not be shown here. Open the text file."
-    }
+    },
+    "stored": "Saved:"
   },
   "export": {
     "button": "Save as",
@@ -470,7 +471,8 @@
     "who": "Who spoke when",
     "lost": "[This part was not transcribed: {{from}}–{{to}}]",
     "times_hint": "Adds the time before each paragraph.",
-    "times_hint_speakers": "Adds the time before each paragraph. Speaker names are always copied."
+    "times_hint_speakers": "Adds the time before each paragraph. Speaker names are always copied.",
+    "copy_without_times": "Copy without times"
   },
   "replace": {
     "open": "Find and replace",

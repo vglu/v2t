@@ -1,7 +1,7 @@
 /**
- * "Delete record" on the record's screen (card 165, design §5): the edits, the saved
- * audio and the folder of the record go. The files of the result folder and the row of
- * the queue stay. The question has the words of the design and offers "Export text first".
+ * The one "Delete record…" of the record's screen (cards 165, 211): the record leaves the
+ * list; with the box ticked its edits, saved audio and folder go as well. The files of the
+ * result folder stay. A record that has no stored record has no box.
  */
 import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -16,12 +16,13 @@ import { plainPath } from "../../lib/plainPath";
 import { Dialog } from "../Modal";
 
 type Props = {
-  record: RecordDoc;
+  /** `undefined`: nothing is stored besides the row. */
+  record?: RecordDoc;
   stamps: boolean;
   speakerLabel: string;
   lostLabel: string;
-  /** The record is gone: the screen shows the file again. */
-  onDeleted: () => void;
+  /** Takes the record out of the list; it is told after the stored record went, if asked. */
+  onRemove: () => void;
 };
 
 type Said =
@@ -30,12 +31,13 @@ type Said =
   | { kind: "not_exported" }
   | { kind: "export_failed" };
 
-export function DeleteRecord({ record, stamps, speakerLabel, lostLabel, onDeleted }: Props) {
+export function DeleteRecord({ record, stamps, speakerLabel, lostLabel, onRemove }: Props) {
   const { t } = useTranslation("shell");
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [said, setSaid] = useState<Said>();
+  const [alsoStored, setAlsoStored] = useState(false);
   const bodyId = useId();
 
   function close() {
@@ -43,12 +45,14 @@ export function DeleteRecord({ record, stamps, speakerLabel, lostLabel, onDelete
     setAsking(false);
     setFailed(false);
     setSaid(undefined);
+    setAlsoStored(false);
   }
 
   async function exportFirst() {
     // Hold the other buttons while the save dialog is open: a second click
     // must not open two dialogs, and Delete must not run while the export is
     // still reading the record.
+    if (!record) return;
     setBusy(true);
     setSaid({ kind: "exporting" });
     try {
@@ -72,10 +76,12 @@ export function DeleteRecord({ record, stamps, speakerLabel, lostLabel, onDelete
     setBusy(true);
     setFailed(false);
     try {
-      await editing.settle();
-      await deleteRecord(record.id);
+      if (record && alsoStored) {
+        await editing.settle();
+        await deleteRecord(record.id);
+      }
       setAsking(false);
-      onDeleted();
+      onRemove();
     } catch {
       setFailed(true);
     } finally {
@@ -85,12 +91,23 @@ export function DeleteRecord({ record, stamps, speakerLabel, lostLabel, onDelete
 
   return (
     <>
-      <button type="button" className="text-link" onClick={() => setAsking(true)}>
+      <button type="button" onClick={() => setAsking(true)}>
         {t("result.delete.button")}
       </button>
       {asking ? (
         <Dialog title={t("result.delete.title")} onClose={close} describedBy={bodyId}>
           <p id={bodyId}>{t("result.delete.body")}</p>
+          {record ? (
+            <label className="delete-also">
+              <input
+                type="checkbox"
+                checked={alsoStored}
+                disabled={busy}
+                onChange={(e) => setAlsoStored(e.target.checked)}
+              />{" "}
+              {t("result.delete.with_audio")}
+            </label>
+          ) : null}
           {said ? (
             <p className="record-note" role="status">
               {said.kind === "exported"
@@ -107,9 +124,11 @@ export function DeleteRecord({ record, stamps, speakerLabel, lostLabel, onDelete
             <button type="button" onClick={close} disabled={busy}>
               {t("result.delete.cancel")}
             </button>
-            <button type="button" onClick={() => void exportFirst()} disabled={busy}>
-              {t("result.delete.export_first")}
-            </button>
+            {record ? (
+              <button type="button" onClick={() => void exportFirst()} disabled={busy}>
+                {t("result.delete.export_first")}
+              </button>
+            ) : null}
             <button type="button" className="primary" onClick={() => void remove()} disabled={busy}>
               {t("result.delete.confirm")}
             </button>

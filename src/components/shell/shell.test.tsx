@@ -118,7 +118,9 @@ describe("the feed", () => {
     await open();
     fireEvent.click(feedItem(/third/));
 
-    fireEvent.click(screen.getByRole("button", { name: "Remove from list" }));
+    // Card 211: the one "Delete record…" asks first; the row goes when it is confirmed.
+    fireEvent.click(screen.getByRole("button", { name: "Delete record…" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" }));
     await settle();
 
     expect(within(feed()).getAllByTestId("queue-row")).toHaveLength(2);

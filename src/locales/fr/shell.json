@@ -347,8 +347,6 @@
   },
   "record": {
     "added": "ajouté le {{date}}",
-    "remove": "Retirer de la liste",
-    "remove_hint": "Les fichiers enregistrés restent sur le disque.",
     "continue": "Continuer",
     "more": "Plus",
     "stopped_hint": "Arrêté. Ce qui est déjà fait est conservé, et « Continuer » reprend à partir de là.",
@@ -371,7 +369,8 @@
       "unavailable": "La vidéo est privée ou supprimée. Vérifiez le lien dans un navigateur.",
       "unsupported": "Rien ne peut être téléchargé depuis ce lien. Enregistrez le fichier vous-même et ajoutez-le.",
       "botCheck": "Le site veut voir que vous êtes une personne. Connectez-vous au site dans les réglages et réessayez."
-    }
+    },
+    "minutes": "{{count}} min"
   },
   "result": {
     "label": "Texte",
@@ -404,9 +403,9 @@
     "audio_fetching": "Téléchargement de l’audio…",
     "audio_fetch_failed": "L’audio n’a pas pu être téléchargé. Vérifiez le lien et réessayez.",
     "delete": {
-      "button": "Supprimer l’enregistrement",
+      "button": "Supprimer l’enregistrement…",
       "title": "Supprimer cet enregistrement ?",
-      "body": "Les modifications et l’audio enregistré de cet enregistrement seront supprimés. Les fichiers du dossier de résultats restent.",
+      "body": "L’enregistrement quitte la liste. Les fichiers du dossier de résultats restent.",
       "export_first": "Exporter d’abord le texte",
       "exporting": "Enregistrement du texte…",
       "exported": "Enregistré : {{name}}",
@@ -415,7 +414,8 @@
       "confirm": "Supprimer",
       "cancel": "Annuler",
       "failed": "L’enregistrement n’a pas pu être supprimé. Réessayez.",
-      "done": "L’enregistrement est supprimé. Le fichier texte du dossier reste."
+      "done": "L’enregistrement est supprimé. Le fichier texte du dossier reste.",
+      "with_audio": "Supprimer aussi l’audio enregistré et mes modifications"
     },
     "one_of_many": "Ceci est seulement le texte de la dernière vidéo. Les autres sont dans le dossier.",
     "origin": {
@@ -431,7 +431,8 @@
       "outside": "Le fichier est hors du dossier des résultats, il n’est donc pas affiché ici. Ouvrez-le à la place.",
       "path_too_long": "Le chemin de ce fichier est trop long pour le système. Déplacez le fichier ou raccourcissez les noms de dossiers.",
       "failed": "Le travail est fait, mais le texte n’a pas pu être affiché ici. Ouvrez le fichier de texte."
-    }
+    },
+    "stored": "Enregistré :"
   },
   "export": {
     "button": "Enregistrer sous",
@@ -470,7 +471,8 @@
     "who": "Qui a parlé et quand",
     "lost": "[Ce passage n’a pas été converti en texte : {{from}}–{{to}}]",
     "times_hint": "Ajoute l’heure avant chaque paragraphe.",
-    "times_hint_speakers": "Ajoute l’heure avant chaque paragraphe. Les noms des intervenants sont toujours copiés."
+    "times_hint_speakers": "Ajoute l’heure avant chaque paragraphe. Les noms des intervenants sont toujours copiés.",
+    "copy_without_times": "Copier sans les temps"
   },
   "replace": {
     "open": "Rechercher et remplacer",

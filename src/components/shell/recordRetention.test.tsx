@@ -2,8 +2,9 @@
  * Card 165: what a record keeps on disk and how it goes. The real <QueuePanel/>
  * with the real record screen; only the Tauri transport is replaced.
  *
- * The queue buttons never delete a record (design §5, I7): "Delete record" on the
- * record's screen is the one way, and it never touches the result folder.
+ * The queue buttons never delete a record (design §5, I7): "Delete record…" on the
+ * record's screen is the one way (card 211: one button, a box for the stored record), and
+ * it never touches the result folder.
  */
 import { clearMocks, mockConvertFileSrc, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
@@ -96,10 +97,10 @@ async function open() {
 const dialog = () => screen.getByRole("dialog");
 const feedRows = () => screen.queryAllByTestId("queue-row");
 const sheet = () => screen.getByTestId("result-text");
-const askToDelete = () => screen.getByRole("button", { name: "Delete record" });
+const askToDelete = () => screen.getByRole("button", { name: "Delete record…" });
 
-const EXACT =
-  "Edits and saved audio of this record will be deleted. The files in the result folder stay.";
+const EXACT = "The record leaves the list. The files in the result folder stay.";
+const ALSO = "Also delete the saved audio and my edits";
 
 describe("the queue buttons do not delete records", () => {
   it("'Remove done' calls no deleting command and the record stays", async () => {
@@ -126,9 +127,10 @@ describe("the queue buttons do not delete records", () => {
     expect(invoked.filter((c) => DELETING.test(c.cmd) || c.cmd === "delete_record_audio")).toEqual([]);
   });
 
-  it("'Remove from the list' on a record's screen does not delete the record", async () => {
+  it("'Delete record…' without the box deletes no stored record", async () => {
     await open();
-    fireEvent.click(screen.getByRole("button", { name: "Remove from list" }));
+    fireEvent.click(askToDelete());
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Delete" }));
     await settle();
     expect(invoked.filter((c) => DELETING.test(c.cmd) || c.cmd === "delete_record_audio")).toEqual([]);
   });
@@ -150,32 +152,28 @@ describe("Delete record on the record's screen", () => {
       await i18n.changeLanguage("ru");
     });
     await open();
-    fireEvent.click(screen.getByRole("button", { name: "Удалить запись" }));
+    fireEvent.click(screen.getByRole("button", { name: "Удалить запись…" }));
 
     expect(
-      within(dialog()).getByText(
-        "Правки и сохранённый звук этой записи будут удалены. Файлы в папке результата останутся.",
-      ),
+      within(dialog()).getByText("Запись пропадёт из списка. Файлы в папке результата останутся."),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog()).getByRole("checkbox", { name: "Удалить и сохранённый звук с моими правками" }),
     ).toBeInTheDocument();
     expect(within(dialog()).getByRole("button", { name: "Сначала выгрузить текст" })).toBeEnabled();
   });
 
-  it("deletes the record, keeps the row of the queue and shows the file as before 3.0", async () => {
+  it("with the box deletes the stored record and the row; the files of the folder stay", async () => {
     await open();
     expect(sheet()).toHaveTextContent("Phrase number 2.");
     fireEvent.click(askToDelete());
+    fireEvent.click(within(dialog()).getByRole("checkbox", { name: ALSO }));
     fireEvent.click(within(dialog()).getByRole("button", { name: "Delete" }));
     await settle();
 
     expect(called("delete_record")).toEqual([{ cmd: "delete_record", args: { recordId: "rec-1" } }]);
     expect(screen.queryByRole("dialog")).toBeNull();
-    // The row is still in the feed; the screen reads the file.
-    expect(feedRows()).toHaveLength(1);
-    expect(sheet()).toHaveTextContent("The text of the file.");
-    expect(sheet()).not.toHaveTextContent("Phrase number");
-    expect(screen.getByTestId("record-deleted")).toHaveTextContent(
-      "The record is deleted. The text file in the folder stays.",
-    );
+    expect(feedRows()).toHaveLength(0);
     // Nothing else was deleted, and no export wrote anything.
     expect(invoked.filter((c) => /^(delete_|update_record_text_file|export_record)/.test(c.cmd)).map((c) => c.cmd)).toEqual([
       "delete_record",
@@ -248,6 +246,7 @@ describe("Delete record on the record's screen", () => {
     fail.delete_record = "delete record files: in use";
     await open();
     fireEvent.click(askToDelete());
+    fireEvent.click(within(dialog()).getByRole("checkbox", { name: ALSO }));
     fireEvent.click(within(dialog()).getByRole("button", { name: "Delete" }));
     await settle();
 
@@ -256,11 +255,13 @@ describe("Delete record on the record's screen", () => {
     expect(sheet()).toHaveTextContent("Phrase number 2.");
   });
 
-  it("is not offered for a text that has no record", async () => {
+  it("is offered for a text that has no stored record too, without the box", async () => {
     doc = null;
     await open();
     expect(sheet()).toHaveTextContent("The text of the file.");
-    expect(screen.queryByRole("button", { name: "Delete record" })).toBeNull();
+    fireEvent.click(askToDelete());
+    expect(within(dialog()).queryByRole("checkbox")).toBeNull();
+    expect(within(dialog()).queryByRole("button", { name: "Export text first" })).toBeNull();
   });
 });
 

@@ -2041,8 +2041,7 @@ button.feed-item:focus-visible {
 
 /* Lower case in the catalogs, a capital on screen. */
 .state-label::first-letter,
-.state-badge span::first-letter,
-.record-source::first-letter {
+.state-badge span::first-letter {
   text-transform: uppercase;
 }
 
@@ -2195,18 +2194,49 @@ button.feed-item:focus-visible {
   gap: var(--space-3);
 }
 
+/* One line (card 211): the name, then the short state; a long name is cut. */
+.record-head {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: baseline;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
 .record-head h2 {
-  display: -webkit-box;
+  flex: 0 1 auto;
+  min-width: 0;
   margin: var(--space-2) 0 var(--space-1);
   overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
-  /* Two lines are always reserved: the buttons below do not jump between records. */
-  min-height: 2.36em;
-  overflow-wrap: anywhere;
-  font: 700 clamp(22px, 1rem + 1.3vw, 34px) / 1.18 var(--display);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font: 700 clamp(20px, 1rem + 1vw, 28px) / 1.25 var(--display);
   letter-spacing: var(--track);
+}
+
+.record-meta {
+  flex: 0 0 auto;
+  margin: 0;
+  white-space: nowrap;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.result-storage {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+}
+
+.result-storage .record-note {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.delete-also {
+  display: block;
+  margin: var(--space-3) 0;
 }
 
 .state-badge {
@@ -2215,15 +2245,6 @@ button.feed-item:focus-visible {
   gap: 7px;
   margin: 0;
   font-size: 13px;
-}
-
-.record-source {
-  margin: 0;
-  /* Two lines are always reserved (a long path wraps). */
-  min-height: 2.8em;
-  overflow-wrap: anywhere;
-  font-size: 12.5px;
-  color: var(--muted);
 }
 
 .record-card {
@@ -3748,8 +3769,8 @@ button.summary-time {
   }
 
   /* Removing is not a way on: it weighs as a link. */
-  .record-remove button,
-  .record-remove button:hover:not(:disabled) {
+  .record-remove > button,
+  .record-remove > button:hover:not(:disabled) {
     padding-inline: 2px;
     border-color: transparent;
     background: transparent;

@@ -68,10 +68,10 @@ afterEach(async () => {
   await i18n.changeLanguage("en");
 });
 
-async function open() {
-  // Like the app: what is saved (the box "Copy with times") comes back as the settings.
+async function open(shown: AppSettings = settings) {
+  // Like the app: what is saved comes back as the settings.
   function Held() {
-    const [held, setHeld] = useState<AppSettings>(settings);
+    const [held, setHeld] = useState<AppSettings>(shown);
     return <QueuePanel settings={held} readinessComplete={true} onPersistSettings={setHeld} />;
   }
   render(<Held />);
@@ -105,9 +105,8 @@ describe("export of a record", () => {
   });
 
   it("asks for the chosen format with the stamps setting and says where it was saved", async () => {
-    await open();
-    fireEvent.click(screen.getByRole("button", { name: "Copy options" }));
-    fireEvent.click(screen.getByRole("button", { name: "Copy with times" }));
+    // Card 211: "Copy with times" is one-time; the times of an export are the setting.
+    await open({ ...settings, copyWithTimestamps: true });
     fireEvent.click(exportButton());
     fireEvent.click(choice("Subtitles (.srt)"));
     await settle();

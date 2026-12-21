@@ -145,9 +145,8 @@ describe("a finished record with a stored record", () => {
     expect(sheet()).not.toHaveTextContent("The text of the file.");
   });
 
-  it("copies without times unless asked, and remembers the choice", async () => {
+  it("copies without times unless asked; 'with times' in the menu is one copy and saves nothing", async () => {
     await open();
-    expect(times()).toHaveAttribute("aria-pressed", "false");
 
     fireEvent.click(copy());
     await settle();
@@ -164,27 +163,28 @@ describe("a finished record with a stored record", () => {
 
     fireEvent.click(times());
     await settle();
-    fireEvent.click(screen.getByRole("button", { name: /Copy text|Copied/ }));
-    await settle();
     expect(writeText).toHaveBeenLastCalledWith("[00:00:00] stamped");
 
-    // Card 202: the choice is a setting, saved once, and not a second copy in the browser.
-    expect(persisted[persisted.length - 1]?.copyWithTimestamps).toBe(true);
+    // Card 211: the main button is as before, and no setting (or browser copy) was written.
+    fireEvent.click(screen.getByRole("button", { name: /Copy text|Copied/ }));
+    await settle();
+    expect(writeText).toHaveBeenLastCalledWith("plain");
+    expect(persisted).toEqual([]);
     expect(localStorage.getItem("v2t.record.copyWithTimes")).toBeNull();
-
-    cleanup();
-    await open({ ...settings, copyWithTimestamps: true });
-    expect(times()).toHaveAttribute("aria-pressed", "true");
   });
 
-  it("reads the box from the setting, not from the browser's storage", async () => {
+  it("the main button follows the setting, not the browser's storage", async () => {
     localStorage.setItem("v2t.record.copyWithTimes", "1");
     await open();
-    expect(times()).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(copy());
+    await settle();
+    expect(writeText).toHaveBeenLastCalledWith("plain");
     cleanup();
 
     await open({ ...settings, copyWithTimestamps: true });
-    expect(times()).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(copy());
+    await settle();
+    expect(writeText).toHaveBeenLastCalledWith("[00:00:00] stamped");
   });
 
   it("names speakers only where the record has them", async () => {
