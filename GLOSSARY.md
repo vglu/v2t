@@ -2,6 +2,48 @@
 
 Domain terms of the queue. Design: `docs/adr/0001-queue-lifecycle-and-artifact-ownership.md`.
 
+## Interface model
+
+Design: `docs/adr/0014-interface-model.md` (accepted, redesign 3.x). User-facing vocabulary. The 8
+locales follow these headwords (card 203); the queue terms below are the backend view of the same
+things.
+
+- **Source** (источник) — what the user brings: "видео или звук" / "ссылка" / "файл" / "папка". The
+  word «запись» is **not** used for the source (owner decision 3).
+- **Record** (запись) — a row in the feed: one source and everything made from it. Holds a Text, an
+  optional Summary, a Player sound, and Key frames. This is the only meaning of «запись» in the UI.
+- **Text** (текст) — always present on a finished record; the single source of truth (timed phrases,
+  speakers, edits, versions — ADR 0010). «расшифровка»/«транскрипт» are not shown to the user.
+- **Summary** (итоги) — an optional derived result of a record (short points, tasks, decisions,
+  questions). A super-set of Text, not a separate kind of record. Chosen by one remembered radio
+  «Получить текст / Итоги созвано» (owner decision 1); the words «Краткое содержание», «Brief» are
+  not shown on primary surfaces.
+- **Player sound** (звук для плеера) — the audio kept for the player and speakers.
+- **Key frames** (ключевые кадры) — video frames, on request.
+- **Result files** (файлы результата) — what the program wrote to the result folder: `.txt` always,
+  the rest per "what to save". A copy as of the moment; edits reach the file only on "Обновить файл".
+- **Service** (сервис) — where processing happens: "на этом компьютере" / "в интернете: <name>".
+  Roles: recognition and summary.
+- **Component** (компонент) — an installable part (ffmpeg, yt-dlp, model, speakers module). On the
+  main screen the words ffmpeg / yt-dlp / model are not shown.
+
+### State verbs
+
+Record states: Подготовлено → В очереди → В работе (Скачивание / Распознавание / Итоги) → Готово;
+plus «Нужно внимание» (error/stopped), «Нет речи». Summary is orthogonal: нет / в работе / готовы /
+неполные / не получились / ждут согласия.
+
+- **Получить текст** — start a prepared record.
+- **Повторить** — the same step again after an error.
+- **Продолжить** — after a stop, from where it stopped.
+- **Расшифровать заново** — a finished Text from scratch (the old result file stays).
+- **Сделать итоги** / **Сделать итоги заново** — make / remake the summary.
+- **Удалить** — the one verb for removing a record.
+
+Not used (ambiguous, do not ship): «Сделать заново», «Убрать».
+
+## Queue (backend terms)
+
 - **Queue item** (элемент очереди) — one source (file or link) with its two stages and result.
 - **Job** (работа) — what was added in one go: a folder, several files, the episodes of a channel.
   Its queue items stay separate and carry `groupId` (and `groupTitle` when it has a name). A job of
