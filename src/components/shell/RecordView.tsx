@@ -90,6 +90,8 @@ type Props = {
   /** The components and their downloads; a failure of one is solved here (card 116). */
   components?: ComponentsStore;
   onStop: () => void;
+  /** Saves a remembered choice made on this screen (card 202). */
+  onPersistSettings?: (next: AppSettings) => void | Promise<void>;
   onUseFirefox: (fields: SignInFields) => void;
   onContinue: () => void;
   onRetry: () => void;
@@ -137,6 +139,7 @@ export function RecordView({
   components,
   onStop,
   onUseFirefox,
+  onPersistSettings,
   onContinue,
   onRetry,
   onRedo,
@@ -386,6 +389,7 @@ export function RecordView({
       item={item}
       path={ready!}
       settings={settings}
+      onPersistSettings={onPersistSettings}
       main={primary === "open"}
       summary={summaryAction}
       summaryRunning={briefRunning}

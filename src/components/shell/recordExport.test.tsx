@@ -1,6 +1,8 @@
 /** Card 149: export of a record from its screen. */
 import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { useState } from "react";
+import type { AppSettings } from "../../types/settings";
 import i18n from "i18next";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { row, settings as base } from "../../lib/queueLifecycle/testPorts";
@@ -67,7 +69,12 @@ afterEach(async () => {
 });
 
 async function open() {
-  render(<QueuePanel settings={settings} readinessComplete={true} />);
+  // Like the app: what is saved (the box "Copy with times") comes back as the settings.
+  function Held() {
+    const [held, setHeld] = useState<AppSettings>(settings);
+    return <QueuePanel settings={held} readinessComplete={true} onPersistSettings={setHeld} />;
+  }
+  render(<Held />);
   await settle();
   const feed = document.querySelector("aside")!;
   fireEvent.click(within(feed).getByRole("button", { name: /first/ }));

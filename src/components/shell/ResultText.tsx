@@ -52,15 +52,6 @@ const BATCH = 60;
 const LONG = 2000;
 /** How long the copy button says it has copied. */
 const TICK_MS = 2000;
-const STAMPS_KEY = "v2t.record.copyWithTimes";
-
-function storedStamps() {
-  try {
-    return localStorage.getItem(STAMPS_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
 
 /** What the player of a record was given. */
 type Opened = {
@@ -400,6 +391,8 @@ type Props = {
   item: QueueItem;
   path: string;
   settings: AppSettings;
+  /** Saves what is chosen here; "with times" is the setting `copyWithTimestamps`. */
+  onPersistSettings?: (next: AppSettings) => void | Promise<void>;
   /** Copy is the one main action of a finished record. */
   main: boolean;
   /** "Make a summary", or the way to stop it. */
@@ -426,6 +419,7 @@ export function ResultText({
   item,
   path,
   settings,
+  onPersistSettings,
   main,
   summary,
   summaryRunning,
@@ -447,7 +441,8 @@ export function ResultText({
   const asked = useRef(0);
   // Not known yet: undefined.
   const [found, setFound] = useState<FoundRecord>();
-  const [stamps, setStamps] = useState(storedStamps);
+  // One source: the setting, not a copy kept in the browser (card 202).
+  const stamps = settings.copyWithTimestamps;
   // The record as text, made before it is asked for. `text: null`: it was not made.
   const [made, setMade] = useState<{ of: string; text: string | null }>();
   const [again, setAgain] = useState(0);
@@ -608,12 +603,7 @@ export function ResultText({
   }
 
   function chooseStamps(next: boolean) {
-    setStamps(next);
-    try {
-      localStorage.setItem(STAMPS_KEY, next ? "1" : "0");
-    } catch {
-      // The choice then lasts until the screen is left.
-    }
+    void onPersistSettings?.({ ...settings, copyWithTimestamps: next });
   }
 
   // With a record the text is here whatever became of the file; only a gone file matters.

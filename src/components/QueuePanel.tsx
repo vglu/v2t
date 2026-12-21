@@ -36,6 +36,7 @@ import {
   shortLabel,
 } from "../lib/queueUtils";
 import { plainPath } from "../lib/plainPath";
+import { modeOf, saveChoiceOf, withMode, withSaveChoice } from "../lib/resultPreferences";
 import { SPEECH_LANGUAGE_OPTIONS } from "../lib/speechLanguages";
 import { speechMismatch } from "../lib/speechMismatch";
 import {
@@ -260,7 +261,7 @@ export function QueuePanel({
   /** Finished records whose source was just added again. */
   const [existingIds, setExistingIds] = useState<string[]>([]);
   /** "Get text" or "Summary" for what is added next. */
-  const [scenario, setScenario] = useState<Scenario>(settings.generateBrief ? "summary" : "text");
+  const [scenario, setScenario] = useState<Scenario>(modeOf(settings));
   const [wholePlaylist, setWholePlaylist] = useState(false);
   const [dragging, setDragging] = useState(false);
   /** What the last folder or drop left out. */
@@ -339,7 +340,7 @@ export function QueuePanel({
   // Rows of an older queue take the switch, once it is the stored one.
   useEffect(() => {
     if (!settingsReady || queueLoad.status !== "ready") return;
-    queue.applyDefaultScenario(settings.generateBrief ? "summary" : "text");
+    queue.applyDefaultScenario(modeOf(settings));
   }, [queue, queueLoad.status, settings.generateBrief, settingsReady]);
 
   useEffect(() => {
@@ -348,7 +349,7 @@ export function QueuePanel({
 
   // The global switch is only the default of the next record.
   useEffect(() => {
-    setScenario(settings.generateBrief ? "summary" : "text");
+    setScenario(modeOf({ generateBrief: settings.generateBrief }));
   }, [settings.generateBrief]);
 
   const addItems = useCallback(
@@ -839,6 +840,9 @@ export function QueuePanel({
     pickedScenario.current = next;
     setScenario(next);
     setLooseScenario(next);
+    // The mode is remembered: the next start opens with it.
+    const remembered = withMode(settings, next);
+    if (remembered !== settings) void onPersistSettings?.(remembered);
   }
 
   /** The language of the recording applies to what is listed and added next. */
@@ -1319,13 +1323,15 @@ export function QueuePanel({
     unsupportedUrlItems,
   ]);
 
+  // What to save is one object, read the same way by Settings (card 202).
+  const toSave = saveChoiceOf(settings);
   // No TXT plaque (owner decision № 26): the text is always saved; Settings says so.
   const outputFormatChips = [
     {
       id: "vtt",
       label: t("format.vtt"),
       kind: "vtt" as const,
-      pressed: settings.exportWebVtt,
+      pressed: toSave.vtt,
       disabled: !onPersistSettings,
       title: t("profile.chip_vtt"),
     },
@@ -1333,7 +1339,7 @@ export function QueuePanel({
       id: "video",
       label: t("format.video"),
       kind: "video" as const,
-      pressed: settings.keepDownloadedVideo,
+      pressed: toSave.video,
       disabled: !onPersistSettings,
       title: t("profile.chip_video"),
     },
@@ -1341,7 +1347,7 @@ export function QueuePanel({
       id: "audio",
       label: t("format.audio"),
       kind: "audio" as const,
-      pressed: settings.keepDownloadedAudio,
+      pressed: toSave.audio,
       disabled: !onPersistSettings,
       title: t("profile.chip_audio"),
     },
@@ -1349,7 +1355,7 @@ export function QueuePanel({
       id: "info",
       label: t("format.info"),
       kind: "info" as const,
-      pressed: settings.keepMediaInfo,
+      pressed: toSave.info,
       disabled: !onPersistSettings,
       title: t("profile.chip_info"),
     },
@@ -1357,7 +1363,7 @@ export function QueuePanel({
       id: "brief",
       label: settings.briefDocMode === "fdd" ? "FDD" : t("format.brief"),
       kind: "brief" as const,
-      pressed: settings.generateBrief,
+      pressed: toSave.brief,
       disabled: !onPersistSettings || !briefServiceReady(settings),
       title: !briefServiceReady(settings)
         ? settings.briefProvider === "gemini"
@@ -1378,9 +1384,9 @@ export function QueuePanel({
       if (id === "vtt") {
         next = quickToggleWebVtt(settings);
       } else if (id === "video") {
-        next.keepDownloadedVideo = !settings.keepDownloadedVideo;
+        next = withSaveChoice(settings, { video: !toSave.video });
       } else if (id === "audio") {
-        next.keepDownloadedAudio = !settings.keepDownloadedAudio;
+        next = withSaveChoice(settings, { audio: !toSave.audio });
       } else if (id === "brief") {
         const toggled = quickToggleBrief(settings);
         if (!toggled) {
@@ -1391,11 +1397,11 @@ export function QueuePanel({
         next = toggled;
         setLooseScenario(next.generateBrief ? "summary" : "text");
       } else {
-        next.keepMediaInfo = !settings.keepMediaInfo;
+        next = withSaveChoice(settings, { info: !toSave.info });
       }
       void onPersistSettings(next);
     },
-    [onPersistSettings, queue, settings],
+    [onPersistSettings, queue, settings, toSave],
   );
 
   const handleBriefPrivacyConfirm = useCallback(() => {
@@ -2099,6 +2105,7 @@ export function QueuePanel({
             inRun={runItemIds.has(selected.id)}
             signIn={settings}
             settings={settings}
+            onPersistSettings={onPersistSettings}
             onSwitchLocal={onOpenEngineSettings}
             onSwitchToGroq={onSwitchToGroq}
             onOpenSetting={onOpenSetting}
