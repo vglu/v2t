@@ -1,29 +1,17 @@
 /** What is known about the work on a record, for the words of the screen (card 97). */
-import {
-  itemStatus,
-  type JobProgressSnapshot,
-  type QueueItem,
-  type QueueItemStatus,
-} from "../../types/queue";
+import { entryPhase, type ShownStatus, summaryStateOf } from "../../lib/entryPhase";
+import type { JobProgressSnapshot, QueueItem } from "../../types/queue";
 
-/** The state of a record as it is told: "done" only when what was asked for is there. */
-export type ShownStatus =
-  | QueueItemStatus
-  | "text_only"
-  | "incomplete"
-  | "waits_consent"
-  | "no_speech";
+export { type ShownStatus, waitsForConsent } from "../../lib/entryPhase";
 
-/** The summary was refused only for want of a permission to send. */
-export const waitsForConsent = (item: QueueItem) =>
-  item.summaryIssue === "summaryFailed" && item.summaryReason === "consent";
-
-export function shownStatus(item: QueueItem): ShownStatus {
-  const status = itemStatus(item);
-  if (status === "done" && item.noSpeech) return "no_speech";
-  if (status !== "done" || item.scenario !== "summary" || !item.summaryIssue) return status;
-  return waitsForConsent(item) ? "waits_consent" : "text_only";
-}
+/**
+ * The state of a record as it is told, from what the record itself stores (card 201).
+ * Boundary: the feed and the job screen deliberately take the summary state from the
+ * record's fields only (no `known`). The live state (running, incomplete on disk) is
+ * known only to an open record; full parity of the feed is card 208.
+ */
+export const shownStatus = (item: QueueItem): ShownStatus =>
+  entryPhase(item, summaryStateOf(item)).shown;
 
 /** "Part 2 of 5": parts of a summary are parts of the recording, and are said so. */
 export const partKey = (stage: Stage) =>
