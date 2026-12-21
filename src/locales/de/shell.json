@@ -87,7 +87,22 @@
     "kind_url": "Link",
     "kind_file": "Datei",
     "kind_folder": "Ordner",
-    "hint": "Dateien und Ordner können Sie überall im Fenster ablegen."
+    "hint": "Dateien und Ordner können Sie überall im Fenster ablegen.",
+    "group_active": "In Arbeit",
+    "group_today": "Heute",
+    "group_yesterday": "Gestern",
+    "group_earlier": "Früher",
+    "search_label": "Suche nach Namen",
+    "search_empty": "Zu diesem Namen wurde nichts gefunden.",
+    "when_today": "heute",
+    "when_yesterday": "gestern",
+    "summary_mark": "Zusammenfassung",
+    "menu_list": "Aktionen für die Liste",
+    "menu_row": "Aktionen für diese Aufnahme",
+    "open_folder": "Ordner öffnen",
+    "delete_row": "Löschen…",
+    "clear_finished": "Fertige entfernen",
+    "clear_all": "Ganze Liste leeren…"
   },
   "status": {
     "pending": "wartet",

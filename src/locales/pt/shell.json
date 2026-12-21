@@ -87,7 +87,22 @@
     "kind_url": "Link",
     "kind_file": "Arquivo",
     "kind_folder": "Pasta",
-    "hint": "Solte arquivos e pastas em qualquer lugar da janela."
+    "hint": "Solte arquivos e pastas em qualquer lugar da janela.",
+    "group_active": "Em andamento",
+    "group_today": "Hoje",
+    "group_yesterday": "Ontem",
+    "group_earlier": "Antes",
+    "search_label": "Pesquisar por nome",
+    "search_empty": "Nada encontrado para este nome.",
+    "when_today": "hoje",
+    "when_yesterday": "ontem",
+    "summary_mark": "Resumo",
+    "menu_list": "Ações da lista",
+    "menu_row": "Ações desta gravação",
+    "open_folder": "Abrir pasta",
+    "delete_row": "Excluir…",
+    "clear_finished": "Limpar concluídos",
+    "clear_all": "Limpar toda a lista…"
   },
   "status": {
     "pending": "pendente",

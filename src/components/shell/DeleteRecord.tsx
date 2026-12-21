@@ -23,6 +23,8 @@ type Props = {
   lostLabel: string;
   /** Takes the record out of the list; it is told after the stored record went, if asked. */
   onRemove: () => void;
+  /** Card 208: the feed's "⋯" menu asks the same dialog; then there is no button of its own. */
+  asked?: { dismiss: () => void };
 };
 
 type Said =
@@ -31,9 +33,9 @@ type Said =
   | { kind: "not_exported" }
   | { kind: "export_failed" };
 
-export function DeleteRecord({ record, stamps, speakerLabel, lostLabel, onRemove }: Props) {
+export function DeleteRecord({ record, stamps, speakerLabel, lostLabel, onRemove, asked }: Props) {
   const { t } = useTranslation("shell");
-  const [asking, setAsking] = useState(false);
+  const [asking, setAsking] = useState(Boolean(asked));
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [said, setSaid] = useState<Said>();
@@ -46,6 +48,7 @@ export function DeleteRecord({ record, stamps, speakerLabel, lostLabel, onRemove
     setFailed(false);
     setSaid(undefined);
     setAlsoStored(false);
+    asked?.dismiss();
   }
 
   async function exportFirst() {
@@ -82,6 +85,7 @@ export function DeleteRecord({ record, stamps, speakerLabel, lostLabel, onRemove
       }
       setAsking(false);
       onRemove();
+      asked?.dismiss();
     } catch {
       setFailed(true);
     } finally {
@@ -91,9 +95,11 @@ export function DeleteRecord({ record, stamps, speakerLabel, lostLabel, onRemove
 
   return (
     <>
-      <button type="button" onClick={() => setAsking(true)}>
-        {t("result.delete.button")}
-      </button>
+      {asked ? null : (
+        <button type="button" onClick={() => setAsking(true)}>
+          {t("result.delete.button")}
+        </button>
+      )}
       {asking ? (
         <Dialog title={t("result.delete.title")} onClose={close} describedBy={bodyId}>
           <p id={bodyId}>{t("result.delete.body")}</p>

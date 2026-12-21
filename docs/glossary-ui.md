@@ -26,7 +26,7 @@ where an everyday word exists.
 | the list of records | records | записи | записи | queue in new texts (the code keeps “queue”) |
 | settings | settings | настройки | налаштування | preferences |
 | the program itself | program | программа | програма | приложение, приложения (ru); застосунок (uk); app |
-| take out of the list (all of them: «Убрать все») | remove | убрать | прибрати | удалить, очистить (for the list), стереть; видалити, очистити; clear |
+| take records out of the list (card 208: «Очистить готовые», «Очистить весь список…»; one record: «Удалить…») | clear (the list), delete (a record) | очистить, удалить | очистити, видалити | убрать, прибрати (ambiguous), стереть |
 | put the text on the clipboard | copy text | скопировать текст | скопіювати текст | копировать, копіювати (as the name of a button) |
 | the language of the speech in a video | video language | язык видео | мова відео | язык речи в видео, мова мовлення у відео |
 | the text file that the program saves | text file | текстовый файл | текстовий файл | — |
@@ -47,8 +47,8 @@ separated by ` | `, each must start at the beginning of a word. «except» lists
 out of a text before the search.
 
 ```forbidden
-ru: распознава\p{L}* | транскрип\p{L}* | транскриб\p{L}* | приложени\p{L}* | дизайн-документ\p{L}* | очистить | очистить все | видеоролик\p{L}*
-uk: розпізнава\p{L}* | транскрип\p{L}* | транскриб\p{L}* | розшифрув\p{L}* | застосунк\p{L}* | тек(а|и|у|ою)(?![\p{L}]) | теці(?![\p{L}]) | стислий зміст | хмарн\p{L}* | очистити
+ru: распознава\p{L}* | транскрип\p{L}* | транскриб\p{L}* | приложени\p{L}* | дизайн-документ\p{L}* | видеоролик\p{L}*
+uk: розпізнава\p{L}* | транскрип\p{L}* | транскриб\p{L}* | розшифрув\p{L}* | застосунк\p{L}* | тек(а|и|у|ою)(?![\p{L}]) | теці(?![\p{L}]) | стислий зміст | хмарн\p{L}*
 except-ru: функциональный дизайн-документ | функциональный дизайн-документ (FDD)
 except-uk: функціональний дизайн-документ
 ```

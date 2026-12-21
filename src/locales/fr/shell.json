@@ -87,7 +87,22 @@
     "kind_url": "Lien",
     "kind_file": "Fichier",
     "kind_folder": "Dossier",
-    "hint": "Déposez des fichiers et des dossiers n’importe où dans la fenêtre."
+    "hint": "Déposez des fichiers et des dossiers n’importe où dans la fenêtre.",
+    "group_active": "En cours",
+    "group_today": "Aujourd’hui",
+    "group_yesterday": "Hier",
+    "group_earlier": "Plus tôt",
+    "search_label": "Rechercher par nom",
+    "search_empty": "Rien trouvé pour ce nom.",
+    "when_today": "aujourd’hui",
+    "when_yesterday": "hier",
+    "summary_mark": "Résumé",
+    "menu_list": "Actions sur la liste",
+    "menu_row": "Actions pour cet enregistrement",
+    "open_folder": "Ouvrir le dossier",
+    "delete_row": "Supprimer…",
+    "clear_finished": "Effacer les terminés",
+    "clear_all": "Vider toute la liste…"
   },
   "status": {
     "pending": "en attente",

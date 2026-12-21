@@ -165,7 +165,8 @@ describe("a queue that was not read is never written", () => {
     await afterDebounce();
     expect(calls).toContain("acquire_media_item");
     expect(screen.getByTestId(/^job-status-/)).toHaveTextContent("done");
-    await click(button("Remove done"));
+    await click(button("Actions with the list"));
+    await click(button("Clear finished"));
     await addUrl("https://example.com/second");
     clearAll(); await settle();
     await afterDebounce();
@@ -516,7 +517,8 @@ describe("queue changes during a run", () => {
     mockBackend({ load_ui_queue: () => [done, storedItem("pending")], acquire_media_item: () => acquire.promise });
     await renderPanel();
     await click(screen.getByTestId("start-queue"));
-    await click(button("Remove done"));
+    await click(button("Actions with the list"));
+    await click(button("Clear finished"));
     expect(rows()).toHaveLength(1);
 
     acquire.resolve(completed);
@@ -982,7 +984,8 @@ describe("jobIndex of a retried row", () => {
     });
     await renderPanel();
     await click(screen.getByTestId("start-queue"));
-    await click(button("Remove done"));
+    await click(button("Actions with the list"));
+    await click(button("Clear finished"));
     openRecord(); await click(button("Retry this video"));
     await click(screen.getByTestId("start-queue"));
 

@@ -1,4 +1,5 @@
 import {
+  Fragment,
   type KeyboardEvent,
   memo,
   type ReactNode,
@@ -11,13 +12,17 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { feedEntries, subtaskTally, type Tally, tally } from "../../lib/jobs";
+import { dayOf, groupFeed } from "../../lib/feedGroups";
+import { type FeedEntry, feedEntries, subtaskTally, type Tally, tally } from "../../lib/jobs";
+import { entryPhase, summaryStateOf } from "../../lib/entryPhase";
+import { findRecord, type RecordDoc } from "../../lib/record/record";
 import { recordTitle } from "../../lib/queueLifecycle/queue";
 import type { QueueItem } from "../../types/queue";
 import { trapTab } from "../Modal";
-import { shownStatus } from "./processing";
 import { StatusMark, Wave } from "./StatusMark";
 import { plainPath } from "../../lib/plainPath";
+import { ActionMenu } from "./ActionMenu";
+import { DeleteRecord } from "./DeleteRecord";
 
 type ItemProps = {
   item: QueueItem;
@@ -25,6 +30,9 @@ type ItemProps = {
   /** 0..100 of the running stage, when known. */
   percent: number | undefined;
   onSelect: (id: string) => void;
+  /** Card 208: the "⋯" of the row. */
+  onReveal: (path: string) => void;
+  onDelete: (item: QueueItem) => void;
 };
 
 /** "17 of 123 done · 1 failed", for a job and for the videos of a playlist. */
@@ -77,11 +85,33 @@ const FeedJob = memo(function FeedJob({ id, title, current, onSelect, ...state }
   );
 });
 
-/** One row of the feed. Memoised: typing elsewhere must not redraw 500 of them. */
-const FeedItem = memo(function FeedItem({ item, current, percent, onSelect }: ItemProps) {
+/** "today", "yesterday" or the date, for the second line of a row. */
+function useWhen() {
   const { t, i18n } = useTranslation("shell");
-  const status = shownStatus(item);
+  return (createdAt: number | undefined) => {
+    if (!createdAt) return null;
+    const day = dayOf(createdAt, Date.now());
+    if (day === "today") return t("feed.when_today");
+    if (day === "yesterday") return t("feed.when_yesterday");
+    return new Date(createdAt).toLocaleDateString(i18n.language);
+  };
+}
+
+/** One row of the feed. Memoised: typing elsewhere must not redraw 500 of them. */
+const FeedItem = memo(function FeedItem({
+  item,
+  current,
+  percent,
+  onSelect,
+  onReveal,
+  onDelete,
+}: ItemProps) {
+  const { t } = useTranslation("shell");
+  const when = useWhen();
+  const phase = entryPhase(item, summaryStateOf(item));
+  const status = phase.shown;
   const title = recordTitle(item);
+  const second = percent !== undefined ? `${percent}%` : when(item.createdAt);
   return (
     <li className="feed-row" data-testid="queue-row">
       <button
@@ -96,7 +126,7 @@ const FeedItem = memo(function FeedItem({ item, current, percent, onSelect }: It
           <StatusMark status={status} />
         </span>
         <span className="feed-title">{title}</span>
-        <span className="feed-meta">
+        <span className="feed-meta" data-testid="feed-meta">
           {/* The open record says "error" in its head: once is enough to see. */}
           <span
             className={
@@ -106,20 +136,97 @@ const FeedItem = memo(function FeedItem({ item, current, percent, onSelect }: It
           >
             {t(`status.${status}`)}
           </span>
-          {percent !== undefined ? <span>{percent}%</span> : null}
+          {second ? (
+            <>
+              <span aria-hidden="true">·</span>
+              <span>{second}</span>
+            </>
+          ) : null}
           {item.subtasks?.length ? <JobState {...subtaskTally(item)} /> : null}
+          {phase.summary === "ready" ? (
+            <span className="feed-summary-mark">{t("feed.summary_mark")}</span>
+          ) : null}
           <span className="feed-kind" data-testid="feed-kind" title={t(`feed.kind_${item.kind}`)}>
             <span aria-hidden="true">{item.kind === "url" ? "↗" : "▭"}</span>
             <span className="sr-only">{t(`feed.kind_${item.kind}`)}</span>
           </span>
-          {item.createdAt ? (
-            <span>{new Date(item.createdAt).toLocaleDateString(i18n.language)}</span>
-          ) : null}
         </span>
       </button>
+      <ActionMenu
+        id={`feed-row-menu-${item.id}`}
+        className="feed-row-menu"
+        label={<span aria-hidden="true">⋯</span>}
+        ariaLabel={t("feed.menu_row")}
+        listLabel={t("feed.menu_row")}
+      >
+        {(close) => (
+          <>
+            {item.transcriptPath ? (
+              <button
+                type="button"
+                onClick={() => {
+                  close();
+                  onReveal(item.transcriptPath!);
+                }}
+              >
+                {t("feed.open_folder")}
+              </button>
+            ) : null}
+            <button
+              type="button"
+              onClick={() => {
+                close();
+                onDelete(item);
+              }}
+            >
+              {t("feed.delete_row")}
+            </button>
+          </>
+        )}
+      </ActionMenu>
     </li>
   );
 });
+
+/** The one "Delete" dialog of a record, asked from the feed. It finds the stored record first. */
+function RowDelete({
+  item,
+  stamps,
+  onRemove,
+  onDismiss,
+}: {
+  item: QueueItem;
+  stamps: boolean;
+  onRemove: (item: QueueItem) => void;
+  onDismiss: () => void;
+}) {
+  const { t } = useTranslation("shell");
+  const [found, setFound] = useState<{ doc?: RecordDoc } | null>(null);
+  useEffect(() => {
+    let alive = true;
+    if (!item.transcriptPath) {
+      setFound({});
+      return;
+    }
+    void findRecord(item.id, item.transcriptPath).then((answer) => {
+      if (alive) setFound({ doc: answer.doc?.id ? answer.doc : undefined });
+    });
+    return () => {
+      alive = false;
+    };
+  }, [item]);
+  if (!found) return null;
+  return (
+    <DeleteRecord
+      record={found.doc}
+      stamps={stamps}
+      speakerLabel={t("transcript.speaker", { n: "{n}" })}
+      lostLabel={t("transcript.lost", { from: "{from}", to: "{to}" })}
+      onRemove={() => onRemove(item)}
+      asked={{ dismiss: onDismiss }}
+    />
+  );
+}
 
 /** One of the places at the foot of the left column: Components, Settings, Help. */
 export type FrameNavItem = {
@@ -152,6 +259,18 @@ type Props = {
   nav?: readonly FrameNavItem[];
   /** The column of the frame the feed stands in; without it the feed stays where it is rendered. */
   host?: HTMLElement | null;
+  /** Card 208: the "⋯" of a row opens the folder of the text. */
+  onReveal: (path: string) => void;
+  /** Card 208: a record chosen for deletion in the common dialog has gone from the list. */
+  onRemove: (item: QueueItem) => void;
+  stamps: boolean;
+  /** The mass actions in the "⋯" of the head. */
+  onClearDone: () => void;
+  onClearAll: () => void;
+  /** Something is finished and can be cleared. */
+  hasFinished: boolean;
+  /** A retry is going on: clearing waits. */
+  clearBusy?: boolean;
 };
 
 /** Below this width the feed is a sheet over the screen (same as the CSS breakpoint). */
@@ -185,6 +304,13 @@ export function RecordFeed({
   brand,
   nav,
   host,
+  onReveal,
+  onRemove,
+  stamps,
+  onClearDone,
+  onClearAll,
+  hasFinished,
+  clearBusy,
 }: Props) {
   const { t } = useTranslation("shell");
   const sheet = useRef<HTMLElement>(null);
@@ -210,7 +336,27 @@ export function RecordFeed({
   const selectRef = useRef(onSelect);
   selectRef.current = onSelect;
   const select = useCallback((id: string) => selectRef.current(id), []);
-  const entries = useMemo(() => feedEntries(items), [items]);
+  const [query, setQuery] = useState("");
+  const [deleting, setDeleting] = useState<QueueItem | null>(null);
+  const revealRef = useRef(onReveal);
+  revealRef.current = onReveal;
+  const reveal = useCallback((path: string) => revealRef.current(path), []);
+  const all = useMemo(() => feedEntries(items), [items]);
+  // The search looks at the name of the record only, not at its source or state.
+  const found = useMemo(() => {
+    const needle = query.trim().toLocaleLowerCase();
+    if (!needle) return all;
+    const named = (item: QueueItem) => recordTitle(item).toLocaleLowerCase().includes(needle);
+    return all.filter((entry) =>
+      "job" in entry
+        ? (entry.job.title ?? "").toLocaleLowerCase().includes(needle) ||
+          entry.job.records.some(named)
+        : named(entry.item),
+    );
+  }, [all, query]);
+  const groups = useMemo(() => groupFeed(found, Date.now()), [found]);
+  // The arrows go through the feed in the order it is shown.
+  const entries = useMemo(() => groups.flatMap((group) => group.entries), [groups]);
 
   function onKeyDown(event: KeyboardEvent<HTMLElement>) {
     if (modal && event.key === "Escape") {
@@ -230,6 +376,28 @@ export function RecordFeed({
     // In the sheet the arrows only move: choosing would close it.
     if (!modal) onSelect(next.key);
   }
+
+  const renderEntry = (entry: FeedEntry) =>
+    "job" in entry ? (
+      <FeedJob
+        key={entry.key}
+        id={entry.key}
+        title={entry.job.title}
+        {...tally(entry.job.records)}
+        current={entry.key === selectedId}
+        onSelect={select}
+      />
+    ) : (
+      <FeedItem
+        key={entry.key}
+        item={entry.item}
+        current={entry.key === selectedId}
+        percent={percents[entry.key]}
+        onSelect={select}
+        onReveal={reveal}
+        onDelete={setDeleting}
+      />
+    );
 
   const column = (
     <>
@@ -251,10 +419,56 @@ export function RecordFeed({
               {t("feed.new")}
             </button>
           )}
+          {items.length === 0 ? null : (
+            <ActionMenu
+              id="feed-head-menu"
+              className="feed-head-menu"
+              label={<span aria-hidden="true">⋯</span>}
+              ariaLabel={t("feed.menu_list")}
+              listLabel={t("feed.menu_list")}
+            >
+              {(close) => (
+                <>
+                  <button
+                    type="button"
+                    disabled={!hasFinished || clearBusy}
+                    onClick={() => {
+                      close();
+                      onClearDone();
+                    }}
+                  >
+                    {t("feed.clear_finished")}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={clearBusy}
+                    onClick={() => {
+                      close();
+                      onClearAll();
+                    }}
+                  >
+                    {t("feed.clear_all")}
+                  </button>
+                </>
+              )}
+            </ActionMenu>
+          )}
           <button type="button" className="feed-close" onClick={onClose}>
             {t("feed.close")}
           </button>
         </div>
+        {items.length === 0 ? null : (
+          <div className="feed-search">
+            <label htmlFor="feed-search-input">{t("feed.search_label")}</label>
+            <input
+              id="feed-search-input"
+              type="search"
+              value={query}
+              autoComplete="off"
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </div>
+        )}
         {items.length === 0 ? (
           <div className="feed-empty">
             <Wave />
@@ -263,32 +477,33 @@ export function RecordFeed({
             <button ref={newButton} type="button" onClick={onChooseFile}>
               {t("feed.choose_file")}
             </button>
+            <p className="feed-hint">{t("feed.hint")}</p>
           </div>
+        ) : found.length === 0 ? (
+          <p className="feed-none" role="status">
+            {t("feed.search_empty")}
+          </p>
         ) : (
           <ul className="feed-list">
-            {entries.map((entry) =>
-              "job" in entry ? (
-                <FeedJob
-                  key={entry.key}
-                  id={entry.key}
-                  title={entry.job.title}
-                  {...tally(entry.job.records)}
-                  current={entry.key === selectedId}
-                  onSelect={select}
-                />
-              ) : (
-                <FeedItem
-                  key={entry.key}
-                  item={entry.item}
-                  current={entry.key === selectedId}
-                  percent={percents[entry.key]}
-                  onSelect={select}
-                />
-              ),
-            )}
+            {groups.map((group) => (
+              <Fragment key={group.name}>
+                <li className="feed-heading">
+                  <h3>{t(`feed.group_${group.name}`)}</h3>
+                </li>
+                {group.entries.map((entry) => renderEntry(entry))}
+              </Fragment>
+            ))}
           </ul>
         )}
-        <p className="feed-hint">{t("feed.hint")}</p>
+        {deleting ? (
+          <RowDelete
+            key={deleting.id}
+            item={deleting}
+            stamps={stamps}
+            onRemove={onRemove}
+            onDismiss={() => setDeleting(null)}
+          />
+        ) : null}
         {footer ? <div className="feed-footer">{footer}</div> : null}
         {nav?.length ? (
           <nav className="feed-nav" aria-label={t("frame.nav")}>
