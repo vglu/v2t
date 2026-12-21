@@ -78,17 +78,19 @@ afterEach(async () => {
 });
 
 async function panel(settings: AppSettings) {
-  const view = render(
+  // What is saved comes back as the settings, with the same way to save again.
+  const ui = (shown: AppSettings) => (
     <QueuePanel
-      settings={settings}
+      settings={shown}
       readinessComplete={true}
       onOpenEngineSettings={() => {}}
       onPersistSettings={async (next) => {
         persisted.push(next);
-        view.rerender(<QueuePanel settings={next} readinessComplete={true} />);
+        view.rerender(ui(next));
       }}
-    />,
+    />
   );
+  const view = render(ui(settings));
   await settle();
   return view;
 }

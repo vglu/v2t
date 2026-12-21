@@ -2,10 +2,12 @@
 import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import i18n from "i18next";
+import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { row, settings as base } from "../../lib/queueLifecycle/testPorts";
 import type { RecordDoc } from "../../lib/record/record";
 import type { QueueItem } from "../../types/queue";
+import type { AppSettings } from "../../types/settings";
 import { HelpSheet } from "../HelpSheet";
 import { Dialog } from "../Modal";
 import { QueuePanel } from "../QueuePanel";
@@ -91,8 +93,26 @@ afterEach(async () => {
   clearMocks();
 });
 
-async function open() {
-  render(<QueuePanel settings={settings} readinessComplete={true} />);
+/** What the panel asked to save; the settings it shows stay as given until a reopen. */
+let persisted: AppSettings[] = [];
+
+async function open(shown: AppSettings = settings) {
+  persisted = [];
+  // Like the app: what is saved comes back as the settings.
+  function Held() {
+    const [held, setHeld] = useState(shown);
+    return (
+      <QueuePanel
+        settings={held}
+        readinessComplete={true}
+        onPersistSettings={(next) => {
+          persisted.push(next);
+          setHeld(next);
+        }}
+      />
+    );
+  }
+  render(<Held />);
   await settle();
   const feed = screen.getByRole("complementary", { name: "Records" });
   fireEvent.click(within(feed).getByRole("button", { name: /first/ }));
@@ -142,8 +162,22 @@ describe("a finished record with a stored record", () => {
     await settle();
     expect(writeText).toHaveBeenLastCalledWith("[00:00:00] stamped");
 
+    // Card 202: the choice is a setting, saved once, and not a second copy in the browser.
+    expect(persisted[persisted.length - 1]?.copyWithTimestamps).toBe(true);
+    expect(localStorage.getItem("v2t.record.copyWithTimes")).toBeNull();
+
     cleanup();
+    await open({ ...settings, copyWithTimestamps: true });
+    expect(times()).toBeChecked();
+  });
+
+  it("reads the box from the setting, not from the browser's storage", async () => {
+    localStorage.setItem("v2t.record.copyWithTimes", "1");
     await open();
+    expect(times()).not.toBeChecked();
+    cleanup();
+
+    await open({ ...settings, copyWithTimestamps: true });
     expect(times()).toBeChecked();
   });
 
