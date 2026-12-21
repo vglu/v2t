@@ -8,6 +8,7 @@ import {
   errorEntry,
   redactSecrets,
 } from "../../lib/errorCatalog";
+import { entryPhase, summaryStateOf } from "../../lib/entryPhase";
 import { componentFix } from "../../lib/componentFix";
 import { isProbablyWindows } from "../../lib/platform";
 import { plainPath } from "../../lib/plainPath";
@@ -24,7 +25,7 @@ import type { AppSettings } from "../../types/settings";
 import { SubtaskList } from "../SubtaskList";
 import { type SignInFields, SignInTrouble } from "../YouTubeSignIn";
 import { ErrorBlock } from "./ErrorBlock";
-import { keepsWork, partKey, processingOf, shownStatus, waitsForConsent } from "./processing";
+import { keepsWork, partKey, processingOf, waitsForConsent } from "./processing";
 import { ProcessingPanel } from "./ProcessingPanel";
 import { ResultText } from "./ResultText";
 import { StatusMark } from "./StatusMark";
@@ -230,20 +231,14 @@ export function RecordView({
     [item.id, ready],
   );
   const kept = found?.of === `${item.id}\n${ready}` ? found.kept : undefined;
-  // "Done" only when there is a summary to show.
-  const told = silent
-    ? "no_speech"
-    : !summaryScreen || status !== "done"
-    ? status
-    : briefRunning
-      ? "running"
-      : kept === "incomplete"
-        ? "incomplete"
-        : kept === "whole"
-          ? "done"
-          : kept === "none" && !waitsForConsent(item)
-            ? "text_only"
-            : shownStatus(item);
+  // "Done" only when there is a summary to show (card 201: the one phase of a record).
+  const told = entryPhase(
+    item,
+    summaryStateOf(
+      item,
+      summaryScreen && status === "done" ? { running: briefRunning, kept } : {},
+    ),
+  ).shown;
   // What the screen reader hears: a new state or stage, and each quarter.
   const quarter = Math.floor((processing?.percent ?? 0) / 25) * 25;
   const announcement = processing
