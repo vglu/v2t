@@ -132,6 +132,29 @@ describe("What to save is one menu", () => {
     expect(file.keepDownloadedVideo).toBe(false);
   });
 
+  it.each([
+    ["vtt", "exportWebVtt"],
+    ["video", "keepDownloadedVideo"],
+    ["audio", "keepDownloadedAudio"],
+    ["info", "keepMediaInfo"],
+  ] as const)("the %s switch writes only its own field, on and off, and not the mode", async (id, field) => {
+    for (const mode of [false, true]) {
+      cleanup();
+      clearMocks();
+      mockBackend({ generateBrief: mode, exportWebVtt: false });
+      await start();
+      await openMenu();
+      const before = structuredClone(file);
+      await click(screen.getByTestId(`output-chip-${id}`));
+      expect(file[field]).toBe(true);
+      await click(screen.getByTestId(`output-chip-${id}`));
+      expect(file[field]).toBe(false);
+      // Nothing else changed: not the mode, not the other switches.
+      expect(file).toEqual(before);
+      expect(file.generateBrief).toBe(mode);
+    }
+  });
+
   it("closes with Escape and gives the focus back to its button", async () => {
     mockBackend();
     await start();

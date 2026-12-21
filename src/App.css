@@ -4625,7 +4625,6 @@ button.feed-nav-item[aria-current="page"]:hover:not(:disabled) {
 .save-menu-list {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
   margin-top: var(--space-2);
 }
 
@@ -4644,8 +4643,4 @@ button.feed-nav-item[aria-current="page"]:hover:not(:disabled) {
 
 .batch-profile-fact--formats {
   align-items: flex-start;
-}
-
-.save-menu-list {
-  gap: 0;
 }
