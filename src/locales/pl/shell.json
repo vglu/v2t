@@ -377,6 +377,8 @@
     "label": "Tekst",
     "loading": "Otwieram tekst…",
     "copy": "Kopiuj tekst",
+    "copy_options": "Opcje kopiowania",
+    "more_actions": "Więcej działań",
     "copied": "Skopiowano",
     "copy_failed": "Nie udało się skopiować. Zaznacz tekst i skopiuj go ręcznie.",
     "summary": "Zrób podsumowanie",
@@ -432,7 +434,7 @@
     }
   },
   "export": {
-    "button": "Eksportuj",
+    "button": "Zapisz jako",
     "list": "Eksportuj bieżący tekst",
     "format": {
       "txt": "Tekst (.txt)",
@@ -445,7 +447,7 @@
     "replace": "Ten plik zawiera wynik programu, więc nie został zastąpiony. Wybierz inną nazwę.",
     "not_saved": "Ostatnia zmiana nie jest jeszcze zapisana, więc nic nie wyeksportowano. Zapisz ją i spróbuj ponownie.",
     "failed": "Nie udało się zapisać pliku. Spróbuj innego folderu lub nazwy.",
-    "file_note": "Plik tekstowy nie zawiera zmian zrobionych tutaj. „Eksportuj” zapisuje bieżący tekst.",
+    "file_note": "Plik tekstowy nie zawiera zmian zrobionych tutaj. Otwórz „Zapisz jako” i wybierz „Zaktualizuj plik tekstowy w folderze”, aby je tam zapisać.",
     "update": "Zaktualizuj plik tekstowy w folderze",
     "updated": "Plik tekstowy w folderze został zaktualizowany: {{path}}",
     "changed": "Plik tekstowy został zmieniony poza programem, więc nie został zastąpiony. Bieżący tekst można zapisać jako „{{name}}”.",

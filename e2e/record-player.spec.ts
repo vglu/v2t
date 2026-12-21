@@ -122,8 +122,14 @@ async function scrollDown(page: Page, width: number, height: number) {
 }
 
 /** Presses the button and says that the phrase stayed seen, near where it was. */
-async function stays(page: Page, button: string, id: number, top: number) {
+/** The side panel is an item of the "⋯" list (card 210): it is opened first. */
+async function press(page: Page, button: string) {
+  if (/side panel/.test(button)) await page.getByRole("button", { name: "More actions" }).click();
   await page.getByRole("button", { name: button }).click();
+}
+
+async function stays(page: Page, button: string, id: number, top: number) {
+  await press(page, button);
   await page.waitForTimeout(400);
   const now = await place(page, id);
   expect(now.seen, `phrase ${id} is seen after "${button}"`).toBe(true);
@@ -187,7 +193,7 @@ for (const [width, height] of [
     await expect(page.locator(".rt-now")).toHaveAttribute("data-phrase", String(id));
     await page.keyboard.press("k");
     for (const button of ["Hide side panel", "Show side panel"]) {
-      await page.getByRole("button", { name: button }).click();
+      await press(page, button);
       await page.waitForTimeout(400);
       expect((await place(page, id)).seen, `the phrase played, after "${button}"`).toBe(true);
     }

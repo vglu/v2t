@@ -133,7 +133,10 @@ export async function checkLayout(page: Page): Promise<string[]> {
       const pieces: Piece[] = [];
       const layerOf = (el: Element) => {
         for (let e: Element | null = el; e; e = e.parentElement) {
-          if (["fixed", "sticky"].includes(getComputedStyle(e).position)) return e;
+          const style = getComputedStyle(e);
+          if (["fixed", "sticky"].includes(style.position)) return e;
+          // A list that opens over the page (card 210) is a layer of its own: it covers on purpose.
+          if (style.position === "absolute" && style.zIndex !== "auto") return e;
         }
         return null;
       };

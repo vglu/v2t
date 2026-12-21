@@ -377,6 +377,8 @@
     "label": "Text",
     "loading": "Opening the text…",
     "copy": "Copy text",
+    "copy_options": "Copy options",
+    "more_actions": "More actions",
     "copied": "Copied",
     "copy_failed": "Could not copy. Select the text and copy it by hand.",
     "summary": "Make a summary",
@@ -432,7 +434,7 @@
     }
   },
   "export": {
-    "button": "Export",
+    "button": "Save as",
     "list": "Export the current text",
     "format": {
       "txt": "Text (.txt)",
@@ -445,7 +447,7 @@
     "replace": "That file holds a result of the app, so it was not replaced. Choose another name.",
     "not_saved": "Your last change is not stored yet, so nothing was exported. Save it and try again.",
     "failed": "Could not save the file. Try another folder or name.",
-    "file_note": "The text file does not have the changes made here. “Export” saves the current text.",
+    "file_note": "The text file does not have the changes made here. Open “Save as” and press “Update the text file in the folder” to put them there.",
     "update": "Update the text file in the folder",
     "updated": "The text file in the folder is updated: {{path}}",
     "changed": "The text file was changed outside the program, so it was not replaced. The current text can be saved as “{{name}}”.",

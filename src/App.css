@@ -2580,10 +2580,28 @@ button.feed-item:focus-visible {
 
 .result-actions .result-copy {
   /* Wide enough for either label: the row does not move when it turns. */
-  min-width: 14em;
-  min-height: 48px;
-  padding-inline: var(--space-5);
-  font-size: 16px;
+  min-width: 9em;
+  min-height: 44px;
+  padding-inline: var(--space-4);
+}
+
+/* "Copy text" and the arrow of its menu are one control. */
+.result-copy-split {
+  display: flex;
+}
+
+.result-copy-split .result-copy {
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+}
+
+.result-copy-split .result-copy-more {
+  min-width: 44px;
+  min-height: 44px;
+  padding-inline: var(--space-2);
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+  margin-inline-start: 1px;
 }
 
 /* Copying and searching stay in view while the text is scrolled. */
@@ -2595,11 +2613,11 @@ button.feed-item:focus-visible {
   background: var(--sheet);
 }
 
-.result-export {
+.result-menu {
   position: relative;
 }
 
-.result-export > button {
+.result-menu > button {
   min-height: 44px;
 }
 
@@ -2620,7 +2638,7 @@ button.feed-item:focus-visible {
   box-shadow: var(--lift);
 }
 
-.result-export-list.result-export-end {
+.result-export-list.result-menu-end {
   right: 0;
   left: auto;
 }
@@ -2632,6 +2650,33 @@ button.feed-item:focus-visible {
 
 .result-export-list .record-note {
   margin: 0;
+}
+
+/* A narrow window: the list opens under the whole bar, as wide as the window lets it be. */
+@media (max-width: 759px) {
+  .result-menu {
+    position: static;
+  }
+
+  .result-menu-list.result-export-list,
+  .result-export-list.result-menu-end {
+    right: var(--space-2);
+    left: var(--space-2);
+    width: auto;
+    max-width: none;
+  }
+
+  .result-export-list button,
+  .result-bar .rt-find {
+    min-height: 44px;
+  }
+}
+
+.result-menu-line {
+  width: 100%;
+  margin: var(--space-1) 0;
+  border: 0;
+  border-top: 1px solid var(--line);
 }
 
 .result-exported {
@@ -2646,33 +2691,6 @@ button.feed-item:focus-visible {
 
 .result-bar-find:empty {
   display: none;
-}
-
-.result-times {
-  display: flex;
-  flex: 1 1 200px;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.result-stamps-hint {
-  font-size: 12px;
-  color: var(--muted);
-}
-
-.result-stamps {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 32px;
-  font-size: 13px;
-  cursor: pointer;
-}
-
-@media (max-width: 759px) {
-  .result-stamps {
-    min-height: 44px;
-  }
 }
 
 /* Seen only when the clipboard refuses; a success is on the button itself. */

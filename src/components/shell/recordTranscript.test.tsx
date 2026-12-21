@@ -122,7 +122,13 @@ async function open(shown: AppSettings = settings) {
 
 const sheet = () => screen.getByTestId("result-text");
 const copy = () => screen.getByRole("button", { name: "Copy text" });
-const times = () => screen.getByRole("checkbox", { name: "Copy with times" });
+/** "Copy with times" is an item of "Copy ▾": the list is opened first. */
+const times = () => {
+  if (!screen.queryByRole("group", { name: "Copy options" })) {
+    fireEvent.click(screen.getByRole("button", { name: "Copy options" }));
+  }
+  return screen.getByRole("button", { name: "Copy with times" });
+};
 
 describe("a finished record with a stored record", () => {
   it("shows the paragraphs of the record with their times, not the file", async () => {
@@ -141,7 +147,7 @@ describe("a finished record with a stored record", () => {
 
   it("copies without times unless asked, and remembers the choice", async () => {
     await open();
-    expect(times()).not.toBeChecked();
+    expect(times()).toHaveAttribute("aria-pressed", "false");
 
     fireEvent.click(copy());
     await settle();
@@ -168,17 +174,17 @@ describe("a finished record with a stored record", () => {
 
     cleanup();
     await open({ ...settings, copyWithTimestamps: true });
-    expect(times()).toBeChecked();
+    expect(times()).toHaveAttribute("aria-pressed", "true");
   });
 
   it("reads the box from the setting, not from the browser's storage", async () => {
     localStorage.setItem("v2t.record.copyWithTimes", "1");
     await open();
-    expect(times()).not.toBeChecked();
+    expect(times()).toHaveAttribute("aria-pressed", "false");
     cleanup();
 
     await open({ ...settings, copyWithTimestamps: true });
-    expect(times()).toBeChecked();
+    expect(times()).toHaveAttribute("aria-pressed", "true");
   });
 
   it("names speakers only where the record has them", async () => {
@@ -258,9 +264,11 @@ describe("a finished record with a stored record", () => {
 
     const bar = screen.getByTestId("result-bar");
     expect(within(bar).getByRole("button", { name: "Copy text" })).toBeInTheDocument();
-    expect(within(bar).getByRole("checkbox", { name: "Copy with times" })).toBeInTheDocument();
+    // The option is in the menu of the copy button, not a box on the bar (card 210).
+    expect(within(bar).queryByRole("checkbox")).toBeNull();
+    expect(within(bar).getByRole("button", { name: "Copy options" })).toBeInTheDocument();
     expect(within(bar).getByRole("searchbox", { name: "Find in text" })).toBeInTheDocument();
-    expect(within(bar).getByRole("button", { name: "Hide side panel" })).toBeInTheDocument();
+    expect(within(bar).getByRole("button", { name: "More actions" })).toBeInTheDocument();
   });
 
   it("says what copying with times changes", async () => {
@@ -386,17 +394,22 @@ describe("the text of a long record", () => {
     expect(panel()).toHaveTextContent("Speaker 1");
     expect(panel()).toHaveTextContent("50%");
 
-    const button = screen.getByRole("button", { name: "Hide side panel" });
-    button.focus();
-    fireEvent.click(button);
+    const more = screen.getByRole("button", { name: "More actions" });
+    fireEvent.click(more);
+    fireEvent.click(screen.getByRole("button", { name: "Hide side panel" }));
     expect(panel()).toBeNull();
-    expect(button).toHaveFocus();
-    expect(button).toHaveAccessibleName("Show side panel");
-    expect(button).toHaveAttribute("aria-expanded", "false");
+    // The list closes with the press and the keyboard stays on the "⋯" button.
+    expect(more).toHaveFocus();
+    fireEvent.click(more);
+    expect(screen.getByRole("button", { name: "Show side panel" })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
 
     cleanup();
     render(<RecordTranscript doc={record(4, 2)} />);
     expect(panel()).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
     fireEvent.click(screen.getByRole("button", { name: "Show side panel" }));
     expect(panel()).not.toBeNull();
   });

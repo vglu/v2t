@@ -377,6 +377,8 @@
     "label": "Text",
     "loading": "Der Text wird geöffnet …",
     "copy": "Text kopieren",
+    "copy_options": "Kopieroptionen",
+    "more_actions": "Weitere Aktionen",
     "copied": "Kopiert",
     "copy_failed": "Kopieren fehlgeschlagen. Markieren Sie den Text und kopieren Sie ihn von Hand.",
     "summary": "Zusammenfassung erstellen",
@@ -432,7 +434,7 @@
     }
   },
   "export": {
-    "button": "Exportieren",
+    "button": "Speichern unter",
     "list": "Den aktuellen Text exportieren",
     "format": {
       "txt": "Text (.txt)",
@@ -445,7 +447,7 @@
     "replace": "Diese Datei enthält ein Ergebnis des Programms und wurde deshalb nicht ersetzt. Wählen Sie einen anderen Namen.",
     "not_saved": "Ihre letzte Änderung ist noch nicht gespeichert, deshalb wurde nichts exportiert. Speichern Sie sie und versuchen Sie es erneut.",
     "failed": "Die Datei konnte nicht gespeichert werden. Versuchen Sie einen anderen Ordner oder Namen.",
-    "file_note": "Die Textdatei enthält die hier gemachten Änderungen nicht. „Exportieren“ speichert den aktuellen Text.",
+    "file_note": "Die Textdatei enthält die hier gemachten Änderungen nicht. Öffnen Sie „Speichern unter“ und wählen Sie „Textdatei im Ordner aktualisieren“, um sie dorthin zu übernehmen.",
     "update": "Textdatei im Ordner aktualisieren",
     "updated": "Die Textdatei im Ordner ist aktualisiert: {{path}}",
     "changed": "Die Textdatei wurde außerhalb des Programms geändert und deshalb nicht ersetzt. Der aktuelle Text kann als „{{name}}“ gespeichert werden.",

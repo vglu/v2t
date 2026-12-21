@@ -121,7 +121,7 @@ for (const options of sizes) {
   const { width, height, language, video, hasTimes } = options;
   const name = `${width}-${language}${video ? "-video" : ""}${hasTimes ? "" : "-no-times"}`;
 
-  test(`${name}: Export is beside Copy text and its list fits the window`, async ({ page }) => {
+  test(`${name}: Save as is beside Copy text and its list fits the window`, async ({ page }) => {
     await open(page, options);
     const bar = page.getByTestId("result-bar");
     const button = bar.locator(".result-export > button");

@@ -377,6 +377,8 @@
     "label": "Texto",
     "loading": "Abrindo o texto…",
     "copy": "Copiar texto",
+    "copy_options": "Opções de cópia",
+    "more_actions": "Mais ações",
     "copied": "Copiado",
     "copy_failed": "Não foi possível copiar. Selecione o texto e copie à mão.",
     "summary": "Fazer um resumo",
@@ -432,7 +434,7 @@
     }
   },
   "export": {
-    "button": "Exportar",
+    "button": "Guardar como",
     "list": "Exportar o texto atual",
     "format": {
       "txt": "Texto (.txt)",
@@ -445,7 +447,7 @@
     "replace": "Esse arquivo contém um resultado do programa e não foi substituído. Escolha outro nome.",
     "not_saved": "A sua última alteração ainda não foi salva, por isso nada foi exportado. Salve-a e tente de novo.",
     "failed": "Não foi possível salvar o arquivo. Tente outra pasta ou outro nome.",
-    "file_note": "O arquivo de texto não tem as alterações feitas aqui. “Exportar” salva o texto atual.",
+    "file_note": "O arquivo de texto não tem as alterações feitas aqui. Abra “Guardar como” e use “Atualizar o arquivo de texto da pasta” para levá-las para lá.",
     "update": "Atualizar o arquivo de texto da pasta",
     "updated": "O arquivo de texto da pasta foi atualizado: {{path}}",
     "changed": "O arquivo de texto foi alterado fora do programa, por isso não foi substituído. O texto atual pode ser salvo como “{{name}}”.",

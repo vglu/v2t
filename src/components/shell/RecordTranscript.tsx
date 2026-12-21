@@ -39,7 +39,8 @@ import type { RecordDoc } from "../../lib/record/record";
 import type { ComponentsStore } from "../../lib/useComponents";
 import { EditField } from "./EditField";
 import { FindReplacePanel } from "./FindReplacePanel";
-import { FrameStrip, KeyFramesButton, KeyFramesNote, useKeyFrames } from "./KeyFrames";
+import { ActionMenu } from "./ActionMenu";
+import { FrameStrip, KeyFramesBusy, KeyFramesItem, KeyFramesNote, useKeyFrames } from "./KeyFrames";
 import { VersionsPanel } from "./VersionsPanel";
 import { startSession } from "../../lib/record/versions";
 import { PlayerControls, usePlayerKeys } from "./Player";
@@ -932,18 +933,36 @@ export function RecordTranscript(props: Props) {
           {t("versions.open")}
         </button>
       ) : null}
-      <KeyFramesButton frames={keyFrames} />
-      {panel || offer || video ? (
-        <button
-          type="button"
-          className="rt-toggle"
-          aria-expanded={!hidden}
-          aria-controls="rt-panel"
-          title={t(hidden ? "transcript.panel_show_hint" : "transcript.panel_hide_hint")}
-          onClick={togglePanel}
+      <KeyFramesBusy frames={keyFrames} />
+      {/* What is seldom needed: out of the row, one press away (card 210). */}
+      {(keyFrames.hasVideo && !keyFrames.busy) || panel || offer || video ? (
+        <ActionMenu
+          id="rt-more-list"
+          className="rt-more"
+          ariaLabel={t("result.more_actions")}
+          listLabel={t("result.more_actions")}
+          label={<span aria-hidden="true">⋯</span>}
         >
-          {t(hidden ? "transcript.panel_show" : "transcript.panel_hide")}
-        </button>
+          {(close) => (
+            <>
+              <KeyFramesItem frames={keyFrames} onPress={close} />
+              {panel || offer || video ? (
+                <button
+                  type="button"
+                  aria-expanded={!hidden}
+                  aria-controls="rt-panel"
+                  title={t(hidden ? "transcript.panel_show_hint" : "transcript.panel_hide_hint")}
+                  onClick={() => {
+                    close();
+                    togglePanel();
+                  }}
+                >
+                  {t(hidden ? "transcript.panel_show" : "transcript.panel_hide")}
+                </button>
+              ) : null}
+            </>
+          )}
+        </ActionMenu>
       ) : null}
     </div>
   );
