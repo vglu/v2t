@@ -370,7 +370,12 @@
       "unsupported": "Rien ne peut être téléchargé depuis ce lien. Enregistrez le fichier vous-même et ajoutez-le.",
       "botCheck": "Le site veut voir que vous êtes une personne. Connectez-vous au site dans les réglages et réessayez."
     },
-    "minutes": "{{count}} min"
+    "minutes": "{{count}} min",
+    "tabs": {
+      "label": "Vues de l’enregistrement",
+      "summary": "Résumé",
+      "text": "Texte"
+    }
   },
   "result": {
     "label": "Texte",

@@ -43,6 +43,8 @@ type Props = {
   onOpenFile: (path: string) => void;
   onReveal: (path: string) => void;
   transcript: (slot: TranscriptSlot) => ReactNode;
+  /** False where the text has its own tab (card 212): no fold of the text here. */
+  showText?: boolean;
   /** Said once the disk has answered. */
   onKept: (kept: SummaryKept) => void;
 };
@@ -59,6 +61,7 @@ export function SummaryView({
   onOpenFile,
   onReveal,
   transcript,
+  showText = true,
   onKept,
 }: Props) {
   const { t } = useTranslation("shell");
@@ -363,18 +366,22 @@ export function SummaryView({
 
       {again()}
 
-      <button
-        type="button"
-        className="summary-fold"
-        aria-expanded={shown}
-        onClick={() => {
-          setChosen(!shown);
-          setJump(undefined);
-        }}
-      >
-        {t(shown ? "summary.hide_transcript" : "summary.show_transcript")}
-      </button>
-      {shown ? transcript({ main: main && saved === null && !issue, jump }) : null}
+      {showText ? (
+        <>
+          <button
+            type="button"
+            className="summary-fold"
+            aria-expanded={shown}
+            onClick={() => {
+              setChosen(!shown);
+              setJump(undefined);
+            }}
+          >
+            {t(shown ? "summary.hide_transcript" : "summary.show_transcript")}
+          </button>
+          {shown ? transcript({ main: main && saved === null && !issue, jump }) : null}
+        </>
+      ) : null}
     </div>
   );
 }

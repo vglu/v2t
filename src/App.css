@@ -4683,3 +4683,27 @@ button.feed-nav-item[aria-current="page"]:hover:not(:disabled) {
 .batch-profile-fact--formats {
   align-items: flex-start;
 }
+
+/* Card 212: tabs "Summary | Text" on a record. */
+.record-tablist {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 8px;
+}
+.record-tab {
+  border-radius: 6px 6px 0 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  min-height: 32px;
+}
+.record-tab[aria-selected="true"] {
+  font-weight: 600;
+  border-bottom-color: var(--accent);
+}
+@media (max-width: 759px) {
+  .record-tab {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}

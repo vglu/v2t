@@ -370,7 +370,12 @@
       "unsupported": "Von diesem Link lässt sich nichts herunterladen. Speichern Sie die Datei selbst und fügen Sie sie hinzu.",
       "botCheck": "Die Website möchte sehen, dass Sie ein Mensch sind. Melden Sie sich in den Einstellungen bei der Website an und versuchen Sie es erneut."
     },
-    "minutes": "{{count}} Min."
+    "minutes": "{{count}} Min.",
+    "tabs": {
+      "label": "Ansicht der Aufnahme",
+      "summary": "Zusammenfassung",
+      "text": "Text"
+    }
   },
   "result": {
     "label": "Text",

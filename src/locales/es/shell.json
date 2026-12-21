@@ -370,7 +370,12 @@
       "unsupported": "No se puede descargar nada de este enlace. Guarda el archivo tú mismo y añádelo.",
       "botCheck": "El sitio quiere ver que eres una persona. Inicia sesión en el sitio en Ajustes y vuelve a intentarlo."
     },
-    "minutes": "{{count}} min"
+    "minutes": "{{count}} min",
+    "tabs": {
+      "label": "Vistas de la grabación",
+      "summary": "Resumen",
+      "text": "Texto"
+    }
   },
   "result": {
     "label": "Texto",

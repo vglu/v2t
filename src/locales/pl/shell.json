@@ -370,7 +370,12 @@
       "unsupported": "Z tego linku nie da się nic pobrać. Zapisz plik sam i dodaj go.",
       "botCheck": "Strona chce się upewnić, że jesteś człowiekiem. Zaloguj się na stronie w ustawieniach i spróbuj ponownie."
     },
-    "minutes": "{{count}} min"
+    "minutes": "{{count}} min",
+    "tabs": {
+      "label": "Widoki nagrania",
+      "summary": "Podsumowanie",
+      "text": "Tekst"
+    }
   },
   "result": {
     "label": "Tekst",

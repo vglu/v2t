@@ -370,7 +370,12 @@
       "unsupported": "Nothing can be downloaded from this link. Save the file yourself and add it.",
       "botCheck": "The site wants to see you are a person. Sign in to the site in Settings and retry."
     },
-    "minutes": "{{count}} min"
+    "minutes": "{{count}} min",
+    "tabs": {
+      "label": "Record views",
+      "summary": "Summary",
+      "text": "Text"
+    }
   },
   "result": {
     "label": "Text",

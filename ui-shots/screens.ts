@@ -881,6 +881,14 @@ const summaryScreens: Record<string, Screen> = {
     key: "",
     row: { summaryIssue: "summaryNotConfigured" },
   }),
+  // Card 212: the record with its tabs, the summary one and the text one.
+  "record-tabs-summary": summaryScreen({}),
+  "record-tabs-text": summaryScreen({
+    after: async (page) => {
+      await page.locator("#record-tab-text").click();
+      await page.getByTestId("result-text").waitFor();
+    },
+  }),
   "summary-incomplete": summaryScreen({
     saved: callSummary({ withoutFrames: true, transcriptGaps: true }),
   }),
