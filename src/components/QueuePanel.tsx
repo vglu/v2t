@@ -59,6 +59,7 @@ import { JobScreen, LazyBoundary, ServiceSetup } from "../lazyScreens";
 import { useBatchConfirm } from "./BatchConfirm";
 import { Modal } from "./Modal";
 import { QueueLoadError } from "./QueueLoadError";
+import { pendingSends } from "../lib/sendConsent";
 import { useSendConsent } from "./SendConsent";
 import {
   AddedList,
@@ -183,6 +184,27 @@ function joinPaths(a: string, b: string): string {
 
 /** Whether pressing Start would send anything off this computer. */
 const sendsOut = (lines: readonly SendLine[]) => lines.some((line) => "to" in line);
+
+const LINE_KIND = {
+  audioGoes: "recognition",
+  imagesGo: "images",
+  summaryGoes: "summary",
+} as const;
+
+/** Card 207: the consent window already names every send of these lines, so the
+ * size question of a batch would only ask the same thing a second time. A send
+ * that needs no new yes keeps the batch question. */
+async function consentCoversLines(
+  settings: AppSettings,
+  sources: string[],
+  summary: boolean,
+  lines: readonly SendLine[],
+): Promise<boolean> {
+  const waiting = await pendingSends(settings, sources, summary);
+  return lines.every(
+    (line) => !("to" in line) || waiting.some((send) => send.kind === LINE_KIND[line.key]),
+  );
+}
 
 /** Leftover snapshots of the download phase, not of the transcription. */
 const DOWNLOAD_PHASES = new Set(["yt-dlp", "yt-dlp-video", "ffmpeg", "audio-save", "prepare"]);
@@ -1011,7 +1033,11 @@ export function QueuePanel({
       settings,
     );
     const lines = sendLines(settings, sources, summary);
-    if (pending.length > 1 && sendsOut(lines)) {
+    if (
+      pending.length > 1 &&
+      sendsOut(lines) &&
+      !(await consentCoversLines(settings, sources, summary, lines))
+    ) {
       const textsOnly = lines.every((line) => !("to" in line) || line.key === "summaryGoes");
       const answer = await batch.ask(pending.length, lines, textsOnly);
       if (answer === "cancel") return;
@@ -1072,7 +1098,11 @@ export function QueuePanel({
     const speechStays = waiting.every((it) => it.madeBy === "local");
     // The text is there: only the summaries of these rows can go.
     const lines = sendLines(now, sources, true).filter((line) => line.key === "summaryGoes");
-    if (waiting.length > 1 && lines.length > 0) {
+    if (
+      waiting.length > 1 &&
+      lines.length > 0 &&
+      !(await consentCoversLines(now, sources, true, lines))
+    ) {
       if ((await batch.ask(waiting.length, lines, false)) !== "send") return;
     }
     const ask = { summary: true, only: "summary" as const, speechStays, refusal: "text" as const };

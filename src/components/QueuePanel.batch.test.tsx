@@ -181,7 +181,7 @@ describe("3: a start of several records asks first", () => {
 
     expect(dialog()).toBeNull();
     expect(started()).toEqual([]);
-    expect(calls("pending_sends")).toEqual([]);
+    // Card 207: the consent is only read before the question (to not ask twice), never granted.
     expect(calls("grant_send_consent")).toEqual([]);
   });
 
@@ -202,7 +202,7 @@ describe("3: a start of several records asks first", () => {
     await act(() => new Promise<void>((r) => setTimeout(r, 500)));
 
     expect(started()).toHaveLength(2);
-    expect(calls("pending_sends")[0]).toMatchObject({ summary: false });
+    expect(calls("pending_sends").slice(-1)[0]).toMatchObject({ summary: false });
     const saved = JSON.stringify(calls("save_ui_queue").slice(-1)[0]);
     expect(saved).not.toContain('"scenario":"summary"');
     expect(calls("acquire_media_item").map((a) => (a.settings as AppSettings).generateBrief)).toEqual(
@@ -484,6 +484,8 @@ describe("QA of card 138", () => {
     answers({ pending_sends: consent.reply, acquire_media_item: () => new Promise(() => {}) });
     await open({ ...summaryOut, generateBrief: true });
     await click(startButton());
+    // Card 207: the consent is read once before the question, once after it.
+    await consent.release([]);
     await answer("Texts only, summaries later");
 
     await chooseSummary();
@@ -500,6 +502,7 @@ describe("QA of card 138", () => {
     answers({ pending_sends: consent.reply, acquire_media_item: () => new Promise(() => {}) });
     await open(cloud);
     await click(startButton());
+    await consent.release([]);
     await answer("Send 2");
 
     openRecord("broken");
