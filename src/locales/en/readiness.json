@@ -83,7 +83,7 @@
     "ffmpeg": "Work with sound and video",
     "whisper-cli": "Transcription on this computer",
     "whisper-cli-vulkan": "Transcription on this computer, on the video card (Vulkan)",
-    "silero-vad": "Finding speech in a recording",
+    "silero-vad": "Finding speech in the sound",
     "speakers": "Speaker separation",
     "model": "Speech model"
   }

@@ -16,7 +16,7 @@
       "images": "the images and scanned pages",
       "title": "the file name will be in the title of the summary"
     },
-    "recording_stays": "The recording itself is not sent: speech is transcribed here.",
+    "recording_stays": "The file itself is not sent: speech is transcribed here.",
     "once": "I will ask once, until you change the service.",
     "paid": "The service may be paid; see the terms on the service's site.",
     "their_terms": "What the service does with what is sent is set by its terms; the app does not control it.",
@@ -161,7 +161,7 @@
     },
     "linkUnsupported": {
       "what": "Nothing can be downloaded from this link.",
-      "hint": "Save the recording yourself and add it as a file."
+      "hint": "Save the video or sound yourself and add it as a file."
     },
     "siteRefused": {
       "what": "The site refused to give the file.",
@@ -193,12 +193,12 @@
     },
     "noSpeech": {
       "what": "No speech was found in this recording.",
-      "kept": "The recording may hold only music or silence, or the wrong language is chosen.",
+      "kept": "The video or sound may hold only music or silence, or the wrong language is chosen.",
       "hint": "The record goes back to the start: choose the speech language, then press “Get text”."
     },
     "noAudio": {
       "what": "There is no sound in this recording.",
-      "hint": "Add a recording that has sound."
+      "hint": "Add a file that has sound."
     },
     "badKey": {
       "what": "The service {{service}} did not accept the key.",
@@ -285,7 +285,7 @@
       "redownload": "Press — we will download a fresh copy. Then press “Retry”: the record does not start by itself.",
       "reinstall": "The YouTube helper is installed but does not start. Press — we will install it again. Then press “Retry”."
     },
-    "from": "Downloaded from {{host}}; your recordings are not sent anywhere.",
+    "from": "Downloaded from {{host}}; your files are not sent anywhere.",
     "running": "Downloading… “Retry” will work after the download.",
     "cancel_failed": "Could not cancel. Wait until it ends.",
     "fixed": "Done. Press “Retry”: the record does not start by itself.",
@@ -702,21 +702,21 @@
     "cancel": "Cancel"
   },
   "add": {
-    "tagline": "Put a recording here and the voice lands on the page.",
-    "link": "Link to a video or recording",
+    "tagline": "Put a video or sound here and the voice lands on the page.",
+    "link": "Link to a video or sound",
     "drop_title": "Drop files or a folder here",
     "drop_hint": "Anywhere in the window works.",
     "scenario": {
       "label": "What you need",
       "text": "Get text",
       "summary": "Summary",
-      "text_note": "Only the text of the recording",
+      "text_note": "Only the text",
       "summary_note": "Text plus a short summary, decisions and tasks; the text is sent to the service you chose",
       "summary_note_local": "Text plus a short summary, decisions and tasks; all on this computer",
       "summary_short": "with a short summary"
     },
     "title_first": "Paste a link or drop a file",
-    "title_empty": "Nothing here yet. Add your first record",
+    "title_empty": "Nothing here yet. Add your first video or sound",
     "choose": "Choose files or a folder",
     "choose_part_files": "Files…",
     "choose_part_folder": "Folder…",
@@ -738,9 +738,9 @@
       "list": "This is a playlist: all its videos are taken."
     },
     "send": {
-      "audioStays": "Speech is transcribed on this computer: the recording is not sent anywhere.",
-      "audioStaysShort": "Transcribed here: the recording is not sent.",
-      "audioGoes": "The sound of the recording goes to {{to}}.",
+      "audioStays": "Speech is transcribed on this computer: the file is not sent anywhere.",
+      "audioStaysShort": "Transcribed here: the file is not sent.",
+      "audioGoes": "The sound goes to {{to}}.",
       "staysTextGoes": "Speech is transcribed here, and for the summary, the text and pictures from the video go to {{to}}.",
       "imagesGo": "Images and pages go to {{to}}.",
       "summaryStays": "The summary is written on this computer.",

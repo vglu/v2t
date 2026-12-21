@@ -60,7 +60,7 @@
     }
   },
   "btn": {
-    "stop_brief": "Stop Brief",
+    "stop_brief": "Stop summary",
     "add_files": "Choose files…",
     "add_folder": "Choose folder…",
     "add_urls": "Only add",
@@ -134,7 +134,7 @@
     "acceleration_failed": "The video card could not be used. Transcribing continues on the processor and will be slower."
   },
   "not_applied": {
-    "generateBrief": "Brief",
+    "generateBrief": "Summary",
     "keepMediaInfo": ".info.json",
     "browserWhisper": "in-app transcription writes only the transcript",
     "visionInput": "text extraction from images and documents writes only the text"
