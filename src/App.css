@@ -1929,6 +1929,70 @@ input.mono {
   flex: 1;
 }
 
+/* Card 208: the "⋯" of the head and of a row. */
+.feed-head-menu > button,
+.feed-row-menu > button {
+  min-width: 36px;
+  min-height: 36px;
+  padding-inline: var(--space-2);
+  font-size: 18px;
+  line-height: 1;
+}
+
+.feed-head-menu .result-menu-list,
+.feed-row-menu .result-menu-list {
+  right: 0;
+  left: auto;
+}
+
+.feed-search {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.feed-search label {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.feed-search input {
+  width: 100%;
+  min-height: 36px;
+}
+
+.feed-none {
+  margin: 0;
+  padding: var(--space-3) var(--space-2);
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.feed-heading {
+  margin: var(--space-2) 0 2px;
+  padding: 0 var(--space-2);
+}
+
+.feed-heading:first-child {
+  margin-top: 0;
+}
+
+.feed-heading h3 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.feed-summary-mark {
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-s);
+  font-size: 12px;
+}
+
 .feed-list {
   flex: 1;
   min-height: 0;
@@ -1940,8 +2004,44 @@ input.mono {
 
 /* Hundreds of records: only what is in sight is laid out and painted. */
 .feed-row {
+  position: relative;
   content-visibility: auto;
-  contain-intrinsic-size: auto 62px;
+  contain-intrinsic-size: auto 52px;
+}
+
+/* An open "⋯" list reaches outside the row: no clipping then. */
+.feed-row:hover,
+.feed-row:focus-within {
+  content-visibility: visible;
+}
+
+.feed-row-menu {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  transform: translateY(-50%);
+  opacity: 0;
+}
+
+.feed-row:hover .feed-row-menu,
+.feed-row:focus-within .feed-row-menu {
+  opacity: 1;
+}
+
+/* A touch screen has no hover: the "⋯" stays in sight. */
+@media (hover: none) {
+  .feed-row-menu {
+    opacity: 1;
+  }
+}
+
+.feed-row-menu > button {
+  background: var(--panel);
+}
+
+.feed-row:hover button.feed-item,
+.feed-row:focus-within button.feed-item {
+  padding-right: 44px;
 }
 
 .feed-row + .feed-row {
@@ -1993,16 +2093,20 @@ button.feed-item:focus-visible {
   display: -webkit-box;
   overflow: hidden;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
+  -webkit-line-clamp: 1;
+  line-clamp: 1;
   overflow-wrap: anywhere;
   line-height: 1.3;
+}
+
+.feed-kind {
+  margin-left: auto;
 }
 
 .feed-meta {
   display: flex;
   flex-wrap: wrap;
-  gap: 0 8px;
+  gap: 0 6px;
   font-size: 12px;
   font-weight: 400;
   color: var(--muted);
@@ -4753,5 +4857,35 @@ button.feed-nav-item[aria-current="page"]:hover:not(:disabled) {
 @media (max-width: 759px) {
   .summary-result .summary-copy-tasks {
     min-height: 44px;
+  }
+}
+
+/* Card 208: a finger needs 44px (the sheet of a narrow window). */
+@media (max-width: 759px) {
+  .feed-head-menu > button,
+  .feed-row-menu > button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .feed-search input {
+    min-height: 44px;
+  }
+
+  /* The list stays under its own "⋯", not under the whole sheet. */
+  .result-menu.feed-head-menu {
+    position: relative;
+  }
+
+  .result-menu.feed-row-menu {
+    position: absolute;
+  }
+
+  .feed-head-menu .result-menu-list.result-export-list,
+  .feed-row-menu .result-menu-list.result-export-list {
+    right: 0;
+    left: auto;
+    width: max-content;
+    max-width: 80vw;
   }
 }

@@ -195,6 +195,45 @@ const six: QueueItem[] = [
 const withRecords = (s: AppSettings) =>
   backend(s, { load_ui_queue_state: { items: six, disk: {} } });
 
+/** Card 208: six records of different states and days, for the feed: working, today, yesterday, earlier. */
+const feedSix = (): QueueItem[] => {
+  const day = 86_400_000;
+  const noon = (back: number) => {
+    const d = new Date();
+    d.setDate(d.getDate() - back);
+    d.setHours(12, 0, 0, 0);
+    return d.getTime();
+  };
+  const path = (name: string) => `C:\\Users\\demo\\Documents\\v2t\\${name}.txt`;
+  return [
+    stored("f-work", "Как я снимаю неделю роликов за вечер", { status: "waiting", attempts: 1, nextAttemptAt: Date.now() + day }, stage("pending"), {
+      createdAt: Date.now(),
+    }),
+    stored("f-today", "Release call: what ships on the sixteenth", stage("done"), stage("done"), {
+      createdAt: Date.now() - 60_000,
+      scenario: "summary",
+      transcriptPath: path("release"),
+    }),
+    stored("f-file", "Созвон с командой про выпуск.mp4", stage("done"), stage("done"), {
+      kind: "file",
+      source: "D:\\Video\\Созвон с командой про выпуск.mp4",
+      createdAt: noon(1),
+      transcriptPath: path("call"),
+    }),
+    stored("f-error", "Распаковка новой камеры", stage("error", "HTTP Error 404"), stage("pending"), { createdAt: noon(1) }),
+    stored("f-stopped", "Questions from subscribers", stage("cancelled", "Cancelled"), stage("pending"), { createdAt: noon(5) }),
+    stored("f-old", "Як я монтую ролик за годину", stage("done"), stage("done"), {
+      createdAt: noon(9),
+      transcriptPath: path("edit"),
+    }),
+  ];
+};
+const withFeed = (s: AppSettings) => backend(s, { load_ui_queue_state: { items: feedSix(), disk: {} } });
+const feedReady = async (page: Page) => {
+  await page.getByTestId("queue-row").first().waitFor({ state: "attached" });
+  await showFeed(page);
+};
+
 /** In a narrow window the feed is a sheet behind the "Records" button. */
 async function showFeed(page: Page) {
   const opener = page.getByTestId("open-records");
@@ -1353,6 +1392,37 @@ const rawScreens: Record<string, Screen> = {
       await page.getByTestId("queue-row").first().waitFor({ state: "attached" });
     },
   },
+  // Card 208: the feed grouped by date, the "⋯" of the head open, the search with a result and with none.
+  feed: { state: withFeed, open: feedReady },
+  "feed-menu": {
+    state: withFeed,
+    open: async (page) => {
+      await feedReady(page);
+      await page.locator(".feed-head-menu > button").click();
+    },
+  },
+  "feed-row-menu": {
+    state: withFeed,
+    open: async (page) => {
+      await feedReady(page);
+      await page.locator('[data-record="f-today"]').hover();
+      await page.locator('[data-record="f-today"]').locator("xpath=following-sibling::*").first().locator("button").click();
+    },
+  },
+  "feed-search": {
+    state: withFeed,
+    open: async (page) => {
+      await feedReady(page);
+      await page.locator("#feed-search-input").fill("как");
+    },
+  },
+  "feed-search-empty": {
+    state: withFeed,
+    open: async (page) => {
+      await feedReady(page);
+      await page.locator("#feed-search-input").fill("zzzz");
+    },
+  },
   records: {
     state: withRecords,
     open: async (page) => {
@@ -1385,7 +1455,8 @@ const rawScreens: Record<string, Screen> = {
     open: async (page) => {
       await page.getByTestId("queue-row").first().waitFor({ state: "attached" });
       await showFeed(page);
-      await page.locator(".feed-footer button").last().click();
+      await page.locator(".feed-head-menu > button").click();
+      await page.getByRole("button", { name: /^(Clear the whole list|Очистить весь список|Очистити весь список)/ }).click();
     },
   },
   consent: consentFor("summary", "generativelanguage.googleapis.com", ["text", "frames", "title"]),

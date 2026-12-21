@@ -218,7 +218,7 @@ describe("A2: adding a folder or several files opens the job screen", () => {
   it("opens it for a drop, also over an open record", async () => {
     stored = [record("alone")];
     await open();
-    await click(within(rows()[0]).getByRole("button"));
+    await click(rows()[0].querySelector(".feed-item")!);
     replies.expand_media_paths = () => files(names("D:\\media\\Stars", 2));
 
     await act(async () =>
@@ -258,7 +258,7 @@ const tick = (name: string) => click(onJob().getByRole("checkbox", { name: `Take
 const started = () => calls("acquire_media_item").map((a) => a.source);
 const media = (id: string) => `D:\\media\\${id}.mp4`;
 const openFeed = (text: string) =>
-  click(within(rows().find((r) => r.textContent?.includes(text))!).getByRole("button"));
+  click(rows().find((r) => r.textContent?.includes(text))!.querySelector(".feed-item")!);
 const tableRows = () => onJob().getAllByRole("row").slice(1);
 
 /** Two jobs and a record of its own. */
@@ -723,7 +723,7 @@ describe("QA: records change only after the answer", () => {
     stored = [record("talk", { ...done, transcriptPath: "C:\\Out\\talk.txt", detectedLanguage: "en" })];
     replies.pending_sends = unconsented;
     await open(cloud);
-    await click(within(rows()[0]).getByRole("button"));
+    await click(rows()[0].querySelector(".feed-item")!);
     await press("Choose language");
     const detected = within(screen.getByTestId("record-detected-language"));
     fireEvent.change(detected.getByRole("combobox"), { target: { value: "de" } });
@@ -740,7 +740,7 @@ describe("QA: records change only after the answer", () => {
     stored = [record("talk", { acquire: { status: "cancelled", attempts: 1 } })];
     replies.pending_sends = unconsented;
     await open(cloud);
-    await click(within(rows()[0]).getByRole("button"));
+    await click(rows()[0].querySelector(".feed-item")!);
     await press("Continue");
     await answer(/^Don't send/);
 
@@ -797,7 +797,8 @@ describe("QA: a record of a job is not started from elsewhere", () => {
     await open();
     await openFeed("Stars");
     await tick("b");
-    await press("Remove done");
+    await press("Actions with the list");
+    await press("Clear finished");
 
     expect(screen.getByTestId("start-queue")).toHaveTextContent(/^Get text$/);
     await click(screen.getByTestId("start-queue"));

@@ -531,7 +531,7 @@ describe("an old record without phrase times", () => {
     doc = old("First line\nsecond line with a needle.");
     await open();
 
-    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "needle" } });
+    fireEvent.change(screen.getByRole("searchbox", { name: "Find in text" }), { target: { value: "needle" } });
     await settle();
 
     expect(sheet().querySelector("mark.cur")?.textContent).toBe("needle");

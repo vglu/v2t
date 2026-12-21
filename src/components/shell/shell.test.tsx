@@ -129,14 +129,16 @@ describe("the feed", () => {
   it("asks before clearing everything", async () => {
     await open();
 
-    fireEvent.click(screen.getByRole("button", { name: "Remove all" }));
+    fireEvent.click(screen.getByRole("button", { name: "Actions with the list" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear the whole list…" }));
     const dialog = screen.getByRole("dialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await settle();
     expect(within(feed()).getAllByTestId("queue-row")).toHaveLength(3);
 
-    fireEvent.click(screen.getByRole("button", { name: "Remove all" }));
-    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Remove all" }));
+    fireEvent.click(screen.getByRole("button", { name: "Actions with the list" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear the whole list…" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Clear the list" }));
     await settle();
     expect(within(feed()).queryAllByTestId("queue-row")).toHaveLength(0);
     expect(feed()).toHaveTextContent("Nothing yet");

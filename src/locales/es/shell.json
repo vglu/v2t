@@ -87,7 +87,22 @@
     "kind_url": "Enlace",
     "kind_file": "Archivo",
     "kind_folder": "Carpeta",
-    "hint": "Suelta archivos y carpetas en cualquier parte de la ventana."
+    "hint": "Suelta archivos y carpetas en cualquier parte de la ventana.",
+    "group_active": "En curso",
+    "group_today": "Hoy",
+    "group_yesterday": "Ayer",
+    "group_earlier": "Antes",
+    "search_label": "Buscar por nombre",
+    "search_empty": "No se encontró nada con ese nombre.",
+    "when_today": "hoy",
+    "when_yesterday": "ayer",
+    "summary_mark": "Resumen",
+    "menu_list": "Acciones de la lista",
+    "menu_row": "Acciones de esta grabación",
+    "open_folder": "Abrir carpeta",
+    "delete_row": "Eliminar…",
+    "clear_finished": "Borrar terminados",
+    "clear_all": "Vaciar toda la lista…"
   },
   "status": {
     "pending": "pendiente",

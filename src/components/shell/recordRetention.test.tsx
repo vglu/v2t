@@ -103,24 +103,26 @@ const EXACT = "The record leaves the list. The files in the result folder stay."
 const ALSO = "Also delete the saved audio and my edits";
 
 describe("the queue buttons do not delete records", () => {
-  it("'Remove done' calls no deleting command and the record stays", async () => {
+  it("'Clear finished' calls no deleting command and the record stays", async () => {
     render(<QueuePanel settings={settings} readinessComplete={true} />);
     await settle();
     expect(feedRows()).toHaveLength(1);
 
-    fireEvent.click(screen.getByRole("button", { name: "Remove done" }));
+    fireEvent.click(screen.getByRole("button", { name: "Actions with the list" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear finished" }));
     await settle();
 
     expect(feedRows()).toHaveLength(0);
     expect(invoked.filter((c) => DELETING.test(c.cmd) || c.cmd === "delete_record_audio")).toEqual([]);
   });
 
-  it("'Remove all' and its yes call no deleting command either", async () => {
+  it("'Clear the whole list' and its yes call no deleting command either", async () => {
     render(<QueuePanel settings={settings} readinessComplete={true} />);
     await settle();
 
-    fireEvent.click(screen.getByRole("button", { name: "Remove all" }));
-    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Remove all" }));
+    fireEvent.click(screen.getByRole("button", { name: "Actions with the list" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear the whole list…" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Clear the list" }));
     await settle();
 
     expect(feedRows()).toHaveLength(0);

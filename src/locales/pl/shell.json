@@ -87,7 +87,22 @@
     "kind_url": "Link",
     "kind_file": "Plik",
     "kind_folder": "Folder",
-    "hint": "Upuść pliki i foldery w dowolnym miejscu okna."
+    "hint": "Upuść pliki i foldery w dowolnym miejscu okna.",
+    "group_active": "W toku",
+    "group_today": "Dziś",
+    "group_yesterday": "Wczoraj",
+    "group_earlier": "Wcześniej",
+    "search_label": "Szukaj po nazwie",
+    "search_empty": "Nic nie znaleziono dla tej nazwy.",
+    "when_today": "dziś",
+    "when_yesterday": "wczoraj",
+    "summary_mark": "Podsumowanie",
+    "menu_list": "Działania na liście",
+    "menu_row": "Działania dla tego nagrania",
+    "open_folder": "Otwórz folder",
+    "delete_row": "Usuń…",
+    "clear_finished": "Wyczyść gotowe",
+    "clear_all": "Wyczyść całą listę…"
   },
   "status": {
     "pending": "oczekuje",

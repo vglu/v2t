@@ -87,7 +87,22 @@
     "kind_url": "Link",
     "kind_file": "File",
     "kind_folder": "Folder",
-    "hint": "Drop files and folders anywhere in the window."
+    "hint": "Drop files and folders anywhere in the window.",
+    "group_active": "In progress",
+    "group_today": "Today",
+    "group_yesterday": "Yesterday",
+    "group_earlier": "Earlier",
+    "search_label": "Search by name",
+    "search_empty": "Nothing found for this name.",
+    "when_today": "today",
+    "when_yesterday": "yesterday",
+    "summary_mark": "Summary",
+    "menu_list": "Actions with the list",
+    "menu_row": "Actions for this record",
+    "open_folder": "Open folder",
+    "delete_row": "Delete…",
+    "clear_finished": "Clear finished",
+    "clear_all": "Clear the whole list…"
   },
   "status": {
     "pending": "pending",
@@ -713,10 +728,10 @@
     "many_other": "Already done, not added again: {{count}} records."
   },
   "clear": {
-    "title": "Remove all records?",
+    "title": "Clear the whole list?",
     "body": "The list and the temporary files of unfinished records are removed. Saved texts stay on disk.",
     "bodyRunning": "The queue is running. It is stopped first, then the list and the temporary files of unfinished records are removed. Saved texts stay on disk.",
-    "confirm": "Remove all",
+    "confirm": "Clear the list",
     "cancel": "Cancel"
   },
   "add": {

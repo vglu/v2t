@@ -1573,24 +1573,6 @@ export function QueuePanel({
       ? null
       : mainButton;
 
-  const feedFooter =
-    items.length > 0 ? (
-      <>
-        {items.some((it) => ["done", "error", "cancelled"].includes(itemStatus(it))) ? (
-          <button type="button" onClick={clearDone} disabled={briefRetries.size > 0}>
-            {t("btn.clear_done")}
-          </button>
-        ) : null}
-        <button
-          type="button"
-          onClick={() => setConfirmingClear(true)}
-          disabled={briefRetries.size > 0}
-        >
-          {t("btn.clear_all")}
-        </button>
-      </>
-    ) : null;
-
   // What goes where stays with the button: pinned or not, they are read together.
   const actionsRow = (
     <div className={notReady ? "source-composer-actions" : "source-composer-actions is-pinned"}>
@@ -1699,7 +1681,13 @@ export function QueuePanel({
         }}
         open={sheetOpen}
         onClose={() => setSheetOpen(false)}
-        footer={feedFooter}
+        onReveal={(path) => void revealTranscriptInFolder(path)}
+        onRemove={(item) => void removeRecord(item)}
+        stamps={settings.copyWithTimestamps}
+        onClearDone={clearDone}
+        onClearAll={() => setConfirmingClear(true)}
+        hasFinished={items.some((it) => ["done", "error", "cancelled"].includes(itemStatus(it)))}
+        clearBusy={briefRetries.size > 0}
         brand={frame?.brand}
         nav={frame?.nav}
         host={frame?.host}
