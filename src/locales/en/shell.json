@@ -845,6 +845,7 @@
     "count": "How many people spoke? (optional)",
     "hint": "Leave empty if you don't know. Nothing leaves your computer.",
     "keeps": "Your edits and names are kept. The current text is saved as a version.",
+    "auto_note": "Speakers were told apart automatically. On the Text tab, rename one in the list and the text changes. A summary made earlier does not know the names: make it again to include them.",
     "start": "Separate speakers",
     "again": "Separate speakers again…",
     "running": "Separating speakers… {{percent}}%",

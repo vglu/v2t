@@ -845,6 +845,7 @@
     "count": "¿Cuántas personas hablaron? (opcional)",
     "hint": "Déjelo vacío si no lo sabe. Nada sale de su ordenador.",
     "keeps": "Sus correcciones y nombres se conservan. El texto actual se guarda como versión.",
+    "auto_note": "Los hablantes se distinguieron automáticamente. En la pestaña «Texto», cambie el nombre de uno en la lista y el texto cambia. Un resumen hecho antes no conoce los nombres: hágalo de nuevo para incluirlos.",
     "start": "Separar hablantes",
     "again": "Separar hablantes de nuevo…",
     "running": "Separando hablantes… {{percent}}%",

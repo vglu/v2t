@@ -845,6 +845,7 @@
     "count": "Quantas pessoas falaram? (opcional)",
     "hint": "Deixe vazio se não souber. Nada sai do seu computador.",
     "keeps": "As suas correções e os nomes são mantidos. O texto atual é guardado como versão.",
+    "auto_note": "Os falantes foram distinguidos automaticamente. No separador «Texto», mude o nome de um na lista e o texto muda. Um resumo feito antes não conhece os nomes: faça-o de novo para os incluir.",
     "start": "Separar locutores",
     "again": "Separar locutores de novo…",
     "running": "A separar locutores… {{percent}}%",

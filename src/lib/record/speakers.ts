@@ -19,6 +19,9 @@ const listeners = new Set<() => void>();
 /** Records whose run was told to stop. Rust may have stored its result already. */
 const stopped = new Set<string>();
 
+/** Card 214: records the summary mode has already tried to tell apart by itself. Once, not again. */
+export const autoTried = new Set<string>();
+
 const busy = (recordId: string) => {
   const phase = runs.get(recordId)?.phase;
   return phase === "running" || phase === "applying";

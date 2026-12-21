@@ -685,6 +685,20 @@ fn a_renamed_speaker_is_named_in_every_format() {
     assert_eq!(json["speakers"][0]["name"], Value::Null);
 }
 
+/// Card 214: what a summary reads carries the speakers, a renamed one by name.
+#[test]
+fn a_summary_of_a_record_reads_the_speaker_names() {
+    let env = Env::new();
+    let id = env.record("talk", talk());
+    env.store
+        .apply(&id, 0, Op::RenameSpeaker { speaker_id: 2, name: Some("Oleg".to_string()) })
+        .unwrap();
+    let input = edited_input(&env.store, &env.out("talk.txt")).expect("the record, not the file");
+    let said = input.for_model();
+    assert!(said.contains("<v Oleg>Fine & "), "{said}");
+    assert!(said.contains("<v Speaker 1>Helo there."), "{said}");
+}
+
 // ── Card 160: "Update the text file in the folder" ──────────────────────────
 
 fn update(env: &Env, id: &str, save_as_new: bool) -> Result<Updated, String> {
