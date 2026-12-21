@@ -396,10 +396,10 @@ describe("not ready", () => {
     expect(screen.getByTestId("not-ready")).toHaveTextContent("component");
     const install = within(screen.getByTestId("not-ready")).getByRole("button", { name: "Install" });
     expect(install).toHaveClass("primary");
-    // Above the form: the one thing to do is in sight without scrolling.
+    // In the foot of the screen, under the form (card 205).
     expect(
       screen.getByTestId("not-ready").compareDocumentPosition(screen.getByTestId("url-input")),
-    ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    ).toBe(Node.DOCUMENT_POSITION_PRECEDING);
     await press(install);
     expect(onFix).toHaveBeenCalledWith("ffmpeg");
   });

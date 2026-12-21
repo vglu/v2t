@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../../App";
 import { useComponents } from "../../lib/useComponents";
 import enReadiness from "../../locales/en/readiness.json";
+import enShell from "../../locales/en/shell.json";
 import readiness from "../../locales/en/readiness.json";
 import en from "../../locales/en/settings.json";
 import ru from "../../locales/ru/settings.json";
@@ -839,24 +840,20 @@ describe("operations that run together", () => {
   });
 });
 
-describe("the notice above the screens", () => {
-  const notice = () => screen.queryByTestId("readiness-open-settings");
+describe("the line in the foot of the new record", () => {
+  const notice = () => screen.queryByTestId("not-ready");
   const missing = () => {
     world.components = [absent("ffmpeg")];
     world.deps = { ...allFound, ffmpegFound: false };
   };
 
-  it("is not shown where the section of components is already open", async () => {
+  it("leads to the section of components and says nothing technical", async () => {
     missing();
     await openSection();
-    expect(notice()).not.toBeInTheDocument();
     await click(screen.getByTestId("settings-back"));
     expect(notice()).toBeInTheDocument();
-    expect(screen.getByTestId("readiness-panel")).toHaveTextContent(
-      (enReadiness.simple.step as Words).ffmpeg,
-    );
-    expect((enReadiness.simple.step as Words).ffmpeg).not.toContain("ffmpeg");
-    expect(screen.getByTestId("readiness-panel").querySelector("small")).toHaveTextContent("ffmpeg");
+    expect(notice()).toHaveTextContent(enShell.add.not_ready.ffmpeg);
+    expect(notice()!.textContent).not.toMatch(/ffmpeg|yt-dlp/i);
   });
 
   it("says that a download goes on, and that it did not work", async () => {
@@ -866,12 +863,10 @@ describe("the notice above the screens", () => {
     await click(button("ffmpeg", "download"));
     await click(screen.getByTestId("settings-back"));
     const simple = enReadiness.simple as unknown as Words;
-    expect(screen.getByTestId("readiness-panel")).toHaveTextContent(
-      say(simple.downloading, { names: names.ffmpeg }),
-    );
+    expect(notice()).toHaveTextContent(say(simple.downloading, { names: names.ffmpeg }));
     await act(async () => world.pending["components_update:ffmpeg"].reject({ code: "network", message: "" }));
     await settle();
-    expect(screen.getByTestId("readiness-panel")).toHaveTextContent(simple.download_failed);
+    expect(notice()).toHaveTextContent(simple.download_failed);
   });
 });
 

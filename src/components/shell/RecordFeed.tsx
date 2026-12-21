@@ -130,6 +130,8 @@ export type FrameNavItem = {
   /** The screen it opened is on show. */
   current?: boolean;
   buttonRef?: Ref<HTMLButtonElement>;
+  /** A mark on the place and what it says (card 205): something is missing or has an update. */
+  mark?: string;
 };
 
 type Props = {
@@ -305,6 +307,15 @@ export function RecordFeed({
                 }}
               >
                 {place.label}
+                {place.mark ? (
+                  <span
+                    className="feed-nav-mark"
+                    data-testid={`${place.key}-mark`}
+                    role="img"
+                    aria-label={place.mark}
+                    title={place.mark}
+                  />
+                ) : null}
               </button>
             ))}
           </nav>

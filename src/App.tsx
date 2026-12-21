@@ -7,8 +7,8 @@ import { HelpSheet, LazyBoundary, preloadScreens, SettingsScreen } from "./lazyS
 import type { Blocker, FixTarget } from "./lib/addInput";
 import { CLOUD_FIELD, switchToGroq } from "./lib/cloudService";
 import { useFieldSaves, type SettingsChange } from "./lib/fieldSaves";
+import { componentsMark, setupNeed } from "./lib/setupNeed";
 import { useComponents } from "./lib/useComponents";
-import { ReadinessPanel } from "./components/ReadinessPanel";
 import { HeldCloseNotice } from "./components/HeldCloseNotice";
 import { CookiesAutoNotice, SettingsLoadError, UnreadSecretsNotice } from "./components/SettingsNotices";
 import { SUPPORTED_LANGUAGES, type SupportedLanguage } from "./i18n";
@@ -25,7 +25,6 @@ import {
   type ApiServerInfo,
 } from "./lib/invokeSafe";
 import { applyAppearance } from "./lib/appearance";
-import type { PrefsTarget } from "./types/preferences";
 import {
   defaultAppSettings,
   type AppSettings,
@@ -61,16 +60,6 @@ function forgetUnreadMarks(target: AppSettings, saved: AppSettings): AppSettings
 function withApiToken(settings: AppSettings, bearerToken: string): AppSettings {
   if (settings.apiServer.bearerToken === bearerToken) return settings;
   return { ...settings, apiServer: { ...settings.apiServer, bearerToken } };
-}
-
-/** The first thing a run still lacks, or null. */
-function lackOf(deps: DependencyReport | null, settings: AppSettings): Blocker | null {
-  if (!deps) return "setup";
-  if (!deps.ffmpegFound) return "ffmpeg";
-  if (!settings.outputDir?.trim()) return "output";
-  if (settings.transcriptionMode === "httpApi") return settings.apiKey?.trim() ? null : "apiKey";
-  if (settings.transcriptionMode === "browserWhisper") return null;
-  return deps.whisperCliFound && deps.whisperModelReady ? null : "whisper";
 }
 
 export default function App() {
@@ -207,6 +196,11 @@ export default function App() {
   }, []);
 
   const componentsStore = useComponents(() => void refreshDeps(settingsRef.current));
+  // The mark on "Components" needs the statuses before the section is opened (read from disk, no download).
+  const readComponents = componentsStore.refresh;
+  useEffect(() => {
+    if (settingsHydrated) void readComponents();
+  }, [settingsHydrated, readComponents]);
   /** The section of components is on the screen. */
   const [componentsShown, setComponentsShown] = useState(false);
   const [jobRunning, setJobRunning] = useState(false);
@@ -299,7 +293,7 @@ export default function App() {
   }, [runSettingsOperation, settingsHydrated]);
 
   const blocker = useMemo(
-    () => lackOf(deps, settings),
+    () => setupNeed({ source: "file" }, deps, settings),
     [deps, settings.outputDir, settings.apiKey, settings.transcriptionMode],
   );
   const readinessComplete = blocker === null;
@@ -307,7 +301,7 @@ export default function App() {
   /** "Download and get the text": asked of a fresh report, and dropped when it cannot be met. */
   async function getTextAfterDownload(): Promise<Blocker | null> {
     const report = await refreshDeps(settingsRef.current);
-    const lack = lackOf(report, settingsRef.current);
+    const lack = setupNeed({ source: "file" }, report, settingsRef.current);
     if (lack) return lack;
     setView("queue");
     setStartRequest((n) => n + 1);
@@ -320,17 +314,6 @@ export default function App() {
     if (target === "summary") return focusSetting("briefProvider");
     if (target === "setup") return openSettings();
     focusSetting("components");
-  }
-
-  /** From a notice: the new screen where it has the field. */
-  function openSettingsAt(target?: PrefsTarget) {
-    if (!target) return openSettings();
-    if (target.focus === "output-dir") return focusSetting("outputDir");
-    if (target.focus === "api-credentials") return focusSetting("apiKey");
-    if (["ffmpeg", "yt-dlp", "whisper-model"].includes(target.focus ?? "")) {
-      return focusSetting("components");
-    }
-    openSettings();
   }
 
   // Bridge `settings.uiLanguage` → i18next. Runs after settings hydrate
@@ -437,6 +420,14 @@ export default function App() {
         testId: "open-components",
         current: view === "settings" && componentsShown,
         onClick: () => focusSetting("components"),
+        // Something is missing for some action, or a component has an update.
+        mark: componentsMark(
+          deps,
+          settings,
+          componentsStore.components.some((c) => c.updateAvailable),
+        )
+          ? tShell("setup.components_mark")
+          : undefined,
       },
       {
         key: "settings",
@@ -474,22 +465,6 @@ export default function App() {
       {settings.cookiesAutoNotice ? (
         <CookiesAutoNotice onDismiss={() => void acknowledgeCookiesNotice()} />
       ) : null}
-
-      <ReadinessPanel
-        report={deps}
-        documentsPath={documentsPath}
-        settings={{
-          outputDir: settings.outputDir,
-          apiKey: settings.apiKey,
-          transcriptionMode: settings.transcriptionMode,
-          whisperCliPath: settings.whisperCliPath,
-        }}
-        onOpenPreferences={openSettingsAt}
-        onGoToField={view === "settings" ? focusSetting : undefined}
-        hideWhenReady={view === "settings"}
-        componentsShown={view === "settings" && componentsShown}
-        downloads={componentsStore}
-      />
 
       {toast ? (
         <div className="toast" role="status" aria-live="polite">

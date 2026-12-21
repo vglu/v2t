@@ -2965,6 +2965,12 @@ button.summary-time {
   flex: 1 1 200px;
 }
 
+.not-ready .not-ready-state {
+  flex-basis: 100%;
+  color: var(--muted);
+  font-size: 13px;
+}
+
 .playlist-offer,
 .skipped-notice,
 .send-line,
@@ -4542,6 +4548,17 @@ button.feed-nav-item {
 
 button.feed-nav-item:hover:not(:disabled) {
   background: var(--tint);
+}
+
+/* Something is missing, or has an update: a dot after the name (card 205). */
+.feed-nav-mark {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-left: var(--space-2);
+  border-radius: 50%;
+  background: var(--warn);
+  flex: none;
 }
 
 button.feed-nav-item[aria-current="page"],

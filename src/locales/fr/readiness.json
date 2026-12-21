@@ -1,82 +1,5 @@
 {
-  "title": "Avant de commencer",
-  "panel_aria": "Liste de vérification de la configuration",
-  "ready": {
-    "detail": "Conversion en texte : {{mode}}",
-    "mode": {
-      "local": "sur cet ordinateur",
-      "app": "dans le programme",
-      "online": "service en ligne"
-    },
-    "tool_state": {
-      "ok": "ok",
-      "missing": "manquant",
-      "unknown": "inconnu"
-    }
-  },
-  "simple": {
-    "title": "Une étape de configuration demande votre attention",
-    "body": "Réglez-la une fois, puis revenez chercher votre texte.",
-    "local_only_title": "Les fichiers locaux sont prêts",
-    "local_only_body": "Installez yt-dlp pour traiter des liens. Les fichiers locaux peuvent démarrer tout de suite.",
-    "details": "Détails",
-    "step": {
-      "output": "Choisissez le dossier des résultats.",
-      "ffmpeg": "Un programme pour le son et la vidéo est nécessaire.",
-      "ytdlp": "Un programme pour télécharger des liens est nécessaire.",
-      "whisper": "Configurez la conversion en texte sur cet ordinateur : le programme et un modèle.",
-      "apiKey": "Saisissez la clé du service en ligne de conversion en texte."
-    },
-    "downloading": "Téléchargement : {{names}}",
-    "download_failed": "Le téléchargement n’a pas fonctionné.",
-    "download_failed_old": "Le téléchargement n’a pas fonctionné ; la version précédente fonctionne."
-  },
-  "tools_unknown": "Outils : inconnu (lancez le programme de bureau pour détecter ffmpeg / yt-dlp)",
-  "tool_hint": "Astuce : dans <strong>Réglages → Avancé</strong>, sous Windows ou macOS, utilisez <strong>Télécharger ffmpeg & yt-dlp pour moi</strong>, ou installez-les à la main.",
-  "open_settings_btn": "Corriger dans les réglages",
-  "row": {
-    "ffmpeg": {
-      "label": "ffmpeg",
-      "hint_checking": "Vérification… (lancez le programme de bureau)",
-      "hint_ok": "Trouvé — le son peut être normalisé.",
-      "hint_missing": "Manquant — installez-le depuis les réglages ou placez-le à côté du programme."
-    },
-    "ytdlp": {
-      "label": "yt-dlp",
-      "hint_checking": "Vérification…",
-      "hint_ok": "Trouvé — les liens peuvent être téléchargés.",
-      "hint_missing": "Manquant — installez-le depuis les réglages ou placez-le à côté du programme."
-    },
-    "output": {
-      "label": "Dossier des résultats",
-      "hint_missing": "Non défini — choisissez un dossier dans les réglages.",
-      "hint_documents": "Défini — le dossier Documents est utilisé (par défaut). Les textes sont enregistrés ici.",
-      "hint_custom": "Défini — les textes seront enregistrés ici."
-    },
-    "whisper_cli": {
-      "label": "whisper-cli (exécutable)",
-      "hint_checking": "Vérification…",
-      "hint_ok": "Trouvé — programme local prêt.",
-      "hint_missing": "Manquant — choisissez whisper-cli dans les réglages (ou placez whisper-cli / main à côté du programme)."
-    },
-    "ggml": {
-      "label": "Modèle Whisper (.bin)",
-      "hint_checking": "Vérification…",
-      "hint_ok": "Vérifié sur le disque (SHA-1) — prêt pour la conversion en texte sans internet.",
-      "hint_missing": "Manquant ou somme de contrôle incorrecte — utilisez « Télécharger / vérifier le modèle » dans les réglages."
-    },
-    "wasm_whisper": {
-      "label": "Whisper dans le programme (WASM)",
-      "hint": "Fonctionne dans le programme (Transformers.js). La première tâche peut télécharger le modèle ; ni clé ni whisper-cli nécessaires."
-    },
-    "api_key": {
-      "label": "Clé du service en ligne",
-      "hint_ok": "Enregistrée dans le coffre sécurisé du système — service en ligne prêt.",
-      "hint_missing": "Manquante — ajoutez votre clé dans les réglages (inutile pour Whisper local)."
-    }
-  },
   "go_to_field": "Aller au champ",
-  "go_to_components": "Ouvrir les composants",
   "component_name": {
     "yt-dlp": "Téléchargement depuis des liens",
     "deno": "Assistant pour YouTube",
@@ -86,5 +9,10 @@
     "silero-vad": "Recherche de voix dans un enregistrement",
     "speakers": "Séparation des locuteurs",
     "model": "Modèle de voix"
+  },
+  "simple": {
+    "downloading": "Téléchargement : {{names}}",
+    "download_failed": "Le téléchargement n’a pas fonctionné.",
+    "download_failed_old": "Le téléchargement n’a pas fonctionné ; la version précédente fonctionne."
   }
 }

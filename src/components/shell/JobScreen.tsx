@@ -19,7 +19,8 @@ import { speechMismatch } from "../../lib/speechMismatch";
 import { itemStatus, type QueueItem, type Scenario } from "../../types/queue";
 import type { AppSettings } from "../../types/settings";
 import { Modal } from "../Modal";
-import { NotReady, SendLines } from "./AddScreen";
+import { SendLines } from "./AddScreen";
+import { SetupLine } from "./SetupLine";
 import type { JobFilter } from "./jobFilter";
 import { type ShownStatus, shownStatus } from "./processing";
 import "./JobScreen.css";
@@ -308,10 +309,10 @@ export function JobScreen({
               </button>
             </div>
           ) : null}
-          {what === "summary" && !summaryReady ? <NotReady what="summary" onFix={onFix} /> : null}
+          {what === "summary" && !summaryReady ? <SetupLine what="summary" onFix={onFix} /> : null}
           <SendLines lines={lines} />
           {blocker ? (
-            <NotReady what={blocker} onFix={onFix} />
+            <SetupLine what={blocker} onFix={onFix} />
           ) : (
             <button
               type="button"

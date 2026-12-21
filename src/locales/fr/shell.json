@@ -900,5 +900,8 @@
     "no_video": "Cet enregistrement n’a pas de vidéo.",
     "frame_at": "Image clé à {{time}} : lire à partir d’ici",
     "strip": "Images clés"
+  },
+  "setup": {
+    "components_mark": "Il manque quelque chose ou une mise à jour est disponible"
   }
 }

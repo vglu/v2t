@@ -1,82 +1,5 @@
 {
-  "title": "Before you start",
-  "panel_aria": "Setup checklist",
-  "ready": {
-    "detail": "Transcription: {{mode}}",
-    "mode": {
-      "local": "on this computer",
-      "app": "inside the program",
-      "online": "online service"
-    },
-    "tool_state": {
-      "ok": "ok",
-      "missing": "missing",
-      "unknown": "unknown"
-    }
-  },
-  "simple": {
-    "title": "One setup step needs attention",
-    "body": "Fix it once, then come back and get your text.",
-    "local_only_title": "Local files are ready",
-    "local_only_body": "Install yt-dlp to process links. Local files can start now.",
-    "details": "Details",
-    "step": {
-      "output": "Choose the results folder.",
-      "ffmpeg": "A program for sound and video is needed.",
-      "ytdlp": "A program for downloading links is needed.",
-      "whisper": "Set up recognition on this computer: the engine and a model.",
-      "apiKey": "Enter the key of the online recognition service."
-    },
-    "downloading": "Downloading: {{names}}",
-    "download_failed": "The download did not work.",
-    "download_failed_old": "The download did not work; the previous version works."
-  },
-  "tools_unknown": "Tools: unknown (run inside the desktop app to detect ffmpeg / yt-dlp)",
-  "tool_hint": "Tip: in <strong>Settings → Advanced</strong> — on Windows or macOS use <strong>Download ffmpeg & yt-dlp for me</strong>, or install manually.",
-  "open_settings_btn": "Fix in Settings",
-  "row": {
-    "ffmpeg": {
-      "label": "ffmpeg",
-      "hint_checking": "Checking… (run inside the desktop app)",
-      "hint_ok": "Found — audio can be normalized.",
-      "hint_missing": "Missing — install from Settings or place next to the app."
-    },
-    "ytdlp": {
-      "label": "yt-dlp",
-      "hint_checking": "Checking…",
-      "hint_ok": "Found — URLs can be downloaded.",
-      "hint_missing": "Missing — install from Settings or place next to the app."
-    },
-    "output": {
-      "label": "Output folder",
-      "hint_missing": "Not set — choose a folder in Settings.",
-      "hint_documents": "Set — using Documents (default). Transcripts save here.",
-      "hint_custom": "Set — transcripts will save here."
-    },
-    "whisper_cli": {
-      "label": "whisper-cli (executable)",
-      "hint_checking": "Checking…",
-      "hint_ok": "Found — local engine ready.",
-      "hint_missing": "Missing — pick whisper-cli in Settings (or put whisper-cli / main next to the app)."
-    },
-    "ggml": {
-      "label": "Whisper model (.bin)",
-      "hint_checking": "Checking…",
-      "hint_ok": "Verified on disk (SHA-1) — ready for offline transcription.",
-      "hint_missing": "Missing or checksum mismatch — use Download / verify model in Settings."
-    },
-    "wasm_whisper": {
-      "label": "In-app Whisper (WASM)",
-      "hint": "Runs in the app (Transformers.js). First job may download the model; no API key or whisper-cli."
-    },
-    "api_key": {
-      "label": "Cloud API key",
-      "hint_ok": "Saved in OS secure storage — cloud transcription ready.",
-      "hint_missing": "Missing — add your key in Settings (not used for Local Whisper)."
-    }
-  },
   "go_to_field": "Go to the field",
-  "go_to_components": "Open components",
   "component_name": {
     "yt-dlp": "Downloading from links",
     "deno": "Helper for YouTube",
@@ -86,5 +9,10 @@
     "silero-vad": "Finding speech in the sound",
     "speakers": "Speaker separation",
     "model": "Speech model"
+  },
+  "simple": {
+    "downloading": "Downloading: {{names}}",
+    "download_failed": "The download did not work.",
+    "download_failed_old": "The download did not work; the previous version works."
   }
 }

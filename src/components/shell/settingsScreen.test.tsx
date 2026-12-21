@@ -7,7 +7,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import App from "../../App";
 import enCommon from "../../locales/en/common.json";
-import enReadiness from "../../locales/en/readiness.json";
+import enShell from "../../locales/en/shell.json";
 import en from "../../locales/en/settings.json";
 import ru from "../../locales/ru/settings.json";
 import uk from "../../locales/uk/settings.json";
@@ -322,16 +322,10 @@ describe("what a person sees (QA and personas of card 102)", () => {
     expect(more).toHaveTextContent(words.signin_account);
   });
 
-  it("names the step in the banner of an unfinished setup", async () => {
+  it("names what is lacking in the foot of the new record, not in a banner", async () => {
     await start({ apiKey: "" });
-    expect(screen.getByTestId("readiness-panel")).toHaveTextContent(enReadiness.simple.step.apiKey);
-  });
-
-  it("does not show the line about the way of recognition on the settings", async () => {
-    await start();
-    expect(screen.getByTestId("readiness-panel")).toHaveTextContent("Transcription:");
-    await click(screen.getByTestId("open-preferences-header"));
-    expect(screen.getByTestId("readiness-panel")).not.toHaveTextContent("Transcription:");
+    expect(screen.queryByTestId("readiness-panel")).toBeNull();
+    expect(screen.getByTestId("not-ready")).toHaveTextContent(enShell.add.not_ready.apiKey);
   });
 });
 

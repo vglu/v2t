@@ -900,5 +900,8 @@
     "no_video": "Diese Aufnahme hat kein Video.",
     "frame_at": "Schlüsselbild bei {{time}}: ab hier abspielen",
     "strip": "Schlüsselbilder"
+  },
+  "setup": {
+    "components_mark": "Etwas fehlt oder kann aktualisiert werden"
   }
 }

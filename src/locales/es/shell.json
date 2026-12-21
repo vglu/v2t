@@ -900,5 +900,8 @@
     "no_video": "Esta grabación no tiene vídeo.",
     "frame_at": "Fotograma clave en {{time}}: reproducir desde aquí",
     "strip": "Fotogramas clave"
+  },
+  "setup": {
+    "components_mark": "Falta algo o hay una actualización"
   }
 }
