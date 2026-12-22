@@ -1475,15 +1475,6 @@ const rawScreens: Record<string, Screen> = {
     }),
     state: (s) => ({ ...backend(s), failures: { check_brief_service: "401 Unauthorized" } }),
   },
-  setup: {
-    state: (s) =>
-      backend(s, {
-        check_dependencies: { ...readyDeps, ytDlpFound: false, whisperCliFound: false, whisperModelReady: false },
-      }),
-    open: async (page) => {
-      await page.locator(".setup-notice-details summary").click();
-    },
-  },
   ...settingsScreens,
   ...componentScreens,
   "send-consents": {

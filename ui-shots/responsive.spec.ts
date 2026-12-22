@@ -107,7 +107,7 @@ const SAID: Record<string, string> = {
 /** Screens that are a place in a long page: the contact sheet leaves them where they were brought. */
 const PLACED = /^(settings-.*|signin-.*|send-consents|components-.*|result-long-end|summary-place)$/;
 
-const ADD = /^(home|first-run|setup|add-(?!drag).*)$/;
+const ADD = /^(home|first-run|add-(?!drag).*)$/;
 
 const cases: Case[] = Object.keys(screens)
   .filter((name) => !(name in NOT_CHECKED))
@@ -362,17 +362,6 @@ test("the least window fits a 720p screen at 150%", () => {
 });
 
 for (const language of PSEUDO ? [] : languages) {
-  test(`setup--${language}: the title is whole after "Details" is opened`, async ({ page }) => {
-    for (const size of [{ width: 360, height: 560 }, phone, scaled]) {
-      await at(page, "setup", size, language);
-      const cut = await page.locator(".setup-notice h2").evaluate((el) => {
-        const r = el.getBoundingClientRect();
-        return [r.top + 3, r.bottom - 3].some((y) => !el.contains(document.elementFromPoint(r.left + 4, y)));
-      });
-      expect(cut, `the title is cut at ${size.width}x${size.height}`).toBe(false);
-    }
-  });
-
   test(`home--${language}: where the sound goes takes one line`, async ({ page }) => {
     await at(page, "home", phone, language);
     const line = page.getByTestId("send-line");
@@ -534,11 +523,6 @@ for (const item of pseudoCases) {
       problems.push(...(await checkSizes(page, item, [size])));
       await context.close();
     }
-    // Known, with the reason: with every word 40% longer, the three lines of the setup notice and its
-    // button no longer fit above the fold of a 853x440 window (the real ru and uk texts do, see the
-    // normal run). Card 108 returns this to the owner; nothing else is let go.
-    const known = (p: string) => item.name === "setup" && /not in sight without scrolling @ 853x440/.test(p);
-    const open = problems.filter((p) => !known(p));
-    expect(open, open.join("\n")).toEqual([]);
+    expect(problems, problems.join("\n")).toEqual([]);
   });
 }

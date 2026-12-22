@@ -6,12 +6,14 @@ A desktop app (**Tauri 2**) that turns **video, audio and links** into text. It 
 
 [Demo video](https://youtu.be/cInVpU3ErlQ) · [Changelog](CHANGELOG.md) · [Releases](https://github.com/vglu/v2t/releases)
 
-| | |
-|---|---|
-| ![Start screen](docs/screenshots/start-light.png) | ![Record screen with player and editing](docs/screenshots/record-light.png) |
-| ![Finished text](docs/screenshots/result-text-light.png) | ![Call summary](docs/screenshots/summary-light.png) |
+![Start screen: left feed of records, Get text / Summary, drop a link or a file](docs/screenshots/start.png)
 
-<sub>Design-prototype renders of the 3.0 screens (themes Paper/Studio, light and dark). They show the look, not a live capture.</sub>
+| Finished text | Call summary |
+|---|---|
+| ![Finished record, Text tab: Copy text, Open text file, the transcript](docs/screenshots/record-text-light.png) | ![Call summary: in short, tasks, decisions, open questions](docs/screenshots/summary-light.png) |
+| ![The same record in the dark theme](docs/screenshots/record-text-dark.png) | ![The same summary in the dark theme](docs/screenshots/summary-dark.png) |
+
+<sub>Captures of the real 3.0 interface (themes Paper, light; Studio, dark). Demo content.</sub>
 
 ---
 

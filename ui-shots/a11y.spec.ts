@@ -30,7 +30,7 @@ const sizes = [
 /** Screens that between them show every kind of surface, text and notice. */
 const SPREAD = [
   "home", "add-files", "add-skipped", "add-summary", "records", "sheet", "record-error", "result-short",
-  "result-copied", "summary-ready", "summary-incomplete", "consent", "service-failed", "setup",
+  "result-copied", "summary-ready", "summary-incomplete", "consent", "service-failed",
   "settings-simple", "settings-advanced", "settings-save-failed", "settings-found", "settings-rest-port-taken",
   "help", "error-details", "proc-download", "proc-partial", "first-run",
   "error-fix-youtube", "error-fix-no-update",
