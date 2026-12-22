@@ -59,8 +59,6 @@
     "stop_all": "Stop all",
     "stop_downloads": "Stop downloads",
     "stop_transcription": "Stop transcription",
-    "clear_done": "Remove done",
-    "clear_all": "Remove all",
     "save_broken_links": "Save broken links"
   },
   "url_field": {

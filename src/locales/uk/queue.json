@@ -59,8 +59,6 @@
     "stop_all": "Зупинити все",
     "stop_downloads": "Зупинити завантаження",
     "stop_transcription": "Зупинити розшифровку",
-    "clear_done": "Прибрати завершені",
-    "clear_all": "Прибрати все",
     "save_broken_links": "Зберегти непрацюючі посилання"
   },
   "url_field": {

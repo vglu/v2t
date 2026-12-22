@@ -59,8 +59,6 @@
     "stop_all": "Alles stoppen",
     "stop_downloads": "Downloads stoppen",
     "stop_transcription": "Umwandlung stoppen",
-    "clear_done": "Fertige entfernen",
-    "clear_all": "Alle entfernen",
     "save_broken_links": "Defekte Links speichern"
   },
   "url_field": {

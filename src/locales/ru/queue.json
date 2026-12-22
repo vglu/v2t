@@ -59,8 +59,6 @@
     "stop_all": "Остановить всё",
     "stop_downloads": "Остановить загрузки",
     "stop_transcription": "Остановить расшифровку",
-    "clear_done": "Убрать выполненные",
-    "clear_all": "Убрать все",
     "save_broken_links": "Сохранить битые ссылки"
   },
   "url_field": {
