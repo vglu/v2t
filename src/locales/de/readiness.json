@@ -8,7 +8,7 @@
     "whisper-cli-vulkan": "Umwandlung auf diesem Computer, mit der Grafikkarte (Vulkan)",
     "silero-vad": "Sprache in einer Aufnahme finden",
     "speakers": "Sprechertrennung",
-    "model": "Sprachmodell"
+    "model": "Sprachpaket"
   },
   "simple": {
     "downloading": "Wird heruntergeladen: {{names}}",

@@ -75,7 +75,7 @@ export function usePlayerKeys(player: Player, on: boolean) {
     function onKey(event: KeyboardEvent) {
       if (event.defaultPrevented || event.altKey || event.metaKey) return;
       // Under the settings screen or an open window the player is out of sight.
-      if (document.querySelector('[data-view="settings"], [aria-modal="true"]')) return;
+      if (document.querySelector('[data-view="settings"], [data-view="components"], [aria-modal="true"]')) return;
       const target = event.target instanceof Element ? event.target : document.body;
       const act = (run: () => void) => {
         event.preventDefault();

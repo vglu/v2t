@@ -690,7 +690,7 @@ export function RecordTranscript(props: Props) {
       if (event.defaultPrevented || !walk) return;
       const target = event.target instanceof Element ? event.target : document.body;
       if (target.closest("input, textarea, select, [contenteditable='true']")) return;
-      if (document.querySelector('[data-view="settings"], [aria-modal="true"]')) return;
+      if (document.querySelector('[data-view="settings"], [data-view="components"], [aria-modal="true"]')) return;
       // A text that is out of sight (another tab) is not changed by a key.
       if (root.current?.closest("[hidden]")) return;
       const again = walk === "redo";
@@ -752,7 +752,7 @@ export function RecordTranscript(props: Props) {
     const onKey = (event: globalThis.KeyboardEvent) => {
       if (!(event.ctrlKey || event.metaKey) || event.altKey || event.code !== "KeyF") return;
       // Under the settings screen this one is not to be seen.
-      if (input.current?.closest('[data-view="settings"]')) return;
+      if (input.current?.closest('[data-view="settings"], [data-view="components"]')) return;
       // The keyboard belongs to an open window.
       if (document.querySelector('[aria-modal="true"]')) return;
       event.preventDefault();

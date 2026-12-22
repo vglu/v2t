@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { QueuePanel } from "./components/QueuePanel";
 import type { SettingFocus } from "./components/shell/SettingsScreen";
-import { HelpSheet, LazyBoundary, preloadScreens, SettingsScreen } from "./lazyScreens";
+import { ComponentsScreen, HelpSheet, LazyBoundary, preloadScreens, SettingsScreen } from "./lazyScreens";
 import type { Blocker, FixTarget } from "./lib/addInput";
 import { CLOUD_FIELD, switchToGroq } from "./lib/cloudService";
 import { useFieldSaves, type SettingsChange } from "./lib/fieldSaves";
@@ -79,7 +79,8 @@ export default function App() {
   const [apiError, setApiError] = useState<string | null>(null);
   const logLinesRef = useRef<string[]>([]);
   const prefsButton = useRef<HTMLButtonElement>(null);
-  const backFromSettings = useRef(false);
+  const backFrom = useRef<"settings" | "components" | null>(null);
+  const componentsButton = useRef<HTMLButtonElement>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [retryingLoad, setRetryingLoad] = useState(false);
   /** Latest settings, also for callbacks that outlive the render that made them.
@@ -201,8 +202,6 @@ export default function App() {
   useEffect(() => {
     if (settingsHydrated) void readComponents();
   }, [settingsHydrated, readComponents]);
-  /** The section of components is on the screen. */
-  const [componentsShown, setComponentsShown] = useState(false);
   const [jobRunning, setJobRunning] = useState(false);
   /** A number per "download and get the text": the queue starts once when it can. */
   const [startRequest, setStartRequest] = useState(0);
@@ -313,7 +312,7 @@ export default function App() {
     if (target === "apiKey") return focusSetting("apiKey");
     if (target === "summary") return focusSetting("briefProvider");
     if (target === "setup") return openSettings();
-    focusSetting("components");
+    openComponents();
   }
 
   // Bridge `settings.uiLanguage` → i18next. Runs after settings hydrate
@@ -364,12 +363,13 @@ export default function App() {
     await runApiOperation(apiServerRegenerateToken);
   }
 
-  const [view, setView] = useState<"queue" | "settings">("queue");
+  const [view, setView] = useState<"queue" | "settings" | "components">("queue");
   // The screen goes away with the focus on it: give the focus back to the button that opened it.
   useEffect(() => {
-    if (view === "queue" && backFromSettings.current) {
-      backFromSettings.current = false;
-      prefsButton.current?.focus();
+    if (view === "queue" && backFrom.current) {
+      const button = backFrom.current === "components" ? componentsButton : prefsButton;
+      backFrom.current = null;
+      button.current?.focus();
     }
   }, [view]);
   const [settingFocus, setSettingFocus] = useState<SettingFocus | null>(null);
@@ -382,11 +382,23 @@ export default function App() {
     setHelpOpen(false);
   }
 
+  /** The screen of components, with nothing in the way of it. */
+  function openComponents() {
+    setView("components");
+    setHelpOpen(false);
+  }
+
   /** Open the settings on one field: shown, highlighted and focused. */
   function focusSetting(key: SettingFocus["key"]) {
     openSettings();
     focusTurn.current += 1;
     setSettingFocus({ key, turn: focusTurn.current });
+  }
+
+  /** Where a link goes: a field of the settings, or the screen of components. */
+  function goTo(key: SettingFocus["key"] | "components") {
+    if (key === "components") openComponents();
+    else focusSetting(key);
   }
 
   /** Help stays mounted once opened, as it was before it loaded lazily (card 128). */
@@ -418,8 +430,9 @@ export default function App() {
         key: "components",
         label: tShell("frame.components"),
         testId: "open-components",
-        current: view === "settings" && componentsShown,
-        onClick: () => focusSetting("components"),
+        current: view === "components",
+        buttonRef: componentsButton,
+        onClick: () => openComponents(),
         // Something is missing for some action, or a component has an update.
         mark: componentsMark(
           deps,
@@ -433,7 +446,7 @@ export default function App() {
         key: "settings",
         label: t("preferences.open"),
         testId: "open-preferences-header",
-        current: view === "settings" && !componentsShown,
+        current: view === "settings",
         buttonRef: prefsButton,
         onClick: () => openSettings(),
       },
@@ -483,10 +496,10 @@ export default function App() {
             focus={settingFocus}
             documentsPath={documentsPath}
             onBack={() => {
-              backFromSettings.current = true;
+              backFrom.current = "settings";
               setView("queue");
             }}
-            onGo={focusSetting}
+            onGo={goTo}
             rest={{
               info: apiInfo,
               error: apiError,
@@ -495,13 +508,27 @@ export default function App() {
               onRegenerate: regenerateApiToken,
             }}
             logLines={() => logLinesRef.current}
+          />
+          </LazyBoundary>
+        ) : null}
+        {view === "components" ? (
+          <LazyBoundary>
+          <ComponentsScreen
+            settings={settings}
             components={{
               store: componentsStore,
               deps,
               jobRunning,
               onGetText: getTextAfterDownload,
-              onShown: setComponentsShown,
             }}
+            onBack={() => {
+              backFrom.current = "components";
+              setView("queue");
+            }}
+            onGo={focusSetting}
+            onChooseModel={(id) =>
+              void fieldSaves.save("whisperModel", id, () => ({ whisperModel: id }))
+            }
           />
           </LazyBoundary>
         ) : null}
@@ -516,7 +543,7 @@ export default function App() {
           blocker={blocker}
           onFix={fixLack}
           onOpenOutputSettings={() => focusSetting("outputDir")}
-          onOpenSetting={focusSetting}
+          onOpenSetting={goTo}
           components={componentsStore}
           onOpenEngineSettings={() => focusSetting("transcriptionMode")}
           onSwitchToGroq={() =>
@@ -540,7 +567,7 @@ export default function App() {
             open={helpOpen}
             onClose={() => setHelpOpen(false)}
             onOpenPreferences={openSettings}
-            onOpenSetting={focusSetting}
+            onOpenSetting={goTo}
             logLines={() => logLinesRef.current}
           />
         </LazyBoundary>

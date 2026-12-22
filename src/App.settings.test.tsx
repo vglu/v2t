@@ -400,8 +400,8 @@ describe("the yt-dlp settings files option", () => {
     });
     render(<App />);
     await settle();
-    await openAdvanced();
     await startDownload();
+    await openAdvanced();
 
     await click(ignoreConfigBox());
     download.resolve(null);
@@ -412,13 +412,16 @@ describe("the yt-dlp settings files option", () => {
   });
 });
 
-/** Press "Download" in the row of ffmpeg. */
-const startDownload = () =>
-  click(
+/** Press "Download" in the row of ffmpeg on the screen of components, then go back (card 215). */
+async function startDownload() {
+  await click(screen.getByTestId("open-components"));
+  await click(
     within(screen.getByTestId("component-ffmpeg")).getByRole("button", {
       name: new RegExp(`^${en.components.action.download}`),
     }),
   );
+  await click(screen.getByTestId("components-back"));
+}
 
 /** A component that is not there yet, whose download the test finishes. */
 function pendingDownload(answer: Promise<unknown>): Record<string, Handler> {
@@ -445,8 +448,8 @@ describe("a key saved while a component downloads", () => {
     });
     render(<App />);
     await settle();
-    await openAdvanced();
     await startDownload();
+    await openAdvanced();
     expect(calls).toContain("components_update");
 
     const box = document.querySelector<HTMLElement>('[data-setting="apiKey"]')!;

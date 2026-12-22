@@ -9,6 +9,7 @@ export { JobScreen } from "../components/shell/JobScreen";
 export { ServiceSetup } from "../components/ServiceSetup";
 export { SummaryView } from "../components/shell/SummaryView";
 export { RecordTranscript } from "../components/shell/RecordTranscript";
+export { ComponentsScreen } from "../components/shell/ComponentsScreen";
 export { SettingsScreen } from "../components/shell/SettingsScreen";
 export { LazyBoundary, ScreenLoading, preloadable } from "../lazyScreens.tsx";
 

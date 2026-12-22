@@ -188,8 +188,7 @@ async function start() {
 }
 async function openSection() {
   await start();
-  await click(screen.getByTestId("open-preferences-header"));
-  await click(screen.getByTestId("settings-advanced-toggle"));
+  await click(screen.getByTestId("open-components"));
 }
 
 const section = () => screen.getByTestId("settings-components");
@@ -434,8 +433,7 @@ describe("while a task runs", () => {
     ];
     await start();
     await click(screen.getByTestId("start-queue"));
-    await click(screen.getByTestId("open-preferences-header"));
-    await click(screen.getByTestId("settings-advanced-toggle"));
+    await click(screen.getByTestId("open-components"));
 
     expect(within(section()).getByText(words.task_running)).toBeVisible();
     expect(button("ffmpeg", "update")).toBeDisabled();
@@ -461,10 +459,9 @@ describe("while a task runs", () => {
     ];
     await openSection();
     await click(button("ffmpeg", "update"));
-    await click(screen.getByTestId("settings-back"));
+    await click(screen.getByTestId("components-back"));
     await click(screen.getByTestId("start-queue"));
-    await click(screen.getByTestId("open-preferences-header"));
-    await click(screen.getByTestId("settings-advanced-toggle"));
+    await click(screen.getByTestId("open-components"));
 
     expect(button("ffmpeg", "retry")).toBeDisabled();
     expect(button("large-v3-turbo", "redownload")).toBeDisabled();
@@ -599,7 +596,7 @@ describe("the first download", () => {
     expect(called("models_install").map((a) => a.id)).toEqual(["large-v3-turbo"]);
     // The run began by itself: the text is on its way.
     expect(called("acquire_media_item")).toHaveLength(1);
-    expect(screen.queryByTestId("settings-screen")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("components-screen")).not.toBeInTheDocument();
     expect(actions).toBeLessThanOrEqual(3);
   });
 
@@ -641,11 +638,11 @@ describe("the first download", () => {
     await click(needed(1230)!);
     await settle();
     expect(called("acquire_media_item")).toEqual([]);
-    expect(screen.getByTestId("settings-screen")).toBeInTheDocument();
+    expect(screen.getByTestId("components-screen")).toBeInTheDocument();
     expect(section()).toHaveTextContent(words.lack.whisper);
     world.deps = { ...world.deps, whisperCliFound: true };
     await click(within(section()).getAllByRole("radio").find((r) => (r as HTMLInputElement).value === "silero-vad") ?? within(section()).getAllByRole("radio")[0]);
-    await click(screen.getByTestId("settings-back"));
+    await click(screen.getByTestId("components-back"));
     await settle();
     expect(called("acquire_media_item")).toEqual([]);
   });
@@ -850,7 +847,7 @@ describe("the line in the foot of the new record", () => {
   it("leads to the section of components and says nothing technical", async () => {
     missing();
     await openSection();
-    await click(screen.getByTestId("settings-back"));
+    await click(screen.getByTestId("components-back"));
     expect(notice()).toBeInTheDocument();
     expect(notice()).toHaveTextContent(enShell.add.not_ready.ffmpeg);
     expect(notice()!.textContent).not.toMatch(/ffmpeg|yt-dlp/i);
@@ -861,7 +858,7 @@ describe("the line in the foot of the new record", () => {
     world.hang = ["components_update"];
     await openSection();
     await click(button("ffmpeg", "download"));
-    await click(screen.getByTestId("settings-back"));
+    await click(screen.getByTestId("components-back"));
     const simple = enReadiness.simple as unknown as Words;
     expect(notice()).toHaveTextContent(say(simple.downloading, { names: names.ffmpeg }));
     await act(async () => world.pending["components_update:ffmpeg"].reject({ code: "network", message: "" }));
@@ -919,12 +916,12 @@ describe("the choice of a model", () => {
 });
 
 describe("keyboard and words", () => {
-  it("is reached from the failure, with the focus inside the section", async () => {
+  it("is reached from the failure, with the focus inside the screen", async () => {
     world.deps = { ...allFound, ffmpegFound: false };
     world.components = [absent("ffmpeg")];
     await start();
     await click(within(screen.getAllByTestId("not-ready")[0]).getByRole("button"));
-    expect(section().contains(document.activeElement)).toBe(true);
+    expect(screen.getByTestId("components-screen").contains(document.activeElement)).toBe(true);
   });
 
   it("has only real buttons and radios, each with a name", async () => {
@@ -954,5 +951,59 @@ describe("keyboard and words", () => {
         keys(words).sort(),
       );
     }
+  });
+});
+
+// Card 215: the components are a screen of their own, opened from the left column.
+describe("the screen of components", () => {
+  it("opens from the left column on its own, not inside the settings", async () => {
+    world.components = [absent("ffmpeg")];
+    await openSection();
+    expect(screen.getByTestId("components-screen")).toBeInTheDocument();
+    expect(screen.queryByTestId("settings-screen")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("settings-advanced-toggle")).not.toBeInTheDocument();
+    expect(screen.getByTestId("open-components")).toHaveAttribute("aria-current", "page");
+    expect(screen.getByTestId("open-preferences-header")).not.toHaveAttribute("aria-current");
+    expect(within(screen.getByTestId("components-screen")).getByRole("heading", { level: 2 })).toHaveTextContent(
+      enShell.frame.components,
+    );
+  });
+
+  it("goes back to the records with the focus on the button that opened it", async () => {
+    await openSection();
+    await click(screen.getByTestId("components-back"));
+    expect(screen.queryByTestId("components-screen")).not.toBeInTheDocument();
+    expect(screen.getByTestId("open-components")).toHaveFocus();
+  });
+
+  it("goes back with Escape", async () => {
+    await openSection();
+    fireEvent.keyDown(screen.getByTestId("components-screen"), { key: "Escape" });
+    await settle();
+    expect(screen.queryByTestId("components-screen")).not.toBeInTheDocument();
+  });
+
+  it("keeps the mark on the item while something is missing, on the screen too", async () => {
+    world.components = [absent("ffmpeg")];
+    world.deps = { ...world.deps, ffmpegFound: false };
+    await openSection();
+    expect(within(screen.getByTestId("open-components")).getByTestId("components-mark")).toBeInTheDocument();
+  });
+
+  it("names every row by plain words, the program name only as a note", async () => {
+    world.components = [component("ffmpeg"), component("yt-dlp")];
+    await openSection();
+    const title = row("ffmpeg").querySelector(".component-name > span")!;
+    expect(title.textContent).toBe(names.ffmpeg);
+    expect(title.textContent).not.toMatch(/ffmpeg|yt-dlp|\bmodel/i);
+    expect(row("ffmpeg").querySelector(".component-name > small")!.textContent).toMatch(/ffmpeg/);
+  });
+
+  it("a link to a field of the settings still opens the settings on that field", async () => {
+    world.components = [component("ffmpeg", { source: "manual" })];
+    await openSection();
+    await click(within(row("ffmpeg")).getByRole("button", { name: new RegExp(`^${words.action.change_path}`) }));
+    expect(screen.getByTestId("settings-screen")).toBeInTheDocument();
+    expect(screen.queryByTestId("components-screen")).not.toBeInTheDocument();
   });
 });

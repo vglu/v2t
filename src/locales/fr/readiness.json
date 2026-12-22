@@ -8,7 +8,7 @@
     "whisper-cli-vulkan": "Conversion en texte sur cet ordinateur, avec la carte graphique (Vulkan)",
     "silero-vad": "Recherche de voix dans un enregistrement",
     "speakers": "Séparation des locuteurs",
-    "model": "Modèle de voix"
+    "model": "Pack de voix"
   },
   "simple": {
     "downloading": "Téléchargement : {{names}}",

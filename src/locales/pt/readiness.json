@@ -8,7 +8,7 @@
     "whisper-cli-vulkan": "Conversão em texto neste computador, na placa de vídeo (Vulkan)",
     "silero-vad": "Busca de voz em uma gravação",
     "speakers": "Separação de locutores",
-    "model": "Modelo de voz"
+    "model": "Pacote de voz"
   },
   "simple": {
     "downloading": "Baixando: {{names}}",

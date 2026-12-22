@@ -425,7 +425,7 @@ const signIn = (
   },
 });
 
-/** The section of components (card 115), brought to the top or to one of its rows. */
+/** The screen of components (cards 115, 215), brought to one of its rows. */
 const componentsScreen = (
   replies: MockState["replies"] = {},
   more: Partial<MockState> = {},
@@ -434,10 +434,9 @@ const componentsScreen = (
   // The model a new installation has.
   state: (s) => ({ ...backend({ ...s, whisperModel: "large-v3-turbo" }, replies), ...more }),
   open: async (page) => {
-    await openSettings(page);
-    await page.getByTestId("settings-advanced-toggle").click();
+    // Card 215: a screen of its own, opened from the left column.
+    await openPlace(page, "open-components");
     await page.getByTestId("component-silero-vad").waitFor();
-    await page.getByTestId("settings-components").evaluate((el) => el.scrollIntoView());
     await after?.(page);
   },
 });

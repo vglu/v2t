@@ -14,6 +14,7 @@ where an everyday word exists.
 | a file from the disk | file | файл | файл | — |
 | speech to text (the action) | transcription, to transcribe | расшифровка, расшифровывать | розшифровка, розшифровувати | распознавание, транскрипция, транскрипт (ru); розпізнавання, розшифрування, транскрипція, транскрибувати (uk) |
 | the model that does it | transcription model | модель расшифровки | модель розшифровки | модель распознавания, модель розпізнавання |
+| the model, as a component name (setup line, screen of components) | speech pack | речевой набор | мовний набір | модель, Speech model (in component names); пакет (reads as batch) |
 | the text that results | text | текст | текст | транскрипт, transcript |
 | meeting summary (whole result, and the request for it) | summary | итоги | підсумки | Brief, дизайн-документ as a name of the request (FDD stays a document type: «функциональный дизайн-документ») , краткое содержание as the name of the whole |
 | the short part of the summary | short summary | краткое содержание | короткий зміст | стислий зміст |

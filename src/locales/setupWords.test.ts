@@ -22,3 +22,11 @@ describe("the words of what is lacking", () => {
     for (const text of leaves((tree as unknown as { simple: Tree }).simple)) expect(text, path).not.toMatch(NOT_ALLOWED);
   });
 });
+
+describe("the names of the components (card 215)", () => {
+  it.each(Object.entries(readiness))("%s: no name has a program or a model in it", (path, tree) => {
+    const names = (tree as unknown as { component_name: Tree }).component_name;
+    expect(leaves(names).length, path).toBeGreaterThanOrEqual(8);
+    for (const text of leaves(names)) expect(text, path).not.toMatch(NOT_ALLOWED);
+  });
+});

@@ -1,4 +1,4 @@
-/** The section of components on the settings screen (card 115). */
+/** The body of the screen of components (cards 115, 215). */
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -31,8 +31,6 @@ export type ComponentsProps = {
   jobRunning: boolean;
   /** Everything asked for was downloaded: on to the text, or else what is still missing. */
   onGetText: () => Promise<Blocker | null>;
-  /** The section is on the screen: the notice above it has nothing to add. */
-  onShown: (shown: boolean) => void;
 };
 
 type Props = ComponentsProps & {
@@ -125,7 +123,6 @@ export function ComponentsSection({
   deps,
   jobRunning,
   onGetText,
-  onShown,
   settings,
   onGo,
   onChooseModel,
@@ -134,7 +131,6 @@ export function ComponentsSection({
   const { t: tQueue } = useTranslation("queue");
   // The names are also said by the readiness line, so they live with it.
   const { t: tReady } = useTranslation("readiness");
-  const titleId = useId();
   const taskNoteId = useId();
   const runNoteId = useId();
   const radioName = useId();
@@ -149,11 +145,6 @@ export function ComponentsSection({
   const root = useRef<HTMLElement>(null);
   /** The press the focus follows: to "Cancel" at the start, back to the row at the end. */
   const follow = useRef<{ key: string | null; started: boolean } | null>(null);
-
-  useEffect(() => {
-    onShown(true);
-    return () => onShown(false);
-  }, [onShown]);
 
   useEffect(() => {
     void refresh();
@@ -619,11 +610,8 @@ export function ComponentsSection({
       ref={root}
       className="settings-group components"
       data-testid="settings-components"
-      aria-labelledby={titleId}
+      aria-label={t("components.title")}
     >
-      <h3 id={titleId} tabIndex={-1}>
-        {t("components.title")}
-      </h3>
       <p className="hint">{t("components.intro")}</p>
       {!store.loaded ? <p className="component-note">{t("components.loading")}</p> : null}
       {store.loadFailed ? (

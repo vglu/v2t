@@ -25,7 +25,9 @@ things.
 - **Service** (сервис) — where processing happens: "на этом компьютере" / "в интернете: <name>".
   Roles: recognition and summary.
 - **Component** (компонент) — an installable part (ffmpeg, yt-dlp, model, speakers module). On the
-  main screen the words ffmpeg / yt-dlp / model are not shown.
+  main screen the words ffmpeg / yt-dlp / model are not shown. Own screen from the left column
+  (card 215). Names (`readiness.component_name.*`) never hold ffmpeg / yt-dlp / model: the speech
+  model is **Speech pack** (речевой набор, мовний набір; «пакет» is banned: it reads as batch); `setupWords.test.ts` guards it.
 
 ### State verbs
 

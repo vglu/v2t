@@ -8,7 +8,7 @@
     "whisper-cli-vulkan": "Zamiana na tekst na tym komputerze, na karcie graficznej (Vulkan)",
     "silero-vad": "Szukanie mowy w nagraniu",
     "speakers": "Rozdzielanie mówców",
-    "model": "Model mowy"
+    "model": "Pakiet mowy"
   },
   "simple": {
     "downloading": "Pobieranie: {{names}}",
