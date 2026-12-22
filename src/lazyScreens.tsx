@@ -77,6 +77,10 @@ export const SettingsScreen = preloadable(() =>
   withLazyNamespaces(import("./components/shell/SettingsScreen")).then((m) => m.SettingsScreen),
 );
 
+export const ComponentsScreen = preloadable(() =>
+  withLazyNamespaces(import("./components/shell/ComponentsScreen")).then((m) => m.ComponentsScreen),
+);
+
 // The help catalog comes with the help chunk, so the sheet never shows raw keys.
 export const HelpSheet = preloadable(() =>
   withLazyNamespaces(import("./components/HelpSheet")).then((m) => m.HelpSheet),
@@ -102,6 +106,7 @@ export const RecordTranscript = preloadable(() =>
 export function preloadScreens() {
   return Promise.all([
     SettingsScreen.preload(),
+    ComponentsScreen.preload(),
     HelpSheet.preload(),
     JobScreen.preload(),
     ServiceSetup.preload(),
