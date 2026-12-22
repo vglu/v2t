@@ -179,6 +179,15 @@ select {
   text-overflow: ellipsis;
 }
 
+/* Shown but fixed (card 216): readable ink on panel2, told apart by the dashed edge, not by fading. */
+select:disabled {
+  color: var(--ink);
+  -webkit-text-fill-color: var(--ink);
+  background: var(--panel2);
+  border-style: dashed;
+  cursor: not-allowed;
+}
+
 option {
   color: var(--ink);
   background: var(--sheet);
