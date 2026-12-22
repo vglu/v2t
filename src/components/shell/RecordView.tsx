@@ -504,8 +504,8 @@ export function RecordView({
       </header>
 
       <div className="record-card">
-        {/* On a finished record there is nothing left to choose. */}
-        {ready || silent ? null : (
+        {/* On a finished or stopped record there is nothing left to choose (card 216). */}
+        {ready || silent || stopped ? null : (
           <div className="record-language-row">
             <label className="record-language">
               <span>{t("record.language")}</span>

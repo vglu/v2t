@@ -136,11 +136,17 @@ describe("the language", () => {
     ["downloading", item("running", "pending")],
     ["recognising", item("done", "running")],
     ["waiting for recognition", item("done", "pending")],
-    ["stopped", item("cancelled", "pending")],
     ["failed", item("error", "pending", { acquire: { status: "error", attempts: 1, detail: "x" } })],
   ])("is fixed once the record has started: %s", (_n, row) => {
     view(row);
     expect(select()).toBeDisabled();
+  });
+});
+
+describe("the language of a stopped record", () => {
+  it("is not shown at all: a row nobody can change is only noise", () => {
+    view(item("cancelled", "pending"));
+    expect(screen.queryByRole("combobox")).toBeNull();
   });
 });
 

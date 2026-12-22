@@ -249,7 +249,7 @@ describe("two writes at once", () => {
 });
 
 describe("what a person sees (QA and personas of card 102)", () => {
-  it("puts the results first, then summaries, look and links", async () => {
+  it("orders the sections by how often they are touched: results, speech, summaries, links, look", async () => {
     await openSettings();
     const titles = [...screen.getByTestId("settings-simple").querySelectorAll("h3")]
       .filter((h) => h.parentElement?.classList.contains("settings-group"))
@@ -257,11 +257,19 @@ describe("what a person sees (QA and personas of card 102)", () => {
     const group = en.screen.group;
     expect(titles).toEqual([
       group.result,
-      group.summary,
-      group.appearance,
-      group.download,
       group.recognition,
+      group.summary,
+      group.download,
+      group.appearance,
     ]);
+  });
+
+  it("keeps the language of the interface under the heading of the look", async () => {
+    await openSettings();
+    const look = screen.getByRole("region", { name: en.screen.group.appearance });
+    expect(within(look).getByRole("heading", { name: en.screen.group.appearance })).toBeInTheDocument();
+    expect(look.querySelector('[data-setting="uiLanguage"]')).not.toBeNull();
+    expect(look.querySelector('[data-setting="uiTheme"]')).not.toBeNull();
   });
 
   it("opens the results folder", async () => {

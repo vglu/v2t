@@ -15,7 +15,6 @@ import { detectGpu, listWhisperModels } from "../../lib/invokeSafe";
 import { isProbablyWindows } from "../../lib/platform";
 import {
   SETTINGS_CATALOG,
-  SETTINGS_GROUPS,
   type CatalogEntry,
   type SettingsGroup,
 } from "../../lib/settingsCatalog";
@@ -81,10 +80,16 @@ const NULLABLE: ReadonlySet<SettingKey> = new Set([
 ]);
 const FOLDERS: ReadonlySet<SettingKey> = new Set(["whisperModelsDir"]);
 
-const FIRST_GROUPS: SettingsGroup[] = ["result", "summary", "appearance", "download"];
+/** The simple level: what is touched more often is higher. The look is set once,
+ * so it comes after the groups that change the work itself (card 216). */
 const GROUP_ORDER: SettingsGroup[] = [
-  ...FIRST_GROUPS,
-  ...SETTINGS_GROUPS.filter((g) => !FIRST_GROUPS.includes(g)),
+  "result",
+  "recognition",
+  "summary",
+  "download",
+  "appearance",
+  "images",
+  "developer",
 ];
 
 /** The advanced level: what is needed more often is higher. */

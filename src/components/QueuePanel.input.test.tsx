@@ -143,7 +143,7 @@ describe("one main way: Get text", () => {
 
     const list = screen.getByRole("list", { name: "Added" });
     expect(within(list).getAllByRole("listitem")).toHaveLength(2);
-    await press(within(list).getByRole("button", { name: "Remove two.mp3" }));
+    await press(within(list).getByRole("button", { name: "Delete two.mp3" }));
 
     expect(within(list).getAllByRole("listitem")).toHaveLength(1);
     await press(getText());
