@@ -16,12 +16,20 @@ type Settings = Pick<AppSettings, "outputDir" | "apiKey" | "transcriptionMode">;
 /** What is known of the setup, apart from the action: the first lack and whether links can be fetched. */
 export type SetupFacts = { lack: Blocker | null; ytDlpFound: boolean };
 
+/** What no download can bring: asked before anything is downloaded (card 219). */
+export function lackBesidesDownloads(settings: Settings): Blocker | null {
+  if (!settings.outputDir?.trim()) return "output";
+  if (settings.transcriptionMode === "httpApi" && !settings.apiKey?.trim()) return "apiKey";
+  return null;
+}
+
 /** The first thing every run still lacks, whatever it takes. */
 function firstLack(deps: DependencyReport | null, settings: Settings): Blocker | null {
   if (!deps) return "setup";
   if (!deps.ffmpegFound) return "ffmpeg";
-  if (!settings.outputDir?.trim()) return "output";
-  if (settings.transcriptionMode === "httpApi") return settings.apiKey?.trim() ? null : "apiKey";
+  const own = lackBesidesDownloads(settings);
+  if (own) return own;
+  if (settings.transcriptionMode === "httpApi") return null;
   if (settings.transcriptionMode === "browserWhisper") return null;
   return deps.whisperCliFound && deps.whisperModelReady ? null : "whisper";
 }

@@ -665,7 +665,11 @@
     "part_of_recording": "część {{n}} z {{total}} nagrania",
     "working": "Praca trwa",
     "stop": "Zatrzymaj",
-    "steps": {"download": "Pobieranie", "transcribe": "Zamiana na tekst", "summary": "Podsumowanie"},
+    "steps": {
+      "download": "Pobieranie",
+      "transcribe": "Zamiana na tekst",
+      "summary": "Podsumowanie"
+    },
     "steps_aria": "Etapy pracy",
     "keep_open": "Okno można zostawić otwarte i zająć się czymś innym. Nie zamykaj go: praca zostanie zatrzymana.",
     "stop_group": "Zatrzymaj",
@@ -813,7 +817,18 @@
     },
     "start_summary": "Uzyskaj podsumowanie",
     "start_texts": "Uzyskaj teksty ({{n}})",
-    "start_summaries": "Uzyskaj podsumowania ({{n}})"
+    "start_summaries": "Uzyskaj podsumowania ({{n}})",
+    "fetch": {
+      "before": "Najpierw zostanie pobrane {{size}} MB: {{names}}.",
+      "running": "Pobieranie {{size}} MB: {{names}}. Praca zacznie się sama.",
+      "progress": "Postęp pobierania",
+      "cancel": "Anuluj pobieranie",
+      "open": "Otwórz Komponenty",
+      "done_of": "{{done}} z {{size}} MB",
+      "failed_network": "Pobieranie się nie udało. Sprawdź internet i ponownie naciśnij „{{button}}”.",
+      "failed_space": "Za mało miejsca na {{place}}: potrzeba {{needed}} MB, wolne {{free}} MB. Zwolnij miejsce i ponownie naciśnij „{{button}}”.",
+      "failed": "Pobieranie się nie udało. Naciśnij „{{button}}”, aby spróbować ponownie."
+    }
   },
   "batch": {
     "texts_one": "Pobierz teksty: {{count}} nagranie",

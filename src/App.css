@@ -3027,6 +3027,25 @@ button.summary-time {
   flex: 1 1 200px;
 }
 
+/* Card 219: what a press downloads first, on a line of its own above the button. */
+.fetch-note {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.fetch-note p {
+  margin: 0;
+}
+
+.fetch-note progress {
+  inline-size: 120px;
+}
+
 .not-ready .not-ready-state {
   flex-basis: 100%;
   color: var(--muted);

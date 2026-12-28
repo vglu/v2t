@@ -53,7 +53,7 @@ import { tauriStages, tauriStore } from "../lib/queueLifecycle/tauriAdapter";
 import type { NewGroup, NewSource, Outcome, QueueLogEntry } from "../lib/queueLifecycle/types";
 import type { JobProgressSnapshot, QueueItem, Scenario, SubtaskStatus } from "../types/queue";
 import { itemStatus } from "../types/queue";
-import type { AppSettings } from "../types/settings";
+import type { AppSettings, DependencyReport } from "../types/settings";
 import { type JobFilter, NO_FILTER } from "./shell/jobFilter";
 import { JobScreen, LazyBoundary, ServiceSetup } from "../lazyScreens";
 import { useBatchConfirm } from "./BatchConfirm";
@@ -74,10 +74,14 @@ import {
 import { processingOf, waitsForConsent } from "./shell/processing";
 import { SaveMenu, type SaveSwitch } from "./shell/SaveMenu";
 import { SetupLine } from "./shell/SetupLine";
-import { setupNeedFrom } from "../lib/setupNeed";
+import { DownloadNote } from "./shell/DownloadNote";
+import { lackBesidesDownloads, setupNeedFrom } from "../lib/setupNeed";
+import { runDownloads } from "../lib/componentsView";
+import { isProbablyWindows } from "../lib/platform";
+import { useRunDownloads } from "../lib/useRunDownloads";
 import { type FrameNavItem, RecordFeed } from "./shell/RecordFeed";
 import { type RecordPrimary, RecordView } from "./shell/RecordView";
-import type { ComponentsStore } from "../lib/useComponents";
+import { keyOf, type ComponentsStore } from "../lib/useComponents";
 import { Wave } from "./shell/StatusMark";
 
 type Props = {
@@ -96,6 +100,10 @@ type Props = {
   onOpenSetting?: (key: keyof AppSettings | "components") => void;
   /** The components and their downloads, for a failure one of them solves (card 116). */
   components?: ComponentsStore;
+  /** What the computer has; a download of a run is not made for what is there (card 219). */
+  deps?: DependencyReport | null;
+  /** Reads `deps` anew, after those downloads. */
+  onDownloaded?: () => Promise<unknown>;
   /** Persist quick Defaults toggles (VTT / video / audio) immediately. */
   onPersistSettings?: (next: AppSettings) => void | Promise<void>;
   /** Kept equal to the log, for the copy button of the settings screen. */
@@ -247,6 +255,8 @@ export function QueuePanel({
   onSwitchToGroq,
   onOpenSetting,
   components,
+  deps = null,
+  onDownloaded,
   onPersistSettings,
   blocker,
   onFix,
@@ -315,6 +325,8 @@ export function QueuePanel({
   const [jobFocus, setJobFocus] = useState<{ to: "record" | "row"; id: string } | null>(null);
   /** The scenario switch as it was pressed here; a job starts as text without that. */
   const pickedScenario = useRef<Scenario | null>(null);
+  /** Card 219: what was asked for when a press downloads first. */
+  const fetcher = useRunDownloads<{ ids: string[]; job: boolean }>(components, onDownloaded);
   /** A second press while the first is still being taken in adds nothing. */
   const submitting = useRef(false);
   const choiceRef = useRef<string | null>(null);
@@ -757,11 +769,12 @@ export function QueuePanel({
     }
   }
 
-  /** The main button: what is typed is added, then everything listed starts. */
-  const getText = () =>
+  /** The main button: what is typed is added, then everything listed starts.
+   * `asked`: what was to start before the downloads of card 219. */
+  const getText = (asked?: string[]) =>
     oncePressed(async (release) => {
-      const added = onAdd ? await addUrlsFromDraft() : [];
-      let only = jobTake?.map((it) => it.id);
+      const added = !asked && onAdd ? await addUrlsFromDraft() : [];
+      let only = asked ?? jobTake?.map((it) => it.id);
       // The episodes of a channel typed here are a job, and were asked for too.
       if (!only && added.length > 0) {
         const rows = queue.getSnapshot().items;
@@ -1409,11 +1422,33 @@ export function QueuePanel({
     )[0];
   /** Under the record of a job the button takes that record alone. */
   const own = selected?.groupId ? selected : undefined;
+  const onAdd = !selected && !chosenJob;
+  // Card 219: what a press downloads before it starts. Nothing when the run also lacks
+  // something no download brings: that is said first.
+  const takesLink =
+    (onAdd && pendingUrlCount > 0) ||
+    (own ? [own] : (chosenJob?.records ?? loose)).some(
+      (it) => it.kind === "url" && takeable(it, true),
+    );
+  const toFetch =
+    components && !lackBesidesDownloads(settings)
+      ? runDownloads(
+          components.components,
+          components.models,
+          settings,
+          isProbablyWindows(),
+          { links: takesLink, found: deps },
+          queueRunning,
+        )
+      : [];
+  /** Links can be taken: the download of what fetches them comes first. */
+  const linksOk = ytDlpAvailable || toFetch.some((n) => n.id === "yt-dlp");
+  const startsNow = (it: QueueItem) =>
+    hasPendingWork(it) && (linksOk || it.kind !== "url" || it.acquire.status === "done");
   /** What the button takes where it does not speak for the records of no job. */
   const jobTake = own
-    ? [own].filter(canStart)
-    : chosenJob?.records.filter((it) => takeable(it, ytDlpAvailable) && !unticked.has(it.id));
-  const onAdd = !selected && !chosenJob;
+    ? [own].filter(startsNow)
+    : chosenJob?.records.filter((it) => takeable(it, linksOk) && !unticked.has(it.id));
   const waits = (it: QueueItem) =>
     hasPendingWork(it) && !(queueRunning && it.acquire.status === "done");
   /** Added and not started: the list of the add screen. */
@@ -1422,7 +1457,7 @@ export function QueuePanel({
   const scopeListed = scopeJob ? scopeJob.records.filter(waits) : own ? [own].filter(waits) : listed;
   /** Of those, the ones the button on the screen speaks for. */
   const startListed = own ? [own].filter(waits) : scopeListed;
-  const startable = jobTake ? jobTake.length > 0 : loose.some(canStart);
+  const startable = jobTake ? jobTake.length > 0 : loose.some(startsNow);
   // Links are all there is, and nothing can download them.
   const linksNeeded =
     !startable &&
@@ -1438,6 +1473,63 @@ export function QueuePanel({
   const somethingToTake = startable || (onAdd && pendingUrlCount > 0);
   const startDisabled =
     queueRunning || queueLoad.status === "loading" || busyItemIds.size > 0 || !somethingToTake;
+
+  /** The downloads of a press bring what is lacking, or add to what is there. */
+  const brings = (...ids: string[]) => toFetch.some((n) => ids.includes(n.id) || ids.includes(n.kind));
+  const fetching = fetcher.list !== null;
+  /** A download started elsewhere is not joined: it is said as before. */
+  const fetchElsewhere =
+    !fetching && toFetch.some((n) => components?.running[keyOf(n.kind, n.id)] === "download");
+  const fetchFirst =
+    toFetch.length > 0 &&
+    !fetchElsewhere &&
+    (!notReady ||
+      (notReady === "ffmpeg" && brings("ffmpeg")) ||
+      (notReady === "ytdlp" && brings("yt-dlp")) ||
+      (notReady === "whisper" && brings("whisper-cli", "model")));
+  /** What is said to be lacking: not what the press itself brings. What no download brings
+   * is said first. */
+  const lack =
+    fetching || fetchFirst ? null : notReady && (lackBesidesDownloads(settings) ?? notReady);
+  const fetchProblem = toFetch.flatMap((n) => components?.problems[keyOf(n.kind, n.id)] ?? [])[0];
+  /** `button`: the start button that stands under the note. */
+  const downloadNote = (button: string) =>
+    components && (fetching || fetchFirst) ? (
+      <DownloadNote
+        list={fetcher.list ?? toFetch}
+        running={fetching}
+        store={components}
+        button={button}
+        problem={fetchProblem}
+        onCancel={fetcher.cancel}
+        onOpenComponents={onFix ? () => onFix("whisper") : undefined}
+      />
+    ) : null;
+
+  /** "Get text": what is lacking is downloaded first, and the run follows by itself. */
+  async function pressGetText() {
+    if (!fetchFirst) return getText();
+    let ids: string[] = [];
+    await oncePressed(async () => {
+      const added = onAdd ? await addUrlsFromDraft() : [];
+      const listedNow = queue
+        .getSnapshot()
+        .items.filter((it) => !it.groupId && startsNow(it))
+        .map((it) => it.id);
+      ids = jobTake?.map((it) => it.id) ?? [...new Set([...listedNow, ...added])];
+    });
+    if (ids.length > 0) await fetcher.start(toFetch, { ids, job: false });
+  }
+  const pressJobStart = (ids: string[]) =>
+    fetchFirst ? void fetcher.start(toFetch, { ids, job: true }) : void startJob(ids);
+
+  useEffect(() => {
+    const asked = fetcher.ready;
+    if (!asked) return;
+    fetcher.taken();
+    // Something is still lacking: it is said, and nothing starts.
+    if (!notReady) void (asked.job ? startJob(asked.ids) : getText(asked.ids));
+  });
 
   // One main action on the screen.
   const selectedStatus = selected && itemStatus(selected);
@@ -1509,12 +1601,12 @@ export function QueuePanel({
   // What a press of the button takes: the waiting records and, on the add screen,
   // the links of the field. A channel is not counted, its size is not known yet:
   // the label says that it comes on top.
-  const waiting = jobTake ?? loose.filter(canStart);
+  const waiting = jobTake ?? loose.filter(startsNow);
   const finishedSources = new Set(
     items.filter((it) => it.transcribe.status === "done").map((it) => it.source),
   );
   const draftLinks =
-    !onAdd || !ytDlpAvailable
+    !onAdd || !linksOk
       ? []
       : draft.links
           .map((link) =>
@@ -1576,39 +1668,45 @@ export function QueuePanel({
         }
       : undefined;
 
-  const mainButton = notReady ? (
-    <SetupLine what={notReady} onFix={onFix} downloads={components} />
+  const mainButton = lack ? (
+    <SetupLine what={lack} onFix={onFix} downloads={components} />
   ) : (
-    <button
-      type="button"
-      className={startIsPrimary ? "primary motion-button--start" : "motion-button--start"}
-      data-testid="start-queue"
-      disabled={startDisabled}
-      onClick={() => void getText()}
-    >
-      {startLabel}
-    </button>
+    <>
+      {downloadNote(startLabel)}
+      {fetching ? null : (
+        <button
+          type="button"
+          className={startIsPrimary ? "primary motion-button--start" : "motion-button--start"}
+          data-testid="start-queue"
+          disabled={startDisabled}
+          onClick={() => void pressGetText()}
+        >
+          {startLabel}
+        </button>
+      )}
+    </>
   );
 
   // A record the run holds has "Stop" on itself: no dead Start under it. And
   // no pale Start with nothing to start; what is lacking is still said.
-  const barButton =
-    chosenJob ||
+  const barButton = fetching && selected
+    ? mainButton
+    : chosenJob ||
     !selected ||
     ownWayOn ||
     // Nor on a failed one while a run goes on: its way on is "Retry", after the run.
     (queueRunning && selectedStatus === "error") ||
     runItemIds.has(selected.id) ||
-    (!notReady && (!somethingToTake || failedAlone))
+    (!lack && (!somethingToTake || failedAlone))
       ? null
       : mainButton;
 
   // What goes where stays with the button: pinned or not, they are read together.
   const actionsRow = (
-    <div className={notReady ? "source-composer-actions" : "source-composer-actions is-pinned"}>
+    <div className={lack ? "source-composer-actions" : "source-composer-actions is-pinned"}>
       {selected ? null : mismatchWarning}
       <SendLines lines={startLines} />
-      {!selected && !notReady && !somethingToTake && !queueRunning ? (
+      {!selected && !lack && !somethingToTake && !queueRunning ? (
         <p className="add-hint">{tShell("add.nothing_yet")}</p>
       ) : null}
       {languageSelect}
@@ -1858,7 +1956,7 @@ export function QueuePanel({
 
             <AddedList items={listed} onRemove={(item) => void removeRecord(item)} />
 
-            {notReady ? actionsRow : null}
+            {lack ? actionsRow : null}
 
             {scenario === "summary" ? (
               <div className="summary-input">
@@ -1918,7 +2016,7 @@ export function QueuePanel({
 
           {/* The pinned row is the end of the screen, so it stands in one place
               whether the screen is empty or filled. */}
-          {notReady ? null : actionsRow}
+          {lack ? null : actionsRow}
         </div>
 
         {selected && scopeJob ? (
@@ -1946,14 +2044,14 @@ export function QueuePanel({
               key={chosenJob.id}
               job={chosenJob}
               settings={settings}
-              ytDlpAvailable={ytDlpAvailable}
+              ytDlpAvailable={linksOk}
               unticked={unticked}
               onTick={tickRecords}
               filter={jobFilters[chosenJob.id] ?? NO_FILTER}
               onFilter={(next) => setJobFilters((all) => ({ ...all, [chosenJob.id]: next }))}
               onScenario={(ids, next) => queue.setScenario(ids, next)}
               onLanguage={setLanguages}
-              onStart={(ids) => void startJob(ids)}
+              onStart={pressJobStart}
               running={chosenJob.records.some(
                 (it) => runItemIds.has(it.id) || briefRetries.has(it.id),
               )}
@@ -1966,7 +2064,9 @@ export function QueuePanel({
               onReveal={(path) => void revealTranscriptInFolder(path)}
               onRemove={(ids) => void removeJob(chosenJob.id, ids)}
               busy={queueRunning || queueLoad.status === "loading" || busyItemIds.size > 0}
-              blocker={notReady}
+              blocker={lack}
+              download={downloadNote}
+              downloading={fetching}
               onFix={fix}
               onOpen={(id) => {
                 choose(id);
@@ -2083,7 +2183,7 @@ export function QueuePanel({
           hidden={chosenJob !== undefined || (!queueRunning && !barButton)}
         >
           {/* What leaves this computer is read with the button, right above it. */}
-          {barButton && !notReady ? (
+          {barButton && !lack ? (
             <>
               {mismatchWarning}
               <SendLines lines={startLines} />

@@ -1621,6 +1621,34 @@ impl<F: Fetch, L: Launch + Clone + 'static> ComponentManager<F, L> {
         self.core.busy.hold(name)
     }
 
+    /// Card 219: whoever downloads one component takes turns (REST jobs and the window), so the
+    /// same thing is not downloaded twice and nobody is told "busy". Hold the guard over `update`.
+    pub async fn turn(
+        &self,
+        name: &str,
+        cancel: &CancellationToken,
+    ) -> Result<tokio::sync::OwnedMutexGuard<()>, ComponentError> {
+        type Locks = Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>;
+        static LOCKS: std::sync::OnceLock<Locks> = std::sync::OnceLock::new();
+        let lock = LOCKS
+            .get_or_init(Default::default)
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(self.core.store().join(name))
+            .or_default()
+            .clone();
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => Err(ComponentError::Cancelled),
+            guard = lock.lock_owned() => Ok(guard),
+        }
+    }
+
+    /// The entry of the manifest for this platform.
+    pub fn entry(&self, name: &str) -> Option<&ComponentEntry> {
+        self.core.manifest.get(name)
+    }
+
     pub async fn update(
         &self,
         name: &str,

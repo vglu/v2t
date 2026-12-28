@@ -77,6 +77,9 @@ mod output_template;
 mod pipeline;
 mod portable;
 mod process_kill;
+mod provision;
+#[cfg(test)]
+mod provision_tests;
 pub mod progress;
 #[cfg(test)]
 mod queue_keep_rows_tests;
