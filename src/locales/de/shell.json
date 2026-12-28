@@ -826,7 +826,7 @@
       "open": "Komponenten öffnen",
       "done_of": "{{done}} von {{size}} MB",
       "failed_network": "Der Download hat nicht geklappt. Prüfen Sie das Internet und drücken Sie erneut „{{button}}“.",
-      "failed_space": "Zu wenig Platz auf {{place}}: {{needed}} MB nötig, {{free}} MB frei. Schaffen Sie Platz und drücken Sie erneut „{{button}}“.",
+      "failed_space": "Zu wenig Platz auf {{place}} — {{needed}} MB nötig, {{free}} MB frei. Schaffen Sie Platz und drücken Sie erneut „{{button}}“.",
       "failed": "Der Download hat nicht geklappt. Drücken Sie „{{button}}“, um es erneut zu versuchen."
     }
   },

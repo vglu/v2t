@@ -2,11 +2,10 @@
 
 > **Test version (beta / pre-release).** Version 3.0 comes out first as a beta. Installers of this version were **not started on a clean computer** by the author, macOS was **never checked**, and several things below are not verified. Please report what you find. A release without this label follows after a live shake-down.
 
-### New in 3.0.1
+### New in 3.0.2
 
-- **Components:** what is required to get text stands on top; everything else is in the closed "Extra (optional)", and paths, updates and going back are under "Details".
-- **REST API:** a request may name any file and any results folder; the list of allowed folders is gone. The token is now the only guard: keep it as a password.
-- **Fixed:** the "⋯" menu of a record in the list, and the header of Settings and Components in a wide window.
+- **Nothing to set up first:** press **Get text** and what is missing is downloaded (the size is shown, it can be cancelled), then the work starts.
+- **REST API:** the first job downloads what it lacks instead of failing.
 
 ### What to download
 

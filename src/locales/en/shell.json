@@ -826,7 +826,7 @@
       "open": "Open Components",
       "done_of": "{{done}} of {{size}} MB",
       "failed_network": "The download did not work. Check the internet and press “{{button}}” again.",
-      "failed_space": "Not enough room on {{place}}: {{needed}} MB needed, {{free}} MB free. Free some room and press “{{button}}” again.",
+      "failed_space": "Not enough room on {{place}} — {{needed}} MB needed, {{free}} MB free. Free some room and press “{{button}}” again.",
       "failed": "The download did not work. Press “{{button}}” to try again."
     }
   },
