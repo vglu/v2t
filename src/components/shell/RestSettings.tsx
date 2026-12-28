@@ -22,8 +22,6 @@ export type RestServer = {
   onRegenerate: () => Promise<unknown>;
 };
 
-type ListKey = "webhookAllowedHosts" | "allowedFolders";
-
 /** A bare name or address, as the webhook check of Rust reads it. */
 export function isWebhookHost(entry: string): boolean {
   const bare = entry.replace(/^\[(.*)\]$/, "$1");
@@ -59,18 +57,11 @@ export function startFailure(error: string): "port_taken" | "port_denied" | "fai
   return "failed";
 }
 
-/** REST takes full paths only. */
-export function isFullPath(entry: string): boolean {
-  return isProbablyWindows() ? /^([a-z]:[\\/]|\\\\)/i.test(entry) : entry.startsWith("/");
-}
-
 function ListEditor({
-  name,
   saves,
   stored,
   onSave,
 }: {
-  name: ListKey;
   saves: FieldSaves;
   stored: string[];
   onSave: (id: string, next: string[]) => void;
@@ -79,21 +70,18 @@ function ListEditor({
   const inputId = useId();
   const hintId = useId();
   const [entered, setEntered] = useState("");
-  const [problem, setProblem] = useState<"host" | "folder" | "duplicate" | null>(null);
-  const folders = name === "allowedFolders";
-  const part = SETTINGS_CATALOG.apiServer.parts![name];
+  const [problem, setProblem] = useState<"host" | "duplicate" | null>(null);
+  const part = SETTINGS_CATALOG.apiServer.parts!.webhookAllowedHosts;
   const words = catalogWords(t, part);
-  const id = `apiServer.${name}`;
+  const id = "apiServer.webhookAllowedHosts";
   const draft = saves.drafts[id] as string[] | undefined;
   const shown = (draft ?? stored).filter((entry) => entry.trim());
-  const inside = folders
-    ? []
-    : [...new Set([...shown, entered.trim()])].filter((e) => e && isInsideAddress(e));
+  const inside = [...new Set([...shown, entered.trim()])].filter((e) => e && isInsideAddress(e));
 
   const add = (value: string) => {
     const entry = value.trim();
     if (!entry) return;
-    const wrong = folders ? !isFullPath(entry) && "folder" : !isWebhookHost(entry) && "host";
+    const wrong = !isWebhookHost(entry) && "host";
     const twice = shown.some((e) => e.trim().toLowerCase() === entry.toLowerCase());
     if (wrong || twice) {
       setProblem(wrong || "duplicate");
@@ -133,7 +121,7 @@ function ListEditor({
           autoComplete="off"
           aria-describedby={hintId}
           aria-invalid={problem !== null}
-          placeholder={t(folders ? "screen.rest.example_folder" : "screen.rest.example_host")}
+          placeholder={t("screen.rest.example_host")}
           value={entered}
           onChange={(e) => {
             setEntered(e.target.value);
@@ -146,18 +134,6 @@ function ListEditor({
         <button type="button" onClick={() => add(entered)}>
           {t("screen.rest.add")}
         </button>
-        {folders ? (
-          <button
-            type="button"
-            onClick={() =>
-              void import("@tauri-apps/plugin-dialog")
-                .then(({ open }) => open({ directory: true, multiple: false }))
-                .then((path) => typeof path === "string" && add(path))
-            }
-          >
-            {t("screen.choose")}
-          </button>
-        ) : null}
       </div>
       {problem ? (
         <p className="setting-error" role="alert">
@@ -393,15 +369,11 @@ export function RestSettings({
             ) : null}
             <p className="hint">{tokenWords.hint}</p>
           </div>
-          {(["webhookAllowedHosts", "allowedFolders"] as const).map((key) => (
-            <ListEditor
-              key={key}
-              name={key}
-              saves={saves}
-              stored={api[key] ?? []}
-              onSave={(id, next) => void saves.save(id, next, write(key, next))}
-            />
-          ))}
+          <ListEditor
+            saves={saves}
+            stored={api.webhookAllowedHosts ?? []}
+            onSave={(id, next) => void saves.save(id, next, write("webhookAllowedHosts", next))}
+          />
         </>
       ) : null}
     </>

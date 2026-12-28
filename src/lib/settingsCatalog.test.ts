@@ -31,7 +31,10 @@ const LOCALES = { en, ru, uk };
 
 /** Every label/hint key a visible record names, nested parts included. */
 const textKeys = (e: CatalogEntry) =>
-  [e, ...Object.values(e.parts ?? {})].flatMap((x) => [x.labelKey, x.hintKey]);
+  [e, ...Object.values(e.parts ?? {})]
+    // ADR 0015: the folder list has no control, so no words.
+    .filter((x) => x !== SETTINGS_CATALOG.apiServer.parts!.allowedFolders)
+    .flatMap((x) => [x.labelKey, x.hintKey]);
 
 function text(tree: unknown, key: string | undefined): string {
   let node = tree;

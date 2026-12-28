@@ -227,7 +227,6 @@
     "apiServerPort": { "label": "Porta", "hint": "Número da porta (se estiver ocupada, escolha outra)." },
     "apiServerToken": { "label": "Token de acesso", "hint": "Outros programas o enviam a cada solicitação. Fica guardado neste computador." },
     "apiServerWebhookHosts": { "label": "Endereços para os quais o v2t pode enviar avisos (webhook)", "hint": "Só o nome do host, sem https:// nem porta. Além deste computador (localhost, 127.0.0.1, ::1), o REST não envia nada a endereços que não estejam na lista." },
-    "apiServerAllowedFolders": { "label": "Pastas de onde o REST lê arquivos e onde grava resultados", "hint": "A pasta de resultados é sempre permitida. Adicione outras aqui; as subpastas delas também contam." },
     "visionMode": { "label": "Texto de imagens e documentos", "hint": "Desativado, ou lido pelo Google Gemini." },
     "geminiModel": { "label": "Modelo para imagens", "hint": "Qual modelo do Gemini lê as imagens." },
     "geminiApiKey": { "label": "Chave de API do Google", "hint": "Usada para os resumos do Gemini e as imagens." },
@@ -310,7 +309,6 @@
       "shown_once": "O novo token é mostrado na tela uma vez; copie-o.",
       "old_stopped": "O token antigo não funciona mais; atualize-o em todos os seus scripts.",
       "example_host": "por ex. hooks.example.com",
-      "example_folder": "por ex. D:\\Recordings",
       "inside_network": "{{entry}}: este endereço está dentro da sua rede — as solicitações irão para lá.",
       "docs_later": "A descrição abre quando o REST está ativado.",
       "restart": "Reiniciar o servidor",
@@ -326,7 +324,6 @@
       "remove": "Remover",
       "remove_entry": "Remover {{entry}}",
       "invalid_host": "Digite só o nome ou o endereço de um computador, sem http://, porta nem caminho.",
-      "invalid_folder": "Digite o caminho completo de uma pasta.",
       "invalid_duplicate": "Já está na lista."
     },
     "log": {
@@ -538,6 +535,11 @@
       "cannot_download": "Este modelo não pode mais ser baixado. Escolha outro.",
       "use_recommended": "Usar o recomendado",
       "set_language": "Definir o idioma do vídeo"
-    }
+    },
+    "required_title": "Necessário para obter o texto",
+    "badge": { "required": "Obrigatório", "optional": "Opcional" },
+    "all_set": "Tudo o que é preciso está pronto.",
+    "extra": "Extras (opcional)",
+    "details": "Detalhes"
   }
 }

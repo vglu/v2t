@@ -36,6 +36,22 @@ export const toMb = (bytes: number) => Math.ceil(bytes / (1024 * 1024));
 
 export type Needed = { kind: "component" | "model"; id: string; bytes: number; redownload: boolean };
 
+type Used = Pick<AppSettings, "transcriptionMode" | "whisperModel" | "whisperAcceleration">;
+
+/**
+ * Whether a first text needs this with these settings. whisper-cli only for a transcription on
+ * this computer; its Vulkan build only when chosen. What tells speakers apart is offered on a
+ * record (card 156), never for a first text.
+ */
+export function isRequiredComponent(name: string, settings: Used): boolean {
+  const local = settings.transcriptionMode === "localWhisper";
+  if (name === WHISPER_VULKAN) return local && settings.whisperAcceleration === "vulkan";
+  return name !== SPEAKERS && (name !== WHISPER_CLI || local);
+}
+
+export const isRequiredModel = (id: string, settings: Used): boolean =>
+  settings.transcriptionMode === "localWhisper" && settings.whisperModel === id;
+
 /** What a first text still lacks and can be downloaded: only what these settings use. */
 export function neededDownloads(
   components: ComponentStatus[],
@@ -45,15 +61,8 @@ export function neededDownloads(
   /** While a record is worked on nothing in use is replaced: a damaged model waits. */
   jobRunning = false,
 ): Needed[] {
-  const local = settings.transcriptionMode === "localWhisper";
-  // whisper-cli only for a transcription on this computer; its Vulkan build only when chosen.
-  // What tells speakers apart is offered on a record (card 156), never for a first text.
-  const used = (name: string) =>
-    name === WHISPER_VULKAN
-      ? local && settings.whisperAcceleration === "vulkan"
-      : name !== SPEAKERS && (name !== WHISPER_CLI || local);
   const list: Needed[] = components
-    .filter((c) => used(c.name) && componentState(c, windows) === "missing")
+    .filter((c) => isRequiredComponent(c.name, settings) && componentState(c, windows) === "missing")
     .map((c) => ({ kind: "component", id: c.name, bytes: c.sizeBytes, redownload: false }));
   if (settings.transcriptionMode !== "localWhisper") return list;
   const model = models.find((m) => m.id === settings.whisperModel);

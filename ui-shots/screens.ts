@@ -292,7 +292,7 @@ const rest = (running: boolean): Screen => {
     port: 8788,
     bearerToken: "made-up-token",
     webhookAllowedHosts: ["hooks.example.com"],
-    allowedFolders: ["D:\\Recordings"],
+    allowedFolders: [],
   };
   const info = { ...apiServer, running, baseUrl: "http://127.0.0.1:8788" };
   const block = settingsGroup("apiServer", { apiServer });
@@ -436,7 +436,7 @@ const componentsScreen = (
   open: async (page) => {
     // Card 215: a screen of its own, opened from the left column.
     await openPlace(page, "open-components");
-    await page.getByTestId("component-silero-vad").waitFor();
+    await page.getByTestId("component-silero-vad").waitFor({ state: "attached" });
     await after?.(page);
   },
 });
@@ -470,7 +470,7 @@ const componentScreens: Record<string, Screen> = {
     state: (s) => backend({ ...s, whisperModel: "large-v3-turbo" }, lite),
     open: async (page) => {
       await page.getByTestId("not-ready").first().locator("button").click();
-      await page.getByTestId("component-silero-vad").waitFor();
+      await page.getByTestId("component-silero-vad").waitFor({ state: "attached" });
       await page.locator(".components-needed").waitFor();
     },
   },

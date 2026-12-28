@@ -1,4 +1,4 @@
-//! Card 46, part B: which folders REST may use, the note about a forced WebVTT
+//! Which paths REST takes (ADR 0015); card 46: the note about a forced WebVTT
 //! export, and the webhook secret in the job database.
 //!
 //! The chain is the application's own: settings file → `load_from`, HTTP request
@@ -94,9 +94,8 @@ fn text(path: &Path) -> String {
 }
 
 impl Api {
-    /// `<root>/out` is the results folder; `allowed` are names of folders under
-    /// the root listed in the REST settings.
-    fn new(allowed: &[&str]) -> Self {
+    /// `<root>/out` is the results folder.
+    fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         for name in ["out", "output", "other", "extra"] {
             fs::create_dir_all(dir.path().join(name)).unwrap();
@@ -105,9 +104,7 @@ impl Api {
             output_dir: Some(text(&dir.path().join("out"))),
             ..AppSettings::default()
         };
-        let mut doc = serde_json::to_value(&settings).unwrap();
-        let allowed: Vec<String> = allowed.iter().map(|n| text(&dir.path().join(n))).collect();
-        doc["apiServer"]["allowedFolders"] = json!(allowed);
+        let doc = serde_json::to_value(&settings).unwrap();
         let settings_path = dir.path().join("settings.json");
         fs::write(&settings_path, doc.to_string()).unwrap();
 
@@ -208,279 +205,84 @@ impl Api {
     }
 }
 
-const HINT: &str = "Settings → REST API → Allowed folders";
-
-// ---------- Folders ----------
+// ---------- Paths ----------
+//
+// Owner's decision of 2026-12-28 (ADR 0015): the path a request names is allowed.
+// The token is what guards the server.
 
 #[tokio::test]
-async fn an_input_file_outside_the_results_folder_is_refused_and_says_what_to_add() {
-    let api = Api::new(&[]);
-    let outside = api.file("other/talk.mp3");
-    let folder = api.path("other");
-    for kind in ["file", "auto"] {
-        api.refused(
-            json!({ "source": outside, "sourceKind": kind }),
-            &["source", &format!("Add \"{folder}\""), HINT],
-        )
-        .await;
+async fn a_file_anywhere_on_the_computer_is_accepted() {
+    let api = Api::new();
+    for source in [api.file("other/talk.mp3"), api.file("out/talk.mp3")] {
+        for kind in ["file", "auto", "url"] {
+            api.accepted(json!({ "source": source, "sourceKind": kind }))
+                .await;
+        }
     }
-    assert!(api.host.runs.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
-async fn a_file_inside_the_results_folder_works_as_before() {
-    let api = Api::new(&[]);
-    for source in [api.file("out/talk.mp3"), api.file("out/sub/deeper/talk.mp3")] {
-        let reply = api.accepted(json!({ "source": source })).await;
-        api.done(reply["jobId"].as_str().unwrap()).await;
-        assert!(api.host.runs.lock().unwrap().contains(&source));
-    }
-    // A missing file inside is still the pipeline's business, not a 400.
-    api.accepted(json!({ "source": api.path("out/missing.mp3") }))
-        .await;
-}
-
-#[tokio::test]
-async fn an_output_dir_outside_is_refused_and_inside_is_accepted() {
-    let api = Api::new(&[]);
-    let source = "https://example.invalid/a.mp3";
-    let outside = api.path("other/results");
-    api.refused(
-        json!({ "source": source, "options": { "outputDir": outside } }),
-        &["options.outputDir", &format!("Add \"{outside}\""), HINT],
-    )
-    .await;
-    api.refused(
-        json!({ "source": source, "options": { "outputDir": api.path("") } }),
-        &["options.outputDir"],
-    )
-    .await;
-    for inside in [api.path("out"), api.path("out/new/not-yet-there")] {
-        api.accepted(json!({ "source": source, "options": { "outputDir": inside } }))
+async fn any_output_dir_is_accepted() {
+    let api = Api::new();
+    for dir in [api.path("other/results"), api.path("output"), api.path("out")] {
+        api.accepted(json!({ "source": "https://example.invalid/a",
+            "options": { "outputDir": dir } }))
             .await;
     }
 }
 
 #[tokio::test]
-async fn a_listed_folder_is_allowed_for_both_besides_the_results_folder() {
-    let api = Api::new(&["extra"]);
-    api.accepted(json!({ "source": api.file("extra/a.mp3"),
-        "options": { "outputDir": api.path("extra/results") } }))
-        .await;
-    api.accepted(json!({ "source": api.file("out/b.mp3") })).await;
-    api.refused(json!({ "source": api.file("other/c.mp3") }), &[HINT])
-        .await;
-}
-
-#[tokio::test]
-async fn parent_segments_and_look_alike_prefixes_do_not_pass() {
-    let api = Api::new(&[]);
-    api.file("other/secret.mp3");
-    api.file("output/secret.mp3");
+async fn a_path_that_is_not_plain_is_refused() {
+    let api = Api::new();
     let sep = std::path::MAIN_SEPARATOR;
-    let climbing = format!("{}{sep}..{sep}other{sep}secret.mp3", api.path("out"));
-    for source in [climbing.clone(), api.path("output/secret.mp3")] {
-        api.refused(json!({ "source": source }), &["source"]).await;
-    }
-    for dir in [
-        format!("{}{sep}..{sep}other", api.path("out")),
-        api.path("output"),
-    ] {
-        api.refused(
-            json!({ "source": "https://example.invalid/a", "options": { "outputDir": dir } }),
-            &["options.outputDir"],
-        )
+    let climbing = format!("{}{sep}..{sep}other{sep}talk.mp3", api.path("out"));
+    api.refused(json!({ "source": climbing }), &["source", "plain path"])
         .await;
-    }
-}
-
-#[tokio::test]
-async fn a_relative_path_is_judged_where_it_would_be_opened() {
-    let api = Api::new(&[]);
-    api.refused(json!({ "source": "talk.mp3" }), &["source", HINT])
-        .await;
-}
-
-/// The same file asked for as a link (`url`) is still read from disk by the
-/// document and image path; a `file` source that looks like a link is opened as
-/// a path.
-#[tokio::test]
-async fn the_source_kind_does_not_open_a_way_around() {
-    let api = Api::new(&[]);
-    let document = api.file("other/secret.pdf");
     api.refused(
-        json!({ "source": document, "sourceKind": "url" }),
-        &["source", HINT],
+        json!({ "source": "https://example.invalid/a", "options": { "outputDir": "a/../b" } }),
+        &["options.outputDir", "plain path"],
     )
     .await;
     for source in [
         "https://../../secret.pdf".to_string(),
-        "https://x/..\\..\\secret.docx".to_string(),
         format!("file:///{}", api.path("other/secret.mp3").replace('\\', "/")),
     ] {
-        for kind in ["file", "url", "auto"] {
-            if kind != "file" && source.ends_with(".mp3") {
-                continue;
-            }
-            api.refused(json!({ "source": source, "sourceKind": kind }), &["source"])
-                .await;
-        }
+        api.refused(json!({ "source": source, "sourceKind": "file" }), &["source"])
+            .await;
     }
-    // Ordinary links are not paths.
-    api.accepted(json!({ "source": "https://example.invalid/page.pdf?x=1" }))
-        .await;
-    api.accepted(json!({ "source": "https://example.invalid/a", "sourceKind": "file" }))
-        .await;
-}
-
-#[cfg(windows)]
-fn link_folder(link: &str, target: &str) {
-    // A junction needs no special rights, unlike a symbolic link.
-    let status = std::process::Command::new("cmd")
-        .args(["/C", "mklink", "/J", link, target])
-        .stdout(std::process::Stdio::null())
-        .status()
-        .unwrap();
-    assert!(status.success(), "mklink /J {link} {target}");
-}
-
-#[cfg(unix)]
-fn link_folder(link: &str, target: &str) {
-    std::os::unix::fs::symlink(target, link).unwrap();
-}
-
-#[tokio::test]
-async fn a_link_inside_an_allowed_folder_does_not_lead_out() {
-    let api = Api::new(&[]);
-    api.file("other/secret.mp3");
-    link_folder(&api.path("out/door"), &api.path("other"));
-    api.refused(
-        json!({ "source": api.path("out/door/secret.mp3") }),
-        &["source", HINT],
-    )
-    .await;
-    for dir in [api.path("out/door"), api.path("out/door/new")] {
-        api.refused(
-            json!({ "source": "https://example.invalid/a", "options": { "outputDir": dir } }),
-            &["options.outputDir"],
-        )
-        .await;
-    }
-    // A link whose target is gone would still be followed when written to.
-    link_folder(&api.path("out/dangling"), &api.path("extra"));
-    fs::remove_dir(api.path("extra")).unwrap();
-    api.refused(
-        json!({ "source": "https://example.invalid/a",
-            "options": { "outputDir": api.path("out/dangling/new") } }),
-        &["options.outputDir"],
-    )
-    .await;
-}
-
-#[tokio::test]
-async fn a_link_that_stays_inside_or_a_linked_allowed_folder_works() {
-    let api = Api::new(&["extra/alias"]);
-    api.file("out/real/talk.mp3");
-    link_folder(&api.path("out/shortcut"), &api.path("out/real"));
-    api.accepted(json!({ "source": api.path("out/shortcut/talk.mp3") }))
-        .await;
-
-    api.file("other/talk.mp3");
-    link_folder(&api.path("extra/alias"), &api.path("other"));
-    for source in [api.path("extra/alias/talk.mp3"), api.path("other/talk.mp3")] {
-        api.accepted(json!({ "source": source })).await;
-    }
+    assert!(api.host.runs.lock().unwrap().is_empty());
 }
 
 #[cfg(windows)]
 #[tokio::test]
-async fn windows_spellings_of_a_path() {
-    let api = Api::new(&[]);
-    let inside = api.file("out/talk.mp3");
-    let outside = api.file("other/talk.mp3");
+async fn windows_device_paths_and_streams_are_refused() {
+    let api = Api::new();
+    let file = api.file("out/talk.mp3");
     for source in [
-        inside.to_uppercase(),
-        inside.replace('\\', "/"),
-        format!("\\\\?\\{inside}"),
-    ] {
-        api.accepted(json!({ "source": source })).await;
-    }
-    for source in [
-        format!("\\\\?\\{outside}"),
-        format!("\\\\.\\{inside}"),
-        format!("\\\\?\\GLOBALROOT\\{inside}"),
-        "\\\\v2t-test.invalid\\share\\talk.mp3".to_string(),
-        "//v2t-test.invalid/share/talk.mp3".to_string(),
-        "\\\\?\\UNC\\v2t-test.invalid\\share\\talk.mp3".to_string(),
-        format!("{inside}:stream"),
-        format!("{}\\.. \\other\\talk.mp3", api.path("out")),
-        format!("{}\\talk.mp3.", api.path("out")),
+        format!("\\\\.\\{file}"),
+        format!("\\\\?\\GLOBALROOT\\{file}"),
+        format!("{file}:stream"),
     ] {
         api.refused(json!({ "source": source }), &["source"]).await;
     }
-    api.refused(
-        json!({ "source": "https://example.invalid/a",
-            "options": { "outputDir": "\\\\v2t-test.invalid\\share" } }),
-        &["options.outputDir"],
-    )
-    .await;
-}
-
-/// What yt-dlp would do with a path given as a link is its business; REST does
-/// not hand it one from outside.
-#[tokio::test]
-async fn a_path_given_as_a_link_is_checked_like_a_path() {
-    let api = Api::new(&[]);
-    let mut sources = vec![api.file("other/secret.mp4")];
-    if cfg!(windows) {
-        sources.push("\\\\v2t-test.invalid\\share\\secret.mp4".to_string());
-    }
-    for source in sources {
-        api.refused(json!({ "source": source, "sourceKind": "url" }), &["source"])
-            .await;
-    }
-    // Links without a scheme stay links.
-    api.accepted(json!({ "source": "youtu.be/abc", "sourceKind": "url" }))
+    // A share on another computer is a path like any other.
+    api.accepted(json!({ "source": "\\\\v2t-test.invalid\\share\\talk.mp3" }))
         .await;
 }
 
-/// NTFS keeps `Kits` and the Kelvin-sign `Kits` apart; Unicode lowercasing does
-/// not.
-#[cfg(windows)]
 #[tokio::test]
-async fn a_look_alike_folder_name_is_another_folder() {
-    let api = Api::new(&["extra/Kits"]);
-    api.file("extra/Kits/a.mp3");
-    api.accepted(json!({ "source": api.path("extra/kits/a.mp3") }))
-        .await;
-    let look_alike = api.file("extra/\u{212A}its/secret.mp3");
-    api.refused(json!({ "source": look_alike }), &[HINT]).await;
-}
-
-#[tokio::test]
-async fn a_relative_path_is_not_offered_as_a_folder_to_add() {
-    let api = Api::new(&[]);
-    let (status, reply) = api.submit(json!({ "source": "talk.mp3" })).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{reply}");
-    let message = reply["error"].as_str().unwrap();
-    assert!(!message.contains("Add \"talk.mp3\""), "{message}");
-    assert!(message.contains("full path"), "{message}");
-}
-
-#[tokio::test]
-async fn one_forbidden_item_refuses_the_whole_batch() {
-    let api = Api::new(&[]);
+async fn one_bad_item_refuses_the_whole_batch() {
+    let api = Api::new();
     let (status, reply) = api
         .post(
             "/v1/batches",
             json!({ "items": [
                 { "source": api.file("out/a.mp3") },
-                { "source": api.file("other/b.mp3") },
+                { "source": "../b.mp3" },
             ] }),
         )
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{reply}");
-    assert!(reply["error"].as_str().unwrap().contains(HINT), "{reply}");
     assert!(api.host.runs.lock().unwrap().is_empty());
 }
 
@@ -508,7 +310,7 @@ fn the_folder_list_survives_load_and_save_and_old_settings_are_read() {
 
 #[tokio::test]
 async fn the_answer_says_that_speaker_labels_turned_webvtt_on() {
-    let api = Api::new(&[]);
+    let api = Api::new();
     let source = "https://example.invalid/held";
     let reply = api
         .accepted(json!({ "source": source,
@@ -547,7 +349,7 @@ async fn the_answer_says_that_speaker_labels_turned_webvtt_on() {
 
 #[tokio::test]
 async fn a_done_job_lists_its_files_also_after_a_restart_and_the_text_is_unchanged() {
-    let api = Api::new(&[]);
+    let api = Api::new();
     let db = api.dir.path().join("api.db");
     api.registry.init_db(&db).unwrap();
     let reply = api
@@ -597,7 +399,7 @@ fn holds(bytes: &[u8], needle: &str) -> bool {
 
 #[tokio::test]
 async fn the_webhook_secret_is_never_written_to_the_database() {
-    let api = Api::new(&[]);
+    let api = Api::new();
     let db = api.dir.path().join("api.db");
     api.registry.init_db(&db).unwrap();
     let reply = api

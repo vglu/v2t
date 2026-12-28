@@ -227,7 +227,6 @@
     "apiServerPort": { "label": "Port", "hint": "Numer portu (jeśli jest zajęty, wybierz inny)." },
     "apiServerToken": { "label": "Token dostępu", "hint": "Inne programy wysyłają go z każdym zapytaniem. Jest przechowywany na tym komputerze." },
     "apiServerWebhookHosts": { "label": "Adresy, na które v2t może wysyłać powiadomienia (webhook)", "hint": "Tylko nazwa hosta, bez https:// i portu. Poza tym komputerem (localhost, 127.0.0.1, ::1) REST nic nie wysyła na adresy spoza listy." },
-    "apiServerAllowedFolders": { "label": "Foldery, z których REST czyta pliki i do których zapisuje wyniki", "hint": "Folder wyników jest zawsze dozwolony. Dodaj tu inne; ich podfoldery też się liczą." },
     "visionMode": { "label": "Tekst z obrazów i dokumentów", "hint": "Wyłączone albo odczyt przez Google Gemini." },
     "geminiModel": { "label": "Model dla obrazów", "hint": "Który model Gemini czyta obrazy." },
     "geminiApiKey": { "label": "Klucz API Google", "hint": "Używany do podsumowań Gemini i obrazów." },
@@ -310,7 +309,6 @@
       "shown_once": "Nowy token jest pokazywany na ekranie raz; skopiuj go.",
       "old_stopped": "Stary token już nie działa; zaktualizuj go we wszystkich swoich skryptach.",
       "example_host": "np. hooks.example.com",
-      "example_folder": "np. D:\\Recordings",
       "inside_network": "{{entry}}: ten adres jest w Twojej sieci — zapytania pójdą tam.",
       "docs_later": "Opis otwiera się, gdy REST jest włączone.",
       "restart": "Uruchom serwer ponownie",
@@ -326,7 +324,6 @@
       "remove": "Usuń",
       "remove_entry": "Usuń {{entry}}",
       "invalid_host": "Wpisz tylko nazwę komputera lub adres, bez http://, portu i ścieżki.",
-      "invalid_folder": "Wpisz pełną ścieżkę folderu.",
       "invalid_duplicate": "Już jest na liście."
     },
     "log": {
@@ -538,6 +535,11 @@
       "cannot_download": "Tego modelu nie można już pobrać. Wybierz inny.",
       "use_recommended": "Użyj zalecanego",
       "set_language": "Ustaw język filmu"
-    }
+    },
+    "required_title": "Potrzebne, aby uzyskać tekst",
+    "badge": { "required": "Wymagane", "optional": "Opcjonalne" },
+    "all_set": "Wszystko, co potrzebne, jest na miejscu.",
+    "extra": "Dodatkowe (opcjonalne)",
+    "details": "Szczegóły"
   }
 }

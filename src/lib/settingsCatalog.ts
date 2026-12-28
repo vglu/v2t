@@ -206,11 +206,8 @@ const drafts: Record<keyof AppSettings, Draft> = {
         control: "text",
         visible: restEnabled,
       },
-      allowedFolders: {
-        ...texted("apiServerAllowedFolders"),
-        control: "text",
-        visible: restEnabled,
-      },
+      // ADR 0015: no longer read; a saved value stays in the file.
+      allowedFolders: { control: "text", visible: never },
     },
   },
   visionMode: advanced("visionMode", "images", "select"),

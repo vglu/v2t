@@ -362,7 +362,6 @@ describe("REST: saved one field at a time", () => {
       "apiServerPort",
       "apiServerToken",
       "apiServerWebhookHosts",
-      "apiServerAllowedFolders",
     ]) {
       expect(setting("apiServer")).toHaveTextContent(catalog[id].label);
       expect(setting("apiServer")).toHaveTextContent(catalog[id].hint);
@@ -372,7 +371,6 @@ describe("REST: saved one field at a time", () => {
 
 describe.each([
   ["webhookAllowedHosts", "hooks.example.com", "n8n.local", "http://n8n.local:5678/x"],
-  ["allowedFolders", "D:\\media", "E:\\in", "media\\in"],
 ] as const)("the list %s", (key, first, good, bad) => {
   it("adds an entry and writes only the list", async () => {
     await openAdvanced(server());
@@ -429,17 +427,13 @@ describe("the words for a person", () => {
       "Адреса, куда v2t может отправлять уведомления (webhook)",
     );
     expect(ru.catalog.apiServerPort.hint).toBe("Номер порта (если занят — выберите другой).");
-    expect(ru.catalog.apiServerAllowedFolders.label).toBe(
-      "Из каких папок REST читает файлы и куда пишет результат",
-    );
   });
 });
 
-describe("the list of folders", () => {
-  it("takes one from the dialog", async () => {
+describe("the folders of REST", () => {
+  it("has no list: a request names its own paths", async () => {
     await openAdvanced(server());
-    await click(list("allowedFolders").getByRole("button", { name: /Choose/ }));
-    expect(saved[0].apiServer.allowedFolders).toEqual(["D:\\media", "C:\\Picked"]);
+    expect(screen.queryByTestId("list-apiServer.allowedFolders")).toBeNull();
   });
 });
 

@@ -1,6 +1,12 @@
-**v2t @VERSION@** — video, audio and links to text. Draft: checked by the owner before it is published.
+**v2t @VERSION@** — video, audio and links to text.
 
-> **Test version (beta / pre-release).** Version 3.0 comes out first as a beta. Mark this release as a **pre-release** on GitHub before publishing. Installers of this version were **not started on a clean computer** by the author, macOS was **never checked**, and several things below are not verified. Please report what you find. The final 3.0.0 follows after a live shake-down.
+> **Test version (beta / pre-release).** Version 3.0 comes out first as a beta. Installers of this version were **not started on a clean computer** by the author, macOS was **never checked**, and several things below are not verified. Please report what you find. A release without this label follows after a live shake-down.
+
+### New in 3.0.1
+
+- **Components:** what is required to get text stands on top; everything else is in the closed "Extra (optional)", and paths, updates and going back are under "Details".
+- **REST API:** a request may name any file and any results folder; the list of allowed folders is gone. The token is now the only guard: keep it as a password.
+- **Fixed:** the "⋯" menu of a record in the list, and the header of Settings and Components in a wide window.
 
 ### What to download
 
@@ -35,7 +41,7 @@ video, record size and deleting. Not checked: the finished window on real record
 speaker on a real recording (the guard values are not tuned), a real Groq request, macOS, a video
 card (CUDA, Vulkan), screen readers. The German, Spanish, French, Polish and Portuguese texts are
 machine-translated, not checked by native speakers. The mode "Inside the app" is still here in the
-beta (short clips; it can crash on large models) and is to be removed before 3.0.0. Updating the
+beta (short clips; it can crash on large models) and is to be removed before the release without the label. Updating the
 program from inside the app is not built: install a new version by hand.
 
 ### If the window does not open (WebView2)

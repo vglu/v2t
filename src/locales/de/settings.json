@@ -227,7 +227,6 @@
     "apiServerPort": { "label": "Port", "hint": "Portnummer (ist sie belegt, wählen Sie eine andere)." },
     "apiServerToken": { "label": "Zugriffstoken", "hint": "Andere Programme senden es mit jeder Anfrage. Es wird auf diesem Computer aufbewahrt." },
     "apiServerWebhookHosts": { "label": "Adressen, an die v2t Benachrichtigungen senden darf (Webhook)", "hint": "Nur der Rechnername, ohne https:// und Port. Außer an diesen Computer (localhost, 127.0.0.1, ::1) sendet REST nichts an Adressen, die nicht aufgeführt sind." },
-    "apiServerAllowedFolders": { "label": "Ordner, aus denen REST Dateien liest und in die es Ergebnisse schreibt", "hint": "Der Ergebnisordner ist immer erlaubt. Fügen Sie hier weitere hinzu; ihre Unterordner zählen mit." },
     "visionMode": { "label": "Text aus Bildern und Dokumenten", "hint": "Aus, oder von Google Gemini gelesen." },
     "geminiModel": { "label": "Modell für Bilder", "hint": "Welches Gemini-Modell die Bilder liest." },
     "geminiApiKey": { "label": "Google-API-Schlüssel", "hint": "Wird für Gemini-Zusammenfassungen und Bilder verwendet." },
@@ -310,7 +309,6 @@
       "shown_once": "Das neue Token wird einmal auf dem Bildschirm gezeigt; kopieren Sie es.",
       "old_stopped": "Das alte Token funktioniert nicht mehr; aktualisieren Sie es in allen Ihren Skripten.",
       "example_host": "z. B. hooks.example.com",
-      "example_folder": "z. B. D:\\Recordings",
       "inside_network": "{{entry}}: Diese Adresse liegt in Ihrem Netz — Anfragen gehen dorthin.",
       "docs_later": "Die Beschreibung öffnet sich, wenn REST an ist.",
       "restart": "Server neu starten",
@@ -326,7 +324,6 @@
       "remove": "Entfernen",
       "remove_entry": "{{entry}} entfernen",
       "invalid_host": "Geben Sie nur einen Rechnernamen oder eine Adresse ein, ohne http://, Port oder Pfad.",
-      "invalid_folder": "Geben Sie den vollständigen Pfad eines Ordners ein.",
       "invalid_duplicate": "Es steht schon in der Liste."
     },
     "log": {
@@ -538,6 +535,11 @@
       "cannot_download": "Dieses Modell kann nicht mehr heruntergeladen werden. Wählen Sie ein anderes.",
       "use_recommended": "Das empfohlene verwenden",
       "set_language": "Videosprache festlegen"
-    }
+    },
+    "required_title": "Nötig, um Text zu erhalten",
+    "badge": { "required": "Erforderlich", "optional": "Optional" },
+    "all_set": "Alles Nötige ist vorhanden.",
+    "extra": "Zusätzlich (optional)",
+    "details": "Details"
   }
 }

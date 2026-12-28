@@ -1,119 +1,51 @@
-//! Which local paths a REST request may name (card 46, part B).
+//! Local paths: which of them a REST request may name, and the helpers that
+//! compare paths.
 //!
-//! Allowed: the results folder from Settings plus `apiServer.allowedFolders`.
-//! A path is judged by where it really leads: links and junctions are resolved,
-//! and folders are compared segment by segment, never as string prefixes. What
-//! cannot be judged is refused: `..`, device paths, alternate data streams,
-//! links without a target. A network path that is not listed is refused before
-//! it is touched, so a request cannot make this computer sign in to a server.
+//! A REST request may name any file and any results folder (ADR 0015): the
+//! server listens on 127.0.0.1 only and asks for the token. Refused is only a
+//! path that is not a plain one: `..`, device paths, alternate data streams.
+//! A relative path is read from the working folder of the app.
 
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use crate::pipeline;
-use crate::settings::AppSettings;
 
-const WHERE: &str = "Settings → REST API → Allowed folders";
+/// `options.outputDir` of a request.
+pub(crate) fn check_output_dir(dir: &str) -> Result<(), String> {
+    require_plain("options.outputDir", dir)
+}
 
-/// The folders of one request, from the settings as they were saved.
-pub(crate) struct AllowedFolders(Vec<PathBuf>);
-
-impl AllowedFolders {
-    /// Listed entries must be absolute; others are ignored.
-    pub(crate) fn from_settings(settings: &AppSettings) -> Self {
-        let results = settings
-            .output_dir
-            .as_deref()
-            .map(str::trim)
-            .filter(|d| !d.is_empty())
-            .and_then(|d| std::path::absolute(d).ok())
-            .and_then(|d| d.to_str().map(str::to_string));
-        let listed = settings
-            .api_server
-            .allowed_folders
-            .iter()
-            .map(|f| f.trim().to_string())
-            .filter(|f| Path::new(f).is_absolute());
-        Self(
-            results
-                .into_iter()
-                .chain(listed)
-                .filter_map(|f| plain_path(&f).ok())
-                .collect(),
-        )
+/// The `source` of a job. Links are not paths; everything the pipeline would
+/// open as a file is checked.
+pub(crate) fn check_source(source: &str, source_kind: &str) -> Result<(), String> {
+    // Documents and images are read from disk whatever the kind says.
+    let read_as_file = source_kind == "file" || crate::vision::has_vision_extension(source);
+    if source
+        .get(..5)
+        .is_some_and(|p| p.eq_ignore_ascii_case("file:"))
+    {
+        return Err("source is not accepted: pass a local file as a path, not as a file: URL".into());
     }
-
-    /// `Ok` when `path` leads into one of the folders.
-    fn contains(&self, path: &str) -> Result<bool, &'static str> {
-        let path = plain_path(path)?;
-        // As it would be opened: relative to the working folder of the app.
-        let path = std::path::absolute(&path).map_err(|_| "it is not a usable path")?;
-        // Judge a network path by its spelling first: resolving it connects.
-        if is_network(&path) && !self.0.iter().any(|folder| is_inside(&path, folder)) {
-            return Ok(false);
-        }
-        let real = resolve(&path)?;
-        Ok(self.0.iter().any(|folder| {
-            resolve(folder).is_ok_and(|folder| is_inside(&real, &folder))
-        }))
+    if pipeline::is_http_url(source) || is_link(source) {
+        // "https://../../x" is also a relative path that climbs out.
+        return if read_as_file && has_dot_segment(source) {
+            Err("source is not accepted: it would be opened as a path with \"..\" in it".into())
+        } else {
+            Ok(())
+        };
     }
-
-    /// `options.outputDir` of a request.
-    pub(crate) fn check_output_dir(&self, dir: &str) -> Result<(), String> {
-        self.require("options.outputDir", dir, dir)
+    if !read_as_file && !looks_like_path(source) {
+        return Ok(());
     }
+    require_plain("source", source)
+}
 
-    /// The `source` of a job. Links are not paths; everything the pipeline would
-    /// open as a file is checked.
-    pub(crate) fn check_source(&self, source: &str, source_kind: &str) -> Result<(), String> {
-        // Documents and images are read from disk whatever the kind says.
-        let read_as_file = source_kind == "file" || crate::vision::has_vision_extension(source);
-        if source
-            .get(..5)
-            .is_some_and(|p| p.eq_ignore_ascii_case("file:"))
-        {
-            return Err("source is not accepted: pass a local file as a path, not as a file: URL".into());
-        }
-        if pipeline::is_http_url(source) || is_link(source) {
-            // "https://../../x" is also a relative path that climbs out.
-            return if read_as_file && has_dot_segment(source) {
-                Err("source is not accepted: it would be opened as a path with \"..\" in it".into())
-            } else {
-                Ok(())
-            };
-        }
-        // A path given as `url` would reach yt-dlp: judge it all the same.
-        if !read_as_file && !looks_like_path(source) {
-            return Ok(());
-        }
-        if !Path::new(source).is_absolute() && !matches!(self.contains(source), Ok(true)) {
-            return Err(format!(
-                "source \"{source}\" is not accepted: pass the full path of a file inside the \
-                 results folder or a folder listed in {WHERE}"
-            ));
-        }
-        let folder = Path::new(source)
-            .parent()
-            .and_then(Path::to_str)
-            .filter(|p| !p.is_empty())
-            .unwrap_or(source);
-        self.require("source", source, folder)
-    }
-
-    fn require(&self, field: &str, path: &str, folder_to_add: &str) -> Result<(), String> {
-        match self.contains(path) {
-            Ok(true) => Ok(()),
-            Ok(false) => Err(format!(
-                "{field} \"{path}\" is not inside a folder REST may use. Add \"{folder_to_add}\" \
-                 to {WHERE} (the results folder from Settings is always allowed)"
-            )),
-            Err(why) => Err(format!(
-                "{field} \"{path}\" is not accepted: {why}. Pass a plain full path inside the \
-                 results folder or a folder listed in {WHERE}"
-            )),
-        }
-    }
+fn require_plain(field: &str, path: &str) -> Result<(), String> {
+    plain_path(path)
+        .map(|_| ())
+        .map_err(|why| format!("{field} \"{path}\" is not accepted: {why}. Pass a plain path"))
 }
 
 /// `scheme://…`. A drive letter is one character, so it is not a scheme.

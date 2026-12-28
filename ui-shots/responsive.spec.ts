@@ -526,3 +526,51 @@ for (const item of pseudoCases) {
     expect(problems, problems.join("\n")).toEqual([]);
   });
 }
+
+/**
+ * The "⋯" of a feed row lies on its row, and its list lies over the rows below it. Sideways
+ * checks above see neither: the button once fell under its row and the list under the next one.
+ */
+for (const size of [{ width: 375, height: 800 }, { width: 806, height: 600 }, { width: 1280, height: 800 }]) {
+  test(`feed row menu--${size.width}`, async ({ page }) => {
+    await page.setViewportSize(size);
+    await installTauriMock(page, screens["feed"].state(baseSettings({ uiLanguage: "en" })));
+    await page.goto("/");
+    await screens["feed"].open?.(page);
+
+    const item = page.locator('[data-record="f-today"]');
+    const row = item.locator("xpath=..");
+    await item.hover();
+    const rowBox = (await row.boundingBox())!;
+    const itemBox = (await item.boundingBox())!;
+    expect(rowBox.height, "the row is as high as its record, nothing is under it").toBeLessThanOrEqual(itemBox.height + 1);
+
+    await row.locator(".feed-row-menu > button").click();
+    const entries = row.locator(".result-menu-list button");
+    await expect(entries).toHaveCount(2);
+    for (const entry of await entries.all()) {
+      await entry.scrollIntoViewIfNeeded();
+      const onTop = await entry.evaluate((el) => {
+        const box = el.getBoundingClientRect();
+        // Three points across the entry: a neighbour's text may cover only a part of it.
+        return [0.15, 0.5, 0.85].every((x) =>
+          el.contains(document.elementFromPoint(box.left + box.width * x, box.top + box.height / 2)),
+        );
+      });
+      expect(onTop, "no other row is drawn over the menu").toBe(true);
+    }
+  });
+}
+
+/** In a wide window the list stands under its head, not to the left of it. */
+for (const name of ["components-ready", "settings-group-result"].filter((n) => n in screens)) {
+  test(`head over its list--${name}`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 750 });
+    await installTauriMock(page, screens[name].state(baseSettings({ uiLanguage: "en" })));
+    await page.goto("/");
+    await screens[name].open?.(page);
+    const head = (await page.locator(".settings-head").boundingBox())!;
+    const block = (await page.locator(".settings-screen .settings-group").first().boundingBox())!;
+    expect(Math.abs(head.x - block.x)).toBeLessThanOrEqual(1);
+  });
+}

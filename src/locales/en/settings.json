@@ -227,7 +227,6 @@
     "apiServerPort": { "label": "Port", "hint": "Port number (if it is taken, choose another)." },
     "apiServerToken": { "label": "Access token", "hint": "Other programs send it with every request. It is kept on this computer." },
     "apiServerWebhookHosts": { "label": "Addresses v2t may send notifications to (webhook)", "hint": "Only the host name, without https:// and port. Besides this computer (localhost, 127.0.0.1, ::1), REST sends nothing to addresses that are not listed." },
-    "apiServerAllowedFolders": { "label": "Folders REST reads files from and writes results to", "hint": "The results folder is always allowed. Add others here; their subfolders count too." },
     "visionMode": { "label": "Text from images and documents", "hint": "Off, or read by Google Gemini." },
     "geminiModel": { "label": "Model for images", "hint": "Which Gemini model reads images." },
     "geminiApiKey": { "label": "Google API key", "hint": "Used for Gemini summaries and images." },
@@ -310,7 +309,6 @@
       "shown_once": "The new token is shown on screen once; copy it.",
       "old_stopped": "The old token no longer works; update it in all your scripts.",
       "example_host": "e.g. hooks.example.com",
-      "example_folder": "e.g. D:\\Recordings",
       "inside_network": "{{entry}}: this address is inside your network — requests will go there.",
       "docs_later": "The description opens when REST is on.",
       "restart": "Restart server",
@@ -326,7 +324,6 @@
       "remove": "Remove",
       "remove_entry": "Remove {{entry}}",
       "invalid_host": "Enter only a computer name or address, without http://, port or path.",
-      "invalid_folder": "Enter the full path of a folder.",
       "invalid_duplicate": "It is already in the list."
     },
     "log": {
@@ -538,6 +535,11 @@
       "cannot_download": "This model can no longer be downloaded. Choose another one.",
       "use_recommended": "Use the recommended one",
       "set_language": "Set the video language"
-    }
+    },
+    "required_title": "Needed to get text",
+    "badge": { "required": "Required", "optional": "Optional" },
+    "all_set": "Everything needed is in place.",
+    "extra": "Extra (optional)",
+    "details": "Details"
   }
 }

@@ -227,7 +227,6 @@
     "apiServerPort": { "label": "Puerto", "hint": "Número de puerto (si está ocupado, elige otro)." },
     "apiServerToken": { "label": "Token de acceso", "hint": "Otros programas lo envían con cada petición. Se guarda en este ordenador." },
     "apiServerWebhookHosts": { "label": "Direcciones a las que v2t puede enviar avisos (webhook)", "hint": "Solo el nombre del equipo, sin https:// ni puerto. Además de este ordenador (localhost, 127.0.0.1, ::1), REST no envía nada a direcciones que no estén en la lista." },
-    "apiServerAllowedFolders": { "label": "Carpetas de las que REST lee archivos y en las que escribe resultados", "hint": "La carpeta de resultados siempre está permitida. Añade aquí otras; sus subcarpetas también cuentan." },
     "visionMode": { "label": "Texto de imágenes y documentos", "hint": "Desactivado, o leído por Google Gemini." },
     "geminiModel": { "label": "Modelo para imágenes", "hint": "Qué modelo de Gemini lee las imágenes." },
     "geminiApiKey": { "label": "Clave de API de Google", "hint": "Se usa para los resúmenes de Gemini y las imágenes." },
@@ -310,7 +309,6 @@
       "shown_once": "El token nuevo se muestra una vez en la pantalla; cópialo.",
       "old_stopped": "El token antiguo ya no funciona; actualízalo en todos tus scripts.",
       "example_host": "p. ej. hooks.example.com",
-      "example_folder": "p. ej. D:\\Recordings",
       "inside_network": "{{entry}}: esta dirección está dentro de tu red; las peticiones irán allí.",
       "docs_later": "La descripción se abre cuando REST está activado.",
       "restart": "Reiniciar el servidor",
@@ -326,7 +324,6 @@
       "remove": "Quitar",
       "remove_entry": "Quitar {{entry}}",
       "invalid_host": "Escribe solo el nombre o la dirección de un equipo, sin http://, puerto ni ruta.",
-      "invalid_folder": "Escribe la ruta completa de una carpeta.",
       "invalid_duplicate": "Ya está en la lista."
     },
     "log": {
@@ -538,6 +535,11 @@
       "cannot_download": "Este modelo ya no se puede descargar. Elige otro.",
       "use_recommended": "Usar el recomendado",
       "set_language": "Indicar el idioma del vídeo"
-    }
+    },
+    "required_title": "Necesario para obtener el texto",
+    "badge": { "required": "Obligatorio", "optional": "Opcional" },
+    "all_set": "Todo lo necesario está listo.",
+    "extra": "Extras (opcional)",
+    "details": "Detalles"
   }
 }

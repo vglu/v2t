@@ -47,7 +47,7 @@ const API_MAX_BATCH_SIZE: usize = 1000;
 
 use tauri::Manager;
 
-use crate::api_folders::AllowedFolders;
+use crate::api_folders::{check_output_dir, check_source};
 use crate::api_job_registry::{
     ApiBatchSnapshot, ApiJob, ApiJobCallback, ApiJobEvent, ApiJobProgress, ApiJobReason,
     ApiJobRegistry, ApiJobSink, ApiJobStatus, ApiResultFile,
@@ -673,8 +673,6 @@ fn prepare_job(
         Some(&req.options),
     );
 
-    // Before the request changes `output_dir`: the saved one is always allowed.
-    let folders = AllowedFolders::from_settings(&effective);
     let mut requested_dir = None;
     let mut note = None;
 
@@ -729,12 +727,9 @@ fn prepare_job(
 
     // Before the job is registered, like the callback check below.
     if let Some(dir) = &requested_dir {
-        folders
-            .check_output_dir(dir)
-            .map_err(|e| error_response(StatusCode::BAD_REQUEST, e))?;
+        check_output_dir(dir).map_err(|e| error_response(StatusCode::BAD_REQUEST, e))?;
     }
-    folders
-        .check_source(&source, &source_kind)
+    check_source(&source, &source_kind)
         .map_err(|e| error_response(StatusCode::BAD_REQUEST, e))?;
 
     let callback = req

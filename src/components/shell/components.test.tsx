@@ -801,7 +801,10 @@ describe("operations that run together", () => {
     expect(document.activeElement).toBe(button("ffmpeg", "cancel"));
     world.components = [component("ffmpeg")];
     await finish("components_update:ffmpeg");
-    expect(document.activeElement).toBe(button("ffmpeg", "check"));
+    // The row's own buttons are in the closed "Details" now: the focus lands on its summary.
+    expect(document.activeElement).toBe(
+      within(screen.getByTestId("component-ffmpeg")).getByText("Details"),
+    );
   });
 
   it("announces that a download is done", async () => {

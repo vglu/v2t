@@ -165,7 +165,7 @@ Settings save each field as you change it. The simple level shows the main choic
 | Summaries | Who writes the summaries: this computer, Gemini or your own address |
 | Links and YouTube | YouTube sign-in, pauses between downloads |
 | Pictures and documents | Gemini text from images and PDF |
-| For developers | REST API, allowed folders, notification addresses, log |
+| For developers | REST API, notification addresses, log |
 | Look and language | Theme, look, language |
 | Components | yt-dlp, Deno, ffmpeg, whisper and models: versions, update, go back, own path |
 

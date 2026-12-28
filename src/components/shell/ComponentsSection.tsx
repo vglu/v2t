@@ -6,6 +6,8 @@ import type { Blocker } from "../../lib/addInput";
 import {
   componentState,
   failureKey,
+  isRequiredComponent,
+  isRequiredModel,
   memoryMb,
   neededDownloads,
   purposeKey,
@@ -64,12 +66,8 @@ const PATH_FIELD: Partial<Record<string, "ytDlpPath" | "ffmpegPath" | "whisperCl
 };
 /** ADR 0006: the builds of whisper-cli in the manifest, shown in the group of speech. */
 const SPEECH = [WHISPER_CLI, WHISPER_VULKAN];
-const GROUPS: Array<["download" | "sound" | "speakers", string[]]> = [
-  ["download", ["yt-dlp", "deno"]],
-  ["sound", ["ffmpeg"]],
-  ["speakers", [SPEAKERS]],
-];
-type Group = "download" | "sound" | "speakers" | "speech" | "models";
+/** The order of the rows: the way of a record, from the link to the text. */
+const ORDER = ["yt-dlp", "deno", "ffmpeg", ...SPEECH, SPEAKERS];
 type Action =
   | "download"
   | "update"
@@ -91,6 +89,7 @@ const OK_STATES: ReadonlySet<ComponentState> = new Set(["ready", "manual"]);
 
 function Row({
   id,
+  required,
   rowKey,
   state,
   stateText,
@@ -99,6 +98,7 @@ function Row({
   children,
 }: {
   id: string;
+  required: boolean;
   rowKey: string;
   state: string;
   stateText: string;
@@ -106,11 +106,20 @@ function Row({
   facts: string;
   children?: ReactNode;
 }) {
+  const { t } = useTranslation("settings");
+  const badge = required ? "required" : "optional";
+  // What nothing waits for is not a warning when it is not there.
+  const tone = !required && state === "attention" ? "plain" : state;
   return (
     <li className="component-row" data-testid={`component-${id}`} data-key={rowKey}>
       <div className="component-head">
         {head}
-        <span className={`component-state component-state--${state}`}>{stateText}</span>
+        <span className="component-marks">
+          <span className={`component-badge component-badge--${badge}`}>
+            {t(`components.badge.${badge}`)}
+          </span>
+          <span className={`component-state component-state--${tone}`}>{stateText}</span>
+        </span>
       </div>
       {facts ? <p className="component-facts">{facts}</p> : null}
       {children}
@@ -143,6 +152,9 @@ export function ComponentsSection({
   /** The question that waits for a yes: `rollback:<name>` or `remove:<id>`. */
   const [asking, setAsking] = useState<string | null>(null);
   const root = useRef<HTMLElement>(null);
+  const [extraOpen, setExtraOpen] = useState(false);
+  /** A model chosen by its radio: its row moves up, and the focus goes with it. */
+  const picked = useRef<string | null>(null);
   /** The press the focus follows: to "Cancel" at the start, back to the row at the end. */
   const follow = useRef<{ key: string | null; started: boolean } | null>(null);
 
@@ -164,9 +176,16 @@ export function ComponentsSection({
       if (free) row?.querySelector<HTMLElement>("[data-cancel]")?.focus();
     } else if (!running[key] && press.started) {
       follow.current = null;
-      if (free) row?.querySelector<HTMLElement>(".component-actions button")?.focus();
+      if (free) row?.querySelector<HTMLElement>(".component-actions button, summary")?.focus();
     }
   });
+
+  useEffect(() => {
+    const id = picked.current;
+    if (id === null || settings.whisperModel !== id) return;
+    picked.current = null;
+    root.current?.querySelector<HTMLElement>(`input[type="radio"][value="${id}"]`)?.focus();
+  }, [settings.whisperModel]);
 
   useEffect(() => {
     const available = memoryMb();
@@ -358,6 +377,16 @@ export function ComponentsSection({
     </div>
   );
 
+  /** What is not looked at every day: one press away. */
+  const fold = (name: string, body: ReactNode) => (
+    <details className="component-details">
+      <summary aria-label={t("components.action_for", { action: t("components.details"), name })}>
+        {t("components.details")}
+      </summary>
+      {body}
+    </details>
+  );
+
   const componentRow = (c: ComponentStatus) => {
     const key = keyOf("component", c.name);
     const id = c.name as Named;
@@ -387,6 +416,7 @@ export function ComponentsSection({
       <Row
         key={c.name}
         id={c.name}
+        required={isRequiredComponent(c.name, settings)}
         rowKey={key}
         state={downloading ? "running" : OK_STATES.has(state) ? "ok" : "attention"}
         stateText={t(`components.state.${downloading ? "downloading" : state}`)}
@@ -421,20 +451,6 @@ export function ComponentsSection({
               ? action("redownload", name, download(key, () => store.update(c.name)), blocked)
               : null}
             {state === "busy" ? action("cancel", name, cancel) : null}
-            {state === "ready" || state === "update" || state === "incompatible"
-              ? action("check", name, () => void store.check(c.name), {
-                  title: t("components.check_hint"),
-                })
-              : null}
-            {previous && state !== "busy" && !manual
-              ? action(
-                  "rollback",
-                  name,
-                  () => setAsking(`rollback:${c.name}`),
-                  blocked,
-                  t("components.rollback_to", { version: previous }),
-                )
-              : null}
             {c.optional && c.diskBytes > 0 && state !== "busy" && !manual
               ? action("remove", name, () => setAsking(`remove:${c.name}`), blocked)
               : null}
@@ -442,12 +458,33 @@ export function ComponentsSection({
         )}
         {notes(key)}
         {problem("component", key, name)}
-        {where(
+        {fold(
           name,
-          manual ? (field ? settings[field] : null) : c.path,
-          field,
-          manual,
-          manual ? null : c.sourceHost,
+          <>
+            <div className="component-actions">
+              {state === "ready" || state === "update" || state === "incompatible"
+                ? action("check", name, () => void store.check(c.name), {
+                    title: t("components.check_hint"),
+                  })
+                : null}
+              {previous && state !== "busy" && !manual && !downloading
+                ? action(
+                    "rollback",
+                    name,
+                    () => setAsking(`rollback:${c.name}`),
+                    blocked,
+                    t("components.rollback_to", { version: previous }),
+                  )
+                : null}
+            </div>
+            {where(
+              name,
+              manual ? (field ? settings[field] : null) : c.path,
+              field,
+              manual,
+              manual ? null : c.sourceHost,
+            )}
+          </>,
         )}
       </Row>
     );
@@ -502,6 +539,7 @@ export function ComponentsSection({
       <Row
         key={m.id}
         id={m.id}
+        required={isRequiredModel(m.id, settings)}
         rowKey={key}
         state={downloading ? "running" : m.state === "ready" ? "ok" : "attention"}
         stateText={modelStateText(m)}
@@ -515,7 +553,10 @@ export function ComponentsSection({
                 name={radioName}
                 value={m.id}
                 checked={chosen}
-                onChange={() => onChooseModel(m.id)}
+                onChange={() => {
+                  picked.current = m.id;
+                  onChooseModel(m.id);
+                }}
               />
               <span>
                 <span>{modelName(m)}</span>
@@ -565,7 +606,7 @@ export function ComponentsSection({
         ) : null}
         {notes(key)}
         {problem("model", key, name)}
-        {where(name, m.path, null, false, m.downloadable ? m.sourceHost : null)}
+        {fold(name, where(name, m.path, null, false, m.downloadable ? m.sourceHost : null))}
       </Row>
     );
   };
@@ -598,11 +639,78 @@ export function ComponentsSection({
     ...(store.done ? [t("components.done", { name: nameOfKey(store.done) })] : []),
   ].join(". ");
 
-  const group = (name: Group, rows: ReactNode) => (
-    <div className="component-group" role="group" aria-label={t(`components.group.${name}`)}>
-      <h4>{t(`components.group.${name}`)}</h4>
-      <ul>{rows}</ul>
-    </div>
+  const rows = ORDER.flatMap((name) => components.filter((c) => c.name === name));
+  const builtCli = speechBuilds.length > 0;
+  const cliRequired = isRequiredComponent(WHISPER_CLI, settings);
+  const cliRow = builtCli ? null : (
+    <Row
+      key="whisper-cli"
+      id="whisper-cli"
+      required={cliRequired}
+      rowKey="component:whisper-cli"
+      state={cliState === "unavailable" ? "attention" : "ok"}
+      stateText={t(`components.state.${cliState}`)}
+      head={plainHead("whisper-cli")}
+      facts=""
+    >
+      {cliState === "unavailable" ? (
+        <p className="component-note">{t("components.whisper_unavailable")}</p>
+      ) : null}
+      {where(
+        cliName,
+        deps?.whisperCliFound ? deps.whisperCliPath : null,
+        "whisperCliPath",
+        cliState === "manual",
+        null,
+      )}
+    </Row>
+  );
+
+  const allModels = [...speechModels, ...(vad ? [vad] : [])];
+  const must = {
+    components: rows.filter((c) => isRequiredComponent(c.name, settings)),
+    models: allModels.filter((m) => isRequiredModel(m.id, settings)),
+  };
+  const may = {
+    components: rows.filter((c) => !isRequiredComponent(c.name, settings)),
+    models: allModels.filter((m) => !isRequiredModel(m.id, settings)),
+  };
+  const allSet =
+    store.loaded &&
+    !store.loadFailed &&
+    must.components.every((c) => ["ready", "manual", "update", "busy"].includes(componentState(c, windows))) &&
+    must.models.every((m) => m.state === "ready") &&
+    (builtCli || !cliRequired || cliState !== "unavailable");
+  /** Something in the fold wants to be seen: it is not left closed. */
+  const insists = [
+    ...may.components.map((c) => keyOf("component", c.name)),
+    ...may.models.map((m) => keyOf("model", m.id)),
+  ].some((key) => running[key] || problems[key]);
+  const hasExtra = may.components.length + may.models.length > 0 || (!builtCli && !cliRequired);
+
+  const local = settings.transcriptionMode === "localWhisper";
+  const warnings = (
+    <>
+      {hint ? (
+        <div className="component-problem" data-testid="components-language-warning">
+          <p>{t("models.warn.uk_set_language")}</p>
+          <button type="button" onClick={() => onGo("language")}>
+            {t("components.model.set_language")}
+          </button>
+        </div>
+      ) : null}
+      {advice && !advice.fits && advice.suggested ? (
+        <div className="component-problem">
+          <p>{t("models.suggest_smaller", { name: fileOf(advice.suggested.id) })}</p>
+          <button type="button" onClick={() => onChooseModel(advice.suggested!.id)}>
+            {t("components.action_for", {
+              action: t("components.action.choose"),
+              name: fileOf(advice.suggested.id),
+            })}
+          </button>
+        </div>
+      ) : null}
+    </>
   );
 
   return (
@@ -690,73 +798,41 @@ export function ComponentsSection({
         {live}
       </p>
 
-      {GROUPS.map(([name, ids]) => {
-        const own = components.filter((c) => ids.includes(c.name));
-        return own.length > 0 ? <div key={name}>{group(name, own.map(componentRow))}</div> : null;
-      })}
+      <div className="component-group" role="group" aria-label={t("components.required_title")}>
+        <h3>{t("components.required_title")}</h3>
+        {allSet ? <p className="component-allset">{t("components.all_set")}</p> : null}
+        <ul>
+          {must.components.map(componentRow)}
+          {cliRequired ? cliRow : null}
+          {models.length > 0 && local ? <li className="component-lead">{warnings}</li> : null}
+          {must.models.map(modelRow)}
+        </ul>
+      </div>
 
-      {speechBuilds.length > 0 ? (
-        group("speech", speechBuilds.map(componentRow))
-      ) : group(
-        "speech",
-        <Row
-          id="whisper-cli"
-          rowKey="component:whisper-cli"
-          state={cliState === "unavailable" ? "attention" : "ok"}
-          stateText={t(`components.state.${cliState}`)}
-          head={plainHead("whisper-cli")}
-          facts=""
+      {hasExtra ? (
+        <details
+          className="component-extra"
+          open={extraOpen || insists}
+          onToggle={(event) => setExtraOpen(event.currentTarget.open)}
         >
-          {cliState === "unavailable" ? (
-            <p className="component-note">{t("components.whisper_unavailable")}</p>
-          ) : null}
-          {where(
-            cliName,
-            deps?.whisperCliFound ? deps.whisperCliPath : null,
-            "whisperCliPath",
-            cliState === "manual",
-            null,
-          )}
-        </Row>,
-      )}
-
-      {models.length > 0
-        ? group(
-            "models",
-            <>
-              <li className="component-lead">
-                <p className="hint">
-                  {t(
-                    settings.transcriptionMode === "localWhisper"
-                      ? "components.model.lead"
-                      : "components.model.lead_not_here",
-                  )}
-                </p>
-                {hint ? (
-                  <div className="component-problem" data-testid="components-language-warning">
-                    <p>{t("models.warn.uk_set_language")}</p>
-                    <button type="button" onClick={() => onGo("language")}>
-                      {t("components.model.set_language")}
-                    </button>
-                  </div>
-                ) : null}
-                {advice && !advice.fits && advice.suggested ? (
-                  <div className="component-problem">
-                    <p>{t("models.suggest_smaller", { name: fileOf(advice.suggested.id) })}</p>
-                    <button type="button" onClick={() => onChooseModel(advice.suggested!.id)}>
-                      {t("components.action_for", {
-                        action: t("components.action.choose"),
-                        name: fileOf(advice.suggested.id),
-                      })}
-                    </button>
-                  </div>
-                ) : null}
-              </li>
-              {speechModels.map(modelRow)}
-              {vad ? modelRow(vad) : null}
-            </>,
-          )
-        : null}
+          <summary>{t("components.extra")}</summary>
+          <div className="component-group" role="group" aria-label={t("components.extra")}>
+            <ul>
+              {may.components.map(componentRow)}
+              {cliRequired ? null : cliRow}
+              {may.models.length > 0 ? (
+                <li className="component-lead">
+                  <p className="hint">
+                    {t(local ? "components.model.lead" : "components.model.lead_not_here")}
+                  </p>
+                  {local ? null : warnings}
+                </li>
+              ) : null}
+              {may.models.map(modelRow)}
+            </ul>
+          </div>
+        </details>
+      ) : null}
     </section>
   );
 }

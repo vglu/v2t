@@ -227,7 +227,6 @@
     "apiServerPort": { "label": "Port", "hint": "Numéro de port (s’il est pris, choisissez-en un autre)." },
     "apiServerToken": { "label": "Jeton d’accès", "hint": "Les autres programmes l’envoient avec chaque requête. Il est conservé sur cet ordinateur." },
     "apiServerWebhookHosts": { "label": "Adresses auxquelles v2t peut envoyer des notifications (webhook)", "hint": "Seulement le nom de l’hôte, sans https:// ni port. En dehors de cet ordinateur (localhost, 127.0.0.1, ::1), REST n’envoie rien aux adresses qui ne sont pas listées." },
-    "apiServerAllowedFolders": { "label": "Dossiers où REST lit des fichiers et écrit des résultats", "hint": "Le dossier des résultats est toujours autorisé. Ajoutez-en d’autres ici ; leurs sous-dossiers comptent aussi." },
     "visionMode": { "label": "Texte des images et documents", "hint": "Désactivé, ou lu par Google Gemini." },
     "geminiModel": { "label": "Modèle pour les images", "hint": "Quel modèle Gemini lit les images." },
     "geminiApiKey": { "label": "Clé d’API Google", "hint": "Utilisée pour les résumés Gemini et les images." },
@@ -310,7 +309,6 @@
       "shown_once": "Le nouveau jeton est affiché une fois à l’écran ; copiez-le.",
       "old_stopped": "L’ancien jeton ne marche plus ; mettez-le à jour dans tous vos scripts.",
       "example_host": "par ex. hooks.example.com",
-      "example_folder": "par ex. D:\\Recordings",
       "inside_network": "{{entry}} : cette adresse est dans votre réseau — les requêtes iront là-bas.",
       "docs_later": "La description s’ouvre quand REST est activé.",
       "restart": "Redémarrer le serveur",
@@ -326,7 +324,6 @@
       "remove": "Retirer",
       "remove_entry": "Retirer {{entry}}",
       "invalid_host": "Saisissez seulement un nom d’ordinateur ou une adresse, sans http://, port ni chemin.",
-      "invalid_folder": "Saisissez le chemin complet d’un dossier.",
       "invalid_duplicate": "Il est déjà dans la liste."
     },
     "log": {
@@ -538,6 +535,11 @@
       "cannot_download": "Ce modèle ne peut plus être téléchargé. Choisissez-en un autre.",
       "use_recommended": "Utiliser le modèle recommandé",
       "set_language": "Indiquer la langue de la vidéo"
-    }
+    },
+    "required_title": "Nécessaire pour obtenir le texte",
+    "badge": { "required": "Obligatoire", "optional": "Facultatif" },
+    "all_set": "Tout le nécessaire est en place.",
+    "extra": "En plus (facultatif)",
+    "details": "Détails"
   }
 }

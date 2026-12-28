@@ -2,6 +2,20 @@
 
 Формат основан на [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/).
 
+## [3.0.1] - 2026-12-28
+
+A GitHub pre-release, like 3.0.0: the live checks are still not done. The layout checks of the Settings, Components and record list screens still report failures (a low window, a narrow window, heading levels); they are not fixed in this version.
+
+### Changed
+
+- **REST API takes the path you name.** `source` and `options.outputDir` may be any path; the list of allowed folders and its field in Settings are gone ([ADR 0015](docs/adr/0015-rest-takes-the-named-path.md)). The token is what guards the server: keep it as a password.
+- **Components: what is needed stands apart from what is extra.** The top of the screen holds only what a text cannot be made without, marked "Required"; everything else is in the closed "Extra (optional)", marked "Optional". Versions, paths, the check for updates and going back are under "Details" of each row.
+
+### Fixed
+
+- The "⋯" of a record in the list fell under its row in a wide window, left gaps, and its menu opened under the next record.
+- In a wide window the header of Settings and Components stood to the right of the list and ran over it.
+
 ## [3.0.0] - 2026-12-22
 
 Version 3.0 is a new interface written from scratch, a components manager, a local speech engine as the default, a record screen with a player and editing, and a safer REST API. It is published **first as a GitHub pre-release** (tag `v3.0.0`, marked pre-release) so the live checks below can be done on it; the pre-release label is removed once they pass. The version files say `3.0.0`. "Not checked" below means nobody ran it on a real computer for this release.
