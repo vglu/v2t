@@ -25,7 +25,8 @@
 ### Speech recognition
 
 Recognition on this computer needs the **whisper** program (`whisper-cli`) and a speech model.
-They are not inside the installers: both are downloaded once from the **Components** screen.
+**Standard** and **Portable** carry `whisper-cli` inside; only the model is downloaded, once, at
+the first **Get text**. **Lite** and macOS download both.
 You can also use an online service (Groq or OpenAI, with your own API key in Settings; the sound
 then goes to that service). OpenAI turns off `whisper-1` on 26 February 2027; the app offers to
 switch to Groq. Not tried on a clean computer.

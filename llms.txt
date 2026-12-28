@@ -1,0 +1,24 @@
+# v2t (Video to Text)
+
+> Free, open-source (MIT) desktop app for Windows and macOS that turns video, audio and links into text on the user's own computer with Whisper. Scripts and AI agents can use it through a local REST API.
+
+Facts:
+
+- Current version: 3.0.2, a pre-release. Download from https://github.com/vglu/v2t/releases/tag/v3.0.2 (GitHub's "latest release" link gives the old 2.0.25).
+- Windows: take v2t-3.0.2-standard-x64-setup.exe. It is an NSIS installer, so /S should install silently; this was not tested.
+- Files are not signed. They were not tried on a clean computer. macOS builds were never run.
+- No manual setup: "Get text" (or the first REST job) downloads what is missing, including the speech model (about 830 MB).
+- REST API: off by default; a person enables it in Settings -> Show advanced settings -> For developers -> REST API and copies the access token. Address http://127.0.0.1:8788, header "Authorization: Bearer <token>", works only while the app is running.
+- Basic flow: POST /v1/jobs with {"source": "<file path or link>", "options": {"outputDir": "<folder>"}}, poll GET /v1/jobs/{jobId} until status is not "queued" or "running", then GET /v1/jobs/{jobId}/transcript.
+- The token is a password: it gives access to any file the user can read.
+
+## Docs
+
+- [README](https://github.com/vglu/v2t/blob/main/README.md): what it is, install, first use
+- [REST API](https://github.com/vglu/v2t/blob/main/docs/API.en.md): endpoints, fields, errors, examples
+- [Releases](https://github.com/vglu/v2t/releases): downloads and checksums
+
+## Optional
+
+- [Changelog](https://github.com/vglu/v2t/blob/main/CHANGELOG.md)
+- [REST API in Russian](https://github.com/vglu/v2t/blob/main/docs/API.md)
