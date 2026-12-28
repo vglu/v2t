@@ -1,6 +1,6 @@
 **v2t @VERSION@** — video, audio and links to text.
 
-> **Test version (beta / pre-release).** Version 3.0 comes out first as a beta. Installers of this version were **not started on a clean computer** by the author, macOS was **never checked**, and several things below are not verified. Please report what you find. A release without this label follows after a live shake-down.
+> The Windows **Standard** installer of 3.0.2 was installed and tried on one clean computer. **macOS was never checked**, and several things below are not verified. Please report what you find.
 
 ### New in 3.0.2
 
@@ -29,7 +29,7 @@ Recognition on this computer needs the **whisper** program (`whisper-cli`) and a
 the first **Get text**. **Lite** and macOS download both.
 You can also use an online service (Groq or OpenAI, with your own API key in Settings; the sound
 then goes to that service). OpenAI turns off `whisper-1` on 26 February 2027; the app offers to
-switch to Groq. Not tried on a clean computer.
+switch to Groq.
 
 ### What is new and what is not checked
 
@@ -39,7 +39,7 @@ video, record size and deleting. Not checked: the finished window on real record
 speaker on a real recording (the guard values are not tuned), a real Groq request, macOS, a video
 card (CUDA, Vulkan), screen readers. The German, Spanish, French, Polish and Portuguese texts are
 machine-translated, not checked by native speakers. The mode "Inside the app" is still here in the
-beta (short clips; it can crash on large models) and is to be removed before the release without the label. Updating the
+beta (short clips; it can crash on large models) and is to be removed. Updating the
 program from inside the app is not built: install a new version by hand.
 
 ### If the window does not open (WebView2)

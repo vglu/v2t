@@ -6,7 +6,7 @@
 - Sources: video and audio files, folders, and links (YouTube, TikTok and other sites that yt-dlp supports, playlists included).
 - Results: a `.txt` file; `.vtt` / `.srt` subtitles if you switch them on; optionally a summary of a call (decisions, tasks, open questions).
 
-**Download: [v3.0.2](https://github.com/vglu/v2t/releases/tag/v3.0.2)**. It is a **pre-release** (a test version): the files are **not signed**, they were **not started on a clean computer**, and **macOS was never checked**. Use this link: GitHub's "latest release" link skips pre-releases and gives the old 2.0.25.
+**Download: [v3.0.2](https://github.com/vglu/v2t/releases/tag/v3.0.2)**. The files are **not signed**. Installing and a first transcription were tried on one clean Windows computer; **macOS was never checked**.
 
 [Demo video](https://youtu.be/cInVpU3ErlQ) · [Changelog](CHANGELOG.md) · [All releases](https://github.com/vglu/v2t/releases) · [REST API](docs/API.en.md) · [llms.txt](llms.txt)
 
@@ -26,7 +26,7 @@ Take one file from the [v3.0.2 release page](https://github.com/vglu/v2t/release
 
 No speech model is inside any of these files. There is no macOS Standard build yet. The release also has an MSI, `.deb` and `.AppImage`, kept from earlier versions: **experimental and not checked**.
 
-The Windows installers install for the current user; they are set to need no administrator rights (not tried on a clean computer).
+The Windows installers install for the current user; they are set to need no administrator rights.
 
 **Silent install (Windows).** The setup files are NSIS installers, and NSIS installers accept `/S`:
 
@@ -259,7 +259,7 @@ Why a link failed is written on the record: `[botCheck]` means YouTube asks to c
 - **On this computer** (whisper.cpp). The default for new installations. No key, no cost, the recording does not leave the computer. Needs the speech program and a model (see [First use](#first-use)). Models are downloaded on request with a checked sum; larger ones are more exact and slower. `large-v3-turbo-q8_0` (the compressed turbo) is the default and the "recommended" mark; the full `large-v3-turbo` (about 1.5 GB) can still be chosen. Accuracy of the models was **not measured against a reference text**.
   - Graphics card acceleration (Windows): Auto, CUDA (NVIDIA), Vulkan (NVIDIA, AMD, Intel) or processor only. If an accelerated run fails, the app repeats once on the processor and says so. **Not tried on a real video card**.
 - **An online service** (an OpenAI-compatible `…/audio/transcriptions` address). In Settings you pick **Groq** (the default for new settings; model `whisper-large-v3-turbo`), **OpenAI** or another address. Each service has its own key, kept in the credential store; choosing another service removes the saved key. Large files are split when the service has a size limit. OpenAI turns off `whisper-1` on 26 February 2027 and its replacement gives no phrase times, so the app shows a notice with a **Switch to Groq** button; saved settings are never changed on their own.
-- **Inside the app** (in the program window, short clips only). Not for large models: the window may crash on them. It is planned to be removed before the release without the pre-release label. Not available over REST.
+- **Inside the app** (in the program window, short clips only). Not for large models: the window may crash on them. It is planned to be removed. Not available over REST.
 
 ---
 
