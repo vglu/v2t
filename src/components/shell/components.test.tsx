@@ -594,6 +594,15 @@ describe("the first download", () => {
     expect(screen.queryByTestId("components-screen")).not.toBeInTheDocument();
   });
 
+  it("from the section of components one press downloads and the run starts by itself", async () => {
+    lite();
+    await openSection();
+    await click(within(section()).getByRole("button", { name: say(words.download_needed, { size: 1230 }) }));
+    await settle();
+    expect(screen.queryByTestId("components-screen")).not.toBeInTheDocument();
+    expect(called("acquire_media_item")).toHaveLength(1);
+  });
+
   it("does not download anything without a press", async () => {
     lite();
     await openSection();

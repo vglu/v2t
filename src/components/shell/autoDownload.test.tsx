@@ -278,4 +278,64 @@ describe("Get text on a computer with nothing installed", () => {
     expect(downloaded()).toEqual(["ffmpeg", "whisper-cli", "large-v3-turbo", "silero-vad"]);
     expect(runs()).toBeGreaterThan(0);
   });
+
+  const speechVadMissing = () => {
+    components = components.map((c) => ({ ...c, source: "downloaded" as const, updateAvailable: false }));
+    models = models.map((m) => (m.id === "silero-vad" ? m : { ...m, state: "ready" as const }));
+    deps = { ffmpegFound: true, ytDlpFound: true, whisperCliFound: true, whisperModelReady: true } as DependencyReport;
+  };
+
+  it("brings the speech finding pack alone when a cancel left it out", async () => {
+    speechVadMissing();
+    hang = ["models_install:silero-vad"];
+    await start();
+    await typeLinks("https://example.com/a");
+    await click(startButton());
+    await click(within(note()).getByRole("button", { name: "Cancel download" }));
+    await act(async () =>
+      pending["models_install:silero-vad"].reject({ key: "settings.models.error.cancelled", message: "" }),
+    );
+    await settle();
+    expect(runs()).toBe(0);
+
+    hang = [];
+    calls = [];
+    await click(startButton());
+    await settle();
+    expect(downloaded()).toEqual(["silero-vad"]);
+    expect(runs()).toBe(1);
+  });
+
+  it.each([
+    ["network", /Check the internet and press “Get text” again\./],
+    ["no_space", /Free some room and press “Get text” again\./],
+    ["probe_failed", /Press “Get text” to try again\./],
+  ])("says a failed download (%s) once and names the button that is there", async (code, words) => {
+    fail = { "components_update:whisper-cli": { code, message: "" } };
+    await start();
+    await typeLinks("https://example.com/a");
+    await click(startButton());
+    await settle();
+    const failed = screen.getByTestId("fetch-failed");
+    expect(failed).toHaveTextContent(words);
+    expect(failed).not.toHaveTextContent("Retry");
+    expect(startButton()).toHaveTextContent("Get text");
+  });
+
+  it("shows how much of the sum has arrived", async () => {
+    hang = ["models_install:large-v3-turbo"];
+    await start();
+    await typeLinks("https://example.com/a");
+    await click(startButton());
+    models = models.map((m) =>
+      m.id === "large-v3-turbo" ? { ...m, state: "partial" as const, bytesOnDisk: 400 * MB } : m,
+    );
+    // The size on the disk is looked at every 700 ms.
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 900));
+    });
+    // 20 + 40 + 170 + 1 of the parts that are done, and 400 of the model.
+    expect(note()).toHaveTextContent("631 of 1032 MB");
+    expect(within(note()).getByRole("progressbar")).toHaveAttribute("value", String(631 * MB));
+  });
 });

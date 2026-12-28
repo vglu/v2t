@@ -823,7 +823,11 @@
       "running": "Téléchargement de {{size}} Mo : {{names}}. Le travail démarre tout seul.",
       "progress": "Progression du téléchargement",
       "cancel": "Annuler le téléchargement",
-      "open": "Ouvrir les composants"
+      "open": "Ouvrir les composants",
+      "done_of": "{{done}} sur {{size}} Mo",
+      "failed_network": "Le téléchargement n’a pas réussi. Vérifiez internet et appuyez de nouveau sur « {{button}} ».",
+      "failed_space": "Pas assez de place sur {{place}} : {{needed}} Mo nécessaires, {{free}} Mo libres. Libérez de la place et appuyez de nouveau sur « {{button}} ».",
+      "failed": "Le téléchargement n’a pas réussi. Appuyez sur « {{button}} » pour réessayer."
     }
   },
   "batch": {

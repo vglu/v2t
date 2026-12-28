@@ -823,7 +823,11 @@
       "running": "Baixando {{size}} MB: {{names}}. O trabalho começa sozinho.",
       "progress": "Andamento do download",
       "cancel": "Cancelar download",
-      "open": "Abrir Componentes"
+      "open": "Abrir Componentes",
+      "done_of": "{{done}} de {{size}} MB",
+      "failed_network": "O download não funcionou. Verifique a internet e pressione “{{button}}” novamente.",
+      "failed_space": "Não há espaço suficiente em {{place}}: são necessários {{needed}} MB, há {{free}} MB livres. Libere espaço e pressione “{{button}}” novamente.",
+      "failed": "O download não funcionou. Pressione “{{button}}” para tentar de novo."
     }
   },
   "batch": {

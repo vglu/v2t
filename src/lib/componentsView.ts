@@ -84,8 +84,8 @@ type RunSettings = Used & Pick<AppSettings, "ytDlpJsRuntimes" | "whisperCliPath"
 
 /**
  * Card 219: what a press of "Get text" downloads before the run: of `neededDownloads` only what
- * this run uses and the pipeline does not find, and with a speech model the small pack that finds
- * speech (a job brought it with the model before). The same rules as REST (`provision.rs`).
+ * this run uses and the pipeline does not find, and for recognition here the small pack that finds
+ * speech when it is missing. The same rules as REST (`provision.rs`).
  */
 export function runDownloads(
   components: ComponentStatus[],
@@ -111,8 +111,11 @@ export function runDownloads(
   const list = neededDownloads(components, models, settings, windows, jobRunning).filter(
     (n) => !skipped[n.id] && !(n.kind === "model" && run.found?.whisperModelReady),
   );
+  // Asked for by itself: a cancel or a failure may have left it out after the model arrived.
   const vad = models.find((m) => m.id === VAD_ID);
-  if (vad?.downloadable && vad.state !== "ready" && list.some((n) => n.kind === "model")) {
+  const local = settings.transcriptionMode === "localWhisper";
+  const waits = jobRunning && vad?.state === "damaged";
+  if (local && vad?.downloadable && vad.state !== "ready" && !waits) {
     list.push({ kind: "model", id: vad.id, bytes: vad.sizeBytes, redownload: vad.state === "damaged" });
   }
   return list;

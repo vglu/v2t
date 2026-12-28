@@ -42,6 +42,8 @@ struct Net {
     asked: Mutex<HashMap<String, usize>>,
     /// Urls whose download waits until it is cancelled.
     held: Vec<String>,
+    /// A url whose download waits until a permit is given.
+    gate: Mutex<Option<(String, Arc<tokio::sync::Semaphore>)>>,
     /// How many downloads are waiting now.
     waiting: AtomicUsize,
 }
@@ -69,6 +71,14 @@ impl Fetch for FakeFetch {
             self.0.waiting.fetch_add(1, Ordering::SeqCst);
             cancel.cancelled().await;
             return Err(ComponentError::Cancelled);
+        }
+        let gate = self.0.gate.lock().unwrap().clone();
+        if let Some((_, gate)) = gate.filter(|(held, _)| held == url) {
+            self.0.waiting.fetch_add(1, Ordering::SeqCst);
+            tokio::select! {
+                _ = cancel.cancelled() => return Err(ComponentError::Cancelled),
+                permit = gate.acquire() => permit.unwrap().forget(),
+            }
         }
         // Long enough for a second job to come while this one downloads.
         tokio::time::sleep(Duration::from_millis(50)).await;
@@ -164,6 +174,22 @@ fn model() -> &'static WhisperModelCatalogEntry {
     })
 }
 
+const VAD_URL: &str = "https://example.invalid/vad.bin";
+const VAD_BYTES: &[u8] = b"finds speech";
+
+fn vad() -> &'static WhisperModelCatalogEntry {
+    static VAD: std::sync::OnceLock<WhisperModelCatalogEntry> = std::sync::OnceLock::new();
+    VAD.get_or_init(|| WhisperModelCatalogEntry {
+        id: crate::whisper_catalog::SILERO_VAD_MODEL.id,
+        file_name: "ggml-test-vad.bin",
+        url: VAD_URL,
+        size_bytes: VAD_BYTES.len() as u64,
+        sha256_hex: Box::leak(sha(VAD_BYTES).into_boxed_str()),
+        min_memory_mb: 1,
+        ..WhisperModelCatalogEntry::EMPTY
+    })
+}
+
 struct Machine {
     dir: tempfile::TempDir,
     net: Arc<Net>,
@@ -181,6 +207,7 @@ impl Machine {
         let mut files: HashMap<String, Vec<u8>> =
             NAMES.iter().map(|n| (url_of(n), zip_of(n))).collect();
         files.insert(MODEL_URL.to_string(), MODEL_BYTES.to_vec());
+        files.insert(VAD_URL.to_string(), VAD_BYTES.to_vec());
         for url in broken {
             files.remove(*url);
         }
@@ -214,9 +241,13 @@ impl Machine {
 
     fn wanted(&self, source: &str, kind: &str, settings: &AppSettings) -> Wanted {
         let mut w = wanted(source, kind, settings, &|n| self.present(n), &self.models_dir());
-        // The catalog entry of the settings, replaced by one the fake server holds.
+        // The catalog entries, replaced by ones the fake server holds.
         if w.model.is_some() {
-            w.model = Some(model());
+            w.model = (!self.models_dir().join(model().file_name).is_file()).then(model);
+        }
+        // The real pack is looked for under its own name.
+        if w.vad.is_some() {
+            w.vad = (!self.models_dir().join(vad().file_name).is_file()).then(vad);
         }
         w
     }
@@ -307,7 +338,64 @@ fn a_model_that_is_there_is_not_wanted() {
     assert!(m.wanted("C:\\a.mp4", "file", &local()).model.is_none());
 }
 
+#[test]
+fn the_speech_finding_pack_is_wanted_without_a_model_too() {
+    let m = Machine::new();
+    std::fs::create_dir_all(m.models_dir()).unwrap();
+    let file = crate::whisper_catalog::catalog_entry("base").unwrap().file_name;
+    std::fs::write(m.models_dir().join(file), "x").unwrap();
+    let w = m.wanted("C:\\a.mp4", "file", &local());
+    assert!(w.model.is_none() && w.vad.is_some());
+    let http = AppSettings { transcription_mode: TranscriptionMode::HttpApi, ..local() };
+    assert!(m.wanted("C:\\a.mp4", "file", &http).vad.is_none());
+}
+
 // ---------- the download ----------
+
+#[tokio::test]
+async fn a_job_after_a_cancel_brings_the_pack_that_was_left_out() {
+    let m = Machine::with(&[], &[VAD_URL]);
+    let w = m.wanted("C:\\a.mp4", "file", &local());
+    let (sink, cancel) = (silent(), CancellationToken::new());
+    let stop = async {
+        while m.net.waiting.load(Ordering::SeqCst) == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        cancel.cancel();
+    };
+    let (ended, ()) = tokio::join!(m.run(&w, &sink, &cancel), stop);
+    assert_eq!(ended, Err(JOB_CANCELLED_MSG.to_string()));
+    assert!(m.models_dir().join("ggml-test.bin").is_file());
+
+    let again = m.wanted("C:\\a.mp4", "file", &local());
+    assert!(again.model.is_none() && again.vad.is_some(), "the next job takes the pack alone");
+}
+
+#[tokio::test]
+async fn a_second_job_waits_for_the_pack_the_first_is_downloading() {
+    let m = Machine::new();
+    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+    *m.net.gate.lock().unwrap() = Some((VAD_URL.to_string(), gate.clone()));
+    let first = m.wanted("C:\\a.mp4", "file", &local());
+    let (sink, cancel) = (silent(), CancellationToken::new());
+    let second = async {
+        while m.net.waiting.load(Ordering::SeqCst) == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        // The model is there by now, the pack is not.
+        let w = m.wanted("C:\\a.mp4", "file", &local());
+        let run = m.run(&w, &sink, &cancel);
+        tokio::pin!(run);
+        let early = tokio::time::timeout(Duration::from_millis(300), &mut run).await;
+        assert!(early.is_err(), "the second job ran without the pack");
+        gate.add_permits(2);
+        run.await
+    };
+    let (a, b) = tokio::join!(m.run(&first, &sink, &cancel), second);
+    assert_eq!((a, b), (Ok(()), Ok(())));
+    assert!(m.models_dir().join(vad().file_name).is_file());
+    assert_eq!(m.net.asked(VAD_URL), 1);
+}
 
 #[tokio::test]
 async fn what_is_lacking_is_downloaded_and_said() {

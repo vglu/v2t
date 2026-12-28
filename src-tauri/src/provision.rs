@@ -13,7 +13,7 @@ use crate::model_store::{FreeSpace, ModelStore};
 use crate::pipeline::JOB_CANCELLED_MSG;
 use crate::progress::SinkHandle;
 use crate::settings::{AppSettings, TranscriptionMode, WhisperAcceleration};
-use crate::whisper_catalog::WhisperModelCatalogEntry;
+use crate::whisper_catalog::{WhisperModelCatalogEntry, SILERO_VAD_MODEL};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WantedComponent {
@@ -26,6 +26,8 @@ pub struct WantedComponent {
 pub struct Wanted {
     pub components: Vec<WantedComponent>,
     pub model: Option<&'static WhisperModelCatalogEntry>,
+    /// The small pack that finds speech: on its own, a cancel or a failure may leave it out.
+    pub vad: Option<&'static WhisperModelCatalogEntry>,
 }
 
 /// What this job lacks. `present` tells whether the pipeline would find the component.
@@ -64,6 +66,7 @@ pub fn wanted(
     if settings.whisper_acceleration == WhisperAcceleration::Vulkan {
         want(WHISPER_VULKAN, own_cli, false);
     }
+    out.vad = (!models_dir.join(SILERO_VAD_MODEL.file_name).is_file()).then_some(&SILERO_VAD_MODEL);
     // The model the job will ask for (tinydiarize has its own). An unknown one is left to the job.
     out.model = DecodePlan::from_settings(settings, None)
         .ok()
@@ -114,18 +117,29 @@ where
             Err(e) => say(format!("Could not download {name}, going on without it: {e}")),
         }
     }
-    let Some(model) = wanted.model else { return Ok(()) };
-    if models.dir().join(model.file_name).is_file() {
-        return Ok(());
-    }
-    say(format!("Downloading the speech model {} (~{} MiB)…", model.id, model.size_mib()));
-    crate::model_download::download_whisper_model_file_cancellable_with(sink, model, models, cancel)
-        .await
-        .map_err(|e| {
+    // `ModelStore::install` has a lock per file: a job that comes meanwhile waits for it there.
+    let download = |entry| {
+        crate::model_download::download_catalog_bin_with(sink, entry, models, cancel)
+    };
+    let missing = |entry: &WhisperModelCatalogEntry| !models.dir().join(entry.file_name).is_file();
+    if let Some(model) = wanted.model.filter(|m| missing(m)) {
+        say(format!("Downloading the speech model {} (~{} MiB)…", model.id, model.size_mib()));
+        download(model).await.map_err(|e| {
             if e == JOB_CANCELLED_MSG {
                 e
             } else {
                 format!("Could not download the speech model {}: {e}", model.id)
             }
-        })
+        })?;
+    }
+    if let Some(vad) = wanted.vad.filter(|v| missing(v)) {
+        say(format!("Downloading {}…", vad.id));
+        match download(vad).await {
+            Ok(()) => {}
+            Err(e) if e == JOB_CANCELLED_MSG => return Err(e),
+            // Recognition works without it.
+            Err(e) => say(format!("Could not download {}, going on without it: {e}", vad.id)),
+        }
+    }
+    Ok(())
 }

@@ -1491,15 +1491,15 @@ export function QueuePanel({
    * is said first. */
   const lack =
     fetching || fetchFirst ? null : notReady && (lackBesidesDownloads(settings) ?? notReady);
-  const fetchProblem = toFetch.flatMap((n) => {
-    const problem = components?.problems[keyOf(n.kind, n.id)];
-    return problem ? [{ kind: n.kind, problem }] : [];
-  })[0];
-  const downloadNote =
-    fetching || fetchFirst ? (
+  const fetchProblem = toFetch.flatMap((n) => components?.problems[keyOf(n.kind, n.id)] ?? [])[0];
+  /** `button`: the start button that stands under the note. */
+  const downloadNote = (button: string) =>
+    components && (fetching || fetchFirst) ? (
       <DownloadNote
         list={fetcher.list ?? toFetch}
         running={fetching}
+        store={components}
+        button={button}
         problem={fetchProblem}
         onCancel={fetcher.cancel}
         onOpenComponents={onFix ? () => onFix("whisper") : undefined}
@@ -1672,7 +1672,7 @@ export function QueuePanel({
     <SetupLine what={lack} onFix={onFix} downloads={components} />
   ) : (
     <>
-      {downloadNote}
+      {downloadNote(startLabel)}
       {fetching ? null : (
         <button
           type="button"

@@ -823,7 +823,11 @@
       "running": "Pobieranie {{size}} MB: {{names}}. Praca zacznie się sama.",
       "progress": "Postęp pobierania",
       "cancel": "Anuluj pobieranie",
-      "open": "Otwórz Komponenty"
+      "open": "Otwórz Komponenty",
+      "done_of": "{{done}} z {{size}} MB",
+      "failed_network": "Pobieranie się nie udało. Sprawdź internet i ponownie naciśnij „{{button}}”.",
+      "failed_space": "Za mało miejsca na {{place}}: potrzeba {{needed}} MB, wolne {{free}} MB. Zwolnij miejsce i ponownie naciśnij „{{button}}”.",
+      "failed": "Pobieranie się nie udało. Naciśnij „{{button}}”, aby spróbować ponownie."
     }
   },
   "batch": {
