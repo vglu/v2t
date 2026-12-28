@@ -1,7 +1,7 @@
 /** Card 115: what the section of components says and offers, from the statuses of cards 111/113. */
 import type { ComponentErrorView, ComponentStatus } from "../types/components";
 import type { ModelErrorView, ModelStatus } from "../types/models";
-import type { AppSettings } from "../types/settings";
+import type { AppSettings, DependencyReport } from "../types/settings";
 
 export const VAD_ID = "silero-vad";
 export const RECOMMENDED_MODEL = "large-v3-turbo-q8_0";
@@ -76,6 +76,44 @@ export function neededDownloads(
       bytes: Math.max(0, model.sizeBytes - have),
       redownload: damaged,
     });
+  }
+  return list;
+}
+
+type RunSettings = Used & Pick<AppSettings, "ytDlpJsRuntimes" | "whisperCliPath">;
+
+/**
+ * Card 219: what a press of "Get text" downloads before the run: of `neededDownloads` only what
+ * this run uses and the pipeline does not find, and with a speech model the small pack that finds
+ * speech (a job brought it with the model before). The same rules as REST (`provision.rs`).
+ */
+export function runDownloads(
+  components: ComponentStatus[],
+  models: ModelStatus[],
+  settings: RunSettings,
+  windows: boolean,
+  run: {
+    /** The run takes a link. */
+    links: boolean;
+    found: Partial<
+      Pick<DependencyReport, "ffmpegFound" | "ytDlpFound" | "whisperCliFound" | "whisperModelReady">
+    > | null;
+  },
+  jobRunning = false,
+): Needed[] {
+  const skipped: Record<string, boolean | undefined> = {
+    ffmpeg: run.found?.ffmpegFound,
+    "yt-dlp": !run.links || run.found?.ytDlpFound,
+    deno: !run.links || Boolean(settings.ytDlpJsRuntimes?.trim()),
+    [WHISPER_CLI]: run.found?.whisperCliFound,
+    [WHISPER_VULKAN]: Boolean(settings.whisperCliPath?.trim()),
+  };
+  const list = neededDownloads(components, models, settings, windows, jobRunning).filter(
+    (n) => !skipped[n.id] && !(n.kind === "model" && run.found?.whisperModelReady),
+  );
+  const vad = models.find((m) => m.id === VAD_ID);
+  if (vad?.downloadable && vad.state !== "ready" && list.some((n) => n.kind === "model")) {
+    list.push({ kind: "model", id: vad.id, bytes: vad.sizeBytes, redownload: vad.state === "damaged" });
   }
   return list;
 }

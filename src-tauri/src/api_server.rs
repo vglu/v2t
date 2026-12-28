@@ -113,6 +113,10 @@ pub trait ApiHost: Send + Sync + 'static {
     fn cancel_registry(&self) -> &JobCancelRegistry;
     /// Session log.
     fn log(&self, job_id: Option<&str>, phase: &str, message: &str);
+    /// Card 219: brings what the job lacks, before it is run. An error fails the job.
+    async fn prepare(&self, _run: &ApiJobRun) -> Result<(), String> {
+        Ok(())
+    }
     async fn run_job(&self, run: ApiJobRun) -> Result<ProcessQueueItemOutcome, String>;
 }
 
@@ -132,6 +136,47 @@ impl ApiHost for TauriApiHost {
 
     fn log(&self, job_id: Option<&str>, phase: &str, message: &str) {
         session_log::try_append(&self.app, job_id, phase, message);
+    }
+
+    async fn prepare(&self, run: &ApiJobRun) -> Result<(), String> {
+        let settings = &run.settings;
+        let components = crate::components_commands::manager(
+            &self.app,
+            self.app.state::<crate::components::BusyRegistry>().inner(),
+        )
+        .map_err(|e| e.message)?;
+        let models_dir = crate::model_download::resolve_models_dir(
+            &self.app,
+            settings.whisper_models_dir.as_deref(),
+        )?;
+        // The same search the pipeline makes.
+        let present = |name: &str| match name {
+            "ffmpeg" => crate::deps::resolve_tool_path(settings.ffmpeg_path.as_deref(), name).is_some(),
+            "yt-dlp" => crate::deps::resolve_tool_path(settings.yt_dlp_path.as_deref(), name).is_some(),
+            "whisper-cli" => crate::deps::resolve_whisper_cli_path_for(
+                settings.whisper_cli_path.as_deref(),
+                settings.whisper_acceleration,
+            )
+            .is_some(),
+            _ => crate::components::pipeline_tool(name).is_some(),
+        };
+        let wanted =
+            crate::provision::wanted(&run.source, &run.source_kind, settings, &present, &models_dir);
+        let models = crate::model_store::ModelStore::new(
+            models_dir,
+            crate::components::HttpFetch::for_models(),
+            crate::model_store::OsFreeSpace,
+        );
+        crate::provision::fetch(
+            &wanted,
+            &components,
+            &models,
+            &present,
+            &run.sink,
+            &run.job_id,
+            &run.cancel,
+        )
+        .await
     }
 
     async fn run_job(&self, run: ApiJobRun) -> Result<ProcessQueueItemOutcome, String> {
@@ -851,18 +896,20 @@ fn spawn_api_job(state: Arc<ApiServerState>, prepared: PreparedJob) {
         } else {
             let sink: SinkHandle = Arc::new(ApiJobSink::new(registry.clone(), job_id.clone()));
             registry.mark_running(&job_id);
-            host
-                .run_job(ApiJobRun {
-                    sink,
-                    job_id: job_id.clone(),
-                    job_index,
-                    source,
-                    source_kind,
-                    display_label,
-                    settings: effective,
-                    cancel,
-                })
-                .await
+            let run = ApiJobRun {
+                sink,
+                job_id: job_id.clone(),
+                job_index,
+                source,
+                source_kind,
+                display_label,
+                settings: effective,
+                cancel,
+            };
+            match host.prepare(&run).await {
+                Ok(()) => host.run_job(run).await,
+                Err(e) => Err(e),
+            }
         };
 
         host.cancel_registry().finish_job(&job_id);

@@ -80,7 +80,7 @@ fn data_root(app: &AppHandle) -> Result<std::path::PathBuf, ComponentErrorView> 
     bin.parent().map(|p| p.to_path_buf()).ok_or_else(|| io("no data folder".into()))
 }
 
-fn manager(app: &AppHandle, busy: &BusyRegistry) -> Result<Manager_, ComponentErrorView> {
+pub(crate) fn manager(app: &AppHandle, busy: &BusyRegistry) -> Result<Manager_, ComponentErrorView> {
     let root = data_root(app)?;
     let bin = root.join("bin");
     // Unreadable settings are an error the window sees, not "no manual paths".
@@ -160,6 +160,8 @@ pub async fn components_update(
     // The token of this operation only; `components_cancel(name)` finds it by the name.
     let op = ops.begin(&app_token, &[name.as_str()])?;
     let root = data_root(&app)?;
+    // A REST job may be bringing the same component (card 219): wait for it.
+    let _turn = m.turn(&name, op.token()).await?;
     let done = if redownload.unwrap_or(false) {
         m.redownload(&name, op.token()).await
     } else {

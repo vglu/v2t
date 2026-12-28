@@ -580,24 +580,18 @@ describe("the first download", () => {
     ).toBeInTheDocument();
   });
 
-  it("Lite: from opening the program to a run in three actions at most", async () => {
+  // Card 219: the press of "Get text" brings what is missing by itself.
+  it("Lite: from opening the program to a run in one action", async () => {
     lite();
     await start();
-    let actions = 0;
-    const act1 = async (element: HTMLElement) => {
-      actions += 1;
-      await click(element);
-    };
-    // The reason on the add screen leads to the section.
-    await act1(within(screen.getAllByTestId("not-ready")[0]).getByRole("button"));
-    await act1(within(section()).getByRole("button", { name: say(words.download_needed, { size: 1230 }) }));
+    await click(screen.getByTestId("start-queue"));
     await settle();
-    expect(called("components_update").map((a) => a.name)).toEqual(["yt-dlp", "deno", "ffmpeg"]);
-    expect(called("models_install").map((a) => a.id)).toEqual(["large-v3-turbo"]);
+    // A file needs nothing that fetches links; the pack that finds speech comes with the model.
+    expect(called("components_update").map((a) => a.name)).toEqual(["ffmpeg"]);
+    expect(called("models_install").map((a) => a.id)).toEqual(["large-v3-turbo", "silero-vad"]);
     // The run began by itself: the text is on its way.
     expect(called("acquire_media_item")).toHaveLength(1);
     expect(screen.queryByTestId("components-screen")).not.toBeInTheDocument();
-    expect(actions).toBeLessThanOrEqual(3);
   });
 
   it("does not download anything without a press", async () => {
@@ -846,9 +840,14 @@ describe("the line in the foot of the new record", () => {
     world.components = [absent("ffmpeg")];
     world.deps = { ...allFound, ffmpegFound: false };
   };
+  /** Missing and not something a press of "Get text" can bring (card 219). */
+  const stuck = () => {
+    missing();
+    world.components = [{ ...absent("ffmpeg"), compatible: false }];
+  };
 
   it("leads to the section of components and says nothing technical", async () => {
-    missing();
+    stuck();
     await openSection();
     await click(screen.getByTestId("components-back"));
     expect(notice()).toBeInTheDocument();
@@ -866,7 +865,8 @@ describe("the line in the foot of the new record", () => {
     expect(notice()).toHaveTextContent(say(simple.downloading, { names: names.ffmpeg }));
     await act(async () => world.pending["components_update:ffmpeg"].reject({ code: "network", message: "" }));
     await settle();
-    expect(notice()).toHaveTextContent(simple.download_failed);
+    // Card 219: said by the button, which tries again when pressed.
+    expect(screen.getByTestId("fetch-failed")).toHaveTextContent(simple.download_failed);
   });
 });
 
@@ -921,7 +921,7 @@ describe("the choice of a model", () => {
 describe("keyboard and words", () => {
   it("is reached from the failure, with the focus inside the screen", async () => {
     world.deps = { ...allFound, ffmpegFound: false };
-    world.components = [absent("ffmpeg")];
+    world.components = [{ ...absent("ffmpeg"), compatible: false }];
     await start();
     await click(within(screen.getAllByTestId("not-ready")[0]).getByRole("button"));
     expect(screen.getByTestId("components-screen").contains(document.activeElement)).toBe(true);

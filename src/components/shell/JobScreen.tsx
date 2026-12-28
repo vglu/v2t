@@ -50,6 +50,9 @@ type Props = {
   /** Why nothing at all can start. */
   blocker: Blocker | null;
   onFix?: (target: FixTarget) => void;
+  /** Card 219: what the start downloads first; while it downloads there is no start. */
+  download?: ReactNode;
+  downloading?: boolean;
   onOpen: (recordId: string) => void;
   /** The row to come back to. */
   focusId?: string;
@@ -77,6 +80,8 @@ export function JobScreen({
   busy,
   blocker,
   onFix,
+  download,
+  downloading = false,
   onOpen,
   focusId,
   notices,
@@ -311,7 +316,8 @@ export function JobScreen({
           ) : null}
           {what === "summary" && !summaryReady ? <SetupLine what="summary" onFix={onFix} /> : null}
           <SendLines lines={lines} />
-          {blocker ? (
+          {download}
+          {downloading ? null : blocker ? (
             <SetupLine what={blocker} onFix={onFix} />
           ) : (
             <button

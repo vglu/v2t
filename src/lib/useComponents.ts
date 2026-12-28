@@ -24,7 +24,7 @@ export type Problem = Failure & {
 export type Checked = { at: number; absent: boolean };
 
 /** One press: its own cancel, shared by the steps of a batch. */
-type Cancel = { cancelled: boolean };
+export type Cancel = { cancelled: boolean };
 
 const POLL_MS = 700;
 
@@ -195,8 +195,7 @@ export function useComponents(onChanged: () => void) {
 
   /** One after another; a cancel ends this batch only. True when all of it worked. */
   const downloadAll = useCallback(
-    async (list: Needed[]) => {
-      const batch: Cancel = { cancelled: false };
+    async (list: Needed[], batch: Cancel = { cancelled: false }) => {
       let ok = true;
       for (const item of list) {
         const done =

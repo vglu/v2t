@@ -665,7 +665,11 @@
     "part_of_recording": "partie {{n}} sur {{total}} de l’enregistrement",
     "working": "Travail en cours",
     "stop": "Arrêter",
-    "steps": {"download": "Téléchargement", "transcribe": "Conversion en texte", "summary": "Résumé"},
+    "steps": {
+      "download": "Téléchargement",
+      "transcribe": "Conversion en texte",
+      "summary": "Résumé"
+    },
     "steps_aria": "Étapes du travail",
     "keep_open": "Vous pouvez laisser la fenêtre ouverte et faire autre chose. Ne la fermez pas : le travail s’arrêterait.",
     "stop_group": "Arrêter",
@@ -813,7 +817,14 @@
     },
     "start_summary": "Obtenir le résumé",
     "start_texts": "Obtenir les textes ({{n}})",
-    "start_summaries": "Obtenir les résumés ({{n}})"
+    "start_summaries": "Obtenir les résumés ({{n}})",
+    "fetch": {
+      "before": "{{size}} Mo seront d’abord téléchargés : {{names}}.",
+      "running": "Téléchargement de {{size}} Mo : {{names}}. Le travail démarre tout seul.",
+      "progress": "Progression du téléchargement",
+      "cancel": "Annuler le téléchargement",
+      "open": "Ouvrir les composants"
+    }
   },
   "batch": {
     "texts_one": "Obtenir les textes : {{count}} élément",

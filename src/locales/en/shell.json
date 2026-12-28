@@ -665,7 +665,11 @@
     "part_of_recording": "part {{n}} of {{total}} of the recording",
     "working": "Work in progress",
     "stop": "Stop",
-    "steps": {"download": "Download", "transcribe": "Transcription", "summary": "Summary"},
+    "steps": {
+      "download": "Download",
+      "transcribe": "Transcription",
+      "summary": "Summary"
+    },
     "steps_aria": "Steps",
     "keep_open": "You can leave the window open and do something else. Do not close it: the work will stop.",
     "stop_group": "Stop",
@@ -813,7 +817,14 @@
     },
     "start_summary": "Get summary",
     "start_texts": "Get texts ({{n}})",
-    "start_summaries": "Get summaries ({{n}})"
+    "start_summaries": "Get summaries ({{n}})",
+    "fetch": {
+      "before": "{{size}} MB will be downloaded first: {{names}}.",
+      "running": "Downloading {{size}} MB: {{names}}. The work starts by itself.",
+      "progress": "Download progress",
+      "cancel": "Cancel download",
+      "open": "Open Components"
+    }
   },
   "batch": {
     "texts_one": "Get texts: {{count}} record",

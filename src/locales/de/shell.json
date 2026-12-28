@@ -665,7 +665,11 @@
     "part_of_recording": "Teil {{n}} von {{total}} der Aufnahme",
     "working": "Arbeit läuft",
     "stop": "Stoppen",
-    "steps": {"download": "Download", "transcribe": "Umwandlung in Text", "summary": "Zusammenfassung"},
+    "steps": {
+      "download": "Download",
+      "transcribe": "Umwandlung in Text",
+      "summary": "Zusammenfassung"
+    },
     "steps_aria": "Arbeitsschritte",
     "keep_open": "Das Fenster kann offen bleiben, Sie können etwas anderes tun. Nicht schließen: Die Arbeit würde stoppen.",
     "stop_group": "Anhalten",
@@ -813,7 +817,14 @@
     },
     "start_summary": "Zusammenfassung holen",
     "start_texts": "Texte holen ({{n}})",
-    "start_summaries": "Zusammenfassungen holen ({{n}})"
+    "start_summaries": "Zusammenfassungen holen ({{n}})",
+    "fetch": {
+      "before": "Zuerst werden {{size}} MB heruntergeladen: {{names}}.",
+      "running": "{{size}} MB werden heruntergeladen: {{names}}. Die Arbeit beginnt danach von selbst.",
+      "progress": "Fortschritt des Downloads",
+      "cancel": "Download abbrechen",
+      "open": "Komponenten öffnen"
+    }
   },
   "batch": {
     "texts_one": "Texte holen: {{count}} Eintrag",

@@ -266,7 +266,7 @@ fn outcome_to_acquire(outcome: ProcessQueueItemOutcome) -> AcquireOutcome {
     }
 }
 
-fn emit_progress(sink: &SinkHandle, job_id: &str, phase: &str, message: &str) {
+pub(crate) fn emit_progress(sink: &SinkHandle, job_id: &str, phase: &str, message: &str) {
     sink.emit(JobEvent::QueueJobProgress(QueueJobProgressEvent {
         job_id: job_id.to_string(),
         phase: phase.to_string(),

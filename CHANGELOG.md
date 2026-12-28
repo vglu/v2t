@@ -2,6 +2,12 @@
 
 Формат основан на [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/).
 
+## [Unreleased]
+
+### Changed
+
+- **Nothing to set up first.** "Get text" downloads what the run lacks (sound and video, links, speech recognition, the speech pack), says the size before, can be cancelled, and then starts the work by itself. A REST job does the same ([API](docs/API.md)). A path you set yourself is left alone.
+
 ## [3.0.1] - 2026-12-28
 
 A GitHub pre-release, like 3.0.0: the live checks are still not done. The layout checks of the Settings, Components and record list screens still report failures (a low window, a narrow window, heading levels); they are not fixed in this version.

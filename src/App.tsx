@@ -197,6 +197,8 @@ export default function App() {
   }, []);
 
   const componentsStore = useComponents(() => void refreshDeps(settingsRef.current));
+  /** What the computer has, asked anew after the downloads of a run (card 219). */
+  const reread = useCallback(() => refreshDeps(settingsRef.current), [refreshDeps]);
   // The mark on "Components" needs the statuses before the section is opened (read from disk, no download).
   const readComponents = componentsStore.refresh;
   useEffect(() => {
@@ -545,6 +547,8 @@ export default function App() {
           onOpenOutputSettings={() => focusSetting("outputDir")}
           onOpenSetting={goTo}
           components={componentsStore}
+          deps={deps}
+          onDownloaded={reread}
           onOpenEngineSettings={() => focusSetting("transcriptionMode")}
           onSwitchToGroq={() =>
             // The key is cleared in the same save; the field then asks for the new one.
