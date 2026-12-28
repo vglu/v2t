@@ -21,17 +21,15 @@
 | Checking downloads | `SHA256SUMS` | Sums of every file: `sha256sum -c SHA256SUMS` (Windows: `Get-FileHash <file>`). |
 | Sources and licenses | `v2t-@VERSION@-sources.zip`, `v2t-@VERSION@-licenses.zip` | Source code of this version and the license texts of the bundled programs (some texts are still placeholders). |
 
-**macOS Standard** (with components inside) is not built yet: the components list holds Windows
-programs only.
+**macOS Standard** (with components inside) is not built yet.
 
 ### Speech recognition
 
-**Local recognition does not work out of the box in this version.** It needs the **whisper**
-program (`whisper-cli`) and a speech model. The program is **not inside the installers** and is not
-in the components list yet; the model (`large-v3-turbo-q8_0`, the default) is downloaded on first
-use and is not inside the installer yet. Until then, either set your own `whisper-cli` in Settings,
-or use an online service (Groq or OpenAI, with your own API key in Settings; the sound then goes
-to that service). OpenAI turns off `whisper-1` on 26 February 2027; the app offers to switch to Groq.
+Recognition on this computer needs the **whisper** program (`whisper-cli`) and a speech model.
+They are not inside the installers: both are downloaded once from the **Components** screen.
+You can also use an online service (Groq or OpenAI, with your own API key in Settings; the sound
+then goes to that service). OpenAI turns off `whisper-1` on 26 February 2027; the app offers to
+switch to Groq. Not tried on a clean computer.
 
 ### What is new and what is not checked
 

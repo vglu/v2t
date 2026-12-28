@@ -18,6 +18,8 @@ A GitHub pre-release, like 3.0.0: the live checks are still not done. The layout
 
 ## [3.0.0] - 2026-12-22
 
+**Correction (2026-12-28):** `whisper-cli` **is** in the components list (Windows and macOS builds). Where this section says it is not, that was wrong: it is downloaded from the Components screen, not carried in the installers.
+
 Version 3.0 is a new interface written from scratch, a components manager, a local speech engine as the default, a record screen with a player and editing, and a safer REST API. It is published **first as a GitHub pre-release** (tag `v3.0.0`, marked pre-release) so the live checks below can be done on it; the pre-release label is removed once they pass. The version files say `3.0.0`. "Not checked" below means nobody ran it on a real computer for this release.
 
 ### Added

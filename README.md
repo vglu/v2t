@@ -45,23 +45,18 @@ A file of another recording is never overwritten: a number is added to the name 
 
 | You have | Take | Contents | Status |
 |---|---|---|---|
-| Windows 10 or 11, the usual choice | **Standard** installer (`v2t-<version>-standard-x64-setup.exe`) | The program, with yt-dlp, ffmpeg and Deno inside (about 234 MB of components). Links and files work without further downloads. **Local speech recognition is not inside** (see below). | Not built, not run on a clean computer |
+| Windows 10 or 11, the usual choice | **Standard** installer (`v2t-<version>-standard-x64-setup.exe`) | The program, with yt-dlp, ffmpeg and Deno inside (about 234 MB of components). Links and files work without further downloads. The speech program and model are downloaded in Components (see below). | Not built, not run on a clean computer |
 | Windows, a small download | **Lite** installer (`v2t-<version>-lite-x64-setup.exe`) | The program only (the target is 10–20 MB; the real size is **not measured**). The rest is downloaded in Settings → Components, when it is first needed. | Not built |
 | Windows, no installation | **Portable** ZIP (`v2t-<version>-portable-x64.zip`) | Same contents as Standard. Unpack to any folder and run `v2t.exe`. No self-update. Settings and data still live in `%APPDATA%\com.v2t.app`, shared with an installed copy. | Not built |
 | Mac with Apple Silicon or Intel | **macOS Lite** (`.dmg`) | The program only. | Not built, **macOS has never been checked** (no compile check, no run) |
-| Mac, with components inside | macOS Standard | | **Does not exist yet**: the components list holds Windows programs only |
+| Mac, with components inside | macOS Standard | | **Does not exist yet** |
 | Windows MSI, Linux `.deb` / AppImage | as in earlier releases | | Kept (owner decision), **experimental and not checked** for 3.0; the project targets Windows and macOS |
 
 Every file of a release is listed in `SHA256SUMS` (check with `sha256sum -c SHA256SUMS`, on Windows `Get-FileHash <file>`). The source of that version and the license texts are beside it. Install is for the current user and needs no administrator rights (this is set in the installer settings; it was not tried on a clean computer).
 
-### Speech recognition on this computer: what is missing
+### Speech recognition on this computer
 
-New installations start with recognition **on this computer** (model `large-v3-turbo-q8_0`, the compressed turbo, downloaded on first use; the installer is meant to carry it later, but it does not yet). For that the app needs the **whisper** program (`whisper-cli`). **It is not inside any installer of this version and is not in the list of components yet**: the builds exist (they ran once on GitHub, not on a real computer or a video card), but they are not published at an address the app can download from. Until then:
-
-- point the app to your own `whisper-cli` in Settings, **or**
-- choose an online recognition service in Settings (it needs your key, and the sound then goes to that service, see Privacy).
-
-This means that a first text on a clean computer **does not yet work out of the box**. This is a known gap, not a hidden one.
+New installations start with recognition **on this computer**. It needs the speech program (`whisper-cli`) and a speech model (`large-v3-turbo-q8_0` by default). Neither is inside the installers; both are downloaded once from the **Components** screen. The sound stays on your computer. This has **not been tried on a clean computer**, and the macOS files have not been run on a Mac.
 
 ### What Windows will show: the files are not signed
 
