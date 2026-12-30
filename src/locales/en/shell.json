@@ -420,6 +420,7 @@
     "whole": "The whole text is shown",
     "place_not_found": "Could not find this place in the text.",
     "language_hint": "The text does not look like the language chosen for this recording ({{language}}). Check it: this is only a hint.",
+    "no_times_api": "No phrase times, so there is no player and no speakers.",
     "no_times": "No phrase times. Make again to get times, the player and speakers.",
     "audio_saved": "Audio saved · {{size}}",
     "audio_delete": "Delete audio",
@@ -471,6 +472,7 @@
       "vtt": "Subtitles (.vtt)",
       "json": "Data (.json)"
     },
+    "no_times_api": "This record has no phrase times, so there are no subtitles.",
     "no_times": "This record has no phrase times. Make it again to get subtitles.",
     "saved": "Saved: {{path}}",
     "replace": "That file holds a result of the app, so it was not replaced. Choose another name.",
@@ -711,6 +713,7 @@
       "earlier": "made earlier",
       "subtitles": "taken from subtitles"
     },
+    "audio_short": "The sound is shorter than the file says: the download may be incomplete. The text covers only the sound there is.",
     "acceleration_failed": "The video card could not be used. Transcribing continues on the processor and will be slower.",
     "not_applied": {
       "line": "Will not be made: {{what}}. Reason: {{why}}.",

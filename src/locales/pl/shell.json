@@ -420,6 +420,7 @@
     "whole": "Pokazano cały tekst",
     "place_not_found": "Nie znaleziono tego miejsca w tekście.",
     "language_hint": "Tekst nie wygląda na język wybrany dla tego nagrania ({{language}}). Sprawdź: to tylko podpowiedź.",
+    "no_times_api": "Brak czasów zdań, więc nie ma odtwarzacza ani mówców.",
     "no_times": "Brak czasów zdań. Zrób ponownie, aby uzyskać czasy, odtwarzacz i mówców.",
     "audio_saved": "Dźwięk zapisany · {{size}}",
     "audio_delete": "Usuń dźwięk",
@@ -471,6 +472,7 @@
       "vtt": "Napisy (.vtt)",
       "json": "Dane (.json)"
     },
+    "no_times_api": "Ten wpis nie ma czasów zdań, więc nie ma napisów.",
     "no_times": "To nagranie nie ma czasów zdań. Zrób je ponownie, aby otrzymać napisy.",
     "saved": "Zapisano: {{path}}",
     "replace": "Ten plik zawiera wynik programu, więc nie został zastąpiony. Wybierz inną nazwę.",
@@ -711,6 +713,7 @@
       "earlier": "zrobione wcześniej",
       "subtitles": "wzięte z napisów"
     },
+    "audio_short": "Dźwięk jest krótszy, niż podaje plik: być może nie został pobrany w całości. Tekst obejmuje tylko dźwięk, który jest.",
     "acceleration_failed": "Nie udało się użyć karty graficznej. Zamiana na tekst trwa dalej na procesorze i będzie wolniejsza.",
     "not_applied": {
       "line": "Nie zostanie wykonane: {{what}}. Powód: {{why}}.",

@@ -746,6 +746,7 @@ export function ResultText({
             <ExportMenu
               key={record.id}
               record={record}
+              api={item.api}
               stamps={stamps}
               speakerLabel={speakerLabel}
               lostLabel={lostLabel}
@@ -839,7 +840,7 @@ export function ResultText({
                 path: plainPath(shownExport.path),
                 name: nameAndFolder(plainPath(shownExport.path)).name,
               })
-            : t(`export.${shownExport.kind}`)
+            : t(item.api && shownExport.kind === "no_times" ? "export.no_times_api" : `export.${shownExport.kind}`)
           : ""}
       </p>
       {record && shownExport?.kind === "changed" ? (
@@ -958,7 +959,7 @@ export function ResultText({
         {/* A picture or a document has nothing to hear: no times to promise. */}
         {record && !record.hasTimes && record.madeBy === "imported" && !isImageOrDocument(item.source) ? (
           <p className="record-note" data-testid="text-no-times">
-            {t("result.no_times")}
+            {t(item.api ? "result.no_times_api" : "result.no_times")}
           </p>
         ) : null}
       </div>

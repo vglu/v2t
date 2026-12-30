@@ -119,6 +119,7 @@
     "broken_links_saved": "Zapisano uszkodzone linki: {{count}} wpisów w pliku → {{file}}",
     "session_log_unavailable": "Nie udało się otworzyć pliku dziennika sesji (uruchom program albo dziennik jest niedostępny)",
     "setting_not_applied": "Nie zostanie utworzone: {{what}} — {{why}}",
+    "audio_short": "Dźwięk jest krótszy, niż podaje plik: być może nie został pobrany w całości. Tekst obejmuje tylko dźwięk, który jest.",
     "acceleration_failed": "Nie udało się użyć karty graficznej. Zamiana na tekst trwa dalej na procesorze i będzie wolniejsza."
   },
   "not_applied": {

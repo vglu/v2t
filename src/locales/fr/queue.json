@@ -119,6 +119,7 @@
     "broken_links_saved": "Liens cassés enregistrés : {{count}} entrées dans le fichier → {{file}}",
     "session_log_unavailable": "Impossible d’ouvrir le fichier journal de la session (lancez le programme, ou le journal est indisponible)",
     "setting_not_applied": "Ne sera pas créé : {{what}} — {{why}}",
+    "audio_short": "Le son est plus court que ne l’indique le fichier : il est peut-être mal téléchargé. Le texte ne couvre que le son présent.",
     "acceleration_failed": "La carte graphique n’a pas pu être utilisée. La conversion en texte continue sur le processeur et sera plus lente."
   },
   "not_applied": {

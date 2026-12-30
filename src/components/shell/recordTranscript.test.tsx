@@ -516,6 +516,18 @@ describe("an old record without phrase times", () => {
     expect(screen.queryByText(NOTE)).toBeNull();
   });
 
+  // Card 221: a record of the API has no "Make again" button.
+  it("does not send a record of the API to a button it lacks", async () => {
+    doc = old("Just the words.");
+    stored = [row("first", "done", "done", { transcriptPath: PATH, api: true })];
+    await open();
+    expect(screen.getByText("No phrase times, so there is no player and no speakers.")).toBeInTheDocument();
+    expect(screen.queryByText(NOTE)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Save as/ }));
+    expect(screen.getByText("This record has no phrase times, so there are no subtitles.")).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(/make (it )?again/i);
+  });
+
   it("keeps the lines of the file and breaks a very long one at a sentence", async () => {
     const sentence = `${"word ".repeat(60).trim()}. `;
     doc = old(`[SPEAKER 1]: hello\r\n[SPEAKER 2]: hi\n${sentence.repeat(5).trim()}`);

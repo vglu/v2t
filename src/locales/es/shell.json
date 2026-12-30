@@ -420,6 +420,7 @@
     "whole": "Se muestra todo el texto",
     "place_not_found": "No se encontró este lugar en el texto.",
     "language_hint": "El texto no parece estar en el idioma elegido para esta grabación ({{language}}). Compruébalo: es solo una pista.",
+    "no_times_api": "No hay tiempos de las frases, así que no hay reproductor ni hablantes.",
     "no_times": "No hay tiempos de las frases. Vuelva a crearlo para tener los tiempos, el reproductor y los hablantes.",
     "audio_saved": "Audio guardado · {{size}}",
     "audio_delete": "Eliminar audio",
@@ -471,6 +472,7 @@
       "vtt": "Subtítulos (.vtt)",
       "json": "Datos (.json)"
     },
+    "no_times_api": "Este registro no tiene tiempos de las frases, así que no hay subtítulos.",
     "no_times": "Esta grabación no tiene los tiempos de las frases. Vuelva a hacerla para obtener subtítulos.",
     "saved": "Guardado: {{path}}",
     "replace": "Ese archivo contiene un resultado del programa y no se ha reemplazado. Elija otro nombre.",
@@ -711,6 +713,7 @@
       "earlier": "hecho antes",
       "subtitles": "tomado de los subtítulos"
     },
+    "audio_short": "El sonido es más corto de lo que indica el archivo: puede que la descarga esté incompleta. El texto solo cubre el sonido que hay.",
     "acceleration_failed": "No se pudo usar la tarjeta de vídeo. La conversión a texto sigue en el procesador y será más lenta.",
     "not_applied": {
       "line": "No se hará: {{what}}. Motivo: {{why}}.",
