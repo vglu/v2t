@@ -13,11 +13,11 @@
 ### Changed
 
 - A REST job cancelled while it waits for its turn becomes `cancelled` at once, not when a slot frees up.
-- Speech recognition on this computer no longer takes the text before as the hint for what follows (`whisper-cli -mc 0`). Saved intermediate pieces of an unfinished job are recognised anew.
+- When a span of local speech recognition looks wrong, its repeats are decoded without the text before as a hint (`whisper-cli -mc 0`). The first pass is as before.
 
 ### Fixed
 
-- **Minutes of speech replaced by one repeated word.** The cause is removed (see above). Spans that still look wrong (a cue of 10 seconds or more with almost no text; 2 to 7 equal cues over half a minute or more) are decoded once more; without a better answer the text is not thrown away.
+- **Minutes of speech replaced by one repeated word.** Spans that look wrong (a cue of 10 seconds or more with almost no text; 2 to 7 equal cues over half a minute or more) are decoded once more; without a better answer the text is not thrown away.
 - The second attempt at a lost span runs without the voice detector, so it is not the first one again.
 - A REST record without phrase times no longer advises "Make again", a button it does not have.
 
