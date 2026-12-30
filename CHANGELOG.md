@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [3.0.3] - 2026-12-30
+
 ### Added
 
 - **REST jobs are seen in the window.** Single jobs and batches stand in the list of records, marked "API", with their stage and progress; the line above the list counts those in work, waiting and done. A finished one opens like any record; a job can be stopped or removed from the list. Jobs submitted before the window opened are shown too.
@@ -17,9 +19,11 @@
 
 ### Fixed
 
-- **Minutes of speech replaced by one repeated word.** With subtitle (WebVTT) export on, spans that look wrong (a cue of 10 seconds or more with almost no text; 2 to 7 equal cues over half a minute or more; 20 seconds or more of cues with a word or two each) are decoded again, up to twice. Text outside a sure loop is replaced only by words both retries heard, and a line whose words they did not say stays. A word repeated by a speaker ("No, no, no!") is not taken for a sure loop. A sure loop that cannot be repaired keeps the first copy of the phrase and a mark. The job log shows the old and the new text of every replacement, and the suspect spans left as they were. Some such spans stay unrepaired.
+- **Minutes of speech replaced by one repeated word.** With subtitle (WebVTT) export on, spans that look wrong (a cue of 10 seconds or more with almost no text; 2 to 7 equal cues over half a minute or more; 20 seconds or more of cues with a word or two each) are decoded again, up to twice. Text outside a sure loop is replaced only by words both retries heard, and a line whose words they did not say stays (except three or more equal lines over 30 seconds or more, which may be replaced by what both retries heard there). A word repeated by a speaker ("No, no, no!") is not taken for a sure loop. A sure loop that cannot be repaired keeps the first copy of the phrase and a mark. The job log shows the old and the new text of every replacement, and the suspect spans left as they were. Some such spans stay unrepaired.
 - Without WebVTT export no span is decoded again; nothing changes there.
 - The second attempt at a lost span runs without the voice detector, so it is not the first one again.
+- A repair never puts new text inside a sentence that is kept: it goes before or after it, and where the place is not clear the original stays.
+- The percentage of local speech recognition is now real. Before, it was read from the voice detector's report and jumped between 0 and 9%.
 - A REST record without phrase times no longer advises "Make again", a button it does not have.
 
 ## [3.0.2] - 2026-12-28
