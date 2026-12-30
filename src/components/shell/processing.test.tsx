@@ -337,6 +337,14 @@ describe("what else the record says", () => {
     expect(note).not.toHaveTextContent(/Will not be made|whisperAcceleration|accelerationFailed/);
   });
 
+  // Card 221.
+  it("warns that the file holds less sound than it states", () => {
+    view(item("done", "done", { reasons: [{ field: "audio", reasonCode: "audioShorterThanHeader" }] }));
+    const note = screen.getByTestId("record-not-applied");
+    expect(note).toHaveTextContent("shorter than the file says");
+    expect(note).not.toHaveTextContent(/Will not be made|audioShorterThanHeader/);
+  });
+
   it("says the text is ready when only the summary failed", () => {
     view(item("done", "done", { summaryIssue: "summaryFailed", transcriptPath: "C:\\Out\\a.txt" }));
     expect(document.body).toHaveTextContent("The text is ready, but the summary did not work");

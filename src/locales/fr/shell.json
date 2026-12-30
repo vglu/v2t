@@ -420,6 +420,7 @@
     "whole": "Tout le texte est affiché",
     "place_not_found": "Impossible de retrouver cet endroit dans le texte.",
     "language_hint": "Le texte ne ressemble pas à la langue choisie pour cet enregistrement ({{language}}). Vérifiez : ce n’est qu’un indice.",
+    "no_times_api": "Pas d’horodatage des phrases : ni lecteur ni interlocuteurs.",
     "no_times": "Pas de temps des phrases. Recréez-le pour obtenir les temps, le lecteur et les intervenants.",
     "audio_saved": "Audio enregistré · {{size}}",
     "audio_delete": "Supprimer l’audio",
@@ -471,6 +472,7 @@
       "vtt": "Sous-titres (.vtt)",
       "json": "Données (.json)"
     },
+    "no_times_api": "Cet enregistrement n’a pas d’horodatage des phrases : pas de sous-titres.",
     "no_times": "Cet enregistrement n’a pas les temps des phrases. Refaites-le pour obtenir des sous-titres.",
     "saved": "Enregistré : {{path}}",
     "replace": "Ce fichier contient un résultat du programme, il n’a donc pas été remplacé. Choisissez un autre nom.",
@@ -711,6 +713,7 @@
       "earlier": "fait plus tôt",
       "subtitles": "pris dans les sous-titres"
     },
+    "audio_short": "Le son est plus court que ne l’indique le fichier : il est peut-être mal téléchargé. Le texte ne couvre que le son présent.",
     "acceleration_failed": "La carte graphique n’a pas pu être utilisée. La conversion en texte continue sur le processeur et sera plus lente.",
     "not_applied": {
       "line": "Ne sera pas fait : {{what}}. Raison : {{why}}.",

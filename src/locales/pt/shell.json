@@ -420,6 +420,7 @@
     "whole": "O texto inteiro é mostrado",
     "place_not_found": "Não foi possível achar este lugar no texto.",
     "language_hint": "O texto não parece estar no idioma escolhido para esta gravação ({{language}}). Confira: é só uma dica.",
+    "no_times_api": "Não há tempos das frases, por isso não há leitor nem oradores.",
     "no_times": "Não há tempos das frases. Crie de novo para ter os tempos, o leitor e os oradores.",
     "audio_saved": "Áudio salvo · {{size}}",
     "audio_delete": "Excluir áudio",
@@ -471,6 +472,7 @@
       "vtt": "Legendas (.vtt)",
       "json": "Dados (.json)"
     },
+    "no_times_api": "Este registo não tem tempos das frases, por isso não há legendas.",
     "no_times": "Esta gravação não tem os tempos das frases. Faça-a novamente para obter legendas.",
     "saved": "Salvo: {{path}}",
     "replace": "Esse arquivo contém um resultado do programa e não foi substituído. Escolha outro nome.",
@@ -711,6 +713,7 @@
       "earlier": "feito antes",
       "subtitles": "tirado das legendas"
     },
+    "audio_short": "O som é mais curto do que o ficheiro indica: a transferência pode estar incompleta. O texto cobre apenas o som que existe.",
     "acceleration_failed": "Não foi possível usar a placa de vídeo. A conversão em texto continua no processador e será mais lenta.",
     "not_applied": {
       "line": "Não será feito: {{what}}. Motivo: {{why}}.",

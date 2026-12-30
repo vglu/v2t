@@ -119,6 +119,7 @@
     "broken_links_saved": "Defekte Links gespeichert: {{count}} Einträge in der Datei → {{file}}",
     "session_log_unavailable": "Die Sitzungsprotokolldatei konnte nicht geöffnet werden (im Programm ausführen, oder das Protokoll ist nicht verfügbar)",
     "setting_not_applied": "Wird nicht erstellt: {{what}} — {{why}}",
+    "audio_short": "Der Ton ist kürzer, als die Datei angibt: Vielleicht wurde sie nicht vollständig geladen. Der Text umfasst nur den vorhandenen Ton.",
     "acceleration_failed": "Die Grafikkarte konnte nicht genutzt werden. Die Umwandlung in Text läuft auf dem Prozessor weiter und ist langsamer."
   },
   "not_applied": {

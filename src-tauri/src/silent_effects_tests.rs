@@ -39,6 +39,7 @@ async fn browser_job(settings: AppSettings) -> Vec<(String, String)> {
         source_media_files: vec![],
         source_media_files_are_audio: false,
         source_media_files_may_be_audio_only: false,
+        audio_shortfalls: vec![],
         kept_video: None,
     };
     let recorded = Arc::new(Recorded::default());

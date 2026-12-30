@@ -119,6 +119,7 @@
     "broken_links_saved": "Links quebrados salvos: {{count}} entradas no arquivo → {{file}}",
     "session_log_unavailable": "Não foi possível abrir o arquivo de registro da sessão (execute o programa ou o registro está indisponível)",
     "setting_not_applied": "Não será criado: {{what}} — {{why}}",
+    "audio_short": "O som é mais curto do que o ficheiro indica: a transferência pode estar incompleta. O texto cobre apenas o som que existe.",
     "acceleration_failed": "Não foi possível usar a placa de vídeo. A conversão em texto continua no processador e será mais lenta."
   },
   "not_applied": {

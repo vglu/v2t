@@ -7,11 +7,20 @@
 ### Added
 
 - **REST jobs are seen in the window.** Single jobs and batches stand in the list of records, marked "API", with their stage and progress; the line above the list counts those in work, waiting and done. A finished one opens like any record; a job can be stopped or removed from the list. Jobs submitted before the window opened are shown too.
+- **A warning about missing sound.** When a file holds less sound than its header states (more than 2% and 30 seconds short, usually an incomplete download), the record, the `.info.json` (`asrProvenance.audioShortfall`) and the REST job (`reasons`, `audioShorterThanHeader`) say so. The stated length is that of the longest stream, so a file with a video or a second sound track gets the warning only when ffmpeg itself reports that the file breaks off.
 - `GET /v1/jobs` lists the jobs ([API](docs/API.md)). A job record now carries `displayLabel`.
 
 ### Changed
 
 - A REST job cancelled while it waits for its turn becomes `cancelled` at once, not when a slot frees up.
+- When a span of local speech recognition looks wrong, its repeats are decoded without the text before as a hint (`whisper-cli -mc 0`). The first pass is as before.
+
+### Fixed
+
+- **Minutes of speech replaced by one repeated word.** With subtitle (WebVTT) export on, spans that look wrong (a cue of 10 seconds or more with almost no text; 2 to 7 equal cues over half a minute or more; 20 seconds or more of cues with a word or two each) are decoded again, up to twice. Text outside a sure loop is replaced only by words both retries heard, and a line whose words they did not say stays. A word repeated by a speaker ("No, no, no!") is not taken for a sure loop. A sure loop that cannot be repaired keeps the first copy of the phrase and a mark. The job log shows the old and the new text of every replacement, and the suspect spans left as they were. Some such spans stay unrepaired.
+- Without WebVTT export no span is decoded again; nothing changes there.
+- The second attempt at a lost span runs without the voice detector, so it is not the first one again.
+- A REST record without phrase times no longer advises "Make again", a button it does not have.
 
 ## [3.0.2] - 2026-12-28
 

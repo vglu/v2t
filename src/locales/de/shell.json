@@ -420,6 +420,7 @@
     "whole": "Der ganze Text wird angezeigt",
     "place_not_found": "Diese Stelle ließ sich im Text nicht finden.",
     "language_hint": "Der Text sieht nicht nach der für diese Aufnahme gewählten Sprache aus ({{language}}). Prüfen Sie ihn: Das ist nur ein Hinweis.",
+    "no_times_api": "Keine Zeitangaben zu den Sätzen, daher gibt es weder Player noch Sprecher.",
     "no_times": "Keine Satzzeiten. Neu erstellen, um Zeiten, den Player und die Sprecher zu erhalten.",
     "audio_saved": "Audio gespeichert · {{size}}",
     "audio_delete": "Audio löschen",
@@ -471,6 +472,7 @@
       "vtt": "Untertitel (.vtt)",
       "json": "Daten (.json)"
     },
+    "no_times_api": "Diese Aufnahme hat keine Zeitangaben zu den Sätzen, daher gibt es keine Untertitel.",
     "no_times": "Diese Aufnahme hat keine Zeiten für die Sätze. Erstellen Sie sie neu, um Untertitel zu bekommen.",
     "saved": "Gespeichert: {{path}}",
     "replace": "Diese Datei enthält ein Ergebnis des Programms und wurde deshalb nicht ersetzt. Wählen Sie einen anderen Namen.",
@@ -711,6 +713,7 @@
       "earlier": "früher erstellt",
       "subtitles": "aus Untertiteln übernommen"
     },
+    "audio_short": "Der Ton ist kürzer, als die Datei angibt: Vielleicht wurde sie nicht vollständig geladen. Der Text umfasst nur den vorhandenen Ton.",
     "acceleration_failed": "Die Grafikkarte konnte nicht genutzt werden. Die Umwandlung in Text läuft auf dem Prozessor weiter und ist langsamer.",
     "not_applied": {
       "line": "Wird nicht erstellt: {{what}}. Grund: {{why}}.",

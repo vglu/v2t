@@ -119,6 +119,7 @@
     "broken_links_saved": "Enlaces rotos guardados: {{count}} entradas en el archivo → {{file}}",
     "session_log_unavailable": "No se pudo abrir el archivo de registro de la sesión (ejecuta el programa o el registro no está disponible)",
     "setting_not_applied": "No se creará: {{what}} — {{why}}",
+    "audio_short": "El sonido es más corto de lo que indica el archivo: puede que la descarga esté incompleta. El texto solo cubre el sonido que hay.",
     "acceleration_failed": "No se pudo usar la tarjeta de vídeo. La conversión a texto sigue en el procesador y será más lenta."
   },
   "not_applied": {

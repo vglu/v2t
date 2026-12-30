@@ -829,6 +829,26 @@ fn speech_norm<C: LoopCue>(cue: &C) -> Option<String> {
     cue.speech().map(normalize_cue_text)
 }
 
+/// The file states more sound than it holds: an interrupted download. Whether its
+/// stated length speaks of the sound at all, the pipeline decides.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioShortfall {
+    pub expected_ms: u64,
+    pub actual_ms: u64,
+}
+
+impl AudioShortfall {
+    /// More than 30 seconds and more than 2% of the stated length are missing.
+    pub fn of(expected_ms: u64, actual_ms: u64) -> Option<Self> {
+        let missing = expected_ms.saturating_sub(actual_ms);
+        (missing > 30_000 && missing.saturating_mul(50) > expected_ms).then_some(Self {
+            expected_ms,
+            actual_ms,
+        })
+    }
+}
+
 /// Summary written into `.info.json` after loop detection / span retry.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -960,6 +980,9 @@ pub struct AsrDecodeRun {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AsrProvenance {
+    /// The source held less sound than it stated: the text covers only `actualMs`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_shortfall: Option<AudioShortfall>,
     pub mode: String,
     pub model: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1186,9 +1209,150 @@ pub(crate) fn compute_asr_vad_quality_in<C: LoopCue>(
     }
 }
 
-/// Detect consecutive hallucination loops (cue ×8 or n-gram ×8) and return spans.
+/// A cue at least this long with less text than [`SPARSE_CHARS_PER_SEC`] is suspect.
+const SPARSE_CUE_MIN_MS: u64 = 10_000;
+const SPARSE_CHARS_PER_SEC: u64 = 2;
+/// A loop passes its bad prompt on: the windows after it give a word or two per
+/// cue. Neighbouring cues under [`THIN_CUE_CHARS_PER_SEC`] that together cover
+/// this long, at under [`SPARSE_CHARS_PER_SEC`], are suspect.
+const THIN_STRETCH_MIN_MS: u64 = 20_000;
+const THIN_CUE_CHARS_PER_SEC: u64 = 4;
+/// A longer pause than this ends a stretch.
+const THIN_STRETCH_MAX_GAP_MS: u64 = 10_000;
+/// Fewer than eight identical cues are suspect when they cover this much time.
+const SHORT_RUN_MIN_MS: u64 = 30_000;
+
+/// The text of a cue as suspect repeats are compared: without case and
+/// punctuation. A sure loop repeats its punctuation too: a person who says "No,
+/// no... no!" does not. A cue of punctuation only keeps it, so that a run of
+/// "..." is still a run.
+fn loop_text(norm: &str) -> String {
+    let words = norm
+        // A hyphen joins: "la-la-la" is one sung word, not three.
+        .split(|c: char| !c.is_alphanumeric() && c != '-')
+        .map(|w| w.trim_matches('-'))
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    if words.is_empty() {
+        norm.to_string()
+    } else {
+        words
+    }
+}
+
+fn loop_key<C: LoopCue>(cue: &C) -> Option<String> {
+    speech_norm(cue).map(|norm| loop_text(&norm))
+}
+
+/// Letters and digits of a text: what it says.
+pub(crate) fn spoken_chars(text: &str) -> u64 {
+    text.chars().filter(|c| c.is_alphanumeric()).count() as u64
+}
+
+/// Detect hallucination loops, sure ([`find_loop_spans_in`]) and suspect
+/// ([`find_suspect_spans_in`]), and return their spans.
 pub fn find_loop_spans(transcript: &TimedTranscript) -> Vec<LoopSpan> {
-    find_loop_spans_in(&transcript.segments)
+    let mut spans = find_loop_spans_in(&transcript.segments);
+    spans.extend(find_suspect_spans_in(&transcript.segments));
+    merge_overlapping_spans(spans)
+}
+
+/// Spans worth a second decode that may still be real speech: a long cue with
+/// almost no text, a few identical cues over half a minute or more, or a loop
+/// whose copies differ in punctuation. They are never dropped on this evidence
+/// alone.
+pub(crate) fn find_suspect_spans_in<C: LoopCue>(cues: &[C]) -> Vec<LoopSpan> {
+    let mut spans = Vec::new();
+    for cue in cues {
+        let Some(norm) = speech_norm(cue).filter(|norm| !norm.is_empty()) else {
+            continue;
+        };
+        let ms = cue.end_ms().saturating_sub(cue.start_ms());
+        if ms >= SPARSE_CUE_MIN_MS && spoken_chars(&norm) * 1_000 < SPARSE_CHARS_PER_SEC * ms {
+            spans.push(LoopSpan {
+                from_ms: cue.start_ms(),
+                to_ms: cue.end_ms(),
+            });
+        }
+    }
+    for (first, run) in identical_runs(cues) {
+        let from = cues[first].start_ms();
+        let to = cues[first + run - 1].end_ms();
+        if (2..HALLUCINATION_LOOP_MIN_RUN).contains(&run)
+            && to.saturating_sub(from) >= SHORT_RUN_MIN_MS
+        {
+            spans.push(LoopSpan {
+                from_ms: from,
+                to_ms: to,
+            });
+        }
+    }
+    spans.extend(thin_stretches(cues));
+    spans.extend(loose_loop_spans(cues));
+    merge_overlapping_spans(spans)
+}
+
+/// Eight repeats or more of the same words, whatever stands between them.
+pub(crate) fn loose_loop_spans<C: LoopCue>(cues: &[C]) -> Vec<LoopSpan> {
+    merge_overlapping_spans(find_ngram_loop_spans(cues, loop_key))
+}
+
+fn thin_stretches<C: LoopCue>(cues: &[C]) -> Vec<LoopSpan> {
+    let thin = |cue: &C| {
+        let ms = cue.end_ms().saturating_sub(cue.start_ms());
+        speech_norm(cue)
+            .map(|norm| spoken_chars(&norm))
+            .filter(|chars| chars * 1_000 < THIN_CUE_CHARS_PER_SEC * ms)
+    };
+    let mut spans = Vec::new();
+    let mut i = 0;
+    while i < cues.len() {
+        let mut j = i;
+        let mut chars = 0;
+        // The time of the cues only: a pause between them is not thin speech.
+        let mut ms = 0;
+        while let Some(more) = cues
+            .get(j)
+            .filter(|cue| {
+                j == i
+                    || cue.start_ms().saturating_sub(cues[j - 1].end_ms())
+                        <= THIN_STRETCH_MAX_GAP_MS
+            })
+            .and_then(&thin)
+        {
+            chars += more;
+            ms += cues[j].end_ms().saturating_sub(cues[j].start_ms());
+            j += 1;
+        }
+        if j == i {
+            i += 1;
+            continue;
+        }
+        let (from_ms, to_ms) = (cues[i].start_ms(), cues[j - 1].end_ms());
+        if j - i > 1 && ms >= THIN_STRETCH_MIN_MS && chars * 1_000 < SPARSE_CHARS_PER_SEC * ms {
+            spans.push(LoopSpan { from_ms, to_ms });
+        }
+        i = j;
+    }
+    spans
+}
+
+/// `(first index, length)` of every run of identical speech cues.
+pub(crate) fn identical_runs<C: LoopCue>(cues: &[C]) -> Vec<(usize, usize)> {
+    let mut runs = Vec::new();
+    let mut i = 0;
+    while i < cues.len() {
+        let mut j = i + 1;
+        if let Some(key) = loop_key(&cues[i]).filter(|key| !key.is_empty()) {
+            while j < cues.len() && loop_key(&cues[j]).as_deref() == Some(key.as_str()) {
+                j += 1;
+            }
+            runs.push((i, j - i));
+        }
+        i = j;
+    }
+    runs
 }
 
 /// [`find_loop_spans`] over any cue stream. A lost span counts towards the
@@ -1232,7 +1396,7 @@ pub(crate) fn find_loop_spans_in<C: LoopCue>(cues: &[C]) -> Vec<LoopSpan> {
             i += 1;
         }
     }
-    spans.extend(find_ngram_loop_spans(cues));
+    spans.extend(find_ngram_loop_spans(cues, speech_norm));
     merge_overlapping_spans(spans)
 }
 
@@ -1275,11 +1439,14 @@ fn parse_hms_to_ms(s: &str) -> Option<u64> {
     Some(((h * 3600) + (m * 60) + sec) * 1000)
 }
 
-fn find_ngram_loop_spans<C: LoopCue>(segments: &[C]) -> Vec<LoopSpan> {
+fn find_ngram_loop_spans<C: LoopCue>(
+    segments: &[C],
+    key: fn(&C) -> Option<String>,
+) -> Vec<LoopSpan> {
     let mut tokens: Vec<(usize, String)> = Vec::new();
     for (si, seg) in segments.iter().enumerate() {
         // Lost spans are skipped: the speech around them reads as one stream.
-        let Some(norm) = speech_norm(seg) else {
+        let Some(norm) = key(seg) else {
             continue;
         };
         for tok in norm.split_whitespace() {
@@ -1312,7 +1479,7 @@ fn find_ngram_loop_spans<C: LoopCue>(segments: &[C]) -> Vec<LoopSpan> {
                 run += 1;
                 pos += n;
             }
-            if run >= HALLUCINATION_LOOP_MIN_RUN {
+            if run >= HALLUCINATION_LOOP_MIN_RUN && !is_exclamation(&tokens[t..pos], n) {
                 let start_si = tokens[t].0;
                 let end_si = tokens[pos - 1].0;
                 spans.push(LoopSpan {
@@ -1441,13 +1608,29 @@ pub(crate) fn collapse_loops_in<C: LoopCue>(cues: Vec<C>) -> (Vec<C>, LoopCollap
     (out, stats)
 }
 
-fn is_single_token_run(norm: &str, min_run: usize) -> bool {
+/// A word with a mark after it: "no," or "no!".
+fn is_marked_word(token: &str) -> bool {
+    token.contains(char::is_alphanumeric) && !token.ends_with(char::is_alphanumeric)
+}
+
+/// One word with commas or exclamation marks ("no, no, no,") repeated over fewer
+/// cues than a loop needs: as likely a person as a loop, so it is only suspect.
+fn is_exclamation(run: &[(usize, String)], n: usize) -> bool {
+    let (Some((first, token)), Some((last, _))) = (run.first(), run.last()) else {
+        return false;
+    };
+    n == 1 && is_marked_word(token) && last - first + 1 < HALLUCINATION_LOOP_MIN_RUN
+}
+
+/// One bare word repeated through the text ("you you you"). The same word with
+/// marks after it may be an exclamation and is not counted here.
+pub(crate) fn is_single_token_run(norm: &str, min_run: usize) -> bool {
     let toks: Vec<&str> = norm.split_whitespace().collect();
     if toks.len() < min_run {
         return false;
     }
     let first = toks[0];
-    if first.is_empty() {
+    if first.is_empty() || is_marked_word(first) {
         return false;
     }
     toks.iter().all(|t| *t == first)
@@ -1502,7 +1685,7 @@ fn collapse_ngram_loops_in_segments<C: LoopCue>(
                 run += 1;
                 pos += n;
             }
-            if run >= HALLUCINATION_LOOP_MIN_RUN {
+            if run >= HALLUCINATION_LOOP_MIN_RUN && !is_exclamation(&tokens[t..pos], n) {
                 let start_si = tokens[t].0;
                 let end_si = tokens[pos - 1].0;
                 for si in start_si..=end_si {
@@ -2269,6 +2452,10 @@ fn publish_pair(
 #[cfg(test)]
 #[path = "transcript_pair_tests.rs"]
 mod pair_write_tests;
+
+#[cfg(test)]
+#[path = "asr_suspect_tests.rs"]
+mod suspect_tests;
 
 #[cfg(test)]
 mod tests {

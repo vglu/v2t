@@ -6,6 +6,7 @@ use crate::chunk_loop::{
     SplitRun,
 };
 use crate::record_store::Word;
+use crate::timed_transcript::{TimedSegment, TimedTranscript};
 use crate::transcript_cleanup::{
     clean_transcript, clean_transcript_without_redecode, CleanTranscript, CleanupRequest,
     ClipRequest, DecodedChunk, RangeAbort, RangeDecode, RangeDecoder,
@@ -154,12 +155,18 @@ async fn a_resumed_cue_takes_no_words_from_the_overlapping_chunk() {
     assert_eq!(by_cue(&clean, log), vec![(260_000, Vec::new())]);
 }
 
-struct FakeClip(String);
+struct FakeClip {
+    json: String,
+    vad: bool,
+}
 
 impl RangeDecoder for FakeClip {
     async fn decode_range(&mut self, _clip: ClipRequest) -> Result<RangeDecode, RangeAbort> {
+        if self.vad {
+            crate::word_log::note_vad();
+        }
         Ok(RangeDecode::Segments(
-            parse_whisper_json(&self.0, false).unwrap().segments,
+            parse_whisper_json(&self.json, false).unwrap().segments,
         ))
     }
 }
@@ -188,7 +195,7 @@ async fn a_re_decoded_clip_gives_words_only_to_what_it_replaced() {
             body: ChunkBody::Timed(parse_whisper_json(&json(&first), false).unwrap()),
             samples: Vec::new(),
         };
-        clean_transcript(request(vec![chunk], &cancel), &mut FakeClip(clip), &mut |_| {})
+        clean_transcript(request(vec![chunk], &cancel), &mut FakeClip { json: clip, vad: false }, &mut |_| {})
             .await
             .unwrap()
     })
@@ -199,6 +206,38 @@ async fn a_re_decoded_clip_gives_words_only_to_what_it_replaced() {
     assert_eq!(at(101_000), Some(words(101_000, 101_400)), "{cues:?}");
     let kept = at(50_000).expect("the cue outside the lost span stays");
     assert_ne!(kept, words(50_000, 50_700), "the words of the discarded margin cue");
+}
+
+/// Card 221: the first attempt at a clip may run with VAD, and then its times are
+/// not on the real timeline; without VAD they are.
+#[tokio::test]
+async fn a_clip_has_real_times_only_when_it_ran_without_vad() {
+    let looped: Vec<TimedSegment> = (0..10)
+        .map(|i| TimedSegment {
+            start_ms: 100_000 + i * 500,
+            end_ms: 100_500 + i * 500,
+            text: "again".into(),
+            speaker: None,
+        })
+        .collect();
+    for vad in [false, true] {
+        let cancel = CancellationToken::new();
+        let (clean, log) = crate::word_log::capture(async {
+            let chunk = DecodedChunk {
+                start_ms: 0,
+                duration_ms: 400_000,
+                body: ChunkBody::Timed(TimedTranscript::from_segments(looped.clone())),
+                samples: Vec::new(),
+            };
+            let mut clip = FakeClip { json: json(&[said(61_000, 61_400)]), vad };
+            clean_transcript(request(vec![chunk], &cancel), &mut clip, &mut |_| {})
+                .await
+                .unwrap()
+        })
+        .await;
+        let cues = clean.record_cues().unwrap();
+        assert_eq!(log.real_for(&cues), vec![!vad], "vad {vad}: {cues:?}");
+    }
 }
 
 /// Card 153: a span of collapsed pieces is told on the track's timeline, and

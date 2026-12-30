@@ -310,7 +310,9 @@ export function RecordView({
         // Nothing is left out here: the result comes, only later.
         reasonCode === "accelerationFailed"
           ? t("processing.acceleration_failed")
-          : t("processing.not_applied.line", {
+          : reasonCode === "audioShorterThanHeader"
+            ? t("processing.audio_short")
+            : t("processing.not_applied.line", {
               what: t(`processing.not_applied.field.${field}`, {
                 defaultValue: t("processing.not_applied.field.other"),
               }),

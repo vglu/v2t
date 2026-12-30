@@ -253,3 +253,24 @@ fn the_plan_does_not_hold_the_api_key() {
     let plan = DecodePlan::from_settings(&settings, None).unwrap();
     assert!(!format!("{plan:?}").contains("sk-secret-value"));
 }
+
+/// Card 221: the sidecar describes the decode of the track; a clip decoded
+/// without the previous text does not turn its fields into "mixed".
+#[test]
+fn card221_a_clip_run_does_not_change_the_provenance_of_the_track() {
+    let clip = AsrDecodeRun {
+        condition_on_previous_text: false,
+        temperature: 0.2,
+        isolated_clip: true,
+        vad_enabled: true,
+        ..selected_run()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let vad_path = dir.path().join("vad.bin");
+    std::fs::write(&vad_path, b"vad model bytes").unwrap();
+    for case in cases() {
+        let got = plan_of(&case, &vad_path).provenance(&[selected_run(), clip.clone()]);
+        assert_eq!(got.condition_on_previous_text, Some(true), "{}", case.name);
+        assert_eq!(got.temperature, Some(0.0), "{}", case.name);
+    }
+}

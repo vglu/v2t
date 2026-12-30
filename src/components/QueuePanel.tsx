@@ -631,7 +631,9 @@ export function QueuePanel({
           appendLog(
             reasonCode === "accelerationFailed"
               ? t("msg.acceleration_failed")
-              : t("msg.setting_not_applied", {
+              : reasonCode === "audioShorterThanHeader"
+                ? t("msg.audio_short")
+                : t("msg.setting_not_applied", {
                   what: t(`not_applied.${field}`, { defaultValue: field }),
                   why: t(`not_applied.${reasonCode}`, { defaultValue: reasonCode }),
                 }),

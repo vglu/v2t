@@ -295,7 +295,12 @@ impl DecodePlan {
                 ("httpApi".to_string(), model.clone(), self.trimmed_language())
             }
         };
-        let selected: Vec<_> = runs.iter().filter(|run| run.selected).collect();
+        // The fields below describe the decode of the track. A clip of one span
+        // is decoded differently on purpose; it is listed in `decode_runs`.
+        let selected: Vec<_> = runs
+            .iter()
+            .filter(|run| run.selected && !run.isolated_clip)
+            .collect();
         let first = selected.first().copied();
         let temperature = first.and_then(|first| {
             selected
@@ -336,6 +341,7 @@ impl DecodePlan {
                 .then_some(first.suppress_nst)
         });
         AsrProvenance {
+            audio_shortfall: None,
             mode,
             model,
             language,

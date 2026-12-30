@@ -50,20 +50,20 @@ fn g0_a_whisper_cli_arguments() {
         r##"
 d chunk: -m models/ggml-base.bin -f in.wav -of out -nt -l auto -ojf -ml 50 -sow --suppress-nst -dtw base
 d clip: -m models/ggml-base.bin -f in.wav -of out -nt -l auto -ojf -ml 50 -sow --suppress-nst -dtw base
-d retry: -m models/ggml-base.bin -f in.wav -of retry -nt -l auto -ojf -ml 50 -sow --suppress-nst -dtw base --vad --vad-model found-vad.bin -vsd 400 -tp 0.20
-d clip retry: -m models/ggml-base.bin -f in.wav -of retry -nt -l auto -ojf -ml 50 -sow --suppress-nst -dtw base -tp 0.20
+d retry: -m models/ggml-base.bin -f in.wav -of retry -nt -l auto -ojf -ml 50 -sow --suppress-nst -dtw base --vad --vad-model found-vad.bin -vsd 400 -tp 0.20 -mc 0
+d clip retry: -m models/ggml-base.bin -f in.wav -of retry -nt -l auto -ojf -ml 50 -sow --suppress-nst -dtw base -tp 0.20 -mc 0
 e chunk: -m models/ggml-base.bin -f in.wav -of out -nt -l ru -ojf -ml 50 -sow --suppress-nst -dtw base --vad --vad-model vad.bin -vsd 300
 e clip: -m models/ggml-base.bin -f in.wav -of out -nt -l ru -ojf -ml 50 -sow --suppress-nst -dtw base
-e retry: -m models/ggml-base.bin -f in.wav -of retry -nt -l ru -ojf -ml 50 -sow --suppress-nst -dtw base --vad --vad-model vad.bin -vsd 300 -tp 0.20
-e clip retry: -m models/ggml-base.bin -f in.wav -of retry -nt -l ru -ojf -ml 50 -sow --suppress-nst -dtw base -tp 0.20
+e retry: -m models/ggml-base.bin -f in.wav -of retry -nt -l ru -ojf -ml 50 -sow --suppress-nst -dtw base --vad --vad-model vad.bin -vsd 300 -tp 0.20 -mc 0
+e clip retry: -m models/ggml-base.bin -f in.wav -of retry -nt -l ru -ojf -ml 50 -sow --suppress-nst -dtw base -tp 0.20 -mc 0
 f chunk: -m models/ggml-small.en-tdrz.bin -f in.wav -of out -nt -l en -tdrz -ojf -ml 50 -sow --suppress-nst -dtw small.en
 f clip: -m models/ggml-small.en-tdrz.bin -f in.wav -of out -nt -l en -tdrz -ojf -ml 50 -sow --suppress-nst -dtw small.en
-f retry: -m models/ggml-small.en-tdrz.bin -f in.wav -of retry -nt -l en -tdrz -ojf -ml 50 -sow --suppress-nst -dtw small.en --vad --vad-model found-vad.bin -vsd 400 -tp 0.20
-f clip retry: -m models/ggml-small.en-tdrz.bin -f in.wav -of retry -nt -l en -tdrz -ojf -ml 50 -sow --suppress-nst -dtw small.en -tp 0.20
+f retry: -m models/ggml-small.en-tdrz.bin -f in.wav -of retry -nt -l en -tdrz -ojf -ml 50 -sow --suppress-nst -dtw small.en --vad --vad-model found-vad.bin -vsd 400 -tp 0.20 -mc 0
+f clip retry: -m models/ggml-small.en-tdrz.bin -f in.wav -of retry -nt -l en -tdrz -ojf -ml 50 -sow --suppress-nst -dtw small.en -tp 0.20 -mc 0
 h chunk: -m models/ggml-base.bin -f in.wav -of out -nt -l ru -otxt --suppress-nst
 h clip: -m models/ggml-base.bin -f in.wav -of out -nt -l ru -otxt --suppress-nst
-h retry: -m models/ggml-base.bin -f in.wav -of retry -nt -l ru -otxt --suppress-nst --vad --vad-model found-vad.bin -vsd 400 -tp 0.20
-h clip retry: -m models/ggml-base.bin -f in.wav -of retry -nt -l ru -otxt --suppress-nst -tp 0.20
+h retry: -m models/ggml-base.bin -f in.wav -of retry -nt -l ru -otxt --suppress-nst --vad --vad-model found-vad.bin -vsd 400 -tp 0.20 -mc 0
+h clip retry: -m models/ggml-base.bin -f in.wav -of retry -nt -l ru -otxt --suppress-nst -tp 0.20 -mc 0
 "##,
     );
 }

@@ -7,7 +7,7 @@ test("home shows app heading and queue workspace", async ({ page }) => {
   ).toBeVisible();
   await expect(
     // No settings outside Tauri: the defaults are not those of a new install.
-    page.getByRole("heading", { name: "Nothing here yet. Add your first record" }),
+    page.getByRole("heading", { name: "Nothing here yet. Add your first video or sound" }),
   ).toBeVisible();
   await expect(page.getByTestId("drop-zone")).toBeVisible();
   await expect(page.getByTestId("stop-queue")).toHaveCount(0);
@@ -21,7 +21,8 @@ test("queue: add URL and start (browser shows error without Tauri)", async ({
   await page.getByTestId("batch-language-select").selectOption("uk");
   await page.getByTestId("add-urls").click();
   await expect(page.getByTestId("queue-row")).toHaveCount(1);
-  await page.getByTestId("queue-row").getByRole("button").click();
+  // The row has two buttons: the record itself and its actions.
+  await page.getByTestId("queue-row").locator("button.feed-item").click();
   await expect(page.locator(".queue-language-select")).toHaveValue("uk");
   // Outside the app nothing is installed: the reason, not a pale button.
   await expect(page.getByTestId("not-ready").first()).toBeAttached();

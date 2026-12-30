@@ -25,6 +25,8 @@ export const refusal = (error: unknown): Exported => {
 
 type Props = {
   record: RecordDoc;
+  /** A job of the API cannot be made again (card 221). */
+  api?: boolean;
   stamps: boolean;
   speakerLabel: string;
   lostLabel: string;
@@ -34,7 +36,7 @@ type Props = {
   more?: (close: () => void) => ReactNode;
 };
 
-export function ExportMenu({ record, stamps, speakerLabel, lostLabel, onDone, more }: Props) {
+export function ExportMenu({ record, api, stamps, speakerLabel, lostLabel, onDone, more }: Props) {
   const { t } = useTranslation("shell");
   const [busy, setBusy] = useState(false);
 
@@ -88,7 +90,7 @@ export function ExportMenu({ record, stamps, speakerLabel, lostLabel, onDone, mo
           })}
           {record.hasTimes ? null : (
             <p className="record-note" id="result-export-why">
-              {t("export.no_times")}
+              {t(api ? "export.no_times_api" : "export.no_times")}
             </p>
           )}
           {more ? (

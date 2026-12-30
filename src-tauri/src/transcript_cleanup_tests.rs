@@ -53,6 +53,8 @@ fn seg(start_ms: u64, end_ms: u64, text: &str) -> TimedSegment {
 }
 
 /// Intro, eight identical cues at 1–9 s, conclusion; the recording is 10 s.
+const CLIP_REPLACED_NOTE: &str = "Replaced 00:00:01–00:00:09 (the retry repairs a sure loop). Was: loop phrase loop phrase loop phrase loop phrase loop phrase loop phrase loop phrase loop phrase | Now: recovered speech more speech clip echo [lost 00:00:06–00:00:09 — ASR loop collapsed]";
+
 fn looped() -> TimedTranscript {
     let mut segments = vec![seg(0, 1_000, "important introduction")];
     for i in 0..8 {
@@ -241,6 +243,7 @@ async fn clip_is_collapsed_whole_before_it_is_cut_to_its_target() {
             "ASR loop recovery: 1 span(s) — re-decoding ±60s clips…",
             "Span 1 retry 1/2: 00:00:01–00:00:09 (±margin)",
             "Collapsed 1 ASR loop(s) (~0.1 min marked lost)",
+            CLIP_REPLACED_NOTE,
         ]
     );
 }
@@ -432,7 +435,7 @@ fn clip_loss_found_by_the_second_collapse_is_kept() {
         seg(15_000, 17_000, "no no no no no no no no no"),
         seg(17_000, 30_000, "second answer"),
     ]);
-    let accepted = accept_clip(clip, 0, target).expect("clip accepted");
+    let accepted = accept_clip(clip, 0, target, &[]).expect("clip accepted");
     assert_eq!(
         accepted,
         vec![
@@ -553,6 +556,7 @@ async fn failed_attempt_moves_to_the_next() {
             "ASR loop recovery: 1 span(s) — re-decoding ±60s clips…",
             "Span 1 retry 1/2: 00:00:01–00:00:09 (±margin)",
             "Span 1 retry 2/2: 00:00:01–00:00:09 (±margin)",
+            "Replaced 00:00:01–00:00:09 (the retry repairs a sure loop). Was: loop phrase loop phrase loop phrase loop phrase loop phrase loop phrase loop phrase loop phrase | Now: recovered speech",
         ]
     );
 }
@@ -633,4 +637,435 @@ fn a_text_only_track_has_no_record_cues() {
     };
     let clean = clean_transcript_without_redecode(request, &mut |_| {}).unwrap();
     assert!(clean.record_cues().is_none());
+}
+
+async fn recover_cues(
+    cues: Vec<TimedSegment>,
+    script: Vec<((usize, u32), Answer)>,
+) -> (Vec<String>, AsrLoopQuality) {
+    let cancel = CancellationToken::new();
+    let mut decoder = FakeRangeDecoder::new(&cancel, script);
+    let (cues, quality) =
+        recover_lost_spans(speech_cues(cues), 600_000, &cancel, &mut decoder, &mut |_| {})
+            .await
+            .expect("recovery");
+    (render_cues(&cues).into_iter().map(|c| c.text).collect(), quality)
+}
+
+fn sparse_track() -> Vec<TimedSegment> {
+    vec![
+        seg(0, 5_000, "intro words"),
+        seg(100_000, 190_000, "Король....."),
+        seg(220_000, 225_000, "outro words"),
+    ]
+}
+
+#[tokio::test]
+async fn a_sparse_cue_is_replaced_by_a_clip_with_more_text() {
+    let clip = RangeDecode::Segments(vec![seg(
+        60_000,
+        100_000,
+        "король moves one square in any direction",
+    )]);
+    let again = RangeDecode::Segments(vec![seg(60_000, 100_000, "король moves one square in any direction")]);
+    let script = vec![((0, 1), Answer::Give(clip)), ((0, 2), Answer::Give(again))];
+    let (texts, quality) = recover_cues(sparse_track(), script).await;
+    assert_eq!(texts[1], "король moves one square in any direction");
+    assert_eq!(texts.len(), 3);
+    assert!(quality.minutes_recovered > 0.0);
+}
+
+#[tokio::test]
+async fn an_unrecovered_sparse_cue_stays_as_decoded() {
+    // The second clip has no more text than the cue: not a better answer.
+    let same = RangeDecode::Segments(vec![seg(60_000, 100_000, "Ага.")]);
+    let (texts, quality) = recover_cues(sparse_track(), vec![((0, 2), Answer::Give(same))]).await;
+    assert_eq!(texts, ["intro words", "Король.....", "outro words"]);
+    assert!(quality.minutes_unrecoverable > 0.0);
+}
+
+/// Repeats in a merely suspect span may be real: a chorus sung twice, short
+/// answers with pauses. Without a better clip the text stays as decoded.
+#[tokio::test]
+async fn suspect_repeats_stay_as_decoded_when_no_clip_is_better() {
+    let chorus = "We are together and the sun rises over the river";
+    let song = vec![
+        seg(0, 5_000, "intro words"),
+        seg(100_000, 116_000, chorus),
+        seg(116_000, 132_000, chorus),
+        seg(220_000, 225_000, "outro words"),
+    ];
+    let confirmed = RangeDecode::Segments(vec![
+        seg(60_000, 76_000, chorus),
+        seg(76_000, 92_000, chorus),
+    ]);
+    for script in [Vec::new(), vec![((0, 2), Answer::Give(confirmed))]] {
+        let (texts, _) = recover_cues(song.clone(), script).await;
+        assert_eq!(texts, ["intro words", chorus, chorus, "outro words"]);
+    }
+}
+
+/// A clip that says more but not what was there does not take the words away.
+#[tokio::test]
+async fn a_suspect_cue_whose_words_disappear_is_kept() {
+    let track = vec![
+        seg(0, 8_000, "Listen to the task carefully."),
+        seg(8_000, 20_000, "Children, attention."),
+        seg(20_000, 28_000, "Write the answer down."),
+    ];
+    let clip = RangeDecode::Segments(vec![
+        seg(0, 8_000, "Listen to the task carefully."),
+        seg(8_000, 20_000, "To be continued in the next broadcast of ours."),
+        seg(20_000, 28_000, "Write the answer down."),
+    ]);
+    let (texts, _) = recover_cues(track.clone(), vec![((0, 1), Answer::Give(clip))]).await;
+    assert_eq!(texts, track.iter().map(|c| c.text.clone()).collect::<Vec<_>>());
+}
+
+#[tokio::test]
+async fn a_sparse_cue_next_to_a_sure_loop_is_not_lost() {
+    let mut track = vec![seg(0, 2_000, "We start.")];
+    track.extend((0..8u64).map(|i| seg((2 + i) * 1_000, (3 + i) * 1_000, "Wind.")));
+    track.push(seg(10_000, 22_000, "Attention, the main question!"));
+    track.push(seg(22_000, 30_000, "Who answers first?"));
+    let clip = RangeDecode::Segments(vec![
+        seg(0, 2_000, "We start."),
+        seg(2_000, 10_000, "Well."),
+        seg(10_000, 22_000, "Ah."),
+        seg(22_000, 30_000, "Who answers first?"),
+    ]);
+    let again = RangeDecode::Segments(vec![seg(10_000, 22_000, "Er.")]);
+    let script = vec![((0, 1), Answer::Give(clip)), ((0, 2), Answer::Give(again))];
+    let (texts, _) = recover_cues(track, script).await;
+    assert_eq!(
+        texts,
+        ["We start.", "Well.", "Attention, the main question!", "Who answers first?"]
+    );
+}
+
+/// A clip cue that belongs to the margin is not brought into the span.
+#[tokio::test]
+async fn a_margin_cue_of_the_clip_does_not_duplicate_the_neighbour() {
+    let track = vec![
+        seg(0, 8_000, "Today we talk about fractions."),
+        seg(8_000, 22_000, "Music."),
+        seg(22_000, 30_000, "So the lesson begins."),
+    ];
+    let clip = RangeDecode::Segments(vec![
+        seg(0, 8_500, "Today we talk about fractions."),
+        seg(8_500, 22_000, "Music."),
+        seg(22_000, 30_000, "So the lesson begins."),
+    ]);
+    let (texts, _) = recover_cues(track.clone(), vec![((0, 1), Answer::Give(clip))]).await;
+    assert_eq!(texts, track.iter().map(|c| c.text.clone()).collect::<Vec<_>>());
+}
+
+/// What a loop repeats is not a previous word to protect.
+#[tokio::test]
+async fn repeated_junk_gives_way_to_a_clip_with_more_text() {
+    let mut track = vec![seg(0, 5_000, "intro words")];
+    track.extend((0..5u64).map(|i| seg(100_000 + i * 25_000, 125_000 + i * 25_000, "DimaTorzok")));
+    let clip = RangeDecode::Segments(vec![seg(60_000, 180_000, "the lecture about the chess king")]);
+    let again = RangeDecode::Segments(vec![seg(60_000, 180_000, "the lecture about the chess king")]);
+    let script = vec![((0, 1), Answer::Give(clip)), ((0, 2), Answer::Give(again))];
+    let (texts, _) = recover_cues(track, script).await;
+    assert_eq!(texts, ["intro words", "the lecture about the chess king"]);
+}
+
+/// A word of the loop that a retry hears somewhere else, far from the loop, does
+/// not make the loop's cues speech to keep.
+#[tokio::test]
+async fn a_looped_word_heard_far_away_does_not_hold_the_repair() {
+    let mut track = vec![seg(0, 5_000, "intro words"), seg(100_000, 190_000, "Snow.")];
+    track.extend((0..3u64).map(|i| seg(200_000 + i * 15_000, 215_000 + i * 15_000, "Horror!")));
+    // The clip starts at 40 s: it says "horror" at 110 s, the loop is at 200 s.
+    let answer = || {
+        Answer::Give(RangeDecode::Segments(vec![
+            seg(60_000, 68_000, "snow fell on the emperor and his court"),
+            seg(70_000, 72_000, "what a horror"),
+            seg(160_000, 190_000, "the court advised to execute the envoy"),
+        ]))
+    };
+    let (texts, _) = recover_cues(track, vec![((0, 1), answer()), ((0, 2), answer())]).await;
+    assert!(!texts.iter().any(|t| t == "Horror!"), "{texts:?}");
+    assert!(texts.iter().any(|t| t == "the court advised to execute the envoy"), "{texts:?}");
+}
+
+/// More letters do not decide: two decodes that disagree replace nothing.
+#[tokio::test]
+async fn a_suspect_cue_stays_when_the_two_retries_disagree() {
+    let one = RangeDecode::Segments(vec![seg(60_000, 100_000, "король moves one square in any direction")]);
+    let other = RangeDecode::Segments(vec![seg(60_000, 100_000, "thank you for watching this video")]);
+    let script = vec![((0, 1), Answer::Give(one)), ((0, 2), Answer::Give(other))];
+    let (texts, _) = recover_cues(sparse_track(), script).await;
+    assert_eq!(texts, ["intro words", "Король.....", "outro words"]);
+}
+
+/// Words are counted: a line sung twice does not become a line sung once.
+#[tokio::test]
+async fn a_chorus_sung_twice_does_not_become_one() {
+    let chorus = "We are together and the sun rises over the river";
+    let song = vec![
+        seg(0, 5_000, "intro words"),
+        seg(100_000, 116_000, chorus),
+        seg(116_000, 132_000, chorus),
+        seg(220_000, 225_000, "outro words"),
+    ];
+    let answer = || {
+        Answer::Give(RangeDecode::Segments(vec![
+            seg(60_000, 76_000, chorus),
+            seg(76_000, 92_000, "and then a brand new line appears"),
+        ]))
+    };
+    let (texts, _) = recover_cues(song, vec![((0, 1), answer()), ((0, 2), answer())]).await;
+    assert_eq!(texts.iter().filter(|t| *t == chorus).count(), 2, "{texts:?}");
+}
+
+/// A loop that cannot be repaired keeps the first copy of the phrase.
+#[tokio::test]
+async fn an_unrepaired_loop_keeps_the_first_copy() {
+    let (texts, _) = recover_cues(looped().segments, Vec::new()).await;
+    assert_eq!(texts[1], "loop phrase");
+    assert!(texts[2].starts_with("[unrecoverable 00:00:01–00:00:09"), "{texts:?}");
+    assert_eq!(texts.len(), 4);
+}
+
+/// The job log says what a repair took away, what it put there and why.
+#[tokio::test]
+async fn a_replacement_is_logged_with_the_old_and_the_new_text() {
+    let cancel = CancellationToken::new();
+    let answer = || Answer::Give(RangeDecode::Segments(vec![seg(60_000, 100_000, "король moves one square")]));
+    let mut decoder =
+        FakeRangeDecoder::new(&cancel, vec![((0, 1), answer()), ((0, 2), answer())]);
+    let mut notes = Vec::new();
+    recover_lost_spans(
+        speech_cues(sparse_track()),
+        600_000,
+        &cancel,
+        &mut decoder,
+        &mut |note| notes.push(note.message()),
+    )
+    .await
+    .unwrap();
+    let line = notes.iter().find(|n| n.starts_with("Replaced ")).expect("a line");
+    assert!(line.contains("Король....."), "{line}");
+    assert!(line.contains("король moves one square"), "{line}");
+    assert!(line.contains("both retries agree"), "{line}");
+}
+
+#[tokio::test]
+async fn a_failed_loop_does_not_take_the_thin_cues_after_it() {
+    let mut track = looped().segments;
+    for (i, text) in ["thin one", "thin two", "thin three"].iter().enumerate() {
+        let from = 10_000 + i as u64 * 9_000;
+        track.push(seg(from, from + 9_000, text));
+    }
+    let (texts, _) = recover_cues(track, Vec::new()).await;
+    assert!(texts.iter().any(|t| t.starts_with("[unrecoverable ")), "{texts:?}");
+    for kept in ["thin one", "thin two", "thin three"] {
+        assert!(texts.iter().any(|t| t == kept), "{texts:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_clip_with_one_sparse_cue_still_repairs_a_loop() {
+    let clip = RangeDecode::Segments(vec![
+        seg(1_000, 3_000, "recovered speech of the lecture"),
+        seg(3_000, 4_000, "more recovered words"),
+    ]);
+    let (texts, _) = recover_cues(looped().segments, vec![((0, 1), Answer::Give(clip))]).await;
+    assert!(texts.iter().any(|t| t == "more recovered words"), "{texts:?}");
+}
+
+/// The clips of [`recover_cues`] for a target at 100 s start at 40 s.
+fn both(segments: Vec<TimedSegment>) -> Vec<((usize, u32), Answer)> {
+    [1, 2]
+        .into_iter()
+        .map(|attempt| {
+            ((0, attempt), Answer::Give(RangeDecode::Segments(segments.clone())))
+        })
+        .collect()
+}
+
+/// A real exclamation goes through the whole recovery, whatever the clips say.
+#[tokio::test]
+async fn an_exclamation_is_not_taken_away() {
+    let shout = "Нет, нет, нет, нет, нет, нет, нет, нет!";
+    let track = vec![
+        seg(0, 5_000, "intro words"),
+        seg(100_000, 105_000, shout),
+        seg(220_000, 225_000, "outro words"),
+    ];
+    let other = vec![seg(60_000, 65_000, "Нет, нет! Хватит, уходите отсюда.")];
+    for script in [Vec::new(), both(other)] {
+        let (texts, _) = recover_cues(track.clone(), script).await;
+        assert_eq!(texts, ["intro words", shout, "outro words"]);
+    }
+}
+
+/// A retry cue that starts well before the span: what it says in the span is
+/// told by nothing else.
+#[tokio::test]
+async fn a_retry_cue_with_its_middle_outside_the_span_is_not_lost() {
+    let mut track = sparse_track();
+    track.insert(1, seg(92_000, 100_000, "сегодня мы говорим о том как ходят фигуры"));
+    let clip = vec![
+        seg(46_000, 72_000, "Сегодня мы говорим о том, как ходят фигура. Начнём с доски и пешек."),
+        seg(80_000, 100_000, "король ходит на одну клетку"),
+    ];
+    let (texts, _) = recover_cues(track, both(clip)).await;
+    assert_eq!(
+        texts,
+        [
+            "intro words",
+            "сегодня мы говорим о том как ходят фигуры",
+            "Начнём с доски и пешек.",
+            "король ходит на одну клетку",
+            "outro words"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn one_long_retry_cue_over_a_short_loop_repairs_it() {
+    for text in [
+        "recovered speech",
+        "Important introduction, recovered speech, important conclusion.",
+    ] {
+        let clip = RangeDecode::Segments(vec![seg(0, 30_000, text)]);
+        let (texts, quality) =
+            recover_cues(looped().segments, vec![((0, 1), Answer::Give(clip))]).await;
+        assert_eq!(texts.len(), 3, "{texts:?}");
+        assert_eq!(texts[1].trim_end_matches(','), "recovered speech");
+        assert_eq!(quality.minutes_unrecoverable, 0.0);
+    }
+}
+
+/// One new word after a loop repairs the place of the word, not the loop.
+#[tokio::test]
+async fn a_loop_the_retries_do_not_hear_stays_marked() {
+    let mut track = looped().segments;
+    for (i, text) in ["thin one", "thin two", "thin three"].iter().enumerate() {
+        let from = 10_000 + i as u64 * 9_000;
+        track.push(seg(from, from + 9_000, text));
+    }
+    let clip = vec![seg(19_000, 28_000, "thin two indeed")];
+    let (texts, quality) = recover_cues(track, both(clip)).await;
+    assert_eq!(texts.iter().filter(|t| *t == "loop phrase").count(), 1, "{texts:?}");
+    assert!(texts.iter().any(|t| t.starts_with("[unrecoverable 00:00:01–00:00:09")), "{texts:?}");
+    assert!(texts.iter().any(|t| t == "thin two indeed"), "{texts:?}");
+    assert!((quality.minutes_unrecoverable - 8.0 / 60.0).abs() < 1e-9, "{quality:?}");
+    assert!((quality.minutes_recovered - 28.0 / 60.0).abs() < 1e-9, "{quality:?}");
+}
+
+/// Words said minutes away, or in another order, do not say the cue.
+#[tokio::test]
+async fn a_cue_is_not_said_by_words_from_elsewhere() {
+    let track = vec![
+        seg(0, 5_000, "intro words"),
+        seg(100_000, 200_000, "Ага."),
+        seg(200_000, 300_000, "Ну."),
+        seg(300_000, 490_000, "Вот."),
+        seg(490_000, 510_000, "Не надо."),
+    ];
+    let far = vec![seg(60_000, 70_000, "Ага, надо же, не спорь со мной")];
+    let (texts, _) = recover_cues(track.clone(), both(far)).await;
+    assert!(texts.iter().any(|t| t == "Не надо."), "{texts:?}");
+    let swapped = vec![
+        seg(60_000, 70_000, "Ага, вот новые слова"),
+        seg(450_000, 470_000, "надо, а он не идёт"),
+    ];
+    let (texts, _) = recover_cues(track, both(swapped)).await;
+    assert!(texts.iter().any(|t| t == "Не надо."), "{texts:?}");
+}
+
+/// A thin loop stretches one phrase over half a minute. A word that goes on from
+/// what the retry said for the cue before is said, however late its cue is.
+#[tokio::test]
+async fn a_phrase_the_loop_stretched_is_said_by_the_retry() {
+    let track = vec![
+        seg(0, 5_000, "intro words"),
+        seg(100_000, 110_000, "к народному"),
+        seg(110_000, 115_000, "такому"),
+        seg(115_000, 120_000, "эпосу"),
+        seg(120_000, 130_000, "мифологии."),
+    ];
+    let clip = vec![
+        seg(60_000, 63_000, "общество повернулось к народному такому эпосу, понимаете, к мифологии."),
+        seg(63_000, 88_000, "Былины начали записывать только в конце века."),
+    ];
+    let said: Vec<String> = clip.iter().map(|c| c.text.clone()).collect();
+    let (texts, _) = recover_cues(track, both(clip)).await;
+    assert_eq!(texts[1..], said);
+}
+
+/// Two decodes do not cut a phrase at the same instant: both words are said close
+/// by, so their order between cues does not hold the repair.
+#[tokio::test]
+async fn neighbouring_cues_said_the_other_way_round_are_said() {
+    let track = vec![
+        seg(0, 5_000, "intro words"),
+        seg(100_000, 106_000, "Да."),
+        seg(106_000, 130_000, "Мастер."),
+    ];
+    let clip = vec![
+        seg(68_000, 70_000, "Мастер с фамилией Рамзан."),
+        seg(70_000, 71_000, "Да, конечно."),
+    ];
+    let (texts, _) = recover_cues(track, both(clip)).await;
+    assert_eq!(texts, ["intro words", "Мастер с фамилией Рамзан.", "Да, конечно."]);
+}
+
+/// A retry cue that begins with the words of a cue that stays gives only the rest.
+#[tokio::test]
+async fn a_kept_cue_is_not_said_twice() {
+    let track = vec![
+        seg(0, 5_000, "intro words"),
+        seg(100_000, 110_000, "Дети, садитесь за парты."),
+        seg(119_000, 129_000, "На."),
+    ];
+    let clip = vec![seg(65_000, 85_000, "Дети, садитесь за парту. Открываем тетради, пишем число.")];
+    let (texts, _) = recover_cues(track, both(clip)).await;
+    assert_eq!(
+        texts,
+        [
+            "intro words",
+            "Дети, садитесь за парты.",
+            "Открываем тетради, пишем число.",
+            "На."
+        ]
+    );
+}
+
+/// Outside a sure loop three equal words are speech like any other.
+#[tokio::test]
+async fn a_short_exclamation_the_retries_skipped_stays() {
+    let track = vec![
+        seg(0, 5_000, "intro words"),
+        seg(100_000, 110_000, "Нет, нет, нет!"),
+        seg(110_000, 190_000, "Король....."),
+    ];
+    let clip = vec![seg(80_000, 100_000, "король ходит на одну клетку")];
+    let (texts, _) = recover_cues(track, both(clip)).await;
+    assert_eq!(texts, ["intro words", "Нет, нет, нет!", "король ходит на одну клетку"]);
+}
+
+/// A chorus both retries hear as it stands is not a loss.
+#[tokio::test]
+async fn a_confirmed_chorus_is_not_counted_as_lost() {
+    let chorus = "We are together and the sun rises over the river";
+    let song = vec![
+        seg(0, 5_000, "intro words"),
+        seg(100_000, 116_000, chorus),
+        seg(116_000, 132_000, chorus),
+    ];
+    let sung = vec![seg(60_000, 76_000, chorus), seg(76_000, 92_000, chorus)];
+    let (texts, quality) = recover_cues(song.clone(), both(sung)).await;
+    assert_eq!(texts, ["intro words", chorus, chorus]);
+    assert_eq!(quality.loop_spans_found, 1);
+    assert_eq!(quality.minutes_unrecoverable, 0.0);
+    // Once is not twice: that does not confirm the text.
+    let once = vec![seg(60_000, 76_000, chorus)];
+    let (_, quality) = recover_cues(song, both(once)).await;
+    assert!(quality.minutes_unrecoverable > 0.0);
 }

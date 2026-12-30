@@ -221,7 +221,8 @@ async fn failed_redecode_gives_unrecoverable_on_the_track_timeline() {
         vec![LostSpan {
             from_ms: from,
             to_ms: to,
-            cue_from_ms: from,
+            // The first copy of the phrase stays in front of the mark.
+            cue_from_ms: from + 5_000,
             cue_to_ms: to,
             kind: LostKind::Unrecoverable,
         }]
@@ -229,8 +230,11 @@ async fn failed_redecode_gives_unrecoverable_on_the_track_timeline() {
     let rendered = clean.render();
     assert!(rendered
         .segments
-        .contains(&segment(from, to, &unrecoverable_loop_marker(from, to))));
-    assert!(!rendered.segments.iter().any(|s| s.text == LOOP_PHRASE));
+        .contains(&segment(from + 5_000, to, &unrecoverable_loop_marker(from, to))));
+    assert_eq!(
+        rendered.segments.iter().filter(|s| s.text == LOOP_PHRASE).count(),
+        1
+    );
 }
 
 #[tokio::test]

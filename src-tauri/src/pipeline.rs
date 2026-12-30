@@ -15,6 +15,7 @@ use crate::progress::{
     emit_result_file, JobEvent, PipelineLogEvent, QueueJobProgressEvent, ResultFileKind, SinkHandle,
 };
 use crate::settings::DownloadedAudioFormat;
+use crate::timed_transcript::AudioShortfall;
 use crate::yt_dlp_args::{YtDlpArgs, YtDlpConfigFiles};
 use crate::yt_dlp_error::{self, DownloadFailureKind};
 use crate::yt_dlp_progress::{self, YtDlpEvent};
@@ -42,6 +43,9 @@ pub struct PrepareAudioResult {
     pub source_media_files_may_be_audio_only: bool,
     #[serde(skip_serializing)]
     pub kept_video: Option<PathBuf>,
+    /// Index-aligned with `wav_paths`: how much sound a track lacks.
+    #[serde(skip_serializing)]
+    pub audio_shortfalls: Vec<Option<AudioShortfall>>,
 }
 
 /// Heartbeat-based watchdog for yt-dlp: kill the child if no stderr line arrives
@@ -1974,6 +1978,48 @@ impl NormalizationTools for SystemNormalizationTools {
     }
 }
 
+/// Whether the stated length says how much sound there should be. It is the
+/// length of the longest stream: a video longer than its sound, or sound that
+/// starts later, looks just like a cut download. So it counts only for a file
+/// whose one stream is the sound (a cover picture aside), or when ffmpeg itself
+/// says that the file breaks off.
+fn stated_length_is_of_the_sound(ffmpeg_stderr: &str) -> bool {
+    let breaks_off = ffmpeg_stderr.lines().any(|line| {
+        line.starts_with('[')
+            && (line.ends_with("partial file") || line.contains("] File ended prematurely"))
+    });
+    let streams: Vec<&str> = ffmpeg_stderr
+        .lines()
+        .map(str::trim)
+        // The streams of the WAV being written come after this.
+        .take_while(|line| !line.starts_with("Stream mapping:") && !line.starts_with("Output #"))
+        .filter(|line| line.starts_with("Stream #") && !line.ends_with("(attached pic)"))
+        .collect();
+    breaks_off || matches!(streams.as_slice(), [only] if only.contains(": Audio: "))
+}
+
+/// The length the input states for its sound, from ffmpeg's own report of it
+/// (`Duration: 00:39:33.00, ...`); `None` when it states none.
+fn stated_duration_ms(ffmpeg_stderr: &str) -> Option<u64> {
+    // A guess from the bitrate of the first frames (VBR without a Xing header)
+    // says nothing about the sound the file should hold.
+    if ffmpeg_stderr.contains("Estimating duration from bitrate")
+        || !stated_length_is_of_the_sound(ffmpeg_stderr)
+    {
+        return None;
+    }
+    let clock = ffmpeg_stderr
+        .lines()
+        .find_map(|line| line.trim_start().strip_prefix("Duration: "))?
+        .split(',')
+        .next()?;
+    let mut parts = clock.trim().split(':');
+    let hours: u64 = parts.next()?.parse().ok()?;
+    let minutes: u64 = parts.next()?.parse().ok()?;
+    let secs: f64 = parts.next()?.parse().ok()?;
+    Some((hours * 3600 + minutes * 60) * 1000 + crate::timed_transcript::secs_to_ms(secs))
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn normalize_prepared_media(
     work_dir: &Path,
@@ -1994,6 +2040,7 @@ async fn normalize_prepared_media(
     }
 
     let mut wav_paths: Vec<String> = Vec::new();
+    let mut audio_shortfalls = Vec::new();
     // Clear the stuck yt-dlp 100% progress bar before long ffmpeg work.
     if let Some((sink, jid)) = maybe_log.as_ref() {
         sink.emit(JobEvent::QueueJobProgress(QueueJobProgressEvent {
@@ -2043,6 +2090,15 @@ async fn normalize_prepared_media(
             .to_str()
             .ok_or("WAV path UTF-8")?
             .to_string();
+        let stated_ms = stated_duration_ms(&String::from_utf8_lossy(&out.stderr));
+        let sound_ms = crate::transcribe::pcm_payload_bytes(&normalized)
+            .ok()
+            .map(|bytes| bytes * 1_000 / crate::transcribe::PCM_BYTES_PER_SEC);
+        audio_shortfalls.push(
+            stated_ms
+                .zip(sound_ms)
+                .and_then(|(stated, sound)| AudioShortfall::of(stated, sound)),
+        );
         wav_paths.push(wav_path);
     }
 
@@ -2060,6 +2116,7 @@ async fn normalize_prepared_media(
 
     Ok(PrepareAudioResult {
         wav_paths,
+        audio_shortfalls,
         summary,
         source_media_files: input_files,
         source_media_files_are_audio,
@@ -2285,6 +2342,130 @@ mod tests {
             .filter(|path| path.file_name().unwrap().to_string_lossy().starts_with("v2t-work-"))
             .collect();
         assert!(work_dirs.is_empty(), "work directories remain: {work_dirs:?}");
+    }
+
+    /// The header says `header_ms`; ffmpeg gets `sound_secs` of sound.
+    struct TruncatedSource {
+        header_ms: u64,
+        sound_secs: u64,
+        estimated: bool,
+        /// The streams of the input, and what ffmpeg says while it reads them.
+        streams: &'static str,
+    }
+
+    const SOUND_ONLY: &str = "  Stream #0:0: Audio: mp3 (mp3float), 44100 Hz, stereo, fltp, 128 kb/s\n";
+
+    #[async_trait::async_trait]
+    impl NormalizationTools for TruncatedSource {
+        async fn has_audio(
+            &self,
+            _: &Path,
+            _: Option<&str>,
+            _: &Path,
+            _: &CancellationToken,
+        ) -> Result<bool, String> {
+            Ok(true)
+        }
+
+        async fn normalize(
+            &self,
+            ffmpeg: &Path,
+            args: &[String],
+            cancel: &CancellationToken,
+        ) -> Result<std::process::Output, String> {
+            let mut out = SuccessfulNormalization.normalize(ffmpeg, args, cancel).await?;
+            let secs = self.header_ms / 1000;
+            out.stderr = format!(
+                "Input #0, mp3, from 'input.mp3':\n  Duration: {:02}:{:02}:{:02}.00, start: 0.0\n{}Output #0, wav, to 'a.wav':\n  Stream #0:0: Audio: pcm_s16le, 16000 Hz, mono, s16, 256 kb/s\n",
+                secs / 3600,
+                secs / 60 % 60,
+                secs % 60,
+                self.streams
+            )
+            .into_bytes();
+            if self.estimated {
+                out.stderr.splice(
+                    0..0,
+                    b"[mp3 @ 0] Estimating duration from bitrate, this may be inaccurate\n"
+                        .iter()
+                        .copied(),
+                );
+            }
+            let bytes = 44 + self.sound_secs * crate::transcribe::PCM_BYTES_PER_SEC;
+            fs::write(args.last().unwrap(), vec![0u8; bytes as usize]).unwrap();
+            Ok(out)
+        }
+    }
+
+    async fn shortfall_of(
+        header_ms: u64,
+        sound_secs: u64,
+        estimated: bool,
+        streams: &'static str,
+    ) -> Vec<Option<AudioShortfall>> {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("input.mp3");
+        let ffmpeg = root.path().join("fake-tool");
+        fs::write(&source, b"input").unwrap();
+        fs::write(&ffmpeg, b"unused").unwrap();
+        prepare_media_audio_impl(
+            None,
+            source.to_string_lossy().into_owned(),
+            "file".into(),
+            Some(ffmpeg.to_string_lossy().into_owned()),
+            None,
+            None,
+            None,
+            CONFIG,
+            &CancellationToken::new(),
+            false,
+            None,
+            None,
+            None,
+            None,
+            root.path(),
+            &TruncatedSource {
+                header_ms,
+                sound_secs,
+                estimated,
+                streams,
+            },
+        )
+        .await
+        .unwrap()
+        .audio_shortfalls
+    }
+
+    /// The stated length is that of the longest stream: with a video in the file
+    /// it says nothing about the sound, unless ffmpeg says the file breaks off.
+    #[tokio::test]
+    async fn card221_a_video_longer_than_its_sound_is_not_a_cut_download() {
+        const VIDEO: &str = "  Stream #0:0[0x1](und): Video: h264 (High) (avc1 / 0x31637661), yuv420p, 1920x1080, 30 fps\n  Stream #0:1[0x2](und): Audio: aac (LC) (mp4a / 0x6134706D), 48000 Hz, stereo, fltp (default)\n";
+        const TWO_SOUNDS: &str = "  Stream #0:0(rus): Audio: aac (LC), 48000 Hz, stereo, fltp (default)\n  Stream #0:1(eng): Audio: aac (LC), 48000 Hz, stereo, fltp\n";
+        for streams in [VIDEO, TWO_SOUNDS] {
+            assert_eq!(shortfall_of(3_600_000, 3_300, false, streams).await, vec![None]);
+        }
+        const CUT_VIDEO: &str = "  Stream #0:0[0x1](und): Video: h264 (High), yuv420p\n  Stream #0:1[0x2](und): Audio: aac (LC), 48000 Hz\n[mov,mp4,m4a,3gp,3g2,mj2 @ 000001] stream 1, offset 0x1f4a2: partial file\n";
+        const WITH_COVER: &str = "  Stream #0:0: Audio: mp3, 44100 Hz, stereo, fltp, 128 kb/s\n  Stream #0:1: Video: mjpeg (Baseline), yuvj420p, 600x600, 90k tbr (attached pic)\n";
+        for streams in [CUT_VIDEO, WITH_COVER] {
+            let found = shortfall_of(3_600_000, 600, false, streams).await;
+            assert!(found[0].is_some(), "{streams}");
+        }
+    }
+
+    #[tokio::test]
+    async fn card221_preparation_tells_how_much_sound_is_missing() {
+        let lost = shortfall_of(2_373_000, 82, false, SOUND_ONLY).await;
+        assert_eq!(lost.len(), 1);
+        let lost = lost[0].expect("a shortfall");
+        assert_eq!(lost.expected_ms, 2_373_000);
+        assert!((81_900..=82_000).contains(&lost.actual_ms), "{}", lost.actual_ms);
+        // Under 30 seconds, and over 30 seconds but under two percent.
+        assert_eq!(shortfall_of(100_000, 80, false, SOUND_ONLY).await, vec![None]);
+        assert_eq!(shortfall_of(3_600_000, 3_560, false, SOUND_ONLY).await, vec![None]);
+        // A VBR file without a Xing header: ffmpeg guesses the length from the
+        // bitrate of its first frames, so nothing can be said about it.
+        assert_eq!(shortfall_of(1_608_000, 600, true, SOUND_ONLY).await, vec![None]);
     }
 
     struct SuccessfulNormalization;
