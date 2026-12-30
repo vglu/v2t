@@ -277,7 +277,8 @@ fn only_a_window_launch_without_webvtt_adds_the_json_output() {
         build_whisper_args(Path::new("a.wav"), Path::new("out"), launch, false)
     };
     let plain = [
-        "-m", "model.bin", "-f", "a.wav", "-of", "out", "-nt", "-l", "auto", "-otxt",
+        "-m", "model.bin", "-f", "a.wav", "-of", "out", "-nt", "-mc", "0", "-l", "auto",
+        "-otxt",
         "--suppress-nst",
     ];
     assert_eq!(args(&launch), plain);

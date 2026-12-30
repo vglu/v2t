@@ -205,8 +205,9 @@ impl DecodePlan {
                 // Legacy keys cannot distinguish a tinydiarize run from a plain one. Leave the old
                 // directories untouched and start a fresh, mode-specific checkpoint set.
                 // v5 (card 14): chunk checkpoints hold the raw decode, not a collapsed one.
+                // v6 (card 221): decoded without previous text (`-mc 0`).
                 provider_scope: format!(
-                    "{LOCAL_WHISPER_PROVIDER_SCOPE}:v5:{}:{}",
+                    "{LOCAL_WHISPER_PROVIDER_SCOPE}:v6:{}:{}",
                     if *tdrz { "tdrz" } else { "plain" },
                     match vad_model {
                         Some(path) => sha256_file_hex(path)?,

@@ -19,9 +19,9 @@ use crate::pipeline::JOB_CANCELLED_MSG;
 use crate::word_log;
 use crate::timed_transcript::{
     collapse_hallucination_loops, collapse_loops_in, compute_asr_vad_quality_in,
-    find_loop_spans_in, format_hms_secs, lost_loop_marker, merge_overlapping_spans,
+    find_loop_spans_in, find_suspect_spans_in, format_hms_secs, identical_runs, lost_loop_marker, merge_overlapping_spans,
     near_duplicate_segment, normalize_cue_text, require_timed_segments_for_export,
-    summarize_cue_quality_in, unrecoverable_loop_marker, validate_segments,
+    spoken_chars, summarize_cue_quality_in, unrecoverable_loop_marker, validate_segments,
     validate_segments_against_media_duration, AsrCueQuality, AsrLoopQuality, AsrVadQuality,
     LoopCollapseStats, LoopCue, LoopSpan, SegmentQualitySample, TimedSegment, TimedTranscript,
     LOOP_RETRY_MARGIN_MS, LOOP_SPAN_MAX_RETRIES, OVERLAP_NEAR_DUP_START_MS,
@@ -865,12 +865,81 @@ fn report(
 /// Ranges to re-decode: lost spans and raw loops left in the track, joined
 /// when they overlap or lie within 1 s. Exact to the millisecond.
 fn recovery_targets(cues: &[Cue]) -> Vec<LoopSpan> {
+    let mut spans = sure_targets(cues);
+    spans.extend(find_suspect_spans_in(cues));
+    merge_overlapping_spans(spans)
+}
+
+/// The ranges known to be lost: lost spans and sure loops.
+fn sure_targets(cues: &[Cue]) -> Vec<LoopSpan> {
     let mut spans = find_loop_spans_in(cues);
     spans.extend(cues.iter().filter_map(|cue| match cue {
         Cue::Lost(span) => Some(span.target()),
         Cue::Speech(_) => None,
     }));
     merge_overlapping_spans(spans)
+}
+
+/// Letters and digits of the speech in `[from_ms, to_ms)`, a repeated text once.
+fn distinct_chars(cues: &[Cue], span: LoopSpan) -> u64 {
+    spoken_texts(cues, span)
+        .iter()
+        .map(|text| spoken_chars(text))
+        .sum()
+}
+
+/// The texts of the speech in `span`, lower case, letters and digits only.
+fn spoken_texts(cues: &[Cue], span: LoopSpan) -> std::collections::HashSet<String> {
+    cues.iter()
+        .filter(|cue| cue.start_ms() < span.to_ms && cue.end_ms() > span.from_ms)
+        .filter_map(|cue| cue.speech())
+        .map(|text| {
+            text.to_lowercase()
+                .chars()
+                .filter(|c| c.is_alphanumeric())
+                .collect()
+        })
+        .collect()
+}
+
+/// How long the identical cues of short runs cover.
+fn repeat_ms(cues: &[Cue]) -> u64 {
+    identical_runs(cues)
+        .into_iter()
+        .filter(|&(_, run)| run > 1)
+        .map(|(first, run)| {
+            cues[first + run - 1]
+                .end_ms()
+                .saturating_sub(cues[first].start_ms())
+        })
+        .filter(|ms| *ms >= 30_000)
+        .sum()
+}
+
+/// A suspect span no clip improved: the text stays as decoded, except that a run
+/// of identical cues keeps one copy and says the rest was not recognised.
+fn keep_suspect(mut cues: Vec<Cue>, span: LoopSpan) -> Vec<Cue> {
+    let repeats: Vec<(u64, u64, Cue)> = identical_runs(&cues)
+        .into_iter()
+        .filter(|&(first, run)| {
+            run > 1
+                && cues[first].start_ms() >= span.from_ms
+                && cues[first + run - 1].end_ms() <= span.to_ms
+        })
+        .map(|(first, run)| {
+            (
+                cues[first].start_ms(),
+                cues[first + run - 1].end_ms(),
+                cues[first].clone(),
+            )
+        })
+        .collect();
+    for (from_ms, to_ms, first) in repeats {
+        let mut lost = LostSpan::unrecoverable(LoopSpan { from_ms, to_ms });
+        lost.cue_from_ms = first.end_ms().min(lost.to_ms.saturating_sub(1));
+        cues = replace_range(cues, from_ms, to_ms, vec![first, Cue::Lost(lost)]);
+    }
+    cues
 }
 
 /// Drops every cue that overlaps `[from_ms, to_ms)` and puts `replacement` in.
@@ -944,7 +1013,13 @@ async fn recover_lost_spans<D: RangeDecoder>(
         spans: targets.len(),
     });
 
+    let sure = sure_targets(&cues);
     for (span_index, span) in targets.into_iter().enumerate() {
+        let suspect = !sure
+            .iter()
+            .any(|s| s.from_ms < span.to_ms && s.to_ms > span.from_ms);
+        let chars_to_beat = distinct_chars(&cues, span);
+        let decoded = spoken_texts(&cues, span);
         if cancel.is_cancelled() {
             return Err(CleanupError::Cancelled);
         }
@@ -988,7 +1063,18 @@ async fn recover_lost_spans<D: RangeDecoder>(
                     collapse_cues(speech_cues(segments), note, chunk_collapsed)
                 }
             };
-            if let Some(accepted) = accept_clip(clip, clip_from, span) {
+            // A suspect span may be real speech: a clip must say more than it
+            // does. A sure loop is not repaired by one thin cue of its own words.
+            let accepted = accept_clip(clip, clip_from, span).filter(|accepted| {
+                if suspect {
+                    return distinct_chars(accepted, span) > chars_to_beat;
+                }
+                let thin = accepted.len() == 1 && !find_suspect_spans_in(accepted).is_empty();
+                !thin || spoken_texts(accepted, span)
+                    .iter()
+                    .any(|text| !decoded.iter().any(|old| old.contains(text)))
+            });
+            if let Some(accepted) = accepted {
                 // Card 145: only the cues the clip gave take its words.
                 let given: Vec<TimedSegment> = accepted
                     .iter()
@@ -1018,6 +1104,10 @@ async fn recover_lost_spans<D: RangeDecoder>(
             }
             None => {
                 quality.minutes_unrecoverable += span_min;
+                if suspect {
+                    cues = keep_suspect(cues, span);
+                    continue;
+                }
                 vec![Cue::Lost(LostSpan::unrecoverable(span))]
             }
         };
@@ -1054,6 +1144,10 @@ fn accept_clip(clip: Vec<Cue>, clip_from: u64, span: LoopSpan) -> Option<Vec<Cue
         return None;
     }
     if !find_loop_spans_in(&clipped).is_empty() {
+        return None;
+    }
+    // A clip that repeats itself for most of the target repairs nothing.
+    if repeat_ms(&clipped) >= span.duration_ms() / 2 {
         return None;
     }
     let (collapsed, stats) = collapse_loops_in(clipped.clone());

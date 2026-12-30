@@ -269,7 +269,7 @@ async fn run_local_chain(case: &Case) -> String {
                 let ok = !matches!(case.answer(clip_key(&out)), Clip::FfmpegFailed);
                 async move { Ok(ok) }
             },
-            |clip_path: PathBuf, _out_base: PathBuf| {
+            |clip_path: PathBuf, _out_base: PathBuf, _attempt: u32| {
                 decodes.set(decodes.get() + 1);
                 let answer = case.answer(clip_key(&clip_path));
                 async move {

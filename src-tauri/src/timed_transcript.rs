@@ -1186,9 +1186,91 @@ pub(crate) fn compute_asr_vad_quality_in<C: LoopCue>(
     }
 }
 
-/// Detect consecutive hallucination loops (cue ×8 or n-gram ×8) and return spans.
+/// A cue at least this long with less text than [`SPARSE_CHARS_PER_SEC`] is suspect.
+const SPARSE_CUE_MIN_MS: u64 = 10_000;
+const SPARSE_CHARS_PER_SEC: u64 = 2;
+/// Fewer than eight identical cues are suspect when they cover this much time.
+const SHORT_RUN_MIN_MS: u64 = 30_000;
+
+/// The text of a cue as repeats are compared: without case and punctuation. A cue
+/// of punctuation only keeps it, so that a run of "..." is still a run.
+fn loop_text(norm: &str) -> String {
+    let words = norm
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    if words.is_empty() {
+        norm.to_string()
+    } else {
+        words
+    }
+}
+
+fn loop_key<C: LoopCue>(cue: &C) -> Option<String> {
+    speech_norm(cue).map(|norm| loop_text(&norm))
+}
+
+/// Letters and digits of a text: what it says.
+pub(crate) fn spoken_chars(text: &str) -> u64 {
+    text.chars().filter(|c| c.is_alphanumeric()).count() as u64
+}
+
+/// Detect hallucination loops, sure ([`find_loop_spans_in`]) and suspect
+/// ([`find_suspect_spans_in`]), and return their spans.
 pub fn find_loop_spans(transcript: &TimedTranscript) -> Vec<LoopSpan> {
-    find_loop_spans_in(&transcript.segments)
+    let mut spans = find_loop_spans_in(&transcript.segments);
+    spans.extend(find_suspect_spans_in(&transcript.segments));
+    merge_overlapping_spans(spans)
+}
+
+/// Spans worth a second decode that may still be real speech: a long cue with
+/// almost no text, or a few identical cues over half a minute or more. They are
+/// never dropped on this evidence alone.
+pub(crate) fn find_suspect_spans_in<C: LoopCue>(cues: &[C]) -> Vec<LoopSpan> {
+    let mut spans = Vec::new();
+    for cue in cues {
+        let Some(norm) = speech_norm(cue).filter(|norm| !norm.is_empty()) else {
+            continue;
+        };
+        let ms = cue.end_ms().saturating_sub(cue.start_ms());
+        if ms >= SPARSE_CUE_MIN_MS && spoken_chars(&norm) * 1_000 < SPARSE_CHARS_PER_SEC * ms {
+            spans.push(LoopSpan {
+                from_ms: cue.start_ms(),
+                to_ms: cue.end_ms(),
+            });
+        }
+    }
+    for (first, run) in identical_runs(cues) {
+        let from = cues[first].start_ms();
+        let to = cues[first + run - 1].end_ms();
+        if (2..HALLUCINATION_LOOP_MIN_RUN).contains(&run)
+            && to.saturating_sub(from) >= SHORT_RUN_MIN_MS
+        {
+            spans.push(LoopSpan {
+                from_ms: from,
+                to_ms: to,
+            });
+        }
+    }
+    merge_overlapping_spans(spans)
+}
+
+/// `(first index, length)` of every run of identical speech cues.
+pub(crate) fn identical_runs<C: LoopCue>(cues: &[C]) -> Vec<(usize, usize)> {
+    let mut runs = Vec::new();
+    let mut i = 0;
+    while i < cues.len() {
+        let mut j = i + 1;
+        if let Some(key) = loop_key(&cues[i]).filter(|key| !key.is_empty()) {
+            while j < cues.len() && loop_key(&cues[j]).as_deref() == Some(key.as_str()) {
+                j += 1;
+            }
+            runs.push((i, j - i));
+        }
+        i = j;
+    }
+    runs
 }
 
 /// [`find_loop_spans`] over any cue stream. A lost span counts towards the
@@ -1201,7 +1283,7 @@ pub(crate) fn find_loop_spans_in<C: LoopCue>(cues: &[C]) -> Vec<LoopSpan> {
     let mut spans = Vec::new();
     let mut i = 0;
     while i < cues.len() {
-        let norm = match speech_norm(&cues[i]) {
+        let norm = match loop_key(&cues[i]) {
             Some(norm) if !norm.is_empty() => norm,
             _ => {
                 i += 1;
@@ -1209,7 +1291,7 @@ pub(crate) fn find_loop_spans_in<C: LoopCue>(cues: &[C]) -> Vec<LoopSpan> {
             }
         };
         let mut j = i + 1;
-        while j < cues.len() && speech_norm(&cues[j]).as_deref() == Some(norm.as_str()) {
+        while j < cues.len() && loop_key(&cues[j]).as_deref() == Some(norm.as_str()) {
             j += 1;
         }
         let word_loop = is_single_token_run(&norm, HALLUCINATION_LOOP_MIN_RUN);
@@ -1279,7 +1361,7 @@ fn find_ngram_loop_spans<C: LoopCue>(segments: &[C]) -> Vec<LoopSpan> {
     let mut tokens: Vec<(usize, String)> = Vec::new();
     for (si, seg) in segments.iter().enumerate() {
         // Lost spans are skipped: the speech around them reads as one stream.
-        let Some(norm) = speech_norm(seg) else {
+        let Some(norm) = loop_key(seg) else {
             continue;
         };
         for tok in norm.split_whitespace() {
@@ -1382,7 +1464,7 @@ pub(crate) fn collapse_loops_in<C: LoopCue>(cues: Vec<C>) -> (Vec<C>, LoopCollap
     let mut stats = LoopCollapseStats::default();
     let mut i = 0;
     while i < cues.len() {
-        let Some(norm) = speech_norm(&cues[i]) else {
+        let Some(norm) = loop_key(&cues[i]) else {
             out.push(cues[i].clone());
             i += 1;
             continue;
@@ -1390,7 +1472,7 @@ pub(crate) fn collapse_loops_in<C: LoopCue>(cues: Vec<C>) -> (Vec<C>, LoopCollap
         let mut j = i + 1;
         // Cue-level: identical normalized cue text ×N
         if !norm.is_empty() {
-            while j < cues.len() && speech_norm(&cues[j]).as_deref() == Some(norm.as_str()) {
+            while j < cues.len() && loop_key(&cues[j]).as_deref() == Some(norm.as_str()) {
                 j += 1;
             }
         }
@@ -1465,7 +1547,7 @@ fn collapse_ngram_loops_in_segments<C: LoopCue>(
     // Build token stream with owning segment index per token.
     let mut tokens: Vec<(usize, String)> = Vec::new();
     for (si, seg) in segments.iter().enumerate() {
-        let Some(norm) = speech_norm(seg) else {
+        let Some(norm) = loop_key(seg) else {
             // A lost span is a barrier: one token no other token can equal.
             tokens.push((si, format!("\u{0}lost-span-{si}")));
             continue;
@@ -1541,7 +1623,7 @@ fn collapse_ngram_loops_in_segments<C: LoopCue>(
         let from = segments[start].start_ms();
         let to = segments[i - 1].end_ms().max(from.saturating_add(1));
         // Keep first cue text once if it is not itself a pure token salad.
-        let first_norm = speech_norm(&segments[start]).unwrap_or_default();
+        let first_norm = loop_key(&segments[start]).unwrap_or_default();
         if !is_single_token_run(&first_norm, HALLUCINATION_LOOP_MIN_RUN) && !first_norm.is_empty()
         {
             out.push(segments[start].clone());
@@ -2269,6 +2351,10 @@ fn publish_pair(
 #[cfg(test)]
 #[path = "transcript_pair_tests.rs"]
 mod pair_write_tests;
+
+#[cfg(test)]
+#[path = "asr_suspect_tests.rs"]
+mod suspect_tests;
 
 #[cfg(test)]
 mod tests {

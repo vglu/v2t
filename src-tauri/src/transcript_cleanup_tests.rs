@@ -634,3 +634,69 @@ fn a_text_only_track_has_no_record_cues() {
     let clean = clean_transcript_without_redecode(request, &mut |_| {}).unwrap();
     assert!(clean.record_cues().is_none());
 }
+
+async fn recover_cues(
+    cues: Vec<TimedSegment>,
+    script: Vec<((usize, u32), Answer)>,
+) -> (Vec<String>, AsrLoopQuality) {
+    let cancel = CancellationToken::new();
+    let mut decoder = FakeRangeDecoder::new(&cancel, script);
+    let (cues, quality) =
+        recover_lost_spans(speech_cues(cues), 600_000, &cancel, &mut decoder, &mut |_| {})
+            .await
+            .expect("recovery");
+    (render_cues(&cues).into_iter().map(|c| c.text).collect(), quality)
+}
+
+fn sparse_track() -> Vec<TimedSegment> {
+    vec![
+        seg(0, 5_000, "intro words"),
+        seg(100_000, 190_000, "Король....."),
+        seg(200_000, 205_000, "outro words"),
+    ]
+}
+
+#[tokio::test]
+async fn a_sparse_cue_is_replaced_by_a_clip_with_more_text() {
+    let clip = RangeDecode::Segments(vec![seg(
+        60_000,
+        100_000,
+        "the king moves one square in any direction",
+    )]);
+    let (texts, quality) = recover_cues(sparse_track(), vec![((0, 1), Answer::Give(clip))]).await;
+    assert_eq!(texts[1], "the king moves one square in any direction");
+    assert_eq!(texts.len(), 3);
+    assert!(quality.minutes_recovered > 0.0);
+}
+
+#[tokio::test]
+async fn an_unrecovered_sparse_cue_stays_as_decoded() {
+    // The second clip has no more text than the cue: not a better answer.
+    let same = RangeDecode::Segments(vec![seg(60_000, 100_000, "Ага.")]);
+    let (texts, quality) = recover_cues(sparse_track(), vec![((0, 2), Answer::Give(same))]).await;
+    assert_eq!(texts, ["intro words", "Король.....", "outro words"]);
+    assert!(quality.minutes_unrecoverable > 0.0);
+}
+
+#[tokio::test]
+async fn unrecovered_short_repeats_keep_one_copy_and_say_what_was_lost() {
+    let mut track = vec![seg(0, 5_000, "intro words")];
+    for i in 0..5 {
+        let from = 100_000 + i * 25_000;
+        track.push(seg(from, from + 25_000, "DimaTorzok"));
+    }
+    let (texts, _) = recover_cues(track, Vec::new()).await;
+    assert_eq!(texts.len(), 3, "{texts:?}");
+    assert_eq!(texts[1], "DimaTorzok");
+    assert!(texts[2].starts_with("[unrecoverable 00:01:40–00:03:45"), "{texts:?}");
+}
+
+#[tokio::test]
+async fn a_clip_with_one_sparse_cue_still_repairs_a_loop() {
+    let clip = RangeDecode::Segments(vec![
+        seg(1_000, 3_000, "recovered speech of the lecture"),
+        seg(3_000, 4_000, "more recovered words"),
+    ]);
+    let (texts, _) = recover_cues(looped().segments, vec![((0, 1), Answer::Give(clip))]).await;
+    assert!(texts.iter().any(|t| t == "more recovered words"), "{texts:?}");
+}

@@ -37,6 +37,8 @@ use crate::transcribe::{
 use tauri::Manager;
 
 const WHISPER_TIMEOUT: Duration = Duration::from_secs(7200);
+/// VAD has hung on short noisy clips: a clip that runs it gets this long.
+const CLIP_VAD_TIMEOUT: Duration = Duration::from_secs(600);
 const WEBVTT_MAX_SEGMENT_CHARS: &str = "50";
 
 type DecodeRuns = Mutex<Vec<AsrDecodeRun>>;
@@ -89,7 +91,7 @@ fn record_decode_run(
     runs.push(AsrDecodeRun {
         temperature,
         selected: false,
-        condition_on_previous_text: true,
+        condition_on_previous_text: value("-mc")? != Some("0"),
         isolated_clip,
         suppress_nst: args.iter().any(|arg| arg == "--suppress-nst"),
         vad_enabled,
@@ -192,6 +194,7 @@ async fn run_whisper_cli_accelerated(
     job_id: &str,
     cpu_cli: impl FnOnce() -> Option<PathBuf>,
     on_fallback: impl FnOnce(),
+    timeout: Duration,
 ) -> Result<std::process::Output, String> {
     let mode = acceleration.mode;
     launch_with_cpu_fallback(
@@ -222,7 +225,7 @@ async fn run_whisper_cli_accelerated(
             on_fallback();
         },
         |cli, args| async move {
-            run_whisper_cli_with_progress(&cli, &args, WHISPER_TIMEOUT, cancel, sink, job_id).await
+            run_whisper_cli_with_progress(&cli, &args, timeout, cancel, sink, job_id).await
         },
     )
     .await
@@ -492,7 +495,7 @@ async fn transcribe_one_wav(
         cli,
         launch,
         out_base,
-        false,
+        None,
         cancel,
         sink,
         app,
@@ -522,6 +525,10 @@ pub(crate) fn build_whisper_args(
         "-of".into(),
         out_base.to_string_lossy().into_owned(),
         "-nt".into(),
+        // Card 221: no previous text as the next prompt; with it a looped
+        // window feeds itself and minutes of speech are lost.
+        "-mc".into(),
+        "0".into(),
         "-l".into(),
         launch.language.clone(),
     ];
@@ -563,14 +570,31 @@ pub(crate) fn build_whisper_args(
     args
 }
 
-/// `force_no_vad`: surgical span clips — VAD has hung on short noisy windows in production.
+/// The arguments of one clip of a lost span. The first attempt decodes it as the
+/// track was decoded, the second without VAD; where there is no VAD to switch
+/// off, the second differs by its temperature.
+pub(crate) fn build_clip_args(
+    wav_path: &Path,
+    out_base: &Path,
+    launch: &WhisperLaunch,
+    attempt: u32,
+) -> Vec<String> {
+    let mut args = build_whisper_args(wav_path, out_base, launch, attempt > 1);
+    if attempt > 1 && !(launch.export_webvtt && launch.vad_model.is_some()) {
+        args.push("-tp".into());
+        args.push("0.20".into());
+    }
+    args
+}
+
+/// `clip_attempt`: `None` for a chunk, else the attempt at a lost span.
 #[allow(clippy::too_many_arguments)]
 async fn transcribe_one_wav_opts(
     wav_path: &Path,
     cli: &Path,
     launch: &WhisperLaunch,
     out_base: &Path,
-    force_no_vad: bool,
+    clip_attempt: Option<u32>,
     cancel: &CancellationToken,
     sink: &SinkHandle,
     app: &tauri::AppHandle,
@@ -579,8 +603,17 @@ async fn transcribe_one_wav_opts(
     acceleration: &Acceleration,
 ) -> Result<(TimedTranscript, Vec<SegmentQualitySample>), String> {
     let export_webvtt = launch.export_webvtt;
-    let args = build_whisper_args(wav_path, out_base, launch, force_no_vad);
-    let mut primary_run = record_decode_run(runs, &args, force_no_vad)?;
+    let isolated_clip = clip_attempt.is_some();
+    let args = match clip_attempt {
+        Some(attempt) => build_clip_args(wav_path, out_base, launch, attempt),
+        None => build_whisper_args(wav_path, out_base, launch, false),
+    };
+    let timeout = if isolated_clip && args.iter().any(|a| a == "--vad") {
+        CLIP_VAD_TIMEOUT
+    } else {
+        WHISPER_TIMEOUT
+    };
+    let mut primary_run = record_decode_run(runs, &args, isolated_clip)?;
     let mut fell_back = false;
     let out = run_whisper_cli_accelerated(
         acceleration,
@@ -591,11 +624,12 @@ async fn transcribe_one_wav_opts(
         job_id,
         || crate::tool_download::locate_installed_cpu_whisper_cli(app),
         || fell_back = true,
+        timeout,
     )
     .await?;
     if fell_back {
         // The repeat is a decode of its own; the failed one stays unselected.
-        primary_run = record_decode_run(runs, &args, force_no_vad)?;
+        primary_run = record_decode_run(runs, &args, isolated_clip)?;
     }
     if !out.status.success() {
         return Err(format!(
@@ -623,10 +657,10 @@ async fn transcribe_one_wav_opts(
                     .and_then(|s| s.to_str())
                     .unwrap_or("v2t-whisper")
             ));
-            let retry_args = build_retry_args(&args, &retry_base, force_no_vad, || {
+            let retry_args = build_retry_args(&args, &retry_base, isolated_clip, || {
                 launch.vad_model.clone()
             });
-            let index = record_decode_run(runs, &retry_args, force_no_vad)?;
+            let index = record_decode_run(runs, &retry_args, isolated_clip)?;
             *retry_run
                 .lock()
                 .map_err(|e| format!("Decode provenance lock failed: {e}"))? = Some(index);
@@ -639,6 +673,7 @@ async fn transcribe_one_wav_opts(
                 job_id,
                 || crate::tool_download::locate_installed_cpu_whisper_cli(app),
                 || {},
+                timeout,
             )
             .await
             {
@@ -851,7 +886,7 @@ fn retry_preserves_first(first: &TimedTranscript, retry: &TimedTranscript) -> bo
 pub(crate) fn build_retry_args(
     args: &[String],
     retry_base: &Path,
-    force_no_vad: bool,
+    isolated_clip: bool,
     locate_vad: impl FnOnce() -> Option<PathBuf>,
 ) -> Vec<String> {
     let mut retry_args = args.to_vec();
@@ -863,7 +898,20 @@ pub(crate) fn build_retry_args(
         retry_args.push("-of".into());
         retry_args.push(retry_base.to_string_lossy().into_owned());
     }
-    if !force_no_vad && !retry_args.iter().any(|a| a == "--vad") {
+    // Card 221: a chunk is retried with VAD switched the other way; a clip keeps
+    // its arguments, its second attempt is the one without VAD.
+    if !isolated_clip && retry_args.iter().any(|a| a == "--vad") {
+        let mut flags = std::mem::take(&mut retry_args).into_iter();
+        while let Some(flag) = flags.next() {
+            match flag.as_str() {
+                "--vad" => {}
+                "--vad-model" | "-vsd" => {
+                    flags.next();
+                }
+                _ => retry_args.push(flag),
+            }
+        }
+    } else if !isolated_clip {
         if let Some(vad_model) = locate_vad() {
             retry_args.push("--vad".into());
             retry_args.push("--vad-model".into());
@@ -1872,7 +1920,7 @@ fn clean_without_redecode(
 }
 
 /// Cleans the chunks; each lost span is re-decoded from an ffmpeg clip of the
-/// track by whisper-cli on its own (no previous-text carry, no VAD).
+/// track by whisper-cli on its own ([`build_clip_args`]).
 #[allow(clippy::too_many_arguments)]
 async fn clean_with_clip_retry(
     request: CleanupRequest<'_>,
@@ -1896,9 +1944,9 @@ async fn clean_with_clip_retry(
                 .await
                 .map(|out| out.status.success())
         },
-        |clip_path, out_base| async move {
+        |clip_path, out_base, attempt| async move {
             transcribe_one_wav_opts(
-                &clip_path, cli, launch, &out_base, true, cancel, sink, app, job_id, runs,
+                &clip_path, cli, launch, &out_base, Some(attempt), cancel, sink, app, job_id, runs,
                 acceleration,
             ).await
         },
@@ -1933,7 +1981,7 @@ impl<C, CFut, D, DFut> RangeDecoder for WhisperRangeDecoder<'_, C, D>
 where
     C: FnMut(Vec<String>) -> CFut,
     CFut: std::future::Future<Output = Result<bool, String>>,
-    D: FnMut(PathBuf, PathBuf) -> DFut,
+    D: FnMut(PathBuf, PathBuf, u32) -> DFut,
     DFut: std::future::Future<Output = Result<(TimedTranscript, Vec<SegmentQualitySample>), String>>,
 {
     async fn decode_range(&mut self, request: ClipRequest) -> Result<RangeDecode, RangeAbort> {
@@ -1987,10 +2035,7 @@ where
         let out_base = self.work_dir.join(format!(
             "v2t-whisper-{token}-loop-{span_index}-a{attempt}-out"
         ));
-        // Isolated clip WAV ⇒ whisper has no previous-text context from the
-        // rest of the file (H2: conditioning off across the surgical window).
-        // No VAD on short clips (production hang on noisy/silent loop windows).
-        let decode_result = (self.decode)(clip_path.clone(), out_base).await;
+        let decode_result = (self.decode)(clip_path.clone(), out_base, attempt).await;
         let _ = std::fs::remove_file(&clip_path);
         if self.cancel.is_cancelled() {
             return Err(RangeAbort::Cancelled);
@@ -2019,7 +2064,7 @@ async fn clean_with<C, CFut, D, DFut>(
 where
     C: FnMut(Vec<String>) -> CFut,
     CFut: std::future::Future<Output = Result<bool, String>>,
-    D: FnMut(PathBuf, PathBuf) -> DFut,
+    D: FnMut(PathBuf, PathBuf, u32) -> DFut,
     DFut: std::future::Future<Output = Result<(TimedTranscript, Vec<SegmentQualitySample>), String>>,
 {
     let mut decoder = WhisperRangeDecoder {
@@ -2251,6 +2296,40 @@ mod tests {
         assert!(!dir.path().join("chunk-single.json").exists());
     }
 
+    /// Card 221: no run conditions on the text before it; the record says so.
+    #[test]
+    fn card221_every_run_is_decoded_without_previous_text() {
+        for webvtt in [false, true] {
+            let launch = planned_launch(Some("ru"), webvtt, false);
+            let args = build_whisper_args(Path::new("a.wav"), Path::new("out"), &launch, false);
+            let at = args.iter().position(|a| a == "-mc").expect("-mc");
+            assert_eq!(args[at + 1], "0");
+            let runs = DecodeRuns::new(Vec::new());
+            record_decode_run(&runs, &args, false).unwrap();
+            assert!(!runs.into_inner().unwrap()[0].condition_on_previous_text);
+        }
+    }
+
+    /// Card 221: the second clip attempt is not the first one again.
+    #[test]
+    fn card221_the_second_clip_attempt_runs_without_vad() {
+        let clip = |vad: Option<&str>, attempt| {
+            build_clip_args(
+                Path::new("a.wav"),
+                Path::new("out"),
+                &launch_of("en", vad, true),
+                attempt,
+            )
+        };
+        let has = |args: &[String], flag: &str| args.iter().any(|a| a == flag);
+        assert!(has(&clip(Some("vad.bin"), 1), "--vad"));
+        assert!(!has(&clip(Some("vad.bin"), 2), "--vad"));
+        assert!(has(&clip(Some("vad.bin"), 2), "-mc"));
+        // No VAD to switch off: the temperature makes the difference.
+        assert!(!has(&clip(None, 1), "-tp"));
+        assert!(has(&clip(None, 2), "-tp"));
+    }
+
     #[test]
     fn card10_decode_runs_follow_retry_arguments() {
         let runs = DecodeRuns::new(Vec::new());
@@ -2272,6 +2351,7 @@ mod tests {
         assert_eq!(runs[1].temperature, 0.2);
         assert_eq!(runs[1].vad_model.as_deref(), Some("vad.bin"));
         assert_eq!(runs[1].vad_min_speech_ms, Some(400));
+        assert!(!runs[1].condition_on_previous_text);
         let clip_args = build_whisper_args(
             Path::new("audio.wav"),
             Path::new("clip"),
@@ -2289,13 +2369,13 @@ mod tests {
             &launch_of("en", Some("vad.bin"), true),
             false,
         );
-        let retained = build_retry_args(&with_vad, Path::new("retry"), false, || None);
-        let retained_runs = DecodeRuns::new(Vec::new());
-        record_decode_run(&retained_runs, &retained, false).unwrap();
-        assert_eq!(
-            retained_runs.into_inner().unwrap()[0].vad_min_speech_ms,
-            Some(300)
-        );
+        // Card 221: a chunk that ran with VAD is retried without it.
+        let without = build_retry_args(&with_vad, Path::new("retry"), false, || None);
+        let without_runs = DecodeRuns::new(Vec::new());
+        record_decode_run(&without_runs, &without, false).unwrap();
+        let without_runs = without_runs.into_inner().unwrap();
+        assert!(!without_runs[0].vad_enabled);
+        assert_eq!(without_runs[0].vad_min_speech_ms, None);
     }
 
     fn selected_run() -> AsrDecodeRun {
@@ -2475,7 +2555,7 @@ mod tests {
                 "test",
                 "test",
                 |_| async { Ok(false) },
-                |_, _| async { Err("not reached".to_string()) },
+                |_, _, _| async { Err("not reached".to_string()) },
             )
             .await
             .unwrap();
@@ -2724,7 +2804,7 @@ mod tests {
         let result = clean_with(
             card57_request(&wav, &cancel), &wav, dir.path(), &sink, "test", "test",
             |_| async { Ok(true) },
-            |_, _| {
+            |_, _, _| {
                 attempts += 1;
                 let last = attempts == LOOP_SPAN_MAX_RETRIES;
                 async move {
@@ -2752,7 +2832,7 @@ mod tests {
         let result = clean_with(
             card57_request(&wav, &cancel), &wav, dir.path(), &sink, "test", "test",
             |_| async { Ok(true) },
-            |_, _| async {
+            |_, _, _| async {
                 cancel.cancel();
                 Ok((card57_loop(), vec![]))
             },

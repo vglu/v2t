@@ -3109,8 +3109,8 @@ mod tests {
             .unwrap()
         };
         let local_key = stable_checkpoint_key(&wav, &local, None).unwrap();
-        assert_eq!(local_key, local_key_with("v5"));
-        assert_ne!(local_key, local_key_with("v4"));
+        assert_eq!(local_key, local_key_with("v6"));
+        assert_ne!(local_key, local_key_with("v5"));
 
         let http = AppSettings {
             transcription_mode: TranscriptionMode::HttpApi,
