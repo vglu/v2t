@@ -772,6 +772,25 @@ async fn repeated_junk_gives_way_to_a_clip_with_more_text() {
     assert_eq!(texts, ["intro words", "the lecture about the chess king"]);
 }
 
+/// A word of the loop that a retry hears somewhere else, far from the loop, does
+/// not make the loop's cues speech to keep.
+#[tokio::test]
+async fn a_looped_word_heard_far_away_does_not_hold_the_repair() {
+    let mut track = vec![seg(0, 5_000, "intro words"), seg(100_000, 190_000, "Snow.")];
+    track.extend((0..3u64).map(|i| seg(200_000 + i * 15_000, 215_000 + i * 15_000, "Horror!")));
+    // The clip starts at 40 s: it says "horror" at 110 s, the loop is at 200 s.
+    let answer = || {
+        Answer::Give(RangeDecode::Segments(vec![
+            seg(60_000, 68_000, "snow fell on the emperor and his court"),
+            seg(70_000, 72_000, "what a horror"),
+            seg(160_000, 190_000, "the court advised to execute the envoy"),
+        ]))
+    };
+    let (texts, _) = recover_cues(track, vec![((0, 1), answer()), ((0, 2), answer())]).await;
+    assert!(!texts.iter().any(|t| t == "Horror!"), "{texts:?}");
+    assert!(texts.iter().any(|t| t == "the court advised to execute the envoy"), "{texts:?}");
+}
+
 /// More letters do not decide: two decodes that disagree replace nothing.
 #[tokio::test]
 async fn a_suspect_cue_stays_when_the_two_retries_disagree() {

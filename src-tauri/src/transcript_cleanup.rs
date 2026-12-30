@@ -1006,10 +1006,23 @@ fn confirmed_cues(clip: Vec<Cue>, other: &[Cue], sure: &[LoopSpan]) -> Vec<Cue> 
         .collect()
 }
 
+/// Whether any retry says any of `words` around `[from_ms, to_ms)`.
+fn heard_near(retries: &[Vec<Cue>], words: &[String], from_ms: u64, to_ms: u64) -> bool {
+    let from = from_ms.saturating_sub(CONFIRM_SLACK_MS);
+    let to = to_ms.saturating_add(CONFIRM_SLACK_MS);
+    let near = word_counts(retries.iter().flatten().filter(|o| overlaps(o, from, to)));
+    words.iter().any(|w| near.contains_key(w))
+}
+
 /// The speech of `span` whose words a clip has to keep: all of it outside the
-/// sure loops, except what is repeated the way a loop repeats and no retry
-/// (`heard`) says even once.
-fn protected_cues(cues: &[Cue], span: LoopSpan, sure: &[LoopSpan], heard: &WordCounts) -> Vec<Cue> {
+/// sure loops, except what is repeated the way a loop repeats and no retry says
+/// even once where it stands.
+fn protected_cues(
+    cues: &[Cue],
+    span: LoopSpan,
+    sure: &[LoopSpan],
+    retries: &[Vec<Cue>],
+) -> Vec<Cue> {
     let inside: Vec<(&Cue, Vec<String>)> = cues
         .iter()
         .filter(|cue| overlaps(cue, span.from_ms, span.to_ms))
@@ -1022,18 +1035,31 @@ fn protected_cues(cues: &[Cue], span: LoopSpan, sure: &[LoopSpan], heard: &WordC
         entry.0 += 1;
         entry.1 += cue.end_ms().saturating_sub(cue.start_ms());
     }
+    // The time of the neighbouring cues with the same text: one place.
+    let mut places: Vec<(u64, u64)> = Vec::with_capacity(inside.len());
+    let mut first = 0;
+    while first < inside.len() {
+        let mut next = first + 1;
+        while next < inside.len() && inside[next].1 == inside[first].1 {
+            next += 1;
+        }
+        let place = (inside[first].0.start_ms(), inside[next - 1].0.end_ms());
+        places.resize(next, place);
+        first = next;
+    }
     inside
         .iter()
-        .filter(|(cue, tokens)| {
+        .zip(places)
+        .filter(|((cue, tokens), (from_ms, to_ms))| {
             let (count, ms) = repeats[tokens.as_slice()];
             let repeated = count >= LOOP_JUNK_MIN_REPEATS
                 && ms >= LOOP_JUNK_MIN_MS
-                && !tokens.iter().any(|t| heard.contains_key(t));
+                && !heard_near(retries, tokens, *from_ms, *to_ms);
             let one_word = tokens.len() >= LOOP_JUNK_MIN_REPEATS
                 && tokens.iter().all(|t| *t == tokens[0]);
             !repeated && !one_word && !sure.iter().any(|s| overlaps(cue, s.from_ms, s.to_ms))
         })
-        .map(|(cue, _)| (*cue).clone())
+        .map(|((cue, _), _)| (*cue).clone())
         .collect()
 }
 
@@ -1284,8 +1310,7 @@ async fn recover_lost_spans<D: RangeDecoder>(
                 .iter()
                 .map(|(clip, _)| clip.iter().cloned().map(|c| c.shifted(clip_from)).collect())
                 .collect();
-            let heard = word_counts(tracks.iter().flatten());
-            let protected = protected_cues(&cues, span, &sure, &heard);
+            let protected = protected_cues(&cues, span, &sure, &tracks);
             let before = word_counts(
                 cues.iter()
                     .filter(|cue| overlaps(cue, span.from_ms, span.to_ms)),
