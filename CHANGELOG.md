@@ -17,7 +17,7 @@
 
 ### Fixed
 
-- **Minutes of speech replaced by one repeated word.** Spans that look wrong (a cue of 10 seconds or more with almost no text; 2 to 7 equal cues over half a minute or more) are decoded once more; without a better answer the text is not thrown away.
+- **Minutes of speech replaced by one repeated word.** Spans that look wrong (a cue of 10 seconds or more with almost no text; 2 to 7 equal cues over half a minute or more; 20 seconds or more of cues with a word or two each) are decoded once more; without a better answer the text is not thrown away.
 - The second attempt at a lost span runs without the voice detector, so it is not the first one again.
 - A REST record without phrase times no longer advises "Make again", a button it does not have.
 
