@@ -1952,16 +1952,6 @@ trait NormalizationTools: Send + Sync {
         args: &[String],
         cancel: &CancellationToken,
     ) -> Result<std::process::Output, String>;
-    /// The length the file itself states; `None` when it cannot be read.
-    async fn source_duration_ms(
-        &self,
-        _ffmpeg: &Path,
-        _ffmpeg_override: Option<&str>,
-        _input: &Path,
-        _cancel: &CancellationToken,
-    ) -> Option<u64> {
-        None
-    }
 }
 
 struct SystemNormalizationTools;
@@ -1986,41 +1976,21 @@ impl NormalizationTools for SystemNormalizationTools {
     ) -> Result<std::process::Output, String> {
         run_cmd(ffmpeg, args, FFMPEG_TIMEOUT, cancel).await
     }
-
-    async fn source_duration_ms(
-        &self,
-        ffmpeg: &Path,
-        ffmpeg_override: Option<&str>,
-        input: &Path,
-        cancel: &CancellationToken,
-    ) -> Option<u64> {
-        let ffprobe = resolve_ffprobe(ffmpeg, ffmpeg_override)?;
-        let mut args: Vec<String> = [
-            "-v",
-            "error",
-            "-select_streams",
-            "a:0",
-            "-show_entries",
-            "stream=duration:format=duration",
-            "-of",
-            "default=nw=1:nk=1",
-        ]
-        .map(String::from)
-        .to_vec();
-        args.push(input.to_string_lossy().into_owned());
-        let out = run_cmd(&ffprobe, &args, FFPROBE_TIMEOUT, cancel).await.ok()?;
-        parse_probed_duration_ms(&String::from_utf8_lossy(&out.stdout))
-    }
 }
 
-/// The first number ffprobe printed: the audio stream's length, else (where the
-/// container keeps none per stream, "N/A") the whole file's.
-fn parse_probed_duration_ms(stdout: &str) -> Option<u64> {
-    stdout
+/// The length the input states, from ffmpeg's own report of it
+/// (`Duration: 00:39:33.00, ...`); `None` when it states none.
+fn stated_duration_ms(ffmpeg_stderr: &str) -> Option<u64> {
+    let clock = ffmpeg_stderr
         .lines()
-        .filter_map(|line| line.trim().parse::<f64>().ok())
-        .find(|secs| secs.is_finite() && *secs > 0.0)
-        .map(crate::timed_transcript::secs_to_ms)
+        .find_map(|line| line.trim_start().strip_prefix("Duration: "))?
+        .split(',')
+        .next()?;
+    let mut parts = clock.trim().split(':');
+    let hours: u64 = parts.next()?.parse().ok()?;
+    let minutes: u64 = parts.next()?.parse().ok()?;
+    let secs: f64 = parts.next()?.parse().ok()?;
+    Some((hours * 3600 + minutes * 60) * 1000 + crate::timed_transcript::secs_to_ms(secs))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2093,9 +2063,7 @@ async fn normalize_prepared_media(
             .to_str()
             .ok_or("WAV path UTF-8")?
             .to_string();
-        let stated_ms = tools
-            .source_duration_ms(ffmpeg, ffmpeg_override_ref, input_media, cancel)
-            .await;
+        let stated_ms = stated_duration_ms(&String::from_utf8_lossy(&out.stderr));
         let sound_ms = crate::transcribe::pcm_payload_bytes(&normalized)
             .ok()
             .map(|bytes| bytes * 1_000 / crate::transcribe::PCM_BYTES_PER_SEC);
@@ -2367,23 +2335,21 @@ mod tests {
             Ok(true)
         }
 
-        async fn source_duration_ms(
-            &self,
-            _: &Path,
-            _: Option<&str>,
-            _: &Path,
-            _: &CancellationToken,
-        ) -> Option<u64> {
-            Some(self.header_ms)
-        }
-
         async fn normalize(
             &self,
             ffmpeg: &Path,
             args: &[String],
             cancel: &CancellationToken,
         ) -> Result<std::process::Output, String> {
-            let out = SuccessfulNormalization.normalize(ffmpeg, args, cancel).await?;
+            let mut out = SuccessfulNormalization.normalize(ffmpeg, args, cancel).await?;
+            let secs = self.header_ms / 1000;
+            out.stderr = format!(
+                "Input #0, mp3, from 'input.mp3':\n  Duration: {:02}:{:02}:{:02}.00, start: 0.0\n",
+                secs / 3600,
+                secs / 60 % 60,
+                secs % 60
+            )
+            .into_bytes();
             let bytes = 44 + self.sound_secs * crate::transcribe::PCM_BYTES_PER_SEC;
             fs::write(args.last().unwrap(), vec![0u8; bytes as usize]).unwrap();
             Ok(out)
