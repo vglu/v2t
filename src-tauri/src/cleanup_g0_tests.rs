@@ -179,6 +179,7 @@ async fn decode_like_whisper(
         cancel,
         sink,
         JOB,
+        None,
         || async { Ok(None) },
     )
     .await?;
@@ -613,7 +614,8 @@ async fn g0_03_loops_at_the_end_of_a_chunk() {
     let mut c1 = vec![seg(50_000, 54_000, "after the break")];
     // Starts 3.5 s before the end of the chunk. Before step M4b its marker did not
     // survive the cut; since M4b the loss is kept up to the chunk end, becomes a
-    // target, and (no clip scripted) ends unrecoverable.
+    // target, and (no clip scripted) ends unrecoverable. Its first copy fills the
+    // whole span and stays (card 221).
     c1.extend(repeat(241_500, 8, 5_000, "subscribe to the channel"));
     let case = Case {
         chain: Chain::Split,
@@ -643,19 +645,22 @@ the music fades out
 after the break
 
 00:08:16.500 --> 00:08:20.000
+subscribe to the channel
+
+00:08:19.999 --> 00:08:20.000
 [unrecoverable 00:08:16–00:08:20 — ASR loop persisted after retry]
 === txt ===
 [00:00:00] opening remarks
 
 [00:04:30] the music fades out after the break
 
-[00:08:15] [unrecoverable 00:08:16–00:08:20 — ASR loop persisted after retry]
+[00:08:15] subscribe to the channel [unrecoverable 00:08:16–00:08:20 — ASR loop persisted after retry]
 === asrLoopQuality ===
 {"loopSpansFound":2,"minutesRetried":3.5583333333333336,"minutesUnrecoverable":0.058333333333333334,"minutesRecovered":0.5}
 === asrCueQuality ===
-{"cuesTotal":4,"cuesWithMetrics":3,"lowQualityCues":0,"compressionRatioMean":0.669,"logprobThreshold":-1.0,"compressionRatioThreshold":2.4,"noSpeechThreshold":0.6}
+{"cuesTotal":5,"cuesWithMetrics":4,"lowQualityCues":0,"compressionRatioMean":0.69,"logprobThreshold":-1.0,"compressionRatioThreshold":2.4,"noSpeechThreshold":0.6}
 === asrVad ===
-{"enabled":true,"modelFile":"ggml-silero-v5.1.2.bin","speechMinutes":0.567,"totalMinutes":8.333,"speechRatio":0.068}
+{"enabled":true,"modelFile":"ggml-silero-v5.1.2.bin","speechMinutes":0.625,"totalMinutes":8.333,"speechRatio":0.075}
 === clips (decoder calls: 3) ===
 v2t-whisper-g0-loop-0-a1.wav -ss 210.000 -t 150.000
 v2t-whisper-g0-loop-1-a1.wav -ss 436.500 -t 63.500
@@ -672,7 +677,7 @@ v2t-whisper-g0-loop-1-a2.wav -ss 436.500 -t 63.500
 [whisper] Replaced 00:04:30–00:05:00 (the retry repairs a sure loop). Was: music playing [lost 00:04:30–00:05:00 — ASR loop collapsed] | Now: the music fades out
 [whisper] Span 2 retry 1/2: 00:08:16–00:08:20 (±margin)
 [whisper] Span 2 retry 2/2: 00:08:16–00:08:20 (±margin)
-[whisper] Replaced 00:08:16–00:08:20 (sure loop not repaired). Was: subscribe to the channel [lost 00:08:16–00:08:20 — ASR loop collapsed] | Now: [unrecoverable 00:08:16–00:08:20 — ASR loop persisted after retry]
+[whisper] Replaced 00:08:16–00:08:20 (sure loop not repaired). Was: subscribe to the channel [lost 00:08:16–00:08:20 — ASR loop collapsed] | Now: subscribe to the channel [unrecoverable 00:08:16–00:08:20 — ASR loop persisted after retry]
 "##,
     );
 }

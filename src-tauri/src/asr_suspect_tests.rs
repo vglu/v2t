@@ -1,6 +1,9 @@
 //! Card 221: loops shorter than eight cues and cues with almost no text.
 
-use super::{find_loop_spans, find_suspect_spans_in, TimedSegment, TimedTranscript};
+use super::{
+    collapse_hallucination_loops, find_loop_spans, find_suspect_spans_in, TimedSegment,
+    TimedTranscript,
+};
 
 fn cue(start_s: u64, end_s: u64, text: &str) -> TimedSegment {
     TimedSegment {
@@ -105,4 +108,32 @@ fn a_sparse_cue_is_reported_as_suspect_not_as_a_run() {
     let cues = vec![cue(0, 60, "Король.....")];
     let suspects = find_suspect_spans_in(&cues);
     assert_eq!(suspects.len(), 1);
+}
+
+/// A person repeats a word with other marks each time, or with commas; a loop
+/// gives the same cue again. The first is looked at again, never cut out.
+#[test]
+fn a_real_exclamation_is_suspect_but_its_text_stays() {
+    let one_cue = |text: &str| {
+        vec![cue(0, 4, "Он вошёл и закричал."), cue(4, 9, text), cue(9, 12, "И вышел.")]
+    };
+    let answers = (0..8)
+        .map(|i| cue(i * 2, i * 2 + 2, ["Да.", "Да?", "Да!"][i as usize % 3]))
+        .collect();
+    // Enough cues around for the search across cues to run.
+    let mut among_others = one_cue("Нет, нет, нет, нет, нет, нет, нет, нет, нет!");
+    among_others.extend((0..8).map(|i| cue(12 + i * 3, 15 + i * 3, &format!("Это реплика номер {i}."))));
+    for cues in [
+        one_cue("Нет, нет, нет, нет, нет, нет, нет, нет!"),
+        // The end of a cue cut at 50 characters.
+        one_cue("Нет, нет, нет, нет, нет, нет, нет, нет,"),
+        answers,
+        among_others,
+    ] {
+        assert_eq!(find_suspect_spans_in(&cues).len(), 1, "{cues:?}");
+        let (out, stats) =
+            collapse_hallucination_loops(TimedTranscript::from_segments(cues.clone()));
+        assert!(!stats.had_loops(), "{:?}", out.segments);
+        assert_eq!(out.segments, cues);
+    }
 }

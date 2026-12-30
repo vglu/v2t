@@ -1978,12 +1978,34 @@ impl NormalizationTools for SystemNormalizationTools {
     }
 }
 
-/// The length the input states, from ffmpeg's own report of it
+/// Whether the stated length says how much sound there should be. It is the
+/// length of the longest stream: a video longer than its sound, or sound that
+/// starts later, looks just like a cut download. So it counts only for a file
+/// whose one stream is the sound (a cover picture aside), or when ffmpeg itself
+/// says that the file breaks off.
+fn stated_length_is_of_the_sound(ffmpeg_stderr: &str) -> bool {
+    let breaks_off = ffmpeg_stderr.lines().any(|line| {
+        line.starts_with('[')
+            && (line.ends_with("partial file") || line.contains("] File ended prematurely"))
+    });
+    let streams: Vec<&str> = ffmpeg_stderr
+        .lines()
+        .map(str::trim)
+        // The streams of the WAV being written come after this.
+        .take_while(|line| !line.starts_with("Stream mapping:") && !line.starts_with("Output #"))
+        .filter(|line| line.starts_with("Stream #") && !line.ends_with("(attached pic)"))
+        .collect();
+    breaks_off || matches!(streams.as_slice(), [only] if only.contains(": Audio: "))
+}
+
+/// The length the input states for its sound, from ffmpeg's own report of it
 /// (`Duration: 00:39:33.00, ...`); `None` when it states none.
 fn stated_duration_ms(ffmpeg_stderr: &str) -> Option<u64> {
     // A guess from the bitrate of the first frames (VBR without a Xing header)
     // says nothing about the sound the file should hold.
-    if ffmpeg_stderr.contains("Estimating duration from bitrate") {
+    if ffmpeg_stderr.contains("Estimating duration from bitrate")
+        || !stated_length_is_of_the_sound(ffmpeg_stderr)
+    {
         return None;
     }
     let clock = ffmpeg_stderr
@@ -2327,7 +2349,11 @@ mod tests {
         header_ms: u64,
         sound_secs: u64,
         estimated: bool,
+        /// The streams of the input, and what ffmpeg says while it reads them.
+        streams: &'static str,
     }
+
+    const SOUND_ONLY: &str = "  Stream #0:0: Audio: mp3 (mp3float), 44100 Hz, stereo, fltp, 128 kb/s\n";
 
     #[async_trait::async_trait]
     impl NormalizationTools for TruncatedSource {
@@ -2350,10 +2376,11 @@ mod tests {
             let mut out = SuccessfulNormalization.normalize(ffmpeg, args, cancel).await?;
             let secs = self.header_ms / 1000;
             out.stderr = format!(
-                "Input #0, mp3, from 'input.mp3':\n  Duration: {:02}:{:02}:{:02}.00, start: 0.0\n",
+                "Input #0, mp3, from 'input.mp3':\n  Duration: {:02}:{:02}:{:02}.00, start: 0.0\n{}Output #0, wav, to 'a.wav':\n  Stream #0:0: Audio: pcm_s16le, 16000 Hz, mono, s16, 256 kb/s\n",
                 secs / 3600,
                 secs / 60 % 60,
-                secs % 60
+                secs % 60,
+                self.streams
             )
             .into_bytes();
             if self.estimated {
@@ -2370,51 +2397,75 @@ mod tests {
         }
     }
 
+    async fn shortfall_of(
+        header_ms: u64,
+        sound_secs: u64,
+        estimated: bool,
+        streams: &'static str,
+    ) -> Vec<Option<AudioShortfall>> {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("input.mp3");
+        let ffmpeg = root.path().join("fake-tool");
+        fs::write(&source, b"input").unwrap();
+        fs::write(&ffmpeg, b"unused").unwrap();
+        prepare_media_audio_impl(
+            None,
+            source.to_string_lossy().into_owned(),
+            "file".into(),
+            Some(ffmpeg.to_string_lossy().into_owned()),
+            None,
+            None,
+            None,
+            CONFIG,
+            &CancellationToken::new(),
+            false,
+            None,
+            None,
+            None,
+            None,
+            root.path(),
+            &TruncatedSource {
+                header_ms,
+                sound_secs,
+                estimated,
+                streams,
+            },
+        )
+        .await
+        .unwrap()
+        .audio_shortfalls
+    }
+
+    /// The stated length is that of the longest stream: with a video in the file
+    /// it says nothing about the sound, unless ffmpeg says the file breaks off.
+    #[tokio::test]
+    async fn card221_a_video_longer_than_its_sound_is_not_a_cut_download() {
+        const VIDEO: &str = "  Stream #0:0[0x1](und): Video: h264 (High) (avc1 / 0x31637661), yuv420p, 1920x1080, 30 fps\n  Stream #0:1[0x2](und): Audio: aac (LC) (mp4a / 0x6134706D), 48000 Hz, stereo, fltp (default)\n";
+        const TWO_SOUNDS: &str = "  Stream #0:0(rus): Audio: aac (LC), 48000 Hz, stereo, fltp (default)\n  Stream #0:1(eng): Audio: aac (LC), 48000 Hz, stereo, fltp\n";
+        for streams in [VIDEO, TWO_SOUNDS] {
+            assert_eq!(shortfall_of(3_600_000, 3_300, false, streams).await, vec![None]);
+        }
+        const CUT_VIDEO: &str = "  Stream #0:0[0x1](und): Video: h264 (High), yuv420p\n  Stream #0:1[0x2](und): Audio: aac (LC), 48000 Hz\n[mov,mp4,m4a,3gp,3g2,mj2 @ 000001] stream 1, offset 0x1f4a2: partial file\n";
+        const WITH_COVER: &str = "  Stream #0:0: Audio: mp3, 44100 Hz, stereo, fltp, 128 kb/s\n  Stream #0:1: Video: mjpeg (Baseline), yuvj420p, 600x600, 90k tbr (attached pic)\n";
+        for streams in [CUT_VIDEO, WITH_COVER] {
+            let found = shortfall_of(3_600_000, 600, false, streams).await;
+            assert!(found[0].is_some(), "{streams}");
+        }
+    }
+
     #[tokio::test]
     async fn card221_preparation_tells_how_much_sound_is_missing() {
-        let shortfall_of = |header_ms, sound_secs, estimated| async move {
-            let root = tempfile::tempdir().unwrap();
-            let source = root.path().join("input.mp3");
-            let ffmpeg = root.path().join("fake-tool");
-            fs::write(&source, b"input").unwrap();
-            fs::write(&ffmpeg, b"unused").unwrap();
-            prepare_media_audio_impl(
-                None,
-                source.to_string_lossy().into_owned(),
-                "file".into(),
-                Some(ffmpeg.to_string_lossy().into_owned()),
-                None,
-                None,
-                None,
-                CONFIG,
-                &CancellationToken::new(),
-                false,
-                None,
-                None,
-                None,
-                None,
-                root.path(),
-                &TruncatedSource {
-                    header_ms,
-                    sound_secs,
-                    estimated,
-                },
-            )
-            .await
-            .unwrap()
-            .audio_shortfalls
-        };
-        let lost = shortfall_of(2_373_000, 82, false).await;
+        let lost = shortfall_of(2_373_000, 82, false, SOUND_ONLY).await;
         assert_eq!(lost.len(), 1);
         let lost = lost[0].expect("a shortfall");
         assert_eq!(lost.expected_ms, 2_373_000);
         assert!((81_900..=82_000).contains(&lost.actual_ms), "{}", lost.actual_ms);
         // Under 30 seconds, and over 30 seconds but under two percent.
-        assert_eq!(shortfall_of(100_000, 80, false).await, vec![None]);
-        assert_eq!(shortfall_of(3_600_000, 3_560, false).await, vec![None]);
+        assert_eq!(shortfall_of(100_000, 80, false, SOUND_ONLY).await, vec![None]);
+        assert_eq!(shortfall_of(3_600_000, 3_560, false, SOUND_ONLY).await, vec![None]);
         // A VBR file without a Xing header: ffmpeg guesses the length from the
         // bitrate of its first frames, so nothing can be said about it.
-        assert_eq!(shortfall_of(1_608_000, 600, true).await, vec![None]);
+        assert_eq!(shortfall_of(1_608_000, 600, true, SOUND_ONLY).await, vec![None]);
     }
 
     struct SuccessfulNormalization;

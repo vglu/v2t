@@ -54,7 +54,7 @@ d retry: -m models/ggml-base.bin -f in.wav -of retry -nt -l auto -ojf -ml 50 -so
 d clip retry: -m models/ggml-base.bin -f in.wav -of retry -nt -l auto -ojf -ml 50 -sow --suppress-nst -dtw base -tp 0.20 -mc 0
 e chunk: -m models/ggml-base.bin -f in.wav -of out -nt -l ru -ojf -ml 50 -sow --suppress-nst -dtw base --vad --vad-model vad.bin -vsd 300
 e clip: -m models/ggml-base.bin -f in.wav -of out -nt -l ru -ojf -ml 50 -sow --suppress-nst -dtw base
-e retry: -m models/ggml-base.bin -f in.wav -of retry -nt -l ru -ojf -ml 50 -sow --suppress-nst -dtw base -tp 0.20 -mc 0
+e retry: -m models/ggml-base.bin -f in.wav -of retry -nt -l ru -ojf -ml 50 -sow --suppress-nst -dtw base --vad --vad-model vad.bin -vsd 300 -tp 0.20 -mc 0
 e clip retry: -m models/ggml-base.bin -f in.wav -of retry -nt -l ru -ojf -ml 50 -sow --suppress-nst -dtw base -tp 0.20 -mc 0
 f chunk: -m models/ggml-small.en-tdrz.bin -f in.wav -of out -nt -l en -tdrz -ojf -ml 50 -sow --suppress-nst -dtw small.en
 f clip: -m models/ggml-small.en-tdrz.bin -f in.wav -of out -nt -l en -tdrz -ojf -ml 50 -sow --suppress-nst -dtw small.en

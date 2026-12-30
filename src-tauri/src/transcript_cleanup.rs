@@ -19,7 +19,8 @@ use crate::pipeline::JOB_CANCELLED_MSG;
 use crate::word_log;
 use crate::timed_transcript::{
     collapse_hallucination_loops, collapse_loops_in, compute_asr_vad_quality_in,
-    find_loop_spans_in, find_suspect_spans_in, format_hms_secs, identical_runs, lost_loop_marker, merge_overlapping_spans,
+    find_loop_spans_in, find_suspect_spans_in, format_hms_secs, identical_runs,
+    is_single_token_run, loose_loop_spans, lost_loop_marker, merge_overlapping_spans,
     near_duplicate_segment, normalize_cue_text, require_timed_segments_for_export,
     summarize_cue_quality_in, HALLUCINATION_LOOP_MIN_RUN, unrecoverable_loop_marker, validate_segments,
     validate_segments_against_media_duration, AsrCueQuality, AsrLoopQuality, AsrVadQuality,
@@ -462,6 +463,8 @@ pub(crate) enum CleanupNote {
         old: String,
         new: String,
     },
+    /// A suspect span stays as decoded: `confirmed` when both retries say it too.
+    Kept { target: LoopSpan, confirmed: bool },
 }
 
 impl CleanupNote {
@@ -476,6 +479,16 @@ impl CleanupNote {
                 "Replaced {}–{} ({reason}). Was: {old} | Now: {new}",
                 format_hms_secs(target.from_ms),
                 format_hms_secs(target.to_ms),
+            ),
+            CleanupNote::Kept { target, confirmed } => format!(
+                "Kept {}–{} as decoded: {}",
+                format_hms_secs(target.from_ms),
+                format_hms_secs(target.to_ms),
+                if confirmed {
+                    "both retries say the same"
+                } else {
+                    "it looks wrong, but the retries agree on nothing better"
+                },
             ),
             CleanupNote::ChunkCollapsed { runs, lost_ms } => format!(
                 "Collapsed {runs} ASR loop(s) (~{:.1} min marked lost)",
@@ -933,17 +946,104 @@ const NEIGHBOUR_COPY_MIN_CHARS: usize = 12;
 /// How far from a clip cue a kept cue still counts as its neighbour.
 const NEIGHBOUR_GAP_MS: u64 = 3_000;
 
+/// The words of a text as they are compared, each with its place in the text.
+fn words_in(text: &str) -> Vec<(String, std::ops::Range<usize>)> {
+    let mut words: Vec<(String, std::ops::Range<usize>)> = Vec::new();
+    let mut joins = false;
+    for (at, c) in text.char_indices() {
+        if !c.is_alphanumeric() {
+            joins = false;
+            continue;
+        }
+        let end = at + c.len_utf8();
+        let lower = c.to_lowercase().map(|c| if c == 'ё' { 'е' } else { c });
+        match words.last_mut().filter(|_| joins) {
+            Some((word, range)) => {
+                word.extend(lower);
+                range.end = end;
+            }
+            None => words.push((lower.collect(), at..end)),
+        }
+        joins = true;
+    }
+    words
+}
+
 fn speech_tokens(cue: &Cue) -> Vec<String> {
-    cue.speech()
-        .map(|text| {
-            text.to_lowercase()
-                .replace('ё', "е")
-                .split(|c: char| !c.is_alphanumeric())
-                .filter(|w| !w.is_empty())
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default()
+    words_in(cue.speech().unwrap_or_default())
+        .into_iter()
+        .map(|(word, _)| word)
+        .collect()
+}
+
+/// The same word, or two hearings of one ("table" and "tables").
+fn alike(a: &str, b: &str) -> bool {
+    let same = a.chars().zip(b.chars()).take_while(|(a, b)| a == b).count();
+    a == b || (same >= 3 && same * 3 >= a.chars().count().max(b.chars().count()) * 2)
+}
+
+/// How many of the first `words` repeat the end of `before`, read in order and
+/// with a word or two heard differently. 0 when the evidence is thin: one word of
+/// several, under 3 of 5 alike, or a place that is not the end of `before`.
+fn copied_words(words: &[&str], before: &[&str]) -> usize {
+    const MAX_MISSED: usize = 2;
+    let (mut best, mut copied) = (0, 0);
+    for start in 0..before.len() {
+        let (mut next, mut missed, mut matched, mut last) = (start, 0, 0, 0);
+        for (i, word) in words.iter().enumerate() {
+            let window = &before[next..before.len().min(next + 1 + missed + MAX_MISSED)];
+            if let Some(at) = window.iter().position(|b| alike(word, b)) {
+                next += at + 1;
+                missed = 0;
+                matched += 1;
+                last = i + 1;
+            } else {
+                missed += 1;
+                if missed > MAX_MISSED {
+                    break;
+                }
+            }
+        }
+        let sure = (matched >= 2 || (matched == 1 && words.len() == 1))
+            && matched * CONFIRM_WORDS_DEN >= last * CONFIRM_WORDS_NUM
+            && next + MAX_MISSED >= before.len();
+        if sure && matched > best {
+            (best, copied) = (matched, last);
+        }
+    }
+    copied
+}
+
+/// `cue` without the words it starts with (`at_start`) or ends with that repeat
+/// `neighbour`, which stands before or after it; `None` when nothing is left.
+fn without_copy(cue: Cue, neighbour: &[String], at_start: bool) -> Option<Cue> {
+    let Cue::Speech(segment) = &cue else {
+        return Some(cue);
+    };
+    let words = words_in(&segment.text);
+    let mut own: Vec<&str> = words.iter().map(|(word, _)| word.as_str()).collect();
+    let mut other: Vec<&str> = neighbour.iter().map(String::as_str).collect();
+    if !at_start {
+        own.reverse();
+        other.reverse();
+    }
+    let copied = copied_words(&own, &other);
+    if copied == 0 {
+        return Some(cue);
+    }
+    if copied == words.len() {
+        return None;
+    }
+    let text = if at_start {
+        &segment.text[words[copied].1.start..]
+    } else {
+        // Up to the first word taken away, less the space before it.
+        &segment.text[..words[words.len() - copied].1.start]
+    };
+    Some(Cue::Speech(TimedSegment {
+        text: text.trim().to_string(),
+        ..segment.clone()
+    }))
 }
 
 fn overlaps(cue: &Cue, from_ms: u64, to_ms: u64) -> bool {
@@ -1015,8 +1115,8 @@ fn heard_near(retries: &[Vec<Cue>], words: &[String], from_ms: u64, to_ms: u64) 
 }
 
 /// The speech of `span` whose words a clip has to keep: all of it outside the
-/// sure loops, except what is repeated the way a loop repeats and no retry says
-/// even once where it stands.
+/// sure loops, except cues that are repeated the way a loop repeats and that no
+/// retry says even once where they stand.
 fn protected_cues(
     cues: &[Cue],
     span: LoopSpan,
@@ -1055,18 +1155,67 @@ fn protected_cues(
             let repeated = count >= LOOP_JUNK_MIN_REPEATS
                 && ms >= LOOP_JUNK_MIN_MS
                 && !heard_near(retries, tokens, *from_ms, *to_ms);
-            let one_word = tokens.len() >= LOOP_JUNK_MIN_REPEATS
-                && tokens.iter().all(|t| *t == tokens[0]);
-            !repeated && !one_word && !sure.iter().any(|s| overlaps(cue, s.from_ms, s.to_ms))
+            !repeated && !sure.iter().any(|s| overlaps(cue, s.from_ms, s.to_ms))
         })
         .map(|((cue, _), _)| (*cue).clone())
         .collect()
 }
 
-/// Splits a clip against the track: the protected cues whose words the clip does
-/// not have, each as often as the track says it, stay, and the clip gives only
-/// what lies between them and is not a copy of a neighbour. Returns
-/// `(from the clip, kept)`.
+/// The cues of `cues` that `by` does not say: the words of each have to be there
+/// one after another, and as often as the track says them, either within
+/// [`CONFIRM_SLACK_MS`] of its place or going on from the words of the cue before
+/// (a loop stretches a phrase, so its later cues stand too late). `cues` is in
+/// track order.
+fn unsaid(cues: &[Cue], by: &[Cue]) -> Vec<Cue> {
+    /// Words the retry may have between two cues of one phrase.
+    const MAX_BETWEEN: usize = 2;
+    let mut by: Vec<&Cue> = by.iter().collect();
+    by.sort_by_key(|cue| (cue.start_ms(), cue.end_ms()));
+    let heard: Vec<(String, &Cue)> = by
+        .into_iter()
+        .flat_map(|cue| speech_tokens(cue).into_iter().map(move |word| (word, cue)))
+        .collect();
+    let mut used = vec![false; heard.len()];
+    // Where the words of the cue before end, when they were found.
+    let mut goes_on: Option<usize> = None;
+    cues.iter()
+        .filter(|cue| {
+            let words = speech_tokens(cue);
+            if words.is_empty() {
+                return false;
+            }
+            let from = cue.start_ms().saturating_sub(CONFIRM_SLACK_MS);
+            let to = cue.end_ms().saturating_add(CONFIRM_SLACK_MS);
+            let says = |at: usize| {
+                let run = at..at + words.len();
+                !used[run.clone()].contains(&true)
+                    && heard[run].iter().map(|(said, _)| said).eq(&words)
+            };
+            let places = (heard.len() + 1).saturating_sub(words.len());
+            let next = goes_on.and_then(|end| {
+                (end..places.min(end + 1 + MAX_BETWEEN)).find(|at| says(*at))
+            });
+            let found = next.or_else(|| {
+                (0..places).find(|at| {
+                    heard[*at..*at + words.len()]
+                        .iter()
+                        .all(|(_, cue)| overlaps(cue, from, to))
+                        && says(*at)
+                })
+            });
+            goes_on = found.map(|at| at + words.len());
+            if let Some(at) = found {
+                used[at..at + words.len()].fill(true);
+            }
+            found.is_none()
+        })
+        .cloned()
+        .collect()
+}
+
+/// Splits a clip against the track: the protected cues the clip does not say
+/// ([`unsaid`]) stay, and the clip gives only what lies between them and is not a
+/// copy of a neighbour. Returns `(from the clip, kept)`.
 fn keep_previous_words(
     clip: Vec<Cue>,
     cues: &[Cue],
@@ -1091,22 +1240,31 @@ fn keep_previous_words(
                     .any(|n| overlaps(n, from, to) && speech_tokens(n).concat().contains(&text))
         })
         .collect();
-    // A kept cue takes its time from the clip, which may uncover another one.
+    // A kept cue takes its time and its words from the clip, which may leave
+    // another one unsaid.
     let kept = loop {
-        let mut pool = word_counts(&given);
-        let kept: Vec<Cue> = protected
-            .iter()
-            .filter(|cue| !take_words(&mut pool, &speech_tokens(cue)))
-            .cloned()
+        let kept = unsaid(protected, &given);
+        let before = given.clone();
+        given = given
+            .into_iter()
+            .filter(|cue| {
+                let middle = middle_ms(cue);
+                !kept
+                    .iter()
+                    .any(|k| (k.start_ms()..k.end_ms()).contains(&middle))
+            })
+            .filter_map(|cue| {
+                let from = cue.start_ms().saturating_sub(NEIGHBOUR_GAP_MS);
+                let to = cue.end_ms().saturating_add(NEIGHBOUR_GAP_MS);
+                let middle = middle_ms(&cue);
+                kept.iter()
+                    .filter(|k| overlaps(k, from, to))
+                    .try_fold(cue, |cue, k| {
+                        without_copy(cue, &speech_tokens(k), k.start_ms() <= middle)
+                    })
+            })
             .collect();
-        let before = given.len();
-        given.retain(|cue| {
-            let middle = middle_ms(cue);
-            !kept
-                .iter()
-                .any(|k| (k.start_ms()..k.end_ms()).contains(&middle))
-        });
-        if given.len() == before {
+        if given == before {
             break kept;
         }
     };
@@ -1133,25 +1291,54 @@ fn keep_previous_words(
 
 /// The mark of a sure loop no clip repaired. The first copy of the repeated
 /// phrase stays in front of it: it may be what was really said.
-fn mark_unrecovered(cues: Vec<Cue>, lost: LoopSpan) -> Vec<Cue> {
+fn unrecovered(cues: &[Cue], lost: LoopSpan) -> Vec<Cue> {
     let first = cues
         .iter()
         .find(|cue| overlaps(cue, lost.from_ms, lost.to_ms) && cue.speech().is_some())
         .filter(|cue| {
-            let words = speech_tokens(cue);
-            let salad = words.len() >= HALLUCINATION_LOOP_MIN_RUN
-                && words.iter().all(|w| *w == words[0]);
-            cue.start_ms() >= lost.from_ms && cue.end_ms() < lost.to_ms && !salad
+            let text = normalize_cue_text(cue.speech().unwrap_or_default());
+            !is_single_token_run(&text, HALLUCINATION_LOOP_MIN_RUN)
         })
         .cloned();
     let mut marker = LostSpan::unrecoverable(lost);
-    let mut replacement = Vec::new();
+    let mut out = Vec::new();
     if let Some(first) = first {
-        marker.cue_from_ms = first.end_ms().min(lost.to_ms.saturating_sub(1));
-        replacement.push(first);
+        marker.cue_from_ms = first
+            .end_ms()
+            .min(marker.to_ms.saturating_sub(1))
+            .max(marker.from_ms);
+        out.push(first);
     }
-    replacement.push(Cue::Lost(marker));
-    replace_range(cues, lost.from_ms, lost.to_ms, replacement)
+    out.push(Cue::Lost(marker));
+    out
+}
+
+fn mark_unrecovered(cues: Vec<Cue>, lost: LoopSpan) -> Vec<Cue> {
+    let marked = unrecovered(&cues, lost);
+    replace_range(cues, lost.from_ms, lost.to_ms, marked)
+}
+
+/// The part of a sure loop that `given` says nothing about, or `None` when it
+/// speaks there: a cue with its middle inside, or over half of the loop.
+fn silent_part(given: &[Cue], sure: LoopSpan) -> Option<LoopSpan> {
+    let mut silent = sure;
+    for cue in given
+        .iter()
+        .filter(|cue| cue.speech().is_some() && overlaps(cue, sure.from_ms, sure.to_ms))
+    {
+        let covered = cue.end_ms().min(sure.to_ms) - cue.start_ms().max(sure.from_ms);
+        if (sure.from_ms..sure.to_ms).contains(&middle_ms(cue))
+            || covered * 2 >= sure.duration_ms()
+        {
+            return None;
+        }
+        if cue.start_ms() <= sure.from_ms {
+            silent.from_ms = silent.from_ms.max(cue.end_ms());
+        } else {
+            silent.to_ms = silent.to_ms.min(cue.start_ms());
+        }
+    }
+    (silent.from_ms < silent.to_ms).then_some(silent)
 }
 
 /// The text of the cues in `[from_ms, to_ms)`, for the job log.
@@ -1260,6 +1447,8 @@ async fn recover_lost_spans<D: RangeDecoder>(
         let mut answers = Vec::new();
         // `(from the clip, kept from the track, the words of the clip)`.
         let mut recovered = None;
+        // Both retries say what the track says.
+        let mut confirmed = false;
         for attempt in 1..=LOOP_SPAN_MAX_RETRIES {
             if cancel.is_cancelled() {
                 return Err(CleanupError::Cancelled);
@@ -1294,7 +1483,7 @@ async fn recover_lost_spans<D: RangeDecoder>(
                 continue;
             }
             // A sure loop is not repaired by one thin cue of its own words.
-            let accepted = accept_clip(clip, clip_from, span).filter(|accepted| {
+            let accepted = accept_clip(clip, clip_from, span, &cues).filter(|accepted| {
                 let thin = accepted.len() == 1 && !find_suspect_spans_in(accepted).is_empty();
                 !thin || spoken_texts(accepted, span)
                     .iter()
@@ -1317,7 +1506,8 @@ async fn recover_lost_spans<D: RangeDecoder>(
             );
             let mut choice = None;
             for (primary, other) in [(0, 1), (1, 0)] {
-                let Some(accepted) = accept_clip(answers[primary].0.clone(), clip_from, span) else {
+                let clip = answers[primary].0.clone();
+                let Some(accepted) = accept_clip(clip, clip_from, span, &cues) else {
                     continue;
                 };
                 let confirmed = confirmed_cues(accepted, &tracks[other], &sure);
@@ -1330,6 +1520,12 @@ async fn recover_lost_spans<D: RangeDecoder>(
                     break;
                 }
             }
+            let inside: Vec<Cue> = cues
+                .iter()
+                .filter(|cue| overlaps(cue, span.from_ms, span.to_ms))
+                .cloned()
+                .collect();
+            confirmed = tracks.iter().all(|track| unsaid(&inside, track).is_empty());
             if let Some((primary, given, kept)) = choice {
                 recovered = Some((given, kept, answers.swap_remove(primary).1));
             }
@@ -1342,7 +1538,26 @@ async fn recover_lost_spans<D: RangeDecoder>(
         let old = text_in(&cues, span.from_ms, span.to_ms);
         match recovered {
             Some((mut accepted, kept, words)) => {
-                quality.minutes_recovered += span_min;
+                // Words found next to a sure loop do not repair the loop.
+                let mut marked = Vec::new();
+                let mut lost_ms = 0;
+                if needs_agreement {
+                    for part in sure
+                        .iter()
+                        .filter(|s| s.from_ms < span.to_ms && s.to_ms > span.from_ms)
+                        .filter_map(|s| silent_part(&accepted, *s))
+                    {
+                        lost_ms += part.duration_ms();
+                        marked.extend(clip_to_range(
+                            unrecovered(&cues, part),
+                            part.from_ms,
+                            part.to_ms,
+                        ));
+                    }
+                }
+                let lost_min = lost_ms as f64 / 60_000.0;
+                quality.minutes_recovered += (span_min - lost_min).max(0.0);
+                quality.minutes_unrecoverable += lost_min;
                 // Card 145: only the cues the clip gave take its words.
                 let given: Vec<TimedSegment> = accepted
                     .iter()
@@ -1357,6 +1572,7 @@ async fn recover_lost_spans<D: RangeDecoder>(
                     .collect();
                 word_log::redecoded_clip(words, clip_from, &given);
                 accepted.extend(kept);
+                accepted.extend(marked);
                 cues = replace_range(cues, span.from_ms, span.to_ms, accepted);
                 note(CleanupNote::Replaced {
                     target: span,
@@ -1370,7 +1586,6 @@ async fn recover_lost_spans<D: RangeDecoder>(
                 });
             }
             None => {
-                quality.minutes_unrecoverable += span_min;
                 // Only what is surely lost is marked so; the suspect cues
                 // around it stay as decoded.
                 let lost: Vec<LoopSpan> = sure
@@ -1378,7 +1593,11 @@ async fn recover_lost_spans<D: RangeDecoder>(
                     .filter(|s| s.from_ms < span.to_ms && s.to_ms > span.from_ms)
                     .copied()
                     .collect();
+                if !(lost.is_empty() && confirmed) {
+                    quality.minutes_unrecoverable += span_min;
+                }
                 if lost.is_empty() {
+                    note(CleanupNote::Kept { target: span, confirmed });
                     continue;
                 }
                 for lost in lost {
@@ -1407,18 +1626,52 @@ async fn recover_lost_spans<D: RangeDecoder>(
     Ok((cues, quality))
 }
 
+/// A clip cue that reaches into the target by no more than this, with its middle
+/// outside, is the neighbour's: two decodes do not cut cues at the same instant.
+const EDGE_JITTER_MS: u64 = 1_000;
+
+/// What a clip cue says inside `span`. A cue with its middle outside also says
+/// what the track has around the span: those words are taken off, the rest is
+/// kept, for nothing else would tell of them.
+fn own_part(cue: Cue, span: LoopSpan, track: &[Cue]) -> Option<Cue> {
+    let (from, to) = (cue.start_ms(), cue.end_ms());
+    if matches!(cue, Cue::Lost(_)) || (span.from_ms..span.to_ms).contains(&middle_ms(&cue)) {
+        return Some(cue);
+    }
+    let inside_ms = to.min(span.to_ms).saturating_sub(from.max(span.from_ms));
+    if inside_ms <= EDGE_JITTER_MS.min(span.duration_ms() / 2) {
+        return None;
+    }
+    let around = |from_ms: u64, to_ms: u64| -> Vec<String> {
+        track
+            .iter()
+            .filter(|n| !overlaps(n, span.from_ms, span.to_ms) && overlaps(n, from_ms, to_ms))
+            .flat_map(speech_tokens)
+            .collect()
+    };
+    let mut own = Some(cue);
+    if from < span.from_ms {
+        let before = around(from.saturating_sub(NEIGHBOUR_GAP_MS), span.from_ms);
+        own = own.and_then(|cue| without_copy(cue, &before, true));
+    }
+    if to > span.to_ms {
+        let after = around(span.to_ms, to.saturating_add(NEIGHBOUR_GAP_MS));
+        own = own.and_then(|cue| without_copy(cue, &after, false));
+    }
+    own
+}
+
 /// The cues a collapsed clip gives for `span` on the track timeline, or `None`
 /// when the clip is no better than the loop it should replace.
-fn accept_clip(clip: Vec<Cue>, clip_from: u64, span: LoopSpan) -> Option<Vec<Cue>> {
-    let shifted = clip.into_iter().map(|cue| cue.shifted(clip_from)).collect();
-    // A cue of the margin, with its middle outside the target, is a neighbour's.
-    let shifted: Vec<Cue> = shifted;
-    let own = shifted
+fn accept_clip(
+    clip: Vec<Cue>,
+    clip_from: u64,
+    span: LoopSpan,
+    track: &[Cue],
+) -> Option<Vec<Cue>> {
+    let own = clip
         .into_iter()
-        .filter(|cue| {
-            let middle = cue.start_ms() + cue.end_ms().saturating_sub(cue.start_ms()) / 2;
-            matches!(cue, Cue::Lost(_)) || (span.from_ms..span.to_ms).contains(&middle)
-        })
+        .filter_map(|cue| own_part(cue.shifted(clip_from), span, track))
         .collect();
     let clipped = clip_to_range(own, span.from_ms, span.to_ms);
     if clipped.is_empty() {
@@ -1433,6 +1686,10 @@ fn accept_clip(clip: Vec<Cue>, clip_from: u64, span: LoopSpan) -> Option<Vec<Cue
         return None;
     }
     if !find_loop_spans_in(&clipped).is_empty() {
+        return None;
+    }
+    let loose_ms: u64 = loose_loop_spans(&clipped).iter().map(|s| s.duration_ms()).sum();
+    if loose_ms >= span.duration_ms() / 2 {
         return None;
     }
     // A clip that repeats itself for most of the target repairs nothing.

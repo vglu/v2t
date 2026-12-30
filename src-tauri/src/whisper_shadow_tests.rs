@@ -88,6 +88,7 @@ pub(crate) async fn local_run(dir: &Path, pieces: Vec<Piece>, shadow_timings: bo
             &cancel,
             &sink,
             "job",
+            None,
             || async {
                 retries.fetch_add(1, Ordering::SeqCst);
                 Ok(None)

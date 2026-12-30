@@ -23,8 +23,8 @@ use crate::whisper_accel::{
 };
 use crate::timed_transcript::{
     build_cues_from_words, plain_text_from_segments, require_timed_segments_for_export,
-    secs_to_ms, text_compression_ratio, validate_segments, AsrDecodeRun, SegmentQualitySample, TimedSegment,
-    TimedTranscript, TimedWord,
+    secs_to_ms, text_compression_ratio, validate_segments, AsrDecodeRun, LoopSpan,
+    SegmentQualitySample, TimedSegment, TimedTranscript, TimedWord,
 };
 use crate::transcript_cleanup::{
     clean_transcript, clean_transcript_without_redecode, raw_loop_spans, ChunkBody,
@@ -483,6 +483,7 @@ async fn transcribe_one_wav(
     cli: &Path,
     launch: &WhisperLaunch,
     out_base: &Path,
+    start_ms: u64,
     cancel: &CancellationToken,
     sink: &SinkHandle,
     app: &tauri::AppHandle,
@@ -495,7 +496,7 @@ async fn transcribe_one_wav(
         cli,
         launch,
         out_base,
-        None,
+        Piece::Chunk { start_ms },
         cancel,
         sink,
         app,
@@ -578,7 +579,9 @@ fn without_previous_text(args: &mut Vec<String>) {
 
 /// The arguments of one clip of a lost span. The first attempt decodes it as the
 /// track was decoded, the second without VAD; where there is no VAD to switch
-/// off, the second differs by its temperature.
+/// off, the second differs by its temperature. That is not the 0.20 of the
+/// anti-loop retry ([`build_retry_args`]) of the first: two attempts that agree
+/// have to be two decodes.
 pub(crate) fn build_clip_args(
     wav_path: &Path,
     out_base: &Path,
@@ -589,19 +592,27 @@ pub(crate) fn build_clip_args(
     without_previous_text(&mut args);
     if attempt > 1 && !(launch.export_webvtt && launch.vad_model.is_some()) {
         args.push("-tp".into());
-        args.push("0.20".into());
+        args.push("0.40".into());
     }
     args
 }
 
-/// `clip_attempt`: `None` for a chunk, else the attempt at a lost span.
+/// What one decode is of.
+#[derive(Debug, Clone, Copy)]
+enum Piece {
+    /// A part of the track, or all of it, from `start_ms`.
+    Chunk { start_ms: u64 },
+    /// An attempt at a lost span.
+    Clip { attempt: u32 },
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn transcribe_one_wav_opts(
     wav_path: &Path,
     cli: &Path,
     launch: &WhisperLaunch,
     out_base: &Path,
-    clip_attempt: Option<u32>,
+    piece: Piece,
     cancel: &CancellationToken,
     sink: &SinkHandle,
     app: &tauri::AppHandle,
@@ -610,11 +621,17 @@ async fn transcribe_one_wav_opts(
     acceleration: &Acceleration,
 ) -> Result<(TimedTranscript, Vec<SegmentQualitySample>), String> {
     let export_webvtt = launch.export_webvtt;
-    let isolated_clip = clip_attempt.is_some();
-    let args = match clip_attempt {
-        Some(attempt) => build_clip_args(wav_path, out_base, launch, attempt),
-        None => build_whisper_args(wav_path, out_base, launch, false),
+    let (args, chunk_start_ms) = match piece {
+        Piece::Clip { attempt } => (build_clip_args(wav_path, out_base, launch, attempt), None),
+        Piece::Chunk { start_ms } => (
+            build_whisper_args(wav_path, out_base, launch, false),
+            Some(start_ms),
+        ),
     };
+    let isolated_clip = chunk_start_ms.is_none();
+    if args.iter().any(|a| a == "--vad") {
+        crate::word_log::note_vad();
+    }
     let timeout = if isolated_clip && args.iter().any(|a| a == "--vad") {
         CLIP_VAD_TIMEOUT
     } else {
@@ -656,6 +673,7 @@ async fn transcribe_one_wav_opts(
         cancel,
         sink,
         job_id,
+        chunk_start_ms,
         || async {
             let retry_base = out_base.with_file_name(format!(
                 "{}-antiloop",
@@ -730,6 +748,7 @@ async fn finish_whisper_run<F, Fut>(
     cancel: &CancellationToken,
     sink: &SinkHandle,
     job_id: &str,
+    chunk_start_ms: Option<u64>,
     retry: F,
 ) -> Result<(TimedTranscript, Vec<SegmentQualitySample>, bool), String>
 where
@@ -743,8 +762,17 @@ where
         .then(|| read_shadow(out_base, tdrz))
         .flatten();
     let (mut transcript, samples, retried) =
-        finish_whisper_decode(transcript, samples, export_webvtt, cancel, sink, job_id, retry)
-            .await?;
+        finish_whisper_decode(
+            transcript,
+            samples,
+            export_webvtt,
+            cancel,
+            sink,
+            job_id,
+            chunk_start_ms,
+            retry,
+        )
+        .await?;
     if let Some(segments) = shadow {
         transcript.segments = segments;
     }
@@ -762,6 +790,9 @@ fn read_shadow(out_base: &Path, tdrz: bool) -> Option<Vec<TimedSegment>> {
     parsed.map(|(transcript, _)| transcript.segments)
 }
 
+/// `chunk_start_ms`: where the chunk stands on the track, for the log of what a
+/// retry replaced; `None` for a clip, whose own log line comes when it is used.
+#[allow(clippy::too_many_arguments)]
 async fn finish_whisper_decode<F, Fut>(
     mut transcript: TimedTranscript,
     mut quality_samples: Vec<SegmentQualitySample>,
@@ -769,6 +800,7 @@ async fn finish_whisper_decode<F, Fut>(
     cancel: &CancellationToken,
     sink: &SinkHandle,
     job_id: &str,
+    chunk_start_ms: Option<u64>,
     retry: F,
 ) -> Result<(TimedTranscript, Vec<SegmentQualitySample>, bool), String>
 where
@@ -805,6 +837,18 @@ where
                 if retry_preserves_first(&transcript, &retried) =>
             {
                 crate::word_log::redecoded(retry_words, 0, &retried.segments);
+                if let Some(start_ms) = chunk_start_ms {
+                    for change in chunk_replacements(&transcript, &retried, start_ms) {
+                        sink.emit(JobEvent::QueueJobProgress(QueueJobProgressEvent {
+                            job_id: job_id.to_string(),
+                            phase: "whisper".to_string(),
+                            message: change.message(),
+                            subtask_index: None,
+                            subtask_total: None,
+                            subtask_percent: None,
+                        }));
+                    }
+                }
                 transcript = retried;
                 quality_samples = retried_samples;
                 selected_retry = true;
@@ -835,6 +879,52 @@ where
         require_timed_segments_for_export(&transcript, true, "Local Whisper")?;
     }
     Ok((transcript, quality_samples, selected_retry))
+}
+
+/// What an accepted retry of a chunk changed, for the job log: each loop of the
+/// first decode, and each stretch around the loops whose words differ.
+fn chunk_replacements(
+    first: &TimedTranscript,
+    retry: &TimedTranscript,
+    start_ms: u64,
+) -> Vec<CleanupNote> {
+    let end = [first, retry]
+        .iter()
+        .flat_map(|t| t.segments.iter().map(|s| s.end_ms))
+        .max()
+        .unwrap_or(0);
+    let mut stretches = Vec::new();
+    let mut from = 0;
+    for span in raw_loop_spans(&first.segments) {
+        stretches.push((from, span.from_ms));
+        stretches.push((span.from_ms, span.to_ms));
+        from = span.to_ms;
+    }
+    stretches.push((from, end));
+    let text = |transcript: &TimedTranscript, from: u64, to: u64| {
+        transcript
+            .segments
+            .iter()
+            .filter(|s| (from..to).contains(&s.start_ms))
+            .map(|s| s.text.trim())
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    stretches
+        .into_iter()
+        .filter_map(|(from, to)| {
+            let (old, new) = (text(first, from, to), text(retry, from, to));
+            (!old.split_whitespace().eq(new.split_whitespace())).then(|| CleanupNote::Replaced {
+                target: LoopSpan {
+                    from_ms: from.saturating_add(start_ms),
+                    to_ms: to.saturating_add(start_ms),
+                },
+                reason: "the whole piece was decoded again",
+                old,
+                new,
+            })
+        })
+        .collect()
 }
 
 fn retry_preserves_first(first: &TimedTranscript, retry: &TimedTranscript) -> bool {
@@ -905,20 +995,10 @@ pub(crate) fn build_retry_args(
         retry_args.push("-of".into());
         retry_args.push(retry_base.to_string_lossy().into_owned());
     }
-    // Card 221: a chunk is retried with VAD switched the other way; a clip keeps
-    // its arguments, its second attempt is the one without VAD.
-    if !isolated_clip && retry_args.iter().any(|a| a == "--vad") {
-        let mut flags = std::mem::take(&mut retry_args).into_iter();
-        while let Some(flag) = flags.next() {
-            match flag.as_str() {
-                "--vad" => {}
-                "--vad-model" | "-vsd" => {
-                    flags.next();
-                }
-                _ => retry_args.push(flag),
-            }
-        }
-    } else if !isolated_clip {
+    // VAD stays on where it was on: without it a chunk gets words in its silence,
+    // and nothing would check them. Only a clip, compared with another decode, may
+    // go without.
+    if !isolated_clip && !retry_args.iter().any(|a| a == "--vad") {
         if let Some(vad_model) = locate_vad() {
             retry_args.push("--vad".into());
             retry_args.push("--vad-model".into());
@@ -927,8 +1007,15 @@ pub(crate) fn build_retry_args(
             retry_args.push("400".into());
         }
     }
-    retry_args.push("-tp".into());
-    retry_args.push("0.20".into());
+    // A clip that has a temperature gets the next one: the same again would be
+    // the same decode.
+    match retry_args.iter().position(|a| a == "-tp") {
+        Some(at) if at + 1 < retry_args.len() => retry_args[at + 1] = "0.60".into(),
+        _ => {
+            retry_args.push("-tp".into());
+            retry_args.push("0.20".into());
+        }
+    }
     without_previous_text(&mut retry_args);
     retry_args
 }
@@ -1658,6 +1745,7 @@ pub async fn transcribe_wav_maybe_split_whisper(
                 cli,
                 launch,
                 &out_base,
+                0,
                 cancel,
                 sink,
                 app,
@@ -1789,6 +1877,7 @@ impl ChunkDecoder for WhisperChunkDecoder<'_> {
             self.cli,
             self.launch,
             &out_base,
+            spec.start_ms,
             self.cancel,
             self.sink,
             self.app,
@@ -1954,7 +2043,7 @@ async fn clean_with_clip_retry(
         },
         |clip_path, out_base, attempt| async move {
             transcribe_one_wav_opts(
-                &clip_path, cli, launch, &out_base, Some(attempt), cancel, sink, app, job_id, runs,
+                &clip_path, cli, launch, &out_base, Piece::Clip { attempt }, cancel, sink, app, job_id, runs,
                 acceleration,
             ).await
         },
@@ -2390,13 +2479,79 @@ mod tests {
             &launch_of("en", Some("vad.bin"), true),
             false,
         );
-        // Card 221: a chunk that ran with VAD is retried without it.
-        let without = build_retry_args(&with_vad, Path::new("retry"), false, || None);
-        let without_runs = DecodeRuns::new(Vec::new());
-        record_decode_run(&without_runs, &without, false).unwrap();
-        let without_runs = without_runs.into_inner().unwrap();
-        assert!(!without_runs[0].vad_enabled);
-        assert_eq!(without_runs[0].vad_min_speech_ms, None);
+        // A chunk that ran with VAD keeps it in the retry.
+        let retained = build_retry_args(&with_vad, Path::new("retry"), false, || None);
+        let retained_runs = DecodeRuns::new(Vec::new());
+        record_decode_run(&retained_runs, &retained, false).unwrap();
+        assert_eq!(
+            retained_runs.into_inner().unwrap()[0].vad_min_speech_ms,
+            Some(300)
+        );
+    }
+
+    /// Card 221: two attempts at a clip that agree have to be two decodes, with
+    /// or without a VAD model, the anti-loop retry inside each one included.
+    #[test]
+    fn card221_no_two_decodes_of_a_clip_are_the_same() {
+        for vad in [None, Some("vad.bin")] {
+            let launch = launch_of("en", vad, true);
+            let out = Path::new("out");
+            let mut decodes = Vec::new();
+            for attempt in [1, 2] {
+                let args = build_clip_args(Path::new("a.wav"), out, &launch, attempt);
+                decodes.push(build_retry_args(&args, out, true, || launch.vad_model.clone()));
+                decodes.push(args);
+            }
+            for (i, args) in decodes.iter().enumerate() {
+                assert!(!decodes[..i].contains(args), "twice: {args:?}");
+                assert!(args.iter().filter(|a| *a == "-tp").count() <= 1, "{args:?}");
+            }
+        }
+    }
+
+    #[derive(Default)]
+    struct Messages(Mutex<Vec<String>>);
+
+    impl crate::progress::ProgressSink for Messages {
+        fn emit(&self, event: JobEvent) {
+            if let JobEvent::QueueJobProgress(event) = event {
+                self.0.lock().unwrap().push(event.message);
+            }
+        }
+    }
+
+    /// Card 221: every replacement is in the job log, that of a whole chunk too,
+    /// at its place on the track.
+    #[tokio::test]
+    async fn card221_a_chunk_retry_logs_what_it_replaced() {
+        let mut retry = card57_loop();
+        retry.segments.splice(
+            1..9,
+            [TimedSegment {
+                start_ms: 1_000,
+                end_ms: 9_000,
+                text: "recovered speech".into(),
+                speaker: None,
+            }],
+        );
+        let retry = TimedTranscript::from_segments(retry.segments);
+        for (start_ms, expected) in [(Some(60_000), 1), (None, 0)] {
+            let messages = Arc::new(Messages::default());
+            let sink: SinkHandle = messages.clone();
+            let cancel = CancellationToken::new();
+            finish_whisper_decode(
+                card57_loop(), vec![], true, &cancel, &sink, "test", start_ms,
+                || async { Ok(Some((retry.clone(), vec![]))) },
+            ).await.unwrap();
+            let messages = messages.0.lock().unwrap();
+            let lines: Vec<_> = messages.iter().filter(|m| m.starts_with("Replaced ")).collect();
+            assert_eq!(lines.len(), expected, "{messages:?}");
+            for line in lines {
+                assert!(line.starts_with("Replaced 00:01:01–00:01:09 "), "{line}");
+                assert!(line.contains("Was: loop phrase loop phrase"), "{line}");
+                assert!(line.ends_with("Now: recovered speech"), "{line}");
+            }
+        }
     }
 
     fn selected_run() -> AsrDecodeRun {
@@ -2703,7 +2858,7 @@ mod tests {
     async fn card57_retry_cancel_is_not_success() {
         let sink: SinkHandle = Arc::new(TestSink);
         let cancel = CancellationToken::new();
-        let result = finish_whisper_decode(card57_loop(), vec![], true, &cancel, &sink, "test", || async {
+        let result = finish_whisper_decode(card57_loop(), vec![], true, &cancel, &sink, "test", None, || async {
             Err(JOB_CANCELLED_MSG.to_string())
         }).await;
         assert_eq!(result.unwrap_err(), JOB_CANCELLED_MSG);
@@ -2716,7 +2871,7 @@ mod tests {
         let original = card57_loop();
         // The decoder hands back the raw first result; cleanup collapses it later.
         let expected = original.clone();
-        let (actual, _, selected_retry) = finish_whisper_decode(original, vec![], true, &cancel, &sink, "test", || async {
+        let (actual, _, selected_retry) = finish_whisper_decode(original, vec![], true, &cancel, &sink, "test", None, || async {
             Ok(Some((TimedTranscript::plain_text_only(""), vec![])))
         }).await.unwrap();
         assert_eq!(actual, expected);
@@ -2747,7 +2902,7 @@ mod tests {
             no_speech_prob: None,
         };
         let (accepted, samples, selected_retry) = finish_whisper_decode(
-            original.clone(), vec![], true, &cancel, &sink, "test",
+            original.clone(), vec![], true, &cancel, &sink, "test", None,
             || async { Ok(Some((good.clone(), vec![sample.clone()]))) },
         ).await.unwrap();
         assert_eq!(accepted, good);
@@ -2766,7 +2921,7 @@ mod tests {
             original.clone(),
         ] {
             let (actual, actual_samples, selected_retry) = finish_whisper_decode(
-                original.clone(), vec![sample.clone()], true, &cancel, &sink, "test",
+                original.clone(), vec![sample.clone()], true, &cancel, &sink, "test", None,
                 || async { Ok(Some((candidate, vec![]))) },
             ).await.unwrap();
             assert_eq!(actual, fallback);
@@ -2791,7 +2946,7 @@ mod tests {
         }]);
         let retry = TimedTranscript::from_segments(retry.segments);
         let (actual, _, selected_retry) = finish_whisper_decode(
-            original, vec![], true, &cancel, &sink, "test",
+            original, vec![], true, &cancel, &sink, "test", None,
             || async { Ok(Some((retry.clone(), vec![]))) },
         ).await.unwrap();
         assert!(selected_retry);
@@ -2803,7 +2958,7 @@ mod tests {
         let sink: SinkHandle = Arc::new(TestSink);
         let cancel = CancellationToken::new();
         let result = finish_whisper_decode(
-            card57_loop(), vec![], true, &cancel, &sink, "test",
+            card57_loop(), vec![], true, &cancel, &sink, "test", None,
             || async {
                 cancel.cancel();
                 Ok(Some((card57_loop(), vec![])))
@@ -3457,7 +3612,7 @@ mod tests {
         let sink = quiet_sink();
         let ((transcript, _, _), log) = crate::word_log::capture(async {
             let first = decode(400, "again and again.");
-            finish_whisper_decode(first, Vec::new(), true, &cancel, &sink, "job", || async {
+            finish_whisper_decode(first, Vec::new(), true, &cancel, &sink, "job", None, || async {
                 let tail = if retry_keeps_the_text { "then real words." } else { "again and again." };
                 Ok(Some((decode(600, tail), Vec::new())))
             })

@@ -30,6 +30,8 @@ pub(crate) struct WordLog {
     collapsed: Vec<Collapsed>,
     /// Cues decoded without VAD: their times are on the real timeline (card 170).
     real: HashSet<Key>,
+    /// This pass ran with VAD: its times are on a timeline with the silence cut out.
+    vad: bool,
 }
 
 /// A collapsed span and the cues of the decode that told of it. It says nothing
@@ -95,6 +97,15 @@ pub(crate) fn note_collapsed(spans: Vec<(u64, u64)>, cues: &[TimedSegment]) {
     });
 }
 
+/// Called where a decode runs with VAD.
+pub(crate) fn note_vad() {
+    let _ = LOG.try_with(|log| {
+        if let Ok(mut log) = log.lock() {
+            log.vad = true;
+        }
+    });
+}
+
 /// Says why this recognition gave no phrase times. The first reason stays.
 pub(crate) fn note_untimed(reason: impl Into<String>) {
     let _ = LOG.try_with(|log| {
@@ -115,9 +126,11 @@ pub(crate) fn redecoded(pass: WordLog, offset_ms: u64, cues: &[TimedSegment]) {
     file(pass, offset_ms, cues, true, false);
 }
 
-/// Files the cues of a clip decoded without VAD, whose times are on the real timeline.
+/// Files the cues of a clip. Decoded without VAD, their times are on the real
+/// timeline; the first attempt at a clip may run with it (card 221).
 pub(crate) fn redecoded_clip(pass: WordLog, offset_ms: u64, cues: &[TimedSegment]) {
-    file(pass, offset_ms, cues, true, true);
+    let real = !pass.vad;
+    file(pass, offset_ms, cues, true, real);
 }
 
 fn file(mut pass: WordLog, offset_ms: u64, cues: &[TimedSegment], replaces: bool, real: bool) {
