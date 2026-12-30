@@ -17,7 +17,7 @@
 
 ### Fixed
 
-- **Minutes of speech replaced by one repeated word.** With subtitle (WebVTT) export on, spans that look wrong (a cue of 10 seconds or more with almost no text; 2 to 7 equal cues over half a minute or more; 20 seconds or more of cues with a word or two each) are decoded twice more. Text outside a sure loop is replaced only by words both retries heard, and a line whose words they did not say stays. A sure loop that cannot be repaired keeps the first copy of the phrase and a mark. The job log shows the old and the new text of every replacement. Some such spans stay unrepaired.
+- **Minutes of speech replaced by one repeated word.** With subtitle (WebVTT) export on, spans that look wrong (a cue of 10 seconds or more with almost no text; 2 to 7 equal cues over half a minute or more; 20 seconds or more of cues with a word or two each) are decoded again, up to twice. Text outside a sure loop is replaced only by words both retries heard, and a line whose words they did not say stays. A sure loop that cannot be repaired keeps the first copy of the phrase and a mark. The job log shows the old and the new text of every replacement. Some such spans stay unrepaired.
 - Without WebVTT export no span is decoded again; nothing changes there.
 - The second attempt at a lost span runs without the voice detector, so it is not the first one again.
 - A REST record without phrase times no longer advises "Make again", a button it does not have.
