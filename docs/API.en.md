@@ -138,6 +138,20 @@ On macOS these downloads were never tried.
 
 A new installation recognises speech on this computer. If the saved settings (or `transcriptionMode`) use an online service, Gemini for pictures, or a summary after recognition, a REST job sends the data accordingly. The permission window of the app is **not** shown for REST jobs.
 
+## GET /v1/jobs
+
+Every job the app knows, oldest first, including those restored after a restart:
+
+```json
+{ "jobs": [ { "id": "api-9c1a...", "status": "queued", "displayLabel": "talk.mp3", "...": "..." } ] }
+```
+
+Each element is the object of `GET /v1/jobs/{id}`. There are no filters and no pages.
+
+## Jobs in the app window
+
+REST jobs stand in the list of records of the window, marked "API", also those submitted before the window was opened; a batch is one row with a common count. While some are not finished, a line above the list says how many are in work, waiting and done. A job can be stopped from the window (the client sees `cancelled`) and removed from the list (only from the window: `GET /v1/jobs` still returns it). It cannot be repeated, continued or summarised from the window. A job cancelled while it waits becomes `cancelled` at once.
+
 ## GET /v1/jobs/{id}
 
 ```json
@@ -148,11 +162,14 @@ A new installation recognises speech on this computer. If the saved settings (or
   "updatedAt": "2026-12-28T12:35:02Z",
   "source": "https://example.com/talk.mp3",
   "sourceKind": "url",
+  "displayLabel": "Monday call",
   "progress": { "phase": "transcribe", "message": "...", "subtaskPercent": 45 }
 }
 ```
 
 `status`: `queued`, `running`, `done`, `failed`, `cancelled`, `interrupted` (v2t stopped while the job was in work; submit it again). Jobs are kept across restarts.
+
+`displayLabel` is the field of the request, or `source` when it was not given; jobs of an earlier version lack it.
 
 Fields with no value are **left out**: `progress`, `transcriptPath`, `error`, `files`, `batchId`, `callback` (only its `url`, never the secret), `reasons` (settings the job does not follow as asked).
 

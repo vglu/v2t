@@ -77,6 +77,12 @@
     "nav": "Sekcje",
     "components": "Komponenty"
   },
+  "api": {
+    "mark": "API",
+    "failed_hint": "Wyślij zadanie ponownie przez API.",
+    "mark_title": "Wysłane przez API",
+    "queue": "W toku: {{running}} · czeka: {{waiting}} · gotowe: {{done}}"
+  },
   "feed": {
     "label": "Nagrania",
     "close": "Zamknij",
@@ -427,6 +433,7 @@
       "button": "Usuń nagranie…",
       "title": "Usunąć to nagranie?",
       "body": "Nagranie znika z listy. Pliki w folderze wyników zostają.",
+      "stops": "Trwająca praca zostanie zatrzymana.",
       "export_first": "Najpierw wyeksportuj tekst",
       "exporting": "Zapisywanie tekstu…",
       "exported": "Zapisano: {{name}}",

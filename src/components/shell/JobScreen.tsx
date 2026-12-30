@@ -92,6 +92,9 @@ export function JobScreen({
   const { records } = job;
   const title = job.title || tShell("job.files", { count: records.length });
 
+  // A batch of the API is only watched, stopped and removed here.
+  const api = records[0]?.api === true;
+
   // What a start can take, and what of it is ticked.
   const open = records.filter((it) => takeable(it, ytDlpAvailable));
   const taken = open.filter((it) => !unticked.has(it.id));
@@ -251,20 +254,22 @@ export function JobScreen({
               <button type="button" onClick={() => onFilter({ name: "", state: "error" })}>
                 {t("show_failed")}
               </button>
-              <button
-                type="button"
-                disabled={busy || blocker !== null}
-                onClick={() => onRetryFailed(failed)}
-              >
-                {t("retry_failed", { count: failed.length })}
-              </button>
+              {api ? null : (
+                <button
+                  type="button"
+                  disabled={busy || blocker !== null}
+                  onClick={() => onRetryFailed(failed)}
+                >
+                  {t("retry_failed", { count: failed.length })}
+                </button>
+              )}
             </>
           ) : null}
         </div>
       ) : null}
 
       {/* What is lacking is said also when only the failed files are left. */}
-      {!running && (open.length > 0 || (blocker && (blocker === "ytdlp" || failed.length > 0))) ? (
+      {!running && !api && (open.length > 0 || (blocker && (blocker === "ytdlp" || failed.length > 0))) ? (
         <div className="job-plan">
           <div className="job-choices">
             <fieldset className="job-what">
