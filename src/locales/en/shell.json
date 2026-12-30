@@ -77,6 +77,11 @@
     "nav": "Sections",
     "components": "Components"
   },
+  "api": {
+    "mark": "API",
+    "mark_title": "Submitted through the API",
+    "queue": "In work: {{running}} · waiting: {{waiting}} · done: {{done}}"
+  },
   "feed": {
     "label": "Records",
     "close": "Close",

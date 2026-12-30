@@ -35,6 +35,8 @@ function stageOf(item: QueueItem, phase: string, briefRunning: boolean): Stage |
   if (item.acquire.status === "running") {
     // The text is saved; only the sound for the player is still coming.
     if (phase === "record-audio") return "recordAudio";
+    // What a job of the API fetches before it runs.
+    if (phase === "download") return "downloading";
     // "prepare" is said before the download of a link begins.
     if (item.kind !== "url") return "preparing";
     return PREPARING.has(phase) && phase !== "prepare" ? "preparing" : "downloading";

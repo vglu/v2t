@@ -45,13 +45,16 @@ function count(statuses: readonly string[]): Tally {
 
 /** A stage is still to be run, and nothing has stopped the record. */
 export const hasPendingWork = (item: QueueItem) =>
-  item.acquire.status === "pending" ||
-  item.acquire.status === "waiting" ||
-  (item.acquire.status === "done" && item.transcribe.status === "pending");
+  // The window never starts a job of the API.
+  !item.api &&
+  (item.acquire.status === "pending" ||
+    item.acquire.status === "waiting" ||
+    (item.acquire.status === "done" && item.transcribe.status === "pending"));
 
 /** Whether the start of a job takes this record when it is ticked: a waiting one
  * or a stopped one. A link nothing can download is not taken. */
 export function takeable(item: QueueItem, canDownload: boolean): boolean {
+  if (item.api) return false;
   if (item.kind === "url" && !canDownload && item.acquire.status !== "done") return false;
   return hasPendingWork(item) || itemStatus(item) === "cancelled";
 }

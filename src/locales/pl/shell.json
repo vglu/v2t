@@ -77,6 +77,11 @@
     "nav": "Sekcje",
     "components": "Komponenty"
   },
+  "api": {
+    "mark": "API",
+    "mark_title": "Wysłane przez API",
+    "queue": "W toku: {{running}} · czeka: {{waiting}} · gotowe: {{done}}"
+  },
   "feed": {
     "label": "Nagrania",
     "close": "Zamknij",

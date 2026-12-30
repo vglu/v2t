@@ -806,6 +806,14 @@ fn get_api_server_info(
 
 /// Re-read settings.json and reconcile the API server with them (start, stop, or restart).
 /// Call this from the frontend after `save_settings`.
+/// Card 220: the REST jobs, including those submitted before the window opened.
+#[tauri::command]
+fn api_jobs_list(
+    supervisor: tauri::State<'_, ApiServerSupervisor>,
+) -> Vec<api_job_registry::ApiJobView> {
+    supervisor.jobs().views()
+}
+
 #[tauri::command]
 fn api_server_apply(
     app: tauri::AppHandle,
@@ -1555,6 +1563,11 @@ pub fn run() {
             // Best-effort — any failure is logged and never blocks GUI startup.
             let supervisor = app.state::<ApiServerSupervisor>();
             supervisor.init_persistence(&app.handle());
+            // Card 220: the window shows the REST jobs as they go.
+            let window_events = app.handle().clone();
+            supervisor.jobs().set_listener(move |job| {
+                let _ = window_events.emit("api-job-changed", &job);
+            });
             if let Err(e) = supervisor.apply_settings(&app.handle()) {
                 session_log::try_append(
                     &app.handle(),
@@ -1630,6 +1643,7 @@ pub fn run() {
             session_log_append_ui,
             open_session_log,
             get_api_server_info,
+            api_jobs_list,
             api_server_apply,
             api_server_regenerate_token,
             validate_gemini_model,

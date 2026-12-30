@@ -455,6 +455,7 @@ fn plain_job(id: &str, status: ApiJobStatus) -> ApiJob {
         batch_id: None,
         callback: None,
         reasons: Vec::new(),
+        display_label: String::new(),
     }
 }
 
@@ -469,6 +470,7 @@ fn protected_requests(token: Option<&str>) -> Vec<(&'static str, Request<Body>)>
     };
     vec![
         post("/v1/jobs", json!({ "source": "a.mp3" })),
+        get("/v1/jobs"),
         get("/v1/jobs/some-id"),
         get("/v1/jobs/some-id/transcript"),
         (
@@ -537,7 +539,7 @@ async fn unknown_route_is_404_and_wrong_method_is_405() {
     }
     for (method, path) in [
         (Method::POST, "/v1/health"),
-        (Method::GET, "/v1/jobs"),
+        (Method::DELETE, "/v1/jobs"),
         (Method::DELETE, "/v1/jobs/a"),
         (Method::POST, "/v1/jobs/a/transcript"),
         (Method::GET, "/v1/jobs/a/cancel"),
@@ -933,7 +935,15 @@ async fn a_job_record_has_fixed_fields_and_never_the_callback_secret() {
     let job = reply.json();
     assert_eq!(
         keys(&job),
-        BTreeSet::from(["id", "status", "createdAt", "updatedAt", "source", "sourceKind"])
+        BTreeSet::from([
+            "id",
+            "status",
+            "createdAt",
+            "updatedAt",
+            "source",
+            "sourceKind",
+            "displayLabel",
+        ])
     );
     assert_eq!(job["id"], plain.as_str());
     assert_eq!(job["status"], "running");
@@ -2049,4 +2059,86 @@ fn card64_swagger_ui_is_vendored_not_downloaded_during_the_build() {
     let lock = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.lock")).unwrap();
     let at = lock.find("name = \"utoipa-swagger-ui-vendored\"").expect("locked");
     assert!(lock[at..].lines().take(4).any(|l| l.starts_with("checksum = ")), "no checksum");
+}
+
+// ---------- Card 220: the jobs as the window and `GET /v1/jobs` see them ----------
+
+#[tokio::test]
+async fn card220_the_job_list_holds_every_job_oldest_first_without_the_secret() {
+    let api = Api::new();
+    let first = api
+        .submit(json!({
+            "source": "a.mp3",
+            "displayLabel": "Monday call",
+            "callback": { "url": "http://localhost:9/hook", "secret": "hush-hush" },
+        }))
+        .await;
+    let second = api.submit_source("b.mp3").await;
+
+    let reply = api.get("/v1/jobs").await;
+
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+    assert!(!reply.text().contains("hush-hush"), "{}", reply.text());
+    assert!(!reply.text().contains(TOKEN), "{}", reply.text());
+    let jobs = reply.json()["jobs"].as_array().unwrap().clone();
+    let ids: Vec<&str> = jobs.iter().map(|j| j["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, [first.as_str(), second.as_str()]);
+    assert_eq!(jobs[0]["displayLabel"], "Monday call");
+}
+
+#[tokio::test]
+async fn card220_the_window_is_told_of_a_job_and_gets_no_callback() {
+    let api = Api::new();
+    let seen: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let into = seen.clone();
+    api.registry.set_listener(move |job| {
+        into.lock().unwrap().push(serde_json::to_value(job).unwrap());
+    });
+    let gate = api.hold("a.mp3");
+
+    let id = api
+        .submit(json!({
+            "source": "a.mp3",
+            "callback": { "url": "http://localhost:9/hook?key=abc", "secret": "hush-hush" },
+        }))
+        .await;
+    api.wait_status(&id, ApiJobStatus::Running).await;
+    gate.cancel();
+    api.wait_status(&id, ApiJobStatus::Done).await;
+
+    let seen = wait_for("the done state to be told", || {
+        let seen = seen.lock().unwrap().clone();
+        seen.iter().any(|v| v["status"] == "done").then_some(seen)
+    })
+    .await;
+    assert_eq!(seen[0]["id"], id.as_str());
+    assert_eq!(seen[0]["status"], "queued");
+    for view in &seen {
+        let text = view.to_string();
+        assert!(view.get("callback").is_none(), "{text}");
+        assert!(!text.contains("hush-hush") && !text.contains("/hook"), "{text}");
+    }
+    let listed = serde_json::to_value(api.registry.views()).unwrap().to_string();
+    assert!(!listed.contains("hush-hush") && !listed.contains("/hook"), "{listed}");
+}
+
+#[tokio::test]
+async fn card220_a_cancelled_waiting_job_is_cancelled_at_once() {
+    let api = Api::new();
+    // Two slots are taken for good.
+    let busy = [api.submit_source("a.mp3").await, api.submit_source("b.mp3").await];
+    for id in &busy {
+        api.wait_status(id, ApiJobStatus::Running).await;
+    }
+    let waiting = api.submit_source("c.mp3").await;
+
+    // What the window's "Stop" calls (`cancel_queue_job`).
+    api.host.cancel.cancel_job_and_stages(&waiting);
+
+    api.wait_status(&waiting, ApiJobStatus::Cancelled).await;
+    assert_eq!(
+        api.get(&format!("/v1/jobs/{waiting}")).await.json()["status"],
+        "cancelled"
+    );
+    assert!(api.runs().iter().all(|r| r.job_id != waiting), "it was run");
 }

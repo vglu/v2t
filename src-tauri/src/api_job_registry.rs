@@ -145,7 +145,55 @@ pub struct ApiJob {
     /// Settings or options the job does not follow as asked.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub reasons: Vec<ApiJobReason>,
+    /// `displayLabel` of the request, or the source.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub display_label: String,
 }
+
+/// A job as the window sees it (card 220): no callback, so no webhook address
+/// and no secret.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApiJobView {
+    pub id: String,
+    pub status: ApiJobStatus,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub source: String,
+    pub source_kind: String,
+    pub display_label: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub progress: Option<ApiJobProgress>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transcript_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub batch_id: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub reasons: Vec<ApiJobReason>,
+}
+
+impl From<&ApiJob> for ApiJobView {
+    fn from(job: &ApiJob) -> Self {
+        Self {
+            id: job.id.clone(),
+            status: job.status,
+            created_at: job.created_at,
+            updated_at: job.updated_at,
+            source: job.source.clone(),
+            source_kind: job.source_kind.clone(),
+            display_label: job.display_label.clone(),
+            progress: job.progress.clone(),
+            transcript_path: job.transcript_path.clone(),
+            error: job.error.clone(),
+            batch_id: job.batch_id.clone(),
+            reasons: job.reasons.clone(),
+        }
+    }
+}
+
+type Listener = Box<dyn Fn(ApiJobView) + Send + Sync>;
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -192,6 +240,8 @@ pub struct ApiJobRegistry {
     batches: RwLock<HashMap<String, ApiBatch>>,
     /// `None` until `init_db` runs (pure in-memory before that, e.g. in tests).
     db: Mutex<Option<Connection>>,
+    /// Told of every new job and state change (card 220).
+    listener: RwLock<Option<Listener>>,
 }
 
 /// The URL only. The secret signs deliveries of this run of the app and is never
@@ -275,7 +325,7 @@ impl ApiJobRegistry {
         )
         .map_err(|e| format!("create api tables: {e}"))?;
         // Databases of earlier versions lack the columns.
-        for column in ["files_json", "reasons_json"] {
+        for column in ["files_json", "reasons_json", "display_label"] {
             if conn
                 .prepare(&format!("SELECT {column} FROM api_jobs"))
                 .is_err()
@@ -327,8 +377,8 @@ impl ApiJobRegistry {
             "INSERT OR REPLACE INTO api_jobs
              (id, status, created_at, updated_at, source, source_kind,
               progress_json, transcript_path, error, batch_id, callback_json, files_json,
-              reasons_json)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+              reasons_json, display_label)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
             params![
                 job.id,
                 job.status.as_str(),
@@ -343,6 +393,7 @@ impl ApiJobRegistry {
                 callback_to_json(&job.callback),
                 serde_json::to_string(&job.files).ok(),
                 serde_json::to_string(&job.reasons).ok(),
+                job.display_label,
             ],
         );
     }
@@ -361,15 +412,48 @@ impl ApiJobRegistry {
         );
     }
 
+    pub fn set_listener(&self, listener: impl Fn(ApiJobView) + Send + Sync + 'static) {
+        if let Ok(mut g) = self.listener.write() {
+            *g = Some(Box::new(listener));
+        }
+    }
+
+    /// Called outside the jobs lock.
+    fn tell(&self, job: &ApiJob) {
+        if let Ok(g) = self.listener.read() {
+            if let Some(listener) = g.as_ref() {
+                listener(job.into());
+            }
+        }
+    }
+
+    /// Every job, oldest first.
+    pub fn list(&self) -> Vec<ApiJob> {
+        let mut jobs: Vec<ApiJob> = self
+            .jobs
+            .read()
+            .map(|g| g.values().map(|e| e.job.clone()).collect())
+            .unwrap_or_default();
+        jobs.sort_by(|a, b| (a.created_at, &a.id).cmp(&(b.created_at, &b.id)));
+        jobs
+    }
+
+    /// [`Self::list`] as the window sees it.
+    pub fn views(&self) -> Vec<ApiJobView> {
+        self.list().iter().map(ApiJobView::from).collect()
+    }
+
     /// Insert a fresh job with `status = Queued`. Returns a `Sender` clone that
     /// the caller (job-execution task) keeps for emitting events.
     pub fn insert(&self, job: ApiJob) {
         self.persist_job(&job);
+        let told = job.clone();
         if let Ok(mut g) = self.jobs.write() {
             let (sender, _) = broadcast::channel(BROADCAST_CAPACITY);
             let entry = ApiJobEntry { job, sender };
             g.insert(entry.job.id.clone(), entry);
         }
+        self.tell(&told);
     }
 
     pub fn get(&self, id: &str) -> Option<ApiJob> {
@@ -403,6 +487,7 @@ impl ApiJobRegistry {
             entry.job.clone()
         };
         self.persist_job(&snapshot);
+        self.tell(&snapshot);
     }
 
     pub fn mark_running(&self, id: &str) {
@@ -415,6 +500,7 @@ impl ApiJobRegistry {
             entry.job.clone()
         };
         self.persist_job(&snapshot);
+        self.tell(&snapshot);
     }
 
     /// Add a result file once. Not broadcast: the next snapshot carries it.
@@ -464,6 +550,7 @@ impl ApiJobRegistry {
             entry.job.clone()
         };
         self.persist_job(&snapshot);
+        self.tell(&snapshot);
     }
 
     pub fn mark_failed(&self, id: &str, error: String) {
@@ -482,6 +569,7 @@ impl ApiJobRegistry {
             entry.job.clone()
         };
         self.persist_job(&snapshot);
+        self.tell(&snapshot);
     }
 
     // ---------- Batches ----------
@@ -542,7 +630,7 @@ fn load_jobs(conn: &Connection) -> Result<Vec<ApiJob>, String> {
         .prepare(
             "SELECT id, status, created_at, updated_at, source, source_kind,
                     progress_json, transcript_path, error, batch_id, callback_json, files_json,
-                    reasons_json
+                    reasons_json, display_label
              FROM api_jobs",
         )
         .map_err(|e| format!("prepare load jobs: {e}"))?;
@@ -572,6 +660,7 @@ fn load_jobs(conn: &Connection) -> Result<Vec<ApiJob>, String> {
                     .get::<_, Option<String>>(12)?
                     .and_then(|s| serde_json::from_str(&s).ok())
                     .unwrap_or_default(),
+                display_label: row.get::<_, Option<String>>(13)?.unwrap_or_default(),
             })
         })
         .map_err(|e| format!("query jobs: {e}"))?;
@@ -634,6 +723,7 @@ mod tests {
             batch_id: Some("batch-1".to_string()),
             callback: None,
             reasons: Vec::new(),
+            display_label: String::new(),
         }
     }
 

@@ -27,6 +27,7 @@ import {
   jobKey,
   takeable,
 } from "../lib/jobs";
+import { DOWNLOAD_PHASES, useApiJobs } from "../lib/apiJobs";
 import {
   briefFromTranscript,
   resolveCastboxChannel,
@@ -214,9 +215,6 @@ async function consentCoversLines(
   );
 }
 
-/** Leftover snapshots of the download phase, not of the transcription. */
-const DOWNLOAD_PHASES = new Set(["yt-dlp", "yt-dlp-video", "ffmpeg", "audio-save", "prepare"]);
-
 /** The progress to show for a row: what belongs to the stage it is in now. */
 function progressOf(
   item: QueueItem,
@@ -356,6 +354,23 @@ export function QueuePanel({
     briefItemIds: briefRetries,
     runItemIds,
   } = useSyncExternalStore(queue.subscribe, queue.getSnapshot);
+  // Card 220: the jobs of the REST API stand in the same list.
+  const api = useApiJobs();
+  const records = useMemo(
+    () => [...items, ...api.shown.map((entry) => entry.item)],
+    [items, api.shown],
+  );
+  const apiProgress = Object.fromEntries(
+    api.shown.flatMap(({ view }) => (view.progress ? [[view.id, view.progress]] : [])),
+  );
+  const snapshotOf = (id: string) => apiProgress[id] ?? itemProgress[id];
+  const apiCount = (status: string) =>
+    api.shown.filter((entry) => entry.view.status === status).length;
+  const apiQueue = {
+    running: apiCount("running"),
+    waiting: apiCount("queued"),
+    done: apiCount("done"),
+  };
 
   const appendLog = useCallback((words: string) => {
     // The log is a detail too: keys and tokens stay out of it and of its file.
@@ -835,6 +850,11 @@ export function QueuePanel({
 
   async function removeJob(groupId: string, ids: string[]) {
     setRetryError(null);
+    if (ids.every((id) => records.find((it) => it.id === id)?.api)) {
+      api.remove(ids);
+      setChoice("new");
+      return;
+    }
     const kept = await queue.removeMany(ids);
     forgetProgress(ids.filter((id) => !kept.includes(id)));
     const stays = queue.getSnapshot().items.find((it) => kept.includes(it.id));
@@ -1186,6 +1206,7 @@ export function QueuePanel({
       .map((j) => j.id);
     queue.clearDone();
     forgetProgress(droppedIds);
+    api.remove(api.shown.filter((e) => e.view.status === "done").map((e) => e.view.id));
     setChoice(null);
     appendLog(t("msg.cleared_done"));
   }
@@ -1204,6 +1225,8 @@ export function QueuePanel({
       appendLog(t("msg.clear_all_refused", { reason: refusalText(outcome.reason) }));
       return;
     }
+    // A job of the API that is still going belongs to its client: it stays.
+    api.remove(api.shown.filter((e) => !api.isActive(e.view.id)).map((e) => e.view.id));
     setItemProgress({});
     setChoice(null);
     setExistingIds([]);
@@ -1212,8 +1235,13 @@ export function QueuePanel({
 
   async function removeRecord(item: QueueItem) {
     setRetryError(null);
-    const index = items.findIndex((it) => it.id === item.id);
-    const neighbour = items[index + 1] ?? items[index - 1];
+    const index = records.findIndex((it) => it.id === item.id);
+    const neighbour = records[index + 1] ?? records[index - 1];
+    if (item.api) {
+      api.remove([item.id]);
+      setChoice((current) => (current === item.id ? (neighbour?.id ?? "new") : current));
+      return;
+    }
     const outcome = await queue.remove(item.id);
     if (!outcome.ok) {
       if (outcome.reason === "releaseFailed") setRetryError(item);
@@ -1405,10 +1433,10 @@ export function QueuePanel({
 
   // ── What the screen shows ──────────────────────────────────────────────────
   // The add screen until a record of the feed is chosen.
-  const entries = feedEntries(items);
+  const entries = feedEntries(records);
   const chosenJob = entries.flatMap((e) => ("job" in e && e.key === choice ? [e.job] : []))[0];
   // A job that shrank to one record is that record.
-  const selected = items.find(
+  const selected = records.find(
     (it) => it.id === choice || (!chosenJob && it.groupId && choice === jobKey(it.groupId)),
   );
   // A record of a job is started from its job or its own screen, also when it is
@@ -1551,9 +1579,9 @@ export function QueuePanel({
           : "open";
 
   const percents: Record<string, number | undefined> = {};
-  for (const it of items) {
+  for (const it of records) {
     if (it.acquire.status === "running" || it.transcribe.status === "running") {
-      percents[it.id] = processingOf(it, progressOf(it, itemProgress[it.id], false), false)?.percent;
+      percents[it.id] = processingOf(it, progressOf(it, snapshotOf(it.id), false), false)?.percent;
     }
   }
 
@@ -1584,13 +1612,13 @@ export function QueuePanel({
     () => localStorage.getItem(HAD_RECORDS) === "1",
   );
   useEffect(() => {
-    if (items.length === 0 || hadRecords) return;
+    if (records.length === 0 || hadRecords) return;
     localStorage.setItem(HAD_RECORDS, "1");
     setHadRecords(true);
-  }, [hadRecords, items.length]);
+  }, [hadRecords, records.length]);
   const used = hadRecords || settings.onboardingCompleted === true;
   const title =
-    items.length > 0 || queueLoad.status !== "ready"
+    records.length > 0 || queueLoad.status !== "ready"
       ? t("workspace.title")
       : tShell(used ? "add.title_empty" : "add.title_first");
 
@@ -1689,7 +1717,9 @@ export function QueuePanel({
 
   // A record the run holds has "Stop" on itself: no dead Start under it. And
   // no pale Start with nothing to start; what is lacking is still said.
-  const barButton = fetching && selected
+  const barButton = selected?.api
+    ? null
+    : fetching && selected
     ? mainButton
     : chosenJob ||
     !selected ||
@@ -1789,7 +1819,7 @@ export function QueuePanel({
           onClick={() => setSheetOpen(true)}
         >
           {tShell("feed.label")}
-          {items.length > 0 ? ` · ${items.length}` : ""}
+          {records.length > 0 ? ` · ${records.length}` : ""}
         </button>
         <button type="button" onClick={() => choose("new")}>
           <span aria-hidden="true">+ </span>
@@ -1798,7 +1828,14 @@ export function QueuePanel({
       </div>
 
       <RecordFeed
-        items={items}
+        items={records}
+        queueNote={
+          apiQueue.running + apiQueue.waiting > 0 ? (
+            <p className="feed-api-queue" data-testid="api-queue" role="status">
+              {tShell("api.queue", apiQueue)}
+            </p>
+          ) : null
+        }
         selectedId={chosenJob ? jobKey(chosenJob.id) : (selected?.id ?? null)}
         percents={percents}
         onSelect={choose}
@@ -1814,7 +1851,7 @@ export function QueuePanel({
         stamps={settings.copyWithTimestamps}
         onClearDone={clearDone}
         onClearAll={() => setConfirmingClear(true)}
-        hasFinished={items.some((it) => ["done", "error", "cancelled"].includes(itemStatus(it)))}
+        hasFinished={records.some((it) => ["done", "error", "cancelled"].includes(itemStatus(it)))}
         clearBusy={briefRetries.size > 0}
         brand={frame?.brand}
         nav={frame?.nav}
@@ -1859,7 +1896,7 @@ export function QueuePanel({
         {/* The add screen stays mounted: what was typed is not lost. */}
         <div className="add-screen" hidden={selected !== undefined || chosenJob !== undefined}>
           <header className="queue-intro">
-            {items.length === 0 ? <Wave /> : null}
+            {records.length === 0 ? <Wave /> : null}
             <h2>{title}</h2>
           </header>
 
@@ -1889,7 +1926,7 @@ export function QueuePanel({
                 placeholder={t("url_field.placeholder")}
               />
             </label>
-            {!used && items.length === 0 && queueLoad.status === "ready" ? (
+            {!used && records.length === 0 && queueLoad.status === "ready" ? (
               <ExampleCards scenario={scenario} />
             ) : null}
 
@@ -2053,11 +2090,12 @@ export function QueuePanel({
               onLanguage={setLanguages}
               onStart={pressJobStart}
               running={chosenJob.records.some(
-                (it) => runItemIds.has(it.id) || briefRetries.has(it.id),
+                (it) => runItemIds.has(it.id) || briefRetries.has(it.id) || api.isActive(it.id),
               )}
               percents={percents}
               onStop={(ids) => {
                 queue.stopItems(ids);
+                api.stop(ids);
                 appendLog(t("msg.stop_requested"));
               }}
               onRetryFailed={(ids) => void retryFailed(ids)}
@@ -2089,7 +2127,7 @@ export function QueuePanel({
           <RecordView
             key={selected.id}
             item={selected}
-            progress={progressOf(selected, itemProgress[selected.id], briefRetries.has(selected.id))}
+            progress={progressOf(selected, snapshotOf(selected.id), briefRetries.has(selected.id))}
             primary={recordPrimary}
             retryDisabled={queueRunning || busyItemIds.has(selected.id)}
             continueDisabled={
@@ -2097,7 +2135,7 @@ export function QueuePanel({
             }
             briefRunning={briefRetries.has(selected.id)}
             showBrief={selected.scenario === "summary" || briefServiceReady(settings)}
-            inRun={runItemIds.has(selected.id)}
+            inRun={runItemIds.has(selected.id) || api.isActive(selected.id)}
             signIn={settings}
             settings={settings}
             onSwitchLocal={onOpenEngineSettings}
@@ -2105,7 +2143,8 @@ export function QueuePanel({
             onOpenSetting={onOpenSetting}
             components={components}
             onStop={() => {
-              queue.stopItem(selected.id);
+              if (selected.api) api.stop([selected.id]);
+              else queue.stopItem(selected.id);
               appendLog(t("msg.stop_requested"));
             }}
             // Only the two sign-in fields change; nothing is downloaded again by itself.
@@ -2123,7 +2162,9 @@ export function QueuePanel({
             }
             onLanguageChange={changeItemLanguage}
             languageForAll={languageForAll}
-            onRedoInLanguage={(language) => redoRecordIn(selected.id, language)}
+            onRedoInLanguage={
+              selected.api ? undefined : (language) => redoRecordIn(selected.id, language)
+            }
             onOpenSubtaskLink={openSubtaskLink}
             gpuFallback={gpuFellBack.has(selected.id)}
             onFix={onFix}

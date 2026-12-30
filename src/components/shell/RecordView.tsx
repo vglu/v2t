@@ -187,7 +187,9 @@ export function RecordView({
   const failedOrStopped = [acquire.status, transcribe.status].some(
     (s) => s === "error" || s === "cancelled",
   );
-  const canRetry = failedOrStopped && acquire.status !== "unsupported";
+  // Card 220: a job of the API is not started, continued or repeated from the window.
+  const api = item.api === true;
+  const canRetry = !api && failedOrStopped && acquire.status !== "unsupported";
   const stopped = status === "cancelled";
   const result =
     acquire.status === "done" && transcribe.status !== "pending" && transcribe.status !== "running"
@@ -257,7 +259,7 @@ export function RecordView({
     summaryTabShown({
       scenario: item.scenario,
       hasSummary,
-      serviceReady: briefServiceReady(settings),
+      serviceReady: !api && briefServiceReady(settings),
     });
   // Memory of the session: a choice is kept per record; a re-render asks it again.
   const [, bump] = useState(0);
@@ -377,7 +379,7 @@ export function RecordView({
     anotherLanguage: onRedo,
   };
   // A failure the program names a component for has the buttons of that component.
-  const component = components ? failure?.component : undefined;
+  const component = components && !api ? failure?.component : undefined;
   const refresh = components?.refresh;
   useEffect(() => {
     if (component) void refresh?.();
@@ -394,7 +396,7 @@ export function RecordView({
   const fixSays = fix ? fixWords(fix.component, fix.way) : null;
   // A download goes on: a retry now would run on the old program.
   const downloading = fix?.way.kind === "running";
-  const instead = fix || !failure ? undefined : way[errorEntry(failure.code).action];
+  const instead = api || fix || !failure ? undefined : way[errorEntry(failure.code).action];
   const retryBeside = Boolean(failure && instead && errorEntry(failure.code).retryBeside);
   // "Retry" is then in the block of the failure, or out of the way under "More".
   const retryShown = fix?.way.kind === "fixed" || fix?.way.kind === "present";
@@ -419,7 +421,7 @@ export function RecordView({
     <button type="button" onClick={onCancelBrief}>
       {tQueue("btn.stop_brief")}
     </button>
-  ) : showBrief && ready ? (
+  ) : !api && showBrief && ready ? (
     <button type="button" aria-describedby="result-summary-note" onClick={onBrief}>
       {t("result.summary")}
     </button>
@@ -505,7 +507,7 @@ export function RecordView({
 
       <div className="record-card">
         {/* On a finished or stopped record there is nothing left to choose (card 216). */}
-        {ready || silent || stopped ? null : (
+        {ready || silent || stopped || api ? null : (
           <div className="record-language-row">
             <label className="record-language">
               <span>{t("record.language")}</span>
@@ -535,7 +537,7 @@ export function RecordView({
               {t("processing.stop")}
             </button>
             {/* Nothing starts over for a record that has not started yet. */}
-            {working || after === "keeps" ? <span>{t(`processing.stop_${stopNote}`)}</span> : null}
+            {!api && (working || after === "keeps") ? <span>{t(`processing.stop_${stopNote}`)}</span> : null}
           </div>
         ) : null}
 
@@ -633,7 +635,7 @@ export function RecordView({
             )}
           />
         ) : null}
-        {stopped ? (
+        {stopped && !api ? (
           <p className="record-note">
             {t(`processing.stopped_${after}`)}
             {subtasks.some((s) => s.status === "done") ? ` ${t("processing.saved_stay")}` : ""}
@@ -744,7 +746,7 @@ export function RecordView({
         ) : null}
 
         <div className="record-actions" hidden={ready !== undefined && !canRetry}>
-          {stopped ? (
+          {stopped && !api ? (
             <button
               type="button"
               className={button("continue")}

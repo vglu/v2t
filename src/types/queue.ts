@@ -95,6 +95,8 @@ export type Scenario = "text" | "summary";
 
 export type QueueItem = {
   id: string;
+  /** A job of the REST API (card 220): shown here, run by Rust, never stored. */
+  api?: true;
   /** Absent in older saved queues: "text". */
   scenario?: Scenario;
   /** Why the finished text of a "summary" record has no summary. */

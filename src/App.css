@@ -1856,6 +1856,13 @@ input.mono {
   min-height: 36px;
 }
 
+.feed-api-queue {
+  margin: 0;
+  padding: 0 var(--space-2);
+  font-size: 12px;
+  color: var(--muted);
+}
+
 .feed-none {
   margin: 0;
   padding: var(--space-3) var(--space-2);

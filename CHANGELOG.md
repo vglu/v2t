@@ -2,6 +2,17 @@
 
 Формат основан на [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/).
 
+## [Unreleased]
+
+### Added
+
+- **REST jobs are seen in the window.** Single jobs and batches stand in the list of records, marked "API", with their stage and progress; the line above the list counts those in work, waiting and done. A finished one opens like any record; a job can be stopped or removed from the list. Jobs submitted before the window opened are shown too.
+- `GET /v1/jobs` lists the jobs ([API](docs/API.md)). A job record now carries `displayLabel`.
+
+### Changed
+
+- A REST job cancelled while it waits for its turn becomes `cancelled` at once, not when a slot frees up.
+
 ## [3.0.2] - 2026-12-28
 
 ### Changed

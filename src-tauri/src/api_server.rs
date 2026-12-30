@@ -8,6 +8,7 @@
 //! - `GET  /v1/health`                — liveness, no auth
 //! - `POST /v1/jobs`                  — submit a single job (JSON body;
 //!   `options.exportWebVtt` / `options.labelSpeakers` override Settings)
+//! - `GET  /v1/jobs`                  — every job, oldest first
 //! - `GET  /v1/jobs/{id}`             — job state
 //! - `GET  /v1/jobs/{id}/transcript`  — transcript text (when done)
 //! - `POST /v1/jobs/{id}/cancel`      — cooperative cancel
@@ -207,7 +208,7 @@ impl ApiHost for TauriApiHost {
 pub fn router(state: Arc<ApiServerState>) -> Router {
     let api_routes = Router::new()
         .route("/v1/health", get(health))
-        .route("/v1/jobs", post(submit_job))
+        .route("/v1/jobs", get(list_jobs).post(submit_job))
         .route("/v1/jobs/:id", get(get_job))
         .route("/v1/jobs/:id/transcript", get(get_transcript))
         .route("/v1/jobs/:id/cancel", post(cancel_job))
@@ -232,6 +233,7 @@ pub fn router(state: Arc<ApiServerState>) -> Router {
     paths(
         health,
         submit_job,
+        list_jobs,
         get_job,
         get_transcript,
         cancel_job,
@@ -246,6 +248,7 @@ pub fn router(state: Arc<ApiServerState>) -> Router {
         SubmitJobOptions,
         SubmitJobCallback,
         SubmitJobResponse,
+        JobListResponse,
         SubmitBatchRequest,
         BatchDefaults,
         SubmitBatchResponse,
@@ -325,6 +328,11 @@ impl ApiServerSupervisor {
         if let Ok(mut g) = self.last_port.lock() {
             *g = None;
         }
+    }
+
+    /// Card 220: the window asks for the jobs and is told of each change.
+    pub fn jobs(&self) -> &ApiJobRegistry {
+        &self.job_registry
     }
 
     pub(crate) fn state_for(&self, host: Arc<dyn ApiHost>, bearer_token: String) -> ApiServerState {
@@ -809,6 +817,7 @@ fn prepare_job(
         batch_id: batch.map(|b| b.batch_id.clone()),
         callback: callback.clone(),
         reasons: forced.iter().map(ApiJobReason::from).collect(),
+        display_label: display_label.clone(),
     };
     state.job_registry.insert(job);
     if let Some(reason) = &forced {
@@ -887,9 +896,14 @@ fn spawn_api_job(state: Arc<ApiServerState>, prepared: PreparedJob) {
     tauri::async_runtime::spawn(async move {
         // Wait for a permit before doing anything heavy. Batches of 1000 items
         // queue up here; cancelled jobs are finalized when a slot is available.
-        let permit = match concurrency.acquire_owned().await {
-            Ok(p) => p,
-            Err(_) => return, // semaphore closed → app shutting down
+        // A job cancelled while it waits is finalized at once, without a slot.
+        let permit = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => None,
+            p = concurrency.acquire_owned() => match p {
+                Ok(p) => Some(p),
+                Err(_) => return, // semaphore closed → app shutting down
+            },
         };
         let outcome = if cancel.is_cancelled() {
             Err(pipeline::JOB_CANCELLED_MSG.to_string())
@@ -969,6 +983,32 @@ async fn deliver_callback(
             host.log(Some(&job_id), "webhook", &format!("delivery failed: {err}"));
         }
     }
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+struct JobListResponse {
+    jobs: Vec<ApiJob>,
+}
+
+#[utoipa::path(
+    get,
+    path = "/v1/jobs",
+    tag = "jobs",
+    responses(
+        (status = 200, body = JobListResponse, description = "Every job the app knows, oldest first"),
+        (status = 401, body = ApiErrorBody),
+    ),
+    security(("bearer" = []))
+)]
+async fn list_jobs(State(state): State<Arc<ApiServerState>>, headers: HeaderMap) -> Response {
+    if let Err(r) = check_auth(&state, &headers) {
+        return r;
+    }
+    Json(JobListResponse {
+        jobs: state.job_registry.list(),
+    })
+    .into_response()
 }
 
 #[utoipa::path(

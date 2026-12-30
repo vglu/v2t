@@ -52,12 +52,14 @@ function JobState({ total, done, failed, running }: Tally) {
 type JobProps = Tally & {
   id: string;
   title: string | undefined;
+  /** Card 220: submitted through the REST API. */
+  api: boolean;
   current: boolean;
   onSelect: (id: string) => void;
 };
 
 /** A job of several records is one row (card 139). */
-const FeedJob = memo(function FeedJob({ id, title, current, onSelect, ...state }: JobProps) {
+const FeedJob = memo(function FeedJob({ id, title, api, current, onSelect, ...state }: JobProps) {
   const { t } = useTranslation("shell");
   const { total, done, failed, running } = state;
   const name = title || t("job.files", { count: total });
@@ -79,11 +81,21 @@ const FeedJob = memo(function FeedJob({ id, title, current, onSelect, ...state }
         <span className="feed-meta">
           <span>{t("job.records", { count: total })}</span>
           <JobState {...state} />
+          {api ? <ApiMark /> : null}
         </span>
       </button>
     </li>
   );
 });
+
+function ApiMark() {
+  const { t } = useTranslation("shell");
+  return (
+    <span className="feed-summary-mark" title={t("api.mark_title")}>
+      {t("api.mark")}
+    </span>
+  );
+}
 
 /** "today", "yesterday" or the date, for the second line of a row. */
 function useWhen() {
@@ -143,6 +155,7 @@ const FeedItem = memo(function FeedItem({
             </>
           ) : null}
           {item.subtasks?.length ? <JobState {...subtaskTally(item)} /> : null}
+          {item.api ? <ApiMark /> : null}
           {phase.summary === "ready" ? (
             <span className="feed-summary-mark">{t("feed.summary_mark")}</span>
           ) : null}
@@ -257,6 +270,8 @@ type Props = {
   brand?: ReactNode;
   /** Places at the foot of the column, under the feed. */
   nav?: readonly FrameNavItem[];
+  /** Card 220: how many jobs of the API are in work, wait and are done. */
+  queueNote?: ReactNode;
   /** The column of the frame the feed stands in; without it the feed stays where it is rendered. */
   host?: HTMLElement | null;
   /** Card 208: the "⋯" of a row opens the folder of the text. */
@@ -304,6 +319,7 @@ export function RecordFeed({
   brand,
   nav,
   host,
+  queueNote,
   onReveal,
   onRemove,
   stamps,
@@ -383,6 +399,7 @@ export function RecordFeed({
         key={entry.key}
         id={entry.key}
         title={entry.job.title}
+        api={entry.job.records[0].api === true}
         {...tally(entry.job.records)}
         current={entry.key === selectedId}
         onSelect={select}
@@ -469,6 +486,7 @@ export function RecordFeed({
             />
           </div>
         )}
+        {queueNote}
         {items.length === 0 ? (
           <div className="feed-empty">
             <Wave />

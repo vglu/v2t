@@ -77,6 +77,11 @@
     "nav": "Розділи",
     "components": "Компоненти"
   },
+  "api": {
+    "mark": "API",
+    "mark_title": "Надіслано через API",
+    "queue": "У роботі: {{running}} · чекають: {{waiting}} · готово: {{done}}"
+  },
   "feed": {
     "label": "Записи",
     "close": "Закрити",

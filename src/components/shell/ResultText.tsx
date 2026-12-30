@@ -615,7 +615,8 @@ export function ResultText({
     </p>
   ) : null;
 
-  const redo = (primary: boolean) => (
+  // Card 220: a job of the API is repeated by its client, not from the window.
+  const redo = (primary: boolean) => item.api ? null : (
     <button
       type="button"
       className={primary ? "primary" : undefined}
@@ -626,7 +627,7 @@ export function ResultText({
       {t("record.redo")}
     </button>
   );
-  const redoNote = (
+  const redoNote = item.api ? null : (
     <p className="record-note" id="result-redo-note">
       {t(cloudNow ? "result.redo_note_cloud" : "result.redo_note")}
     </p>
