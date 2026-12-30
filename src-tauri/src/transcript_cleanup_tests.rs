@@ -908,7 +908,7 @@ async fn an_exclamation_is_not_taken_away() {
 #[tokio::test]
 async fn a_retry_cue_with_its_middle_outside_the_span_is_not_lost() {
     let mut track = sparse_track();
-    track.insert(1, seg(92_000, 100_000, "сегодня мы говорим о том как ходят фигуры"));
+    track.insert(1, seg(92_000, 100_000, "сегодня мы говорим о том как ходят фигуры."));
     let clip = vec![
         seg(46_000, 72_000, "Сегодня мы говорим о том, как ходят фигура. Начнём с доски и пешек."),
         seg(80_000, 100_000, "король ходит на одну клетку"),
@@ -918,7 +918,7 @@ async fn a_retry_cue_with_its_middle_outside_the_span_is_not_lost() {
         texts,
         [
             "intro words",
-            "сегодня мы говорим о том как ходят фигуры",
+            "сегодня мы говорим о том как ходят фигуры.",
             "Начнём с доски и пешек.",
             "король ходит на одну клетку",
             "outro words"
@@ -945,15 +945,16 @@ async fn one_long_retry_cue_over_a_short_loop_repairs_it() {
 #[tokio::test]
 async fn a_loop_the_retries_do_not_hear_stays_marked() {
     let mut track = looped().segments;
-    for (i, text) in ["thin one", "thin two", "thin three"].iter().enumerate() {
+    // Three sentences: the clip replaces a sentence as a whole.
+    for (i, text) in ["Thin one.", "Thin two.", "Thin three."].iter().enumerate() {
         let from = 10_000 + i as u64 * 9_000;
         track.push(seg(from, from + 9_000, text));
     }
-    let clip = vec![seg(19_000, 28_000, "thin two indeed")];
+    let clip = vec![seg(19_000, 28_000, "Thin two indeed.")];
     let (texts, quality) = recover_cues(track, both(clip)).await;
     assert_eq!(texts.iter().filter(|t| *t == "loop phrase").count(), 1, "{texts:?}");
     assert!(texts.iter().any(|t| t.starts_with("[unrecoverable 00:00:01–00:00:09")), "{texts:?}");
-    assert!(texts.iter().any(|t| t == "thin two indeed"), "{texts:?}");
+    assert!(texts.iter().any(|t| t == "Thin two indeed."), "{texts:?}");
     assert!((quality.minutes_unrecoverable - 8.0 / 60.0).abs() < 1e-9, "{quality:?}");
     assert!((quality.minutes_recovered - 28.0 / 60.0).abs() < 1e-9, "{quality:?}");
 }
@@ -984,7 +985,7 @@ async fn a_cue_is_not_said_by_words_from_elsewhere() {
 #[tokio::test]
 async fn a_phrase_the_loop_stretched_is_said_by_the_retry() {
     let track = vec![
-        seg(0, 5_000, "intro words"),
+        seg(0, 5_000, "intro words."),
         seg(100_000, 110_000, "к народному"),
         seg(110_000, 115_000, "такому"),
         seg(115_000, 120_000, "эпосу"),
@@ -1068,4 +1069,384 @@ async fn a_confirmed_chorus_is_not_counted_as_lost() {
     let once = vec![seg(60_000, 76_000, chorus)];
     let (_, quality) = recover_cues(song, both(once)).await;
     assert!(quality.minutes_unrecoverable > 0.0);
+}
+
+/// The two places of a real lesson where card 221 put retry text inside a kept
+/// sentence: whisper stretched one sentence over cues of 8-11 s each. Decoder
+/// output as it came (first pass, then both retries).
+fn chutye() -> (Vec<TimedSegment>, Vec<((usize, u32), Answer)>) {
+    let track = vec![
+        seg(66340, 67370, "11 уже точно."),
+        seg(67530, 68490, "Во, молодец."),
+        seg(68490, 71150, "Чутье тебя не обманывает."),
+        seg(74760, 85310, "Необычным"),
+        seg(85390, 94710, "способом"),
+        seg(94720, 104760, "пытался."),
+        seg(110190, 116900, "Чутье."),
+        seg(116900, 126190, "Чутье тебя"),
+        seg(126190, 127900, "не"),
+        seg(128270, 140190, "обманывает."),
+        seg(147110, 148250, "101 опять же."),
+        seg(148250, 149380, "Опять же 101."),
+        seg(149380, 150870, "Только теперь нужно"),
+    ];
+    let first = vec![
+        seg(51250, 51870, "точно."),
+        seg(51870, 52980, "Во, молодец."),
+        seg(52980, 55140, "Чутье тебя не обманывает."),
+        seg(55140, 59490, "Я сначала таким способом пытался, но что-то он долгий"),
+        seg(63210, 63880, "очень-то."),
+        seg(63890, 65190, "Ну, если ты..."),
+        seg(65350, 66021, "Понятно."),
+        seg(66020, 70990, "Если ты слышал про такую историю, что в свое время учитель"),
+        seg(72510, 77560, "одного выдающегося в будущем математика ученика, так вот этот"),
+        seg(77560, 78120, "учитель"),
+        seg(78940, 81620, "решил заняться своими делами на уроке."),
+        seg(81620, 82190, "И детям на"),
+        seg(83450, 87580, "математике, чтобы они не бездельничали, поставил им задачу"),
+        seg(87670, 90180, "сосчитать все числа от одного до ста."),
+        seg(90180, 94360, "И тут прошло немного времени, учитель не смог позаниматься"),
+        seg(95890, 96970, "своими делами."),
+        seg(96970, 99230, "И один ученик сказал, вот такое-то"),
+        seg(100770, 101720, "количество."),
+        seg(101720, 105960, "Не поверил, говорит, подожди, как ты посчитал так быстро?"),
+        seg(106050, 107380, "А он говорит, я..."),
+        seg(107380, 107780, "Можно"),
+        seg(108390, 110980, "делать по сто, чтобы было там."),
+        seg(110980, 115970, "Сразу собрать сколько по 100, а потом взять уже"),
+        seg(117010, 118000, "50 и все."),
+        seg(118000, 120030, "Это кончается так."),
+        seg(120030, 121750, "Ну вот ты понимаешь"),
+        seg(122760, 124870, "же, он сложил 1 и 100."),
+        seg(124920, 126340, "Получилось?"),
+        seg(126340, 127080, "101."),
+        seg(127080, 128050, "Он сложил"),
+        seg(130530, 132710, "2 и 99 и получилось?"),
+        seg(132740, 134320, "101 опять же."),
+        seg(134330, 135920, "Опять же 101."),
+    ];
+    let second = vec![
+        seg(49230, 52920, "Так сколько же пакетов получится?"),
+        seg(52920, 55260, "Больше 11 уже точно."),
+        seg(55270, 56710, "Во, молодец."),
+        seg(56710, 60000, "Чутье тебя не обманывает."),
+        seg(60000, 64330, "способом пытался, но что-то он долгий очень там."),
+        seg(64330, 65770, "Ну, если ты..."),
+        seg(65770, 66990, "Ну, понятно."),
+        seg(66990, 71760, "Если ты слышал про такую историю, что в свое время учитель"),
+        seg(72070, 77690, "одного выдающегося в будущем математика ученика, так вот этот"),
+        seg(77690, 81980, "учитель решил заняться своими делами на уроке."),
+        seg(81980, 87370, "И детям на математике, чтобы они не бездельничали, поставил"),
+        seg(87370, 91700, "им задачу сосчитать все числа от 1 до 100."),
+        seg(91700, 94330, "И тут прошло немного времени."),
+        seg(94330, 98310, "Учитель не смог позаниматься своими делами."),
+        seg(98310, 102460, "И один ученик сказал, вот такое-то количество."),
+        seg(102460, 104360, "Не поверил, говорит."),
+        seg(104360, 107600, "Подожди, как ты посчитал так быстро?"),
+        seg(107600, 109310, "А он говорит, я..."),
+        seg(109310, 112640, "Можно делать по 100, чтобы было там."),
+        seg(112640, 117700, "Сразу собрать сколько по 100, а потом взять уже 50 и все."),
+        seg(117700, 120000, "Это окончаться так."),
+        seg(120000, 126070, "Ну вот, ты понимаешь же, он сложил 1 и 100."),
+        seg(126070, 127990, "Получилось?"),
+        seg(128500, 128980, "101."),
+        seg(129000, 131490, "Он сложил 2 и 99."),
+        seg(131490, 133580, "И получилось?"),
+        seg(133580, 135750, "101 опять же."),
+    ];
+    (track, retries(first, second))
+}
+
+fn masha() -> (Vec<TimedSegment>, Vec<((usize, u32), Answer)>) {
+    let track = vec![
+        seg(137860, 138630, "Продолжаем."),
+        seg(139120, 141940, "Мы с Денисом Евгеньевичем подновлением в себя."),
+        seg(141940, 144020, "Маша, город Владимир."),
+        seg(144020, 152010, "Там очень много"),
+        seg(152050, 160070, "исторических,"),
+        seg(160070, 168440, "математических"),
+        seg(168900, 174020, "загадок."),
+        seg(179500, 180370, "Можно найти."),
+        seg(180370, 181380, "Их можно найти."),
+        seg(181380, 182370, "Если ты поищешь,"),
+        seg(182920, 185530, "обязательно что-нибудь интересное найдешь."),
+    ];
+    let first = vec![
+        seg(52770, 54330, "Каникулы с пользой."),
+        seg(54330, 55160, "Продолжаем."),
+        seg(55160, 58070, "Мы с Денисом Евгеньевичем подновлением в себя."),
+        seg(58070, 60260, "Маша, город Владимир у нас на связи."),
+        seg(60260, 60800, "А, Маша."),
+        seg(60800, 61920, "Маша, прекрасно."),
+        seg(61920, 62830, "Маша, привет."),
+        seg(62830, 64480, "Здравствуйте."),
+        seg(65240, 67120, "Здравствуй, друг дорогой."),
+        seg(67120, 69720, "Скажи нам, товарищ, сколько тебе лет?"),
+        seg(69720, 70280, "Десять."),
+        seg(70350, 71400, "Молодец, пять."),
+        seg(71400, 71960, "Садись,"),
+        seg(72820, 75380, "Денис Евгеньевич, отдавайте книжку."),
+        seg(75430, 76100, "Не-не-не."),
+        seg(76100, 77660, "Все правильно сказал?"),
+        seg(77660, 78970, "Маша, здравствуй."),
+        seg(78980, 79820, "Ну, хорошо."),
+        seg(81090, 81770, "Здрасте."),
+        seg(81770, 85960, "Маша, какой прекрасный город у тебя, в котором ты живешь."),
+        seg(85960, 87180, "Тебе он нравится?"),
+        seg(87240, 87480, "Да."),
+        seg(87480, 87860, "Город"),
+        seg(90110, 90800, "Владимир."),
+        seg(90800, 95120, "Там очень много исторических, математических загадок можно"),
+        seg(95120, 95640, "найти."),
+        seg(95640, 100000, "Если ты поищешь, обязательно что-нибудь интересное найдешь."),
+        seg(100120, 101790, "У нас для тебя задачка."),
+    ];
+    let second = vec![
+        seg(53940, 54750, "Продолжаем."),
+        seg(54750, 57740, "Мы с Денисом Евгеньевичем подновлением в себя."),
+        seg(57740, 59970, "Маши, город Владимир."),
+        seg(60000, 61700, "Маша, прекрасно."),
+        seg(61700, 63010, "Маша, привет."),
+        seg(63070, 64560, "Здравствуйте."),
+        seg(64560, 67140, "Здравствуй, друг дорогой."),
+        seg(67140, 70710, "Скажи нам, товарищ, сколько тебе лет?"),
+        seg(70710, 71530, "Десять."),
+        seg(71530, 73010, "Молодец, пять."),
+        seg(73010, 77350, "Садись, Денис Евгеньевич, отдавайте книжку."),
+        seg(77350, 78230, "Не-не-не."),
+        seg(78290, 80010, "Маша, здравствуй."),
+        seg(80160, 81230, "Ну, хорошо."),
+        seg(81230, 82160, "Здрасте."),
+        seg(82160, 87490, "Маша, какой прекрасный город у тебя, в котором ты живешь."),
+        seg(87490, 89200, "Тебе он нравится?"),
+        seg(89230, 89970, "Да."),
+        seg(90320, 91160, "город Владимир."),
+        seg(91170, 95390, "Там очень много исторических, математических загадок можно"),
+        seg(95390, 95920, "найти."),
+        seg(95920, 100200, "Если ты поищешь, обязательно что-нибудь интересное найдешь."),
+        seg(100200, 101770, "У нас для тебя задачка."),
+    ];
+    (track, retries(first, second))
+}
+
+fn retries(first: Vec<TimedSegment>, second: Vec<TimedSegment>) -> Vec<((usize, u32), Answer)> {
+    vec![
+        ((0, 1), Answer::Give(RangeDecode::Segments(first))),
+        ((0, 2), Answer::Give(RangeDecode::Segments(second))),
+    ]
+}
+
+/// The retry says the kept sentence after everything it heard: its order decides,
+/// not the stretched times.
+#[tokio::test]
+async fn a_stretched_sentence_goes_where_the_retry_says_it() {
+    let (track, script) = masha();
+    let (texts, _) = recover_cues(track, script).await;
+    let text = texts.join(" ");
+    let city = text.find("Маша, какой прекрасный город у тебя, в котором ты живешь.");
+    let kept = text.find("Там очень много исторических, математических загадок. Можно найти.");
+    assert!(city.is_some() && city < kept, "{text}");
+    assert!(text.contains("Скажи нам, товарищ, сколько тебе лет? Десять."), "{text}");
+    // The span ends inside "Город Владимир.": half a sentence does not go in.
+    assert!(text.contains("Тебе он нравится? Да. Там очень много"), "{text}");
+    assert_eq!(text.matches("математических").count(), 1, "{text}");
+    assert_eq!(text.matches("Там очень много").count(), 1, "{text}");
+}
+
+/// No retry says the kept sentences near their place. What was heard at the time
+/// of a sentence stays out; a whole sentence heard in the pause goes in.
+#[tokio::test]
+async fn a_stretched_sentence_the_retries_do_not_say_is_not_split() {
+    let (track, script) = chutye();
+    let mut expected: Vec<String> = track.iter().map(|cue| cue.text.clone()).collect();
+    let pause = expected.iter().position(|text| text == "Чутье.").expect("the cue");
+    expected.insert(pause, "И тут прошло немного времени.".into());
+    let (texts, _) = recover_cues(track, script).await;
+    assert_eq!(texts, expected);
+}
+
+/// The sentences of `track` (each a list of lines) that are still whole have to
+/// stand in the text in one piece, and no word may go missing or be said twice.
+fn assert_not_scrambled(name: &str, sentences: &[&[&str]], new: &[&str], texts: &[String]) {
+    let text = texts.join(" ");
+    let mut from = 0;
+    for sentence in sentences {
+        let whole = sentence.join(" ");
+        let at = text[from..].find(&whole);
+        assert!(at.is_some(), "{name}: \"{whole}\" is split, lost or moved: {texts:?}");
+        // "Ну." may be said again elsewhere; a phrase is not.
+        if whole.split_whitespace().count() > 2 {
+            assert_eq!(text.matches(&whole).count(), 1, "{name}: {texts:?}");
+        }
+        from += at.unwrap_or_default() + whole.len();
+    }
+    let mut last = 0;
+    for said in new {
+        assert!(text.matches(said).count() <= 1, "{name}: {texts:?}");
+        if let Some(at) = text.find(said) {
+            assert!(at >= last, "{name}: the retry said \"{said}\" later: {texts:?}");
+            last = at;
+        }
+    }
+}
+
+/// Whatever the retries say and whenever they say it, a kept sentence stays whole.
+#[tokio::test]
+async fn a_kept_sentence_is_never_split() {
+    let shapes: &[(&str, &[&[&str]])] = &[
+        ("one sentence", &[&["В старом", "городе", "много", "тайн."]]),
+        ("two sentences", &[&["В старом", "городе"], &["Много", "разных", "тайн."]]),
+        ("ends with dots", &[&["В старом", "городе...", "много", "тайн."]]),
+        ("no full stops", &[&["в старом", "городе", "много", "тайн"]]),
+        ("short lines", &[&["Ну."], &["В старом", "городе", "тайны."], &["Вот."]]),
+    ];
+    let new = [
+        "Ребята открыли тетради.",
+        "Учитель пишет условие,",
+        "а класс считает.",
+        "Кто решил первым?",
+    ];
+    let mut added = 0;
+    for (name, sentences) in shapes {
+        // What the retries say of the kept text: nothing, all of it, a part.
+        for own in [None, Some(sentences.concat().join(" ")), Some(sentences[0][0].to_string())] {
+            for own_at in 0..=new.len() {
+                for shift in (0..=44_000).step_by(1_500) {
+                    let mut track = vec![seg(90_000, 95_000, "Мы начинаем урок.")];
+                    let mut at = 100_000;
+                    for line in sentences.concat() {
+                        track.push(seg(at, at + 9_000, line));
+                        at += 9_000;
+                    }
+                    track.push(seg(at + 4_000, at + 6_000, "Урок закончен."));
+                    let mut lines: Vec<&str> = new.to_vec();
+                    if let Some(own) = &own {
+                        lines.insert(own_at, own);
+                    }
+                    let clip: Vec<TimedSegment> = lines
+                        .iter()
+                        .enumerate()
+                        .map(|(i, line)| {
+                            let from = 50_000 + shift + i as u64 * 3_000;
+                            seg(from, from + 3_000, line)
+                        })
+                        .collect();
+                    let (texts, _) = recover_cues(track, both(clip)).await;
+                    let case = format!("{name}, own {own:?} at {own_at}, shift {shift}");
+                    let mut all: Vec<&[&str]> = vec![&["Мы начинаем урок."]];
+                    all.extend(sentences.iter());
+                    all.push(&["Урок закончен."]);
+                    assert_not_scrambled(&case, &all, &new, &texts);
+                    added += texts.iter().filter(|text| new.contains(&text.as_str())).count();
+                }
+            }
+        }
+    }
+    assert!(added > 1_000, "the shapes have to bring new text: {added}");
+}
+
+/// A sentence that begins before the span or ends after it is kept whole too.
+#[tokio::test]
+async fn a_sentence_over_the_edge_of_the_span_is_not_split() {
+    let new = ["Ребята открыли тетради.", "Кто решил первым?"];
+    for shift in (0..=50_000).step_by(1_000) {
+        for (from, to) in [(60_000 + shift, 63_000 + shift), (58_000 + shift, 59_000 + shift)] {
+            let track = vec![
+                seg(95_000, 100_000, "Сегодня мы пойдём с вами в наш старый"),
+                seg(100_000, 111_000, "добрый"),
+                seg(111_000, 122_000, "музей."),
+                seg(122_000, 133_000, "Там"),
+                seg(133_000, 144_000, "есть"),
+                seg(144_000, 146_000, "настоящая старинная карета и много картин."),
+            ];
+            let clip = vec![seg(from, to, new[0]), seg(to, to + 2_000, new[1])];
+            let (texts, _) = recover_cues(track, both(clip)).await;
+            let kept: &[&[&str]] = &[
+                &["Сегодня мы пойдём с вами в наш старый", "добрый", "музей."],
+                &["Там", "есть", "настоящая старинная карета и много картин."],
+            ];
+            assert_not_scrambled(&format!("shift {shift}"), kept, &new, &texts);
+        }
+    }
+}
+
+/// A retry that says the end of such a sentence only after new words does not
+/// replace that end: the new words would stand inside the sentence.
+#[tokio::test]
+async fn new_words_do_not_go_between_the_parts_of_a_sentence_over_the_edge() {
+    let track = vec![
+        seg(95_000, 100_000, "Сегодня мы пойдём с вами в наш старый"),
+        seg(100_000, 112_000, "музей."),
+        seg(130_000, 132_000, "Вот и всё на сегодня, друзья."),
+    ];
+    let clip = vec![
+        seg(60_000, 64_000, "Ребята открыли тетради."),
+        seg(64_000, 68_000, "Вот и музей."),
+    ];
+    let (texts, _) = recover_cues(track, both(clip)).await;
+    assert!(texts.join(" ").contains("в наш старый музей."), "{texts:?}");
+
+    let track = vec![
+        seg(80_000, 82_000, "Мы начинаем урок, друзья."),
+        seg(100_000, 112_000, "Музей"),
+        seg(112_000, 116_000, "нашего города открыт для всех школьников."),
+    ];
+    let clip = vec![
+        seg(60_000, 64_000, "Музей открыт."),
+        seg(64_000, 68_000, "Ребята открыли тетради."),
+    ];
+    let (texts, _) = recover_cues(track, both(clip)).await;
+    assert!(texts.join(" ").contains("Музей нашего города открыт"), "{texts:?}");
+}
+
+/// Said twice, a sentence does not tell where the words between belong.
+#[tokio::test]
+async fn a_sentence_the_retry_says_twice_names_no_place() {
+    let track = vec![
+        seg(80_000, 82_000, "Мы начинаем урок, друзья."),
+        seg(100_000, 112_000, "В старом"),
+        seg(112_000, 124_000, "городе тайны."),
+        seg(140_000, 142_000, "Вот и всё на сегодня, друзья."),
+    ];
+    let clip = vec![
+        seg(54_000, 58_000, "В старом городе тайны."),
+        seg(70_000, 74_000, "Ребята открыли тетради."),
+        seg(85_000, 89_000, "В старом городе тайны."),
+    ];
+    let before: Vec<String> = track.iter().map(|cue| cue.text.clone()).collect();
+    let (texts, _) = recover_cues(track, both(clip)).await;
+    assert_eq!(texts, before);
+}
+
+/// A sentence of the retry is not cut in two by a kept one either.
+#[tokio::test]
+async fn a_retry_sentence_around_a_kept_one_stays_out() {
+    let track = vec![
+        seg(80_000, 82_000, "Мы начинаем урок, друзья."),
+        seg(100_000, 110_000, "Ну что ж."),
+        seg(116_000, 126_000, "В старом городе."),
+        seg(132_000, 142_000, "Вот так."),
+    ];
+    let whole = vec![
+        seg(71_000, 75_000, "Учитель пишет условие."),
+        seg(87_000, 91_000, "А класс считает."),
+    ];
+    let (texts, _) = recover_cues(track.clone(), both(whole)).await;
+    assert_eq!(
+        texts[1..],
+        [
+            "Ну что ж.",
+            "Учитель пишет условие.",
+            "В старом городе.",
+            "А класс считает.",
+            "Вот так."
+        ]
+    );
+    let cut = vec![
+        seg(71_000, 75_000, "Учитель пишет условие,"),
+        seg(87_000, 91_000, "а класс считает."),
+    ];
+    let before: Vec<String> = track.iter().map(|cue| cue.text.clone()).collect();
+    let (texts, _) = recover_cues(track, both(cut)).await;
+    assert_eq!(texts, before);
 }

@@ -1213,80 +1213,423 @@ fn unsaid(cues: &[Cue], by: &[Cue]) -> Vec<Cue> {
         .collect()
 }
 
-/// Splits a clip against the track: the protected cues the clip does not say
-/// ([`unsaid`]) stay, and the clip gives only what lies between them and is not a
-/// copy of a neighbour. Returns `(from the clip, kept)`.
+/// Whether `next` goes on with the sentence of `cue`: whisper cuts a sentence into
+/// cues, and a loop stretches them apart.
+fn goes_on(cue: &Cue, next: &Cue) -> bool {
+    /// This long a pause ends a sentence after a full stop or before a capital;
+    /// a shorter one only when both are there.
+    const SENTENCE_PAUSE_MS: u64 = 10_000;
+    let text = cue.speech().unwrap_or_default().trim_end_matches(|c: char| {
+        c.is_whitespace() || matches!(c, '"' | '\'' | '»' | '”' | ')')
+    });
+    let lower = next
+        .speech()
+        .unwrap_or_default()
+        .chars()
+        .find(|c| c.is_alphanumeric())
+        .is_some_and(char::is_lowercase);
+    let pause = next.start_ms().saturating_sub(cue.end_ms());
+    let stop = text.ends_with(['.', '!', '?', '…']);
+    match (stop, lower) {
+        (true, false) => false,
+        (false, true) => true,
+        (true, true) | (false, false) => pause < SENTENCE_PAUSE_MS,
+    }
+}
+
+/// A sentence of the track that a clip may replace as a whole or not at all.
+#[derive(Debug)]
+struct Sentence {
+    /// Its cues in the span.
+    cues: Vec<Cue>,
+    /// The words of all its cues, those outside the span too.
+    words: Vec<String>,
+    from_ms: u64,
+    to_ms: u64,
+    /// It begins before the span, or ends after it.
+    begins_before: bool,
+    ends_after: bool,
+    /// Where the track leaves it room: the end of the cue before, the start of the next.
+    room: (u64, u64),
+    /// Where the clip says it.
+    retold: Option<Retold>,
+}
+
+/// The clip cues that say a sentence, by index, and when they say it.
+#[derive(Debug, Clone, Copy)]
+struct Retold {
+    first: usize,
+    last: usize,
+    from_ms: u64,
+    to_ms: u64,
+}
+
+/// The sentences of the `protected` cues, in track order. A cue that is not
+/// protected (a loop) ends a sentence.
+fn protected_sentences(
+    cues: &[Cue],
+    span: LoopSpan,
+    protected: &[Cue],
+    clip: &[Cue],
+) -> Vec<Sentence> {
+    let mut out: Vec<Sentence> = Vec::new();
+    let mut last: Option<&Cue> = None;
+    let mut before_ms = 0;
+    for cue in cues {
+        let tokens = speech_tokens(cue);
+        if cue.speech().is_some() && tokens.is_empty() {
+            continue;
+        }
+        let inside = overlaps(cue, span.from_ms, span.to_ms);
+        let belongs = cue.speech().is_some() && (!inside || protected.contains(cue));
+        let same = belongs && last.is_some_and(|last| goes_on(last, cue));
+        if !same {
+            if let Some(sentence) = out.last_mut().filter(|s| s.room.1 == u64::MAX) {
+                sentence.room.1 = cue.start_ms();
+            }
+        }
+        if belongs {
+            if !same {
+                out.push(Sentence {
+                    cues: Vec::new(),
+                    words: Vec::new(),
+                    from_ms: cue.start_ms(),
+                    to_ms: cue.end_ms(),
+                    begins_before: false,
+                    ends_after: false,
+                    room: (before_ms, u64::MAX),
+                    retold: None,
+                });
+            }
+            if let Some(sentence) = out.last_mut() {
+                sentence.words.extend(tokens);
+                sentence.to_ms = sentence.to_ms.max(cue.end_ms());
+                if inside {
+                    sentence.cues.push(cue.clone());
+                } else if sentence.cues.is_empty() {
+                    sentence.begins_before = true;
+                } else {
+                    sentence.ends_after = true;
+                }
+            }
+        }
+        before_ms = before_ms.max(cue.end_ms());
+        last = belongs.then_some(cue);
+    }
+    out.retain(|sentence| !sentence.cues.is_empty());
+    for sentence in &mut out {
+        sentence.retold = retold(sentence, clip);
+    }
+    let in_order = out
+        .iter()
+        .filter_map(|sentence| sentence.retold)
+        .is_sorted_by(|a, b| a.last < b.first);
+    if !in_order {
+        out.iter_mut().for_each(|sentence| sentence.retold = None);
+    }
+    out
+}
+
+/// Where the clip says the whole sentence, word for word. `None` when that does
+/// not name one place: too few words, said twice, too far away, or at a time the
+/// track has no room for.
+fn retold(sentence: &Sentence, clip: &[Cue]) -> Option<Retold> {
+    const MIN_WORDS: usize = 3;
+    if sentence.words.len() < MIN_WORDS || sentence.begins_before || sentence.ends_after {
+        return None;
+    }
+    let from = sentence.from_ms.saturating_sub(CONFIRM_SLACK_MS);
+    let to = sentence.to_ms.saturating_add(CONFIRM_SLACK_MS);
+    let near: Vec<(String, usize)> = clip
+        .iter()
+        .enumerate()
+        .filter(|(_, cue)| overlaps(cue, from, to))
+        .flat_map(|(at, cue)| speech_tokens(cue).into_iter().map(move |word| (word, at)))
+        .collect();
+    let mut runs = near
+        .windows(sentence.words.len())
+        .filter(|run| run.iter().map(|(word, _)| word).eq(&sentence.words));
+    let run = runs.next()?;
+    if runs.next().is_some() {
+        return None;
+    }
+    let (first, last) = (run.first()?.1, run.last()?.1);
+    let from_ms = clip[first].start_ms().max(sentence.room.0);
+    let to_ms = clip[last].end_ms().min(sentence.room.1);
+    (to_ms >= from_ms.saturating_add(sentence.cues.len() as u64)).then_some(Retold {
+        first,
+        last,
+        from_ms,
+        to_ms,
+    })
+}
+
+/// The sentences the clip does not replace: those with a cue it does not say
+/// ([`unsaid`]), and those over an edge of the span, unless the clip goes on with
+/// the very words that stand in the span.
+fn kept_sentences<'s>(
+    sentences: &'s [Sentence],
+    protected: &[Cue],
+    given: &[(usize, Cue)],
+) -> Vec<&'s Sentence> {
+    let said: Vec<Cue> = given.iter().map(|(_, cue)| cue.clone()).collect();
+    let unsaid = unsaid(protected, &said);
+    let said: Vec<String> = said.iter().flat_map(speech_tokens).collect();
+    sentences
+        .iter()
+        .filter(|sentence| {
+            let own: Vec<String> = sentence.cues.iter().flat_map(speech_tokens).collect();
+            (sentence.begins_before && !said.starts_with(&own))
+                || (sentence.ends_after && !said.ends_with(&own))
+                || sentence.cues.iter().any(|cue| unsaid.contains(cue))
+        })
+        .collect()
+}
+
+/// Whether a clip cue goes after a kept sentence (`Some(true)`) or before it: by
+/// the order of the clip where the clip says the sentence, by time elsewhere.
+/// `None` when it is neither: said together with the sentence.
+fn goes_after(at: usize, cue: &Cue, sentence: &Sentence) -> Option<bool> {
+    match sentence.retold {
+        Some(retold) if at < retold.first => Some(false),
+        Some(retold) => (at > retold.last).then_some(true),
+        None => goes_after_by_time(cue, sentence),
+    }
+}
+
+fn goes_after_by_time(cue: &Cue, sentence: &Sentence) -> Option<bool> {
+    let middle = middle_ms(cue);
+    if middle < sentence.from_ms {
+        Some(false)
+    } else {
+        (middle >= sentence.to_ms).then_some(true)
+    }
+}
+
+/// At least 3 of 5 of `words` are in `other` too, each as often, heard alike.
+fn mostly_in(words: &[String], other: &[String]) -> bool {
+    let mut left: Vec<&String> = other.iter().collect();
+    let found = words
+        .iter()
+        .filter(|word| match left.iter().position(|o| alike(word, o)) {
+            Some(at) => {
+                left.swap_remove(at);
+                true
+            }
+            None => false,
+        })
+        .count();
+    !words.is_empty() && found * CONFIRM_WORDS_DEN >= words.len() * CONFIRM_WORDS_NUM
+}
+
+/// One sentence of the clip: the range of its cues.
+type ClipSentence = std::ops::Range<usize>;
+
+fn clip_sentences(clip: &[Cue]) -> Vec<ClipSentence> {
+    let mut out: Vec<ClipSentence> = Vec::new();
+    for (at, cue) in clip.iter().enumerate() {
+        match out.last_mut() {
+            Some(sentence) if goes_on(&clip[at - 1], cue) => sentence.end = at + 1,
+            _ => out.push(at..at + 1),
+        }
+    }
+    out
+}
+
+/// The clip cues that have one sure place among the kept sentences, less the
+/// words they share with them. A sentence of the clip goes in as a whole: when
+/// one of its cues has no sure place, none of them is given.
+fn placed(
+    given: Vec<(usize, Cue)>,
+    kept: &[&Sentence],
+    clip: &[Cue],
+    heard: &std::collections::HashSet<usize>,
+) -> Vec<(usize, Cue)> {
+    if kept.is_empty() {
+        return given;
+    }
+    let sentences = clip_sentences(clip);
+    let sentence_of = |at: usize| sentences.partition_point(|s| s.end <= at);
+    let mut unsure = std::collections::HashSet::new();
+    // `(the cue, how many kept sentences stand before it)`.
+    let mut slots: Vec<(usize, usize)> = Vec::with_capacity(given.len());
+    for (at, cue) in &given {
+        let after: Option<Vec<bool>> = kept.iter().map(|k| goes_after(*at, cue, k)).collect();
+        match after {
+            Some(after) if after.is_sorted_by(|a, b| a >= b) => {
+                slots.push((*at, after.iter().filter(|after| **after).count()));
+            }
+            _ => {
+                unsure.insert(sentence_of(*at));
+            }
+        }
+    }
+    for (i, &(at, slot)) in slots.iter().enumerate() {
+        for &(later, later_slot) in &slots[i + 1..] {
+            let together = sentence_of(at) == sentence_of(later);
+            if later_slot < slot || (together && later_slot != slot) {
+                unsure.extend([sentence_of(at), sentence_of(later)]);
+            }
+        }
+    }
+    // Half a sentence next to a kept one would read as a part of it.
+    for (i, sentence) in kept.iter().enumerate() {
+        let cut = |at: usize| {
+            !heard.contains(&at) && !mostly_in(&speech_tokens(&clip[at]), &sentence.words)
+        };
+        let before = slots.iter().rev().find(|(_, slot)| *slot == i);
+        let after = slots.iter().find(|(_, slot)| *slot == i + 1);
+        for (beside, at_end) in [(before, true), (after, false)] {
+            let Some(own) = beside.map(|(at, _)| sentence_of(*at)) else {
+                continue;
+            };
+            let edge = if at_end { sentences[own].end - 1 } else { sentences[own].start };
+            if cut(edge) {
+                unsure.insert(own);
+            }
+        }
+    }
+    let slot_of = |at: usize| slots.iter().find(|(a, _)| *a == at).map(|(_, slot)| *slot);
+    let mut out = Vec::with_capacity(given.len());
+    for (at, cue) in given {
+        let Some(slot) = slot_of(at).filter(|_| !unsure.contains(&sentence_of(at))) else {
+            continue;
+        };
+        let near = |k: &Sentence, gap: u64| {
+            overlaps(&cue, k.from_ms.saturating_sub(gap), k.to_ms.saturating_add(gap))
+        };
+        let own = kept
+            .iter()
+            .enumerate()
+            .filter(|(_, k)| near(k, NEIGHBOUR_GAP_MS))
+            .try_fold(cue.clone(), |cue, (i, k)| without_copy(cue, &k.words, i < slot));
+        let Some(own) = own else { continue };
+        let words = speech_tokens(&own);
+        if kept.iter().any(|k| near(k, CONFIRM_SLACK_MS) && mostly_in(&words, &k.words)) {
+            // Another hearing of the kept sentence, inside one of the clip.
+            unsure.insert(sentence_of(at));
+            continue;
+        }
+        out.push((at, own));
+    }
+    out.retain(|(at, _)| !unsure.contains(&sentence_of(*at)));
+    out
+}
+
+/// Splits a clip against the track: the protected sentences the clip does not say
+/// stay whole, and the clip gives only what goes before or after them and is not
+/// a copy of a neighbour. `clip` is the retry before it was cut to the span,
+/// `given` what may be written of it. Returns `(from the clip, kept)`.
 fn keep_previous_words(
-    clip: Vec<Cue>,
+    given: Vec<Cue>,
+    clip: &[Cue],
     cues: &[Cue],
     span: LoopSpan,
     protected: &[Cue],
 ) -> (Vec<Cue>, Vec<Cue>) {
+    let mut given: Vec<(usize, Cue)> = given
+        .into_iter()
+        .map(|cue| {
+            let text = cue.speech().unwrap_or_default();
+            let at = clip
+                .iter()
+                .position(|c| {
+                    overlaps(c, cue.start_ms(), cue.end_ms())
+                        && c.speech().is_some_and(|said| said.contains(text))
+                })
+                .unwrap_or_else(|| {
+                    let later = clip.partition_point(|c| c.start_ms() <= cue.start_ms());
+                    later.saturating_sub(1)
+                });
+            (at, cue)
+        })
+        .collect();
+    let heard = given.iter().map(|(at, _)| *at).collect();
     let (inside, outside): (Vec<&Cue>, Vec<&Cue>) = cues
         .iter()
         .partition(|cue| overlaps(cue, span.from_ms, span.to_ms));
     let own_texts: std::collections::HashSet<String> =
         inside.iter().map(|cue| speech_tokens(cue).concat()).collect();
-    let mut given: Vec<Cue> = clip
-        .into_iter()
-        .filter(|cue| {
-            let text = speech_tokens(cue).concat();
-            let from = cue.start_ms().saturating_sub(NEIGHBOUR_GAP_MS);
-            let to = cue.end_ms().saturating_add(NEIGHBOUR_GAP_MS);
-            text.chars().count() < NEIGHBOUR_COPY_MIN_CHARS
-                || own_texts.contains(&text)
-                || !outside
-                    .iter()
-                    .any(|n| overlaps(n, from, to) && speech_tokens(n).concat().contains(&text))
-        })
-        .collect();
-    // A kept cue takes its time and its words from the clip, which may leave
-    // another one unsaid.
+    given.retain(|(_, cue)| {
+        let text = speech_tokens(cue).concat();
+        let from = cue.start_ms().saturating_sub(NEIGHBOUR_GAP_MS);
+        let to = cue.end_ms().saturating_add(NEIGHBOUR_GAP_MS);
+        text.chars().count() < NEIGHBOUR_COPY_MIN_CHARS
+            || own_texts.contains(&text)
+            || !outside
+                .iter()
+                .any(|n| overlaps(n, from, to) && speech_tokens(n).concat().contains(&text))
+    });
+    let sentences = protected_sentences(cues, span, protected, clip);
+    // A clip cue without a sure place is not given, which may leave another
+    // sentence unsaid.
     let kept = loop {
-        let kept = unsaid(protected, &given);
+        let kept = kept_sentences(&sentences, protected, &given);
         let before = given.clone();
-        given = given
-            .into_iter()
-            .filter(|cue| {
-                let middle = middle_ms(cue);
-                !kept
-                    .iter()
-                    .any(|k| (k.start_ms()..k.end_ms()).contains(&middle))
-            })
-            .filter_map(|cue| {
-                let from = cue.start_ms().saturating_sub(NEIGHBOUR_GAP_MS);
-                let to = cue.end_ms().saturating_add(NEIGHBOUR_GAP_MS);
-                let middle = middle_ms(&cue);
-                kept.iter()
-                    .filter(|k| overlaps(k, from, to))
-                    .try_fold(cue, |cue, k| {
-                        without_copy(cue, &speech_tokens(k), k.start_ms() <= middle)
-                    })
-            })
-            .collect();
+        given = placed(given, &kept, clip, &heard);
         if given == before {
             break kept;
         }
     };
-    // Cut to the room between the kept cues.
+    // Times follow the order: a kept sentence that the clip puts elsewhere than
+    // its stretched times do takes the times of the clip.
+    let kept: Vec<(&Sentence, u64, u64, bool)> = kept
+        .into_iter()
+        .map(|k| match k.retold {
+            Some(retold)
+                if given
+                    .iter()
+                    .any(|(at, cue)| goes_after(*at, cue, k) != goes_after_by_time(cue, k)) =>
+            {
+                (k, retold.from_ms, retold.to_ms, true)
+            }
+            _ => (k, k.from_ms, k.to_ms, false),
+        })
+        .collect();
     let given = given
         .into_iter()
-        .map(|cue| {
-            let middle = middle_ms(&cue);
-            let from = kept
-                .iter()
-                .filter(|k| k.end_ms() <= middle)
-                .map(Cue::end_ms)
-                .fold(cue.start_ms(), u64::max);
-            let to = kept
-                .iter()
-                .filter(|k| k.start_ms() > middle)
-                .map(Cue::start_ms)
-                .fold(cue.end_ms(), u64::min);
+        .map(|(at, cue)| {
+            // Cut to the room between the kept sentences.
+            let (mut from, mut to) = (cue.start_ms(), cue.end_ms());
+            for (k, k_from, k_to, _) in &kept {
+                match goes_after(at, &cue, k) {
+                    Some(true) => from = from.max(*k_to),
+                    Some(false) => to = to.min(*k_from),
+                    None => {}
+                }
+            }
             cue.with_times(from, to.max(from.saturating_add(1)))
         })
         .collect();
+    let kept = kept
+        .into_iter()
+        .flat_map(|(k, from, to, moved)| {
+            if moved {
+                spread(&k.cues, from, to)
+            } else {
+                k.cues.clone()
+            }
+        })
+        .collect();
     (given, kept)
+}
+
+/// The cues of one sentence put one after another over `[from_ms, to_ms)`, each
+/// for its share of the letters.
+fn spread(cues: &[Cue], from_ms: u64, to_ms: u64) -> Vec<Cue> {
+    let letters = |cue: &Cue| cue.speech().unwrap_or_default().chars().count().max(1) as u64;
+    let all: u64 = cues.iter().map(letters).sum();
+    // Each cue lasts at least 1 ms.
+    let spare = to_ms.saturating_sub(from_ms).saturating_sub(cues.len() as u64);
+    let mut done = 0;
+    cues.iter()
+        .zip(0u64..)
+        .map(|(cue, i)| {
+            let start = from_ms + i + spare * done / all.max(1);
+            done += letters(cue);
+            cue.clone().with_times(start, from_ms + i + 1 + spare * done / all.max(1))
+        })
+        .collect()
 }
 
 /// The mark of a sure loop no clip repaired. The first copy of the repeated
@@ -1511,7 +1854,7 @@ async fn recover_lost_spans<D: RangeDecoder>(
                     continue;
                 };
                 let confirmed = confirmed_cues(accepted, &tracks[other], &sure);
-                let (given, kept) = keep_previous_words(confirmed, &cues, span, &protected);
+                let (given, kept) = keep_previous_words(confirmed, &tracks[primary], &cues, span, &protected);
                 let adds = word_counts(&given)
                     .iter()
                     .any(|(word, n)| *n > before.get(word).copied().unwrap_or(0));
@@ -1573,6 +1916,9 @@ async fn recover_lost_spans<D: RangeDecoder>(
                 word_log::redecoded_clip(words, clip_from, &given);
                 accepted.extend(kept);
                 accepted.extend(marked);
+                accepted.sort_by_key(|cue| (cue.start_ms(), cue.end_ms()));
+                // Not cut to the span: a kept sentence may have moved past its end.
+                let new = text_in(&accepted, 0, u64::MAX);
                 cues = replace_range(cues, span.from_ms, span.to_ms, accepted);
                 note(CleanupNote::Replaced {
                     target: span,
@@ -1582,7 +1928,7 @@ async fn recover_lost_spans<D: RangeDecoder>(
                         "the retry repairs a sure loop"
                     },
                     old,
-                    new: text_in(&cues, span.from_ms, span.to_ms),
+                    new,
                 });
             }
             None => {

@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -192,6 +193,7 @@ async fn run_whisper_cli_accelerated(
     cancel: &CancellationToken,
     sink: &SinkHandle,
     job_id: &str,
+    progress: Option<&PieceProgress>,
     cpu_cli: impl FnOnce() -> Option<PathBuf>,
     on_fallback: impl FnOnce(),
     timeout: Duration,
@@ -225,7 +227,8 @@ async fn run_whisper_cli_accelerated(
             on_fallback();
         },
         |cli, args| async move {
-            run_whisper_cli_with_progress(&cli, &args, timeout, cancel, sink, job_id).await
+            run_whisper_cli_with_progress(&cli, &args, timeout, cancel, sink, job_id, progress)
+                .await
         },
     )
     .await
@@ -259,21 +262,63 @@ fn report_acceleration_failure(
     pipeline::emit_pipeline_text(sink, job_id, "whisper", detail);
 }
 
-/// Parse a line like `whisper_print_progress_callback: 10% done` or `45%`.
+/// Reads `whisper_print_progress_callback: progress =  10%`, what `--print-progress`
+/// writes. The voice detector writes a percent too: `(18.6% reduction)`.
 fn parse_whisper_progress_pct(line: &str) -> Option<u8> {
-    let pos = line.find('%')?;
-    let mut start = pos;
-    while start > 0 && line.as_bytes()[start - 1].is_ascii_digit() {
-        start -= 1;
+    let (_, rest) = line.split_once("progress =")?;
+    let pct: u32 = rest.trim().strip_suffix('%')?.parse().ok()?;
+    // The last line of a piece can say 102%.
+    Some(pct.min(100) as u8)
+}
+
+/// How far the decode of one track is, over all its chunks. whisper starts at 0%
+/// for every chunk and again for a repeated one; what is shown only goes up, and
+/// in steps, for each figure is a line of the job log.
+#[derive(Debug, Clone)]
+struct TrackProgress {
+    total_ms: u64,
+    /// The last percent shown.
+    shown: Arc<AtomicU8>,
+}
+
+/// The part of the track one whisper run decodes.
+#[derive(Debug, Clone)]
+struct PieceProgress {
+    track: TrackProgress,
+    start_ms: u64,
+    duration_ms: u64,
+}
+
+impl TrackProgress {
+    fn new(total_ms: u64) -> Self {
+        Self {
+            total_ms: total_ms.max(1),
+            shown: Arc::default(),
+        }
     }
-    if start == pos {
-        return None;
+
+    fn piece(&self, start_ms: u64, duration_ms: u64) -> PieceProgress {
+        PieceProgress {
+            track: self.clone(),
+            start_ms,
+            duration_ms,
+        }
     }
-    let num: u32 = line[start..pos].parse().ok()?;
-    if num <= 100 {
-        Some(num as u8)
-    } else {
-        None
+}
+
+impl PieceProgress {
+    /// The percent of the track to show when this piece is at `pct`, or `None`
+    /// when that is no step forward. Never 100: repairs and files come after.
+    fn step(&self, pct: u8) -> Option<u8> {
+        const STEP: u8 = 5;
+        let done = self.start_ms + self.duration_ms * u64::from(pct) / 100;
+        let now = (done * 100 / self.track.total_ms).min(99) as u8;
+        let shown = self.track.shown.load(Ordering::Relaxed);
+        if now < shown.saturating_add(STEP) {
+            return None;
+        }
+        self.track.shown.store(now, Ordering::Relaxed);
+        Some(now)
     }
 }
 
@@ -289,6 +334,8 @@ fn apply_win_no_window(cmd: &mut TokioCommand) {
     }
 }
 
+/// Runs whisper-cli and shows `progress` of the track; `None` for a clip, whose
+/// decode is no part of the first pass over the track.
 async fn run_whisper_cli_with_progress(
     cli: &Path,
     args: &[String],
@@ -296,12 +343,17 @@ async fn run_whisper_cli_with_progress(
     cancel: &CancellationToken,
     sink: &SinkHandle,
     job_id: &str,
+    progress: Option<&PieceProgress>,
 ) -> Result<std::process::Output, String> {
     if cancel.is_cancelled() {
         return Err(JOB_CANCELLED_MSG.to_string());
     }
     let mut cmd = TokioCommand::new(cli);
     cmd.args(args);
+    // Not one of `args`: it changes nothing in the decode, so no run records it.
+    if progress.is_some() {
+        cmd.arg("--print-progress");
+    }
     cmd.stdout(Stdio::piped());
     cmd.stderr(Stdio::piped());
     apply_win_no_window(&mut cmd);
@@ -317,30 +369,30 @@ async fn run_whisper_cli_with_progress(
 
     let sink_emit = Arc::clone(sink);
     let jid = job_id.to_string();
+    let progress = progress.cloned();
     let stderr_task = tokio::spawn(async move {
         let mut reader = BufReader::new(stderr);
         let mut line = String::new();
-        let mut last_pct: Option<u8> = None;
         let mut full = String::new();
         loop {
             line.clear();
             match reader.read_line(&mut line).await {
                 Ok(0) => break,
                 Ok(_) => {
-                    full.push_str(&line);
-                    if let Some(p) = parse_whisper_progress_pct(line.trim_end()) {
-                        if last_pct != Some(p) {
-                            last_pct = Some(p);
-                            let msg = format!("Local Whisper: {p}%");
-                            sink_emit.emit(JobEvent::QueueJobProgress(QueueJobProgressEvent {
-                                job_id: jid.clone(),
-                                phase: "whisper".to_string(),
-                                message: msg,
-                                subtask_index: None,
-                                subtask_total: None,
-                                subtask_percent: None,
-                            }));
-                        }
+                    // Progress lines would push the cause of a failure out of its tail.
+                    let Some(pct) = parse_whisper_progress_pct(&line) else {
+                        full.push_str(&line);
+                        continue;
+                    };
+                    if let Some(p) = progress.as_ref().and_then(|piece| piece.step(pct)) {
+                        sink_emit.emit(JobEvent::QueueJobProgress(QueueJobProgressEvent {
+                            job_id: jid.clone(),
+                            phase: "whisper".to_string(),
+                            message: format!("Local Whisper: {p}%"),
+                            subtask_index: None,
+                            subtask_total: None,
+                            subtask_percent: None,
+                        }));
                     }
                 }
                 Err(_) => break,
@@ -483,7 +535,7 @@ async fn transcribe_one_wav(
     cli: &Path,
     launch: &WhisperLaunch,
     out_base: &Path,
-    start_ms: u64,
+    piece: PieceProgress,
     cancel: &CancellationToken,
     sink: &SinkHandle,
     app: &tauri::AppHandle,
@@ -496,7 +548,7 @@ async fn transcribe_one_wav(
         cli,
         launch,
         out_base,
-        Piece::Chunk { start_ms },
+        Piece::Chunk(piece),
         cancel,
         sink,
         app,
@@ -598,10 +650,10 @@ pub(crate) fn build_clip_args(
 }
 
 /// What one decode is of.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 enum Piece {
-    /// A part of the track, or all of it, from `start_ms`.
-    Chunk { start_ms: u64 },
+    /// A part of the track, or all of it.
+    Chunk(PieceProgress),
     /// An attempt at a lost span.
     Clip { attempt: u32 },
 }
@@ -621,13 +673,14 @@ async fn transcribe_one_wav_opts(
     acceleration: &Acceleration,
 ) -> Result<(TimedTranscript, Vec<SegmentQualitySample>), String> {
     let export_webvtt = launch.export_webvtt;
-    let (args, chunk_start_ms) = match piece {
+    let (args, progress) = match piece {
         Piece::Clip { attempt } => (build_clip_args(wav_path, out_base, launch, attempt), None),
-        Piece::Chunk { start_ms } => (
+        Piece::Chunk(progress) => (
             build_whisper_args(wav_path, out_base, launch, false),
-            Some(start_ms),
+            Some(progress),
         ),
     };
+    let chunk_start_ms = progress.as_ref().map(|piece| piece.start_ms);
     let isolated_clip = chunk_start_ms.is_none();
     if args.iter().any(|a| a == "--vad") {
         crate::word_log::note_vad();
@@ -646,6 +699,7 @@ async fn transcribe_one_wav_opts(
         cancel,
         sink,
         job_id,
+        progress.as_ref(),
         || crate::tool_download::locate_installed_cpu_whisper_cli(app),
         || fell_back = true,
         timeout,
@@ -696,6 +750,7 @@ async fn transcribe_one_wav_opts(
                 cancel,
                 sink,
                 job_id,
+                progress.as_ref(),
                 || crate::tool_download::locate_installed_cpu_whisper_cli(app),
                 || {},
                 timeout,
@@ -1737,6 +1792,8 @@ pub async fn transcribe_wav_maybe_split_whisper(
     // 8–12 minute audio often loses the last minutes even with intact sound.
     let layout = chunk_layout(payload, export_webvtt);
     let duration_sec = layout.duration_sec;
+    let total_ms = secs_to_ms(duration_sec);
+    let progress = TrackProgress::new(total_ms);
     if !layout.split {
         return single_whisper_pass(checkpoint_dir, || async move {
             let out_base = work_dir.join(format!("v2t-whisper-{token}-0"));
@@ -1745,7 +1802,7 @@ pub async fn transcribe_wav_maybe_split_whisper(
                 cli,
                 launch,
                 &out_base,
-                0,
+                progress.piece(0, total_ms),
                 cancel,
                 sink,
                 app,
@@ -1808,6 +1865,7 @@ pub async fn transcribe_wav_maybe_split_whisper(
         app,
         job_id,
         acceleration,
+        progress,
     };
     let split = run_split(
         SplitRun {
@@ -1864,6 +1922,7 @@ struct WhisperChunkDecoder<'a> {
     app: &'a tauri::AppHandle,
     job_id: &'a str,
     acceleration: &'a Acceleration,
+    progress: TrackProgress,
 }
 
 impl ChunkDecoder for WhisperChunkDecoder<'_> {
@@ -1877,7 +1936,7 @@ impl ChunkDecoder for WhisperChunkDecoder<'_> {
             self.cli,
             self.launch,
             &out_base,
-            spec.start_ms,
+            self.progress.piece(spec.start_ms, spec.duration_ms),
             self.cancel,
             self.sink,
             self.app,
@@ -3063,14 +3122,34 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Real lines of whisper-cli 1.9.6 with VAD and `--print-progress`.
     #[test]
-    fn parses_percent_from_whisper_style_line() {
+    fn only_the_progress_lines_of_whisper_are_progress() {
+        let pct = parse_whisper_progress_pct;
+        assert_eq!(pct("whisper_print_progress_callback: progress =   5%\r\n"), Some(5));
+        assert_eq!(pct("whisper_print_progress_callback: progress = 102%"), Some(100));
         assert_eq!(
-            parse_whisper_progress_pct("whisper_print_progress_callback: 10% done"),
-            Some(10)
+            pct("whisper_vad: Reduced audio from 4800000 to 3907039 samples (18.6% reduction)"),
+            None
         );
-        assert_eq!(parse_whisper_progress_pct("progress 45%"), Some(45));
-        assert_eq!(parse_whisper_progress_pct("no percent here"), None);
+        assert_eq!(pct("no percent here"), None);
+    }
+
+    /// Ten chunks with an overlap, one of them decoded twice.
+    #[test]
+    fn the_progress_of_a_track_only_goes_up_and_does_not_flood_the_log() {
+        let track = TrackProgress::new(2_400_000);
+        let mut shown = Vec::new();
+        for start in [0, 1, 1, 2, 3, 4, 5, 6, 7, 8, 9u64].map(|i| i * 255_000) {
+            let piece = track.piece(start, 300_000.min(2_400_000 - start));
+            shown.extend((0..=100).step_by(5).filter_map(|pct| piece.step(pct)));
+        }
+        assert!(shown.is_sorted_by(|a, b| a < b), "{shown:?}");
+        assert!((10..=20).contains(&shown.len()), "{shown:?}");
+        assert!(shown.last().is_some_and(|last| (95..100).contains(last)), "{shown:?}");
+        // One pass over a short file.
+        let piece = TrackProgress::new(60_000).piece(0, 60_000);
+        assert_eq!([0, 30, 31, 100].map(|pct| piece.step(pct)), [None, Some(30), None, Some(99)]);
     }
 
     #[test]
