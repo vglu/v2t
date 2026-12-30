@@ -337,6 +337,7 @@ impl DecodePlan {
                 .then_some(first.suppress_nst)
         });
         AsrProvenance {
+            audio_shortfall: None,
             mode,
             model,
             language,

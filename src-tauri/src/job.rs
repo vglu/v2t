@@ -14,7 +14,9 @@ use crate::phrase_snap;
 use crate::speech_edges;
 use crate::decode_plan::{DecodePlan, EngineKind};
 use crate::deps;
-use crate::effective_settings::{effective_settings, unmet_requests, SourceKind};
+use crate::effective_settings::{
+    effective_settings, unmet_requests, Reason, ReasonCode, SourceKind,
+};
 use crate::media_info;
 use crate::model_download;
 use crate::net_pacing::{HostGate, PacingConfig};
@@ -34,7 +36,7 @@ use crate::progress::{
 use crate::settings::{AppSettings, BriefFailPolicy, TranscriptionMode};
 use crate::subs;
 #[cfg(test)]
-use crate::timed_transcript::AsrProvenance;
+use crate::timed_transcript::{AsrProvenance, AudioShortfall};
 use crate::timed_transcript::{
     sha256_file_hex, transcript_content_hash, write_transcript_pair, TimedTranscript,
 };
@@ -155,6 +157,9 @@ pub struct AcquiredArtifact {
     /// The video of a link the "keep video" setting saved, for the record.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kept_video: Option<String>,
+    /// Index-aligned with `wav_paths`: how much sound a track lacks.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub audio_shortfalls: Vec<Option<AudioShortfall>>,
 }
 
 fn select_brief_video(files: &[PathBuf], media_are_audio: bool) -> Option<String> {
@@ -275,6 +280,33 @@ pub(crate) fn emit_progress(sink: &SinkHandle, job_id: &str, phase: &str, messag
         subtask_total: None,
         subtask_percent: None,
     }));
+}
+
+/// Tells the window, the API and the log that a source holds less sound than it
+/// states: the job goes on with what there is.
+fn report_audio_shortfalls(sink: &SinkHandle, job_id: &str, shortfalls: &[Option<AudioShortfall>]) {
+    let clock = |ms: u64| crate::timed_transcript::format_hms_secs(ms);
+    for short in shortfalls.iter().flatten() {
+        pipeline::emit_pipeline_text(
+            sink,
+            job_id,
+            "audio",
+            &format!(
+                "Warning: the sound is shorter than the file says: {} of {}. The download may be incomplete.",
+                clock(short.actual_ms),
+                clock(short.expected_ms)
+            ),
+        );
+        sink.emit(JobEvent::SettingNotApplied(SettingNotAppliedEvent {
+            job_id: job_id.to_string(),
+            reason: Reason {
+                field: "audio",
+                requested: (short.expected_ms / 1000).into(),
+                effective: (short.actual_ms / 1000).into(),
+                reason_code: ReasonCode::AudioShorterThanHeader,
+            },
+        }));
+    }
 }
 
 /// Say what was asked for and this route of the job will not write.
@@ -1009,6 +1041,7 @@ async fn finish_acquire(
     prepare_browser: impl std::future::Future<Output = Result<Vec<BrowserTrackInfo>, String>>,
     prepare_brief_video: impl std::future::Future<Output = Option<String>>,
 ) -> Result<AcquireOutcome, String> {
+    report_audio_shortfalls(sink, job_id, &prep.audio_shortfalls);
     // Until an outcome names the directory, nothing else would ever remove it.
     let guard = artifact::WorkDirGuard::new(work_dir.to_path_buf());
     if settings.keep_downloaded_audio {
@@ -1071,6 +1104,7 @@ async fn finish_acquire(
         n_tracks: prep.wav_paths.len() as u32,
         bytes_on_disk,
         video_for_brief,
+        audio_shortfalls: prep.audio_shortfalls.clone(),
         kept_video: prep
             .kept_video
             .as_ref()
@@ -1459,9 +1493,10 @@ pub async fn run_transcribe_stage(
                 .and_then(|r| r.original_title.as_deref())
                 .filter(|s| !s.is_empty())
                 .unwrap_or(display_label.as_str());
-            let provenance = decode_plan
-                .as_ref()
-                .map(|p| p.provenance(&outcome.asr_decode_runs));
+            let provenance = decode_plan.as_ref().map(|p| AsrProvenance {
+                audio_shortfall: artifact.audio_shortfalls.get(ti).copied().flatten(),
+                ..p.provenance(&outcome.asr_decode_runs)
+            });
             Some(media_info::build_document_with_asr(
                 title_for_info,
                 &source,

@@ -829,6 +829,25 @@ fn speech_norm<C: LoopCue>(cue: &C) -> Option<String> {
     cue.speech().map(normalize_cue_text)
 }
 
+/// The file states more sound than it holds: an interrupted download.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioShortfall {
+    pub expected_ms: u64,
+    pub actual_ms: u64,
+}
+
+impl AudioShortfall {
+    /// More than 30 seconds and more than 2% of the stated length are missing.
+    pub fn of(expected_ms: u64, actual_ms: u64) -> Option<Self> {
+        let missing = expected_ms.saturating_sub(actual_ms);
+        (missing > 30_000 && missing.saturating_mul(50) > expected_ms).then_some(Self {
+            expected_ms,
+            actual_ms,
+        })
+    }
+}
+
 /// Summary written into `.info.json` after loop detection / span retry.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -960,6 +979,9 @@ pub struct AsrDecodeRun {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AsrProvenance {
+    /// The source held less sound than it stated: the text covers only `actualMs`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_shortfall: Option<AudioShortfall>,
     pub mode: String,
     pub model: String,
     #[serde(skip_serializing_if = "Option::is_none")]

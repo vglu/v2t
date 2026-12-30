@@ -258,6 +258,7 @@
 
 - `restSpeakerLabelsNeedWebvtt`: `labelSpeakers: true` включил WebVTT.
 - `visionInput`: из изображения или документа извлекается только текст, Brief (`generateBrief`) и `.info.json` (`keepMediaInfo`) не создаются.
+- `audioShorterThanHeader`: поле `audio`, в файле меньше звука, чем обещает его заголовок (не хватает больше 2% и больше 30 с; обычно файл недокачан). `requested` — длительность по заголовку, `effective` — сколько звука есть, обе в секундах. Задача выполняется по тому, что есть.
 - Если таких нет, поля нет. В тело webhook поле не входит.
 
 ### `GET /v1/jobs`

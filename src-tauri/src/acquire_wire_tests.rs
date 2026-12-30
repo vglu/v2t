@@ -29,6 +29,7 @@ fn prepared_audio() -> (tempfile::TempDir, PathBuf, pipeline::PrepareAudioResult
         source_media_files: vec![],
         source_media_files_are_audio: false,
         source_media_files_may_be_audio_only: false,
+        audio_shortfalls: vec![],
         kept_video: None,
     };
     (root, work_dir, prep)
@@ -84,6 +85,68 @@ async fn cancelled_optional_stage(stop_at: Step, expected_steps: &[Step]) {
     assert_eq!(result.unwrap_err(), pipeline::JOB_CANCELLED_MSG);
     assert!(!work_dir.exists(), "cancelled work directory still exists");
     assert_eq!(steps.into_inner(), expected_steps);
+}
+
+use crate::api_job_registry::{ApiJob, ApiJobRegistry, ApiJobSink, ApiJobStatus};
+
+/// Card 221: a source with less sound than it states is told to the API, and the
+/// artifact carries it to the sidecar.
+#[tokio::test]
+async fn card221_missing_sound_reaches_the_api_job_and_the_artifact() {
+    let (_root, work_dir, mut prep) = prepared_audio();
+    prep.audio_shortfalls = vec![AudioShortfall::of(2_373_000, 82_000)];
+    let registry = std::sync::Arc::new(ApiJobRegistry::new());
+    let now = chrono::Utc::now();
+    registry.insert(ApiJob {
+        id: "api-1".to_string(),
+        status: ApiJobStatus::Queued,
+        created_at: now,
+        updated_at: now,
+        source: "a.mp3".to_string(),
+        source_kind: "file".to_string(),
+        progress: None,
+        transcript_path: None,
+        files: Vec::new(),
+        error: None,
+        batch_id: None,
+        callback: None,
+        reasons: Vec::new(),
+        display_label: String::new(),
+    });
+    let sink: SinkHandle =
+        std::sync::Arc::new(ApiJobSink::new(registry.clone(), "api-1".to_string()));
+    let outcome = finish_acquire(
+        &prep,
+        &work_dir,
+        &AppSettings {
+            transcription_mode: TranscriptionMode::LocalWhisper,
+            ..AppSettings::default()
+        },
+        "2026-11-26",
+        "test",
+        &CancellationToken::new(),
+        &sink,
+        "api-1",
+        async {},
+        async { None },
+        async { panic!("native Acquire must not prepare browser tracks") },
+        async { None },
+    )
+    .await
+    .unwrap();
+    let AcquireOutcome::Ready(artifact) = outcome else {
+        panic!("not ready");
+    };
+    assert_eq!(artifact.audio_shortfalls, prep.audio_shortfalls);
+    assert_eq!(
+        serde_json::to_value(registry.get("api-1").unwrap()).unwrap()["reasons"],
+        serde_json::json!([{
+            "field": "audio",
+            "requested": 2373,
+            "effective": 82,
+            "reasonCode": "audioShorterThanHeader"
+        }])
+    );
 }
 
 #[tokio::test]
@@ -228,6 +291,7 @@ fn ready_uses_the_field_names_typescript_reads() {
         bytes_on_disk: 0,
         video_for_brief: None,
         kept_video: None,
+        audio_shortfalls: vec![],
     }))
     .unwrap();
 
@@ -268,6 +332,7 @@ fn every_wire_envelope_is_what_the_adapter_decodes() {
         bytes_on_disk: 4,
         video_for_brief: Some("C:\\Temp\\v2t-work-1\\brief_video.mp4".to_string()),
         kept_video: None,
+        audio_shortfalls: vec![],
     });
     let browser = outcome_to_acquire(ProcessQueueItemOutcome::BrowserPrepared {
         tracks: vec![BrowserTrackInfo {

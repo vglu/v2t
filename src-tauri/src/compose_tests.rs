@@ -27,6 +27,7 @@ fn ready(work_dir: &Path) -> AcquireOutcome {
         bytes_on_disk: 0,
         video_for_brief: None,
         kept_video: None,
+        audio_shortfalls: vec![],
     })
 }
 

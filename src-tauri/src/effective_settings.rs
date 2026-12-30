@@ -42,6 +42,8 @@ pub enum ReasonCode {
     /// The run on the graphics card failed; recognition goes on on the processor, slower.
     /// Only a running job learns this, so it is not in the TypeScript mirror of these rules.
     AccelerationFailed,
+    /// The file states more sound than it holds (card 221). Also a running job's only.
+    AudioShorterThanHeader,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]

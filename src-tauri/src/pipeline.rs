@@ -15,6 +15,7 @@ use crate::progress::{
     emit_result_file, JobEvent, PipelineLogEvent, QueueJobProgressEvent, ResultFileKind, SinkHandle,
 };
 use crate::settings::DownloadedAudioFormat;
+use crate::timed_transcript::AudioShortfall;
 use crate::yt_dlp_args::{YtDlpArgs, YtDlpConfigFiles};
 use crate::yt_dlp_error::{self, DownloadFailureKind};
 use crate::yt_dlp_progress::{self, YtDlpEvent};
@@ -42,6 +43,9 @@ pub struct PrepareAudioResult {
     pub source_media_files_may_be_audio_only: bool,
     #[serde(skip_serializing)]
     pub kept_video: Option<PathBuf>,
+    /// Index-aligned with `wav_paths`: how much sound a track lacks.
+    #[serde(skip_serializing)]
+    pub audio_shortfalls: Vec<Option<AudioShortfall>>,
 }
 
 /// Heartbeat-based watchdog for yt-dlp: kill the child if no stderr line arrives
@@ -1948,6 +1952,16 @@ trait NormalizationTools: Send + Sync {
         args: &[String],
         cancel: &CancellationToken,
     ) -> Result<std::process::Output, String>;
+    /// The length the file itself states; `None` when it cannot be read.
+    async fn source_duration_ms(
+        &self,
+        _ffmpeg: &Path,
+        _ffmpeg_override: Option<&str>,
+        _input: &Path,
+        _cancel: &CancellationToken,
+    ) -> Option<u64> {
+        None
+    }
 }
 
 struct SystemNormalizationTools;
@@ -1972,6 +1986,41 @@ impl NormalizationTools for SystemNormalizationTools {
     ) -> Result<std::process::Output, String> {
         run_cmd(ffmpeg, args, FFMPEG_TIMEOUT, cancel).await
     }
+
+    async fn source_duration_ms(
+        &self,
+        ffmpeg: &Path,
+        ffmpeg_override: Option<&str>,
+        input: &Path,
+        cancel: &CancellationToken,
+    ) -> Option<u64> {
+        let ffprobe = resolve_ffprobe(ffmpeg, ffmpeg_override)?;
+        let mut args: Vec<String> = [
+            "-v",
+            "error",
+            "-select_streams",
+            "a:0",
+            "-show_entries",
+            "stream=duration:format=duration",
+            "-of",
+            "default=nw=1:nk=1",
+        ]
+        .map(String::from)
+        .to_vec();
+        args.push(input.to_string_lossy().into_owned());
+        let out = run_cmd(&ffprobe, &args, FFPROBE_TIMEOUT, cancel).await.ok()?;
+        parse_probed_duration_ms(&String::from_utf8_lossy(&out.stdout))
+    }
+}
+
+/// The first number ffprobe printed: the audio stream's length, else (where the
+/// container keeps none per stream, "N/A") the whole file's.
+fn parse_probed_duration_ms(stdout: &str) -> Option<u64> {
+    stdout
+        .lines()
+        .filter_map(|line| line.trim().parse::<f64>().ok())
+        .find(|secs| secs.is_finite() && *secs > 0.0)
+        .map(crate::timed_transcript::secs_to_ms)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1994,6 +2043,7 @@ async fn normalize_prepared_media(
     }
 
     let mut wav_paths: Vec<String> = Vec::new();
+    let mut audio_shortfalls = Vec::new();
     // Clear the stuck yt-dlp 100% progress bar before long ffmpeg work.
     if let Some((sink, jid)) = maybe_log.as_ref() {
         sink.emit(JobEvent::QueueJobProgress(QueueJobProgressEvent {
@@ -2043,6 +2093,17 @@ async fn normalize_prepared_media(
             .to_str()
             .ok_or("WAV path UTF-8")?
             .to_string();
+        let stated_ms = tools
+            .source_duration_ms(ffmpeg, ffmpeg_override_ref, input_media, cancel)
+            .await;
+        let sound_ms = crate::transcribe::pcm_payload_bytes(&normalized)
+            .ok()
+            .map(|bytes| bytes * 1_000 / crate::transcribe::PCM_BYTES_PER_SEC);
+        audio_shortfalls.push(
+            stated_ms
+                .zip(sound_ms)
+                .and_then(|(stated, sound)| AudioShortfall::of(stated, sound)),
+        );
         wav_paths.push(wav_path);
     }
 
@@ -2060,6 +2121,7 @@ async fn normalize_prepared_media(
 
     Ok(PrepareAudioResult {
         wav_paths,
+        audio_shortfalls,
         summary,
         source_media_files: input_files,
         source_media_files_are_audio,
@@ -2285,6 +2347,90 @@ mod tests {
             .filter(|path| path.file_name().unwrap().to_string_lossy().starts_with("v2t-work-"))
             .collect();
         assert!(work_dirs.is_empty(), "work directories remain: {work_dirs:?}");
+    }
+
+    /// The header says `header_ms`; ffmpeg gets `sound_secs` of sound.
+    struct TruncatedSource {
+        header_ms: u64,
+        sound_secs: u64,
+    }
+
+    #[async_trait::async_trait]
+    impl NormalizationTools for TruncatedSource {
+        async fn has_audio(
+            &self,
+            _: &Path,
+            _: Option<&str>,
+            _: &Path,
+            _: &CancellationToken,
+        ) -> Result<bool, String> {
+            Ok(true)
+        }
+
+        async fn source_duration_ms(
+            &self,
+            _: &Path,
+            _: Option<&str>,
+            _: &Path,
+            _: &CancellationToken,
+        ) -> Option<u64> {
+            Some(self.header_ms)
+        }
+
+        async fn normalize(
+            &self,
+            ffmpeg: &Path,
+            args: &[String],
+            cancel: &CancellationToken,
+        ) -> Result<std::process::Output, String> {
+            let out = SuccessfulNormalization.normalize(ffmpeg, args, cancel).await?;
+            let bytes = 44 + self.sound_secs * crate::transcribe::PCM_BYTES_PER_SEC;
+            fs::write(args.last().unwrap(), vec![0u8; bytes as usize]).unwrap();
+            Ok(out)
+        }
+    }
+
+    #[tokio::test]
+    async fn card221_preparation_tells_how_much_sound_is_missing() {
+        let shortfall_of = |header_ms, sound_secs| async move {
+            let root = tempfile::tempdir().unwrap();
+            let source = root.path().join("input.mp3");
+            let ffmpeg = root.path().join("fake-tool");
+            fs::write(&source, b"input").unwrap();
+            fs::write(&ffmpeg, b"unused").unwrap();
+            prepare_media_audio_impl(
+                None,
+                source.to_string_lossy().into_owned(),
+                "file".into(),
+                Some(ffmpeg.to_string_lossy().into_owned()),
+                None,
+                None,
+                None,
+                CONFIG,
+                &CancellationToken::new(),
+                false,
+                None,
+                None,
+                None,
+                None,
+                root.path(),
+                &TruncatedSource {
+                    header_ms,
+                    sound_secs,
+                },
+            )
+            .await
+            .unwrap()
+            .audio_shortfalls
+        };
+        let lost = shortfall_of(2_373_000, 82).await;
+        assert_eq!(lost.len(), 1);
+        let lost = lost[0].expect("a shortfall");
+        assert_eq!(lost.expected_ms, 2_373_000);
+        assert!((81_900..=82_000).contains(&lost.actual_ms), "{}", lost.actual_ms);
+        // Under 30 seconds, and over 30 seconds but under two percent.
+        assert_eq!(shortfall_of(100_000, 80).await, vec![None]);
+        assert_eq!(shortfall_of(3_600_000, 3_560).await, vec![None]);
     }
 
     struct SuccessfulNormalization;

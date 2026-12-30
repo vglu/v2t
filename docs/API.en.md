@@ -171,7 +171,7 @@ REST jobs stand in the list of records of the window, marked "API", also those s
 
 `displayLabel` is the field of the request, or `source` when it was not given; jobs of an earlier version lack it.
 
-Fields with no value are **left out**: `progress`, `transcriptPath`, `error`, `files`, `batchId`, `callback` (only its `url`, never the secret), `reasons` (settings the job does not follow as asked).
+Fields with no value are **left out**: `progress`, `transcriptPath`, `error`, `files`, `batchId`, `callback` (only its `url`, never the secret), `reasons` (settings the job does not follow as asked; also `{"field":"audio","requested":2373,"effective":82,"reasonCode":"audioShorterThanHeader"}`: the file holds less sound than its header states, by more than 2% and 30 s, usually an incomplete download. Both values are seconds; the job transcribes what there is).
 
 `files` lists what was written so far: `[{"kind":"text","path":"..."}]`, with `kind` one of `text`, `subtitles`, `info`, `audio`, `video`, `brief`.
 
