@@ -474,6 +474,7 @@ v2t-whisper-g0-loop-0-a1.wav -ss 295.400 -t 160.000
 [whisper] Collapsed 1 ASR loop(s) (~0.7 min marked lost)
 [whisper] ASR loop recovery: 1 span(s) — re-decoding ±60s clips…
 [whisper] Span 1 retry 1/2: 00:05:55–00:06:35 (±margin)
+[whisper] Replaced 00:05:55–00:06:35 (the retry repairs a sure loop). Was: thank you for watching [lost 00:05:55–00:06:35 — ASR loop collapsed] | Now: lead in words recovered first half recovered second half
 "##,
     );
 }
@@ -591,11 +592,13 @@ v2t-whisper-g0-loop-1-a2.wav -ss 500.000 -t 152.000
 [whisper] Collapsed 1 ASR loop(s) (~0.5 min marked lost)
 [whisper] ASR loop recovery: 2 span(s) — re-decoding ±60s clips…
 [whisper] Span 1 retry 1/2: 00:04:25–00:05:03 (±margin)
+[whisper] Replaced 00:04:25–00:05:03 (the retry repairs a sure loop). Was: see you next time see you next time [lost 00:04:25–00:04:57 — ASR loop collapsed] [lost 00:04:27–00:05:03 — ASR loop collapsed] | Now: we said goodbye and left the room
 [whisper] Span 2 retry 1/2: 00:09:20–00:09:52 (±margin)
 [whisper] ASR loop detected — retrying chunk with temperature + VAD…
 [whisper] ASR retry produced no readable result; keeping the first result
 [whisper] Collapsed 1 ASR loop(s) (~0.5 min marked lost)
 [whisper] Span 2 retry 2/2: 00:09:20–00:09:52 (±margin)
+[whisper] Replaced 00:09:20–00:09:52 (the retry repairs a sure loop). Was: okay let us go [lost 00:09:20–00:09:52 — ASR loop collapsed] | Now: we wrapped it up
 "##,
     );
 }
@@ -666,8 +669,10 @@ v2t-whisper-g0-loop-1-a2.wav -ss 436.500 -t 63.500
 [whisper] Collapsed 1 ASR loop(s) (~0.7 min marked lost)
 [whisper] ASR loop recovery: 2 span(s) — re-decoding ±60s clips…
 [whisper] Span 1 retry 1/2: 00:04:30–00:05:00 (±margin)
+[whisper] Replaced 00:04:30–00:05:00 (the retry repairs a sure loop). Was: music playing [lost 00:04:30–00:05:00 — ASR loop collapsed] | Now: the music fades out
 [whisper] Span 2 retry 1/2: 00:08:16–00:08:20 (±margin)
 [whisper] Span 2 retry 2/2: 00:08:16–00:08:20 (±margin)
+[whisper] Replaced 00:08:16–00:08:20 (sure loop not repaired). Was: subscribe to the channel [lost 00:08:16–00:08:20 — ASR loop collapsed] | Now: [unrecoverable 00:08:16–00:08:20 — ASR loop persisted after retry]
 "##,
     );
 }
@@ -736,6 +741,7 @@ v2t-whisper-g0-loop-0-a1.wav -ss 0.000 -t 150.000
 [whisper] ASR loop detected — retrying chunk with temperature + VAD…
 [whisper] ASR retry produced no readable result; keeping the first result
 [whisper] Collapsed 1 ASR loop(s) (~0.1 min marked lost)
+[whisper] Replaced 00:01:00–00:01:30 (the retry repairs a sure loop). Was: uh huh [lost 00:01:00–00:01:30 — ASR loop collapsed] | Now: real answer one yes [lost 00:01:10–00:01:18 — ASR loop collapsed] real answer two
 "##,
     );
 }
@@ -765,7 +771,10 @@ WEBVTT
 00:00:15.000 --> 00:00:19.000
 hello everyone
 
-00:02:00.250 --> 00:02:32.250
+00:02:00.250 --> 00:02:04.250
+thanks for listening
+
+00:02:04.250 --> 00:02:32.250
 [unrecoverable 00:02:00–00:02:32 — ASR loop persisted after retry]
 
 00:03:20.000 --> 00:03:24.000
@@ -776,7 +785,7 @@ second chunk speech
 === txt ===
 [00:00:00] hello everyone
 
-[00:01:30] [unrecoverable 00:02:00–00:02:32 — ASR loop persisted after retry]
+[00:01:30] thanks for listening [unrecoverable 00:02:00–00:02:32 — ASR loop persisted after retry]
 
 [00:03:00] moving on
 
@@ -784,9 +793,9 @@ second chunk speech
 === asrLoopQuality ===
 {"loopSpansFound":1,"minutesRetried":2.533333333333333,"minutesUnrecoverable":0.5333333333333333,"minutesRecovered":0.0}
 === asrCueQuality ===
-{"cuesTotal":4,"cuesWithMetrics":3,"lowQualityCues":0,"compressionRatioMean":0.623,"logprobThreshold":-1.0,"compressionRatioThreshold":2.4,"noSpeechThreshold":0.6}
+{"cuesTotal":5,"cuesWithMetrics":4,"lowQualityCues":0,"compressionRatioMean":0.646,"logprobThreshold":-1.0,"compressionRatioThreshold":2.4,"noSpeechThreshold":0.6}
 === asrVad ===
-{"enabled":true,"modelFile":"ggml-silero-v5.1.2.bin","speechMinutes":0.2,"totalMinutes":8.333,"speechRatio":0.024}
+{"enabled":true,"modelFile":"ggml-silero-v5.1.2.bin","speechMinutes":0.267,"totalMinutes":8.333,"speechRatio":0.032}
 === clips (decoder calls: 1) ===
 v2t-whisper-g0-loop-0-a1.wav -ss 60.250 -t 152.000
 v2t-whisper-g0-loop-0-a2.wav -ss 60.250 -t 152.000
@@ -797,6 +806,7 @@ v2t-whisper-g0-loop-0-a2.wav -ss 60.250 -t 152.000
 [whisper] ASR loop recovery: 1 span(s) — re-decoding ±60s clips…
 [whisper] Span 1 retry 1/2: 00:02:00–00:02:32 (±margin)
 [whisper] Span 1 retry 2/2: 00:02:00–00:02:32 (±margin)
+[whisper] Replaced 00:02:00–00:02:32 (sure loop not repaired). Was: thanks for listening [lost 00:02:00–00:02:32 — ASR loop collapsed] | Now: thanks for listening [unrecoverable 00:02:00–00:02:32 — ASR loop persisted after retry]
 "##,
     );
 }
@@ -855,6 +865,7 @@ v2t-whisper-g0-loop-0-a1.wav -ss 0.000 -t 104.000
 [whisper] Collapsed 1 ASR loop(s) (~0.5 min marked lost)
 [whisper] ASR loop recovery: 1 span(s) — re-decoding ±60s clips…
 [whisper] Span 1 retry 1/2: 00:00:12–00:00:44 (±margin)
+[whisper] Replaced 00:00:12–00:00:44 (the retry repairs a sure loop). Was: loop phrase here [lost 00:00:12–00:00:44 — ASR loop collapsed] | Now: thank you thank you thank you thank you and then we started
 [whisper] Post-recovery collapse: 1 remaining loop(s) marked lost
 "##,
     );
@@ -933,6 +944,7 @@ v2t-whisper-g0-loop-0-a1.wav -ss 0.000 -t 104.000
 [whisper] Collapsed 1 ASR loop(s) (~0.5 min marked lost)
 [whisper] ASR loop recovery: 1 span(s) — re-decoding ±60s clips…
 [whisper] Span 1 retry 1/2: 00:00:12–00:00:44 (±margin)
+[whisper] Replaced 00:00:12–00:00:44 (the retry repairs a sure loop). Was: loop phrase here [lost 00:00:12–00:00:44 — ASR loop collapsed] | Now: one two three one two three one two three one two three and then we started
 [whisper] Post-recovery collapse: 1 remaining loop(s) marked lost
 "##,
     );
@@ -996,6 +1008,7 @@ v2t-whisper-g0-loop-0-a1.wav -ss 0.000 -t 80.000
 [whisper] ASR loop recovery: 1 span(s) — re-decoding ±60s clips…
 [whisper] Span 1 retry 1/2: 00:00:10–00:00:20 (±margin)
 [whisper] Collapsed 1 ASR loop(s) (~0.0 min marked lost)
+[whisper] Replaced 00:00:10–00:00:20 (the retry repairs a sure loop). Was: [lost 00:00:10–00:00:20 — ASR loop collapsed] | Now: so [lost 00:00:11–00:00:13 — ASR loop collapsed] and more
 "##,
     );
 }
@@ -1053,6 +1066,7 @@ v2t-whisper-g0-loop-0-a1.wav -ss 0.000 -t 88.000
 [whisper] Collapsed 1 ASR loop(s) (~0.1 min marked lost)
 [whisper] ASR loop recovery: 1 span(s) — re-decoding ±60s clips…
 [whisper] Span 1 retry 1/2: 00:00:04–00:00:28 (±margin)
+[whisper] Replaced 00:00:04–00:00:28 (the retry repairs a sure loop). Was: go on go on go on go on [lost 00:00:12–00:00:20 — ASR loop collapsed] go on go on go on go on | Now: we kept going on and on
 "##,
     );
 }
@@ -1100,6 +1114,7 @@ v2t-whisper-g0-loop-0-a1.wav -ss 0.000 -t 84.000
 [whisper] Collapsed 2 ASR loop(s) (~0.4 min marked lost)
 [whisper] ASR loop recovery: 1 span(s) — re-decoding ±60s clips…
 [whisper] Span 1 retry 1/2: 00:00:02–00:00:24 (±margin)
+[whisper] Replaced 00:00:02–00:00:24 (the retry repairs a sure loop). Was: right right [lost 00:00:02–00:00:16 — ASR loop collapsed] [lost 00:00:16–00:00:24 — ASR loop collapsed] | Now: we agreed on everything
 "##,
     );
 }
@@ -1163,6 +1178,7 @@ v2t-whisper-g0-loop-0-a1.wav -ss 0.000 -t 104.000
 [whisper] Collapsed 1 ASR loop(s) (~0.4 min marked lost)
 [whisper] ASR loop recovery: 1 span(s) — re-decoding ±60s clips…
 [whisper] Span 1 retry 1/2: 00:00:20–00:00:44 (±margin)
+[whisper] Replaced 00:00:20–00:00:44 (the retry repairs a sure loop). Was: we will be right back [lost 00:00:20–00:00:44 — ASR loop collapsed] | Now: we are back with the news
 "##,
     );
 }

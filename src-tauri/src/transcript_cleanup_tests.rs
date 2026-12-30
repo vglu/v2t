@@ -53,6 +53,8 @@ fn seg(start_ms: u64, end_ms: u64, text: &str) -> TimedSegment {
 }
 
 /// Intro, eight identical cues at 1–9 s, conclusion; the recording is 10 s.
+const CLIP_REPLACED_NOTE: &str = "Replaced 00:00:01–00:00:09 (the retry repairs a sure loop). Was: loop phrase loop phrase loop phrase loop phrase loop phrase loop phrase loop phrase loop phrase | Now: recovered speech more speech clip echo [lost 00:00:06–00:00:09 — ASR loop collapsed]";
+
 fn looped() -> TimedTranscript {
     let mut segments = vec![seg(0, 1_000, "important introduction")];
     for i in 0..8 {
@@ -241,6 +243,7 @@ async fn clip_is_collapsed_whole_before_it_is_cut_to_its_target() {
             "ASR loop recovery: 1 span(s) — re-decoding ±60s clips…",
             "Span 1 retry 1/2: 00:00:01–00:00:09 (±margin)",
             "Collapsed 1 ASR loop(s) (~0.1 min marked lost)",
+            CLIP_REPLACED_NOTE,
         ]
     );
 }
@@ -553,6 +556,7 @@ async fn failed_attempt_moves_to_the_next() {
             "ASR loop recovery: 1 span(s) — re-decoding ±60s clips…",
             "Span 1 retry 1/2: 00:00:01–00:00:09 (±margin)",
             "Span 1 retry 2/2: 00:00:01–00:00:09 (±margin)",
+            "Replaced 00:00:01–00:00:09 (the retry repairs a sure loop). Was: loop phrase loop phrase loop phrase loop phrase loop phrase loop phrase loop phrase loop phrase | Now: recovered speech",
         ]
     );
 }
@@ -663,7 +667,9 @@ async fn a_sparse_cue_is_replaced_by_a_clip_with_more_text() {
         100_000,
         "король moves one square in any direction",
     )]);
-    let (texts, quality) = recover_cues(sparse_track(), vec![((0, 1), Answer::Give(clip))]).await;
+    let again = RangeDecode::Segments(vec![seg(60_000, 100_000, "король moves one square in any direction")]);
+    let script = vec![((0, 1), Answer::Give(clip)), ((0, 2), Answer::Give(again))];
+    let (texts, quality) = recover_cues(sparse_track(), script).await;
     assert_eq!(texts[1], "король moves one square in any direction");
     assert_eq!(texts.len(), 3);
     assert!(quality.minutes_recovered > 0.0);
@@ -728,7 +734,9 @@ async fn a_sparse_cue_next_to_a_sure_loop_is_not_lost() {
         seg(10_000, 22_000, "Ah."),
         seg(22_000, 30_000, "Who answers first?"),
     ]);
-    let (texts, _) = recover_cues(track, vec![((0, 1), Answer::Give(clip))]).await;
+    let again = RangeDecode::Segments(vec![seg(10_000, 22_000, "Er.")]);
+    let script = vec![((0, 1), Answer::Give(clip)), ((0, 2), Answer::Give(again))];
+    let (texts, _) = recover_cues(track, script).await;
     assert_eq!(
         texts,
         ["We start.", "Well.", "Attention, the main question!", "Who answers first?"]
@@ -758,8 +766,72 @@ async fn repeated_junk_gives_way_to_a_clip_with_more_text() {
     let mut track = vec![seg(0, 5_000, "intro words")];
     track.extend((0..5u64).map(|i| seg(100_000 + i * 25_000, 125_000 + i * 25_000, "DimaTorzok")));
     let clip = RangeDecode::Segments(vec![seg(60_000, 180_000, "the lecture about the chess king")]);
-    let (texts, _) = recover_cues(track, vec![((0, 1), Answer::Give(clip))]).await;
+    let again = RangeDecode::Segments(vec![seg(60_000, 180_000, "the lecture about the chess king")]);
+    let script = vec![((0, 1), Answer::Give(clip)), ((0, 2), Answer::Give(again))];
+    let (texts, _) = recover_cues(track, script).await;
     assert_eq!(texts, ["intro words", "the lecture about the chess king"]);
+}
+
+/// More letters do not decide: two decodes that disagree replace nothing.
+#[tokio::test]
+async fn a_suspect_cue_stays_when_the_two_retries_disagree() {
+    let one = RangeDecode::Segments(vec![seg(60_000, 100_000, "король moves one square in any direction")]);
+    let other = RangeDecode::Segments(vec![seg(60_000, 100_000, "thank you for watching this video")]);
+    let script = vec![((0, 1), Answer::Give(one)), ((0, 2), Answer::Give(other))];
+    let (texts, _) = recover_cues(sparse_track(), script).await;
+    assert_eq!(texts, ["intro words", "Король.....", "outro words"]);
+}
+
+/// Words are counted: a line sung twice does not become a line sung once.
+#[tokio::test]
+async fn a_chorus_sung_twice_does_not_become_one() {
+    let chorus = "We are together and the sun rises over the river";
+    let song = vec![
+        seg(0, 5_000, "intro words"),
+        seg(100_000, 116_000, chorus),
+        seg(116_000, 132_000, chorus),
+        seg(220_000, 225_000, "outro words"),
+    ];
+    let answer = || {
+        Answer::Give(RangeDecode::Segments(vec![
+            seg(60_000, 76_000, chorus),
+            seg(76_000, 92_000, "and then a brand new line appears"),
+        ]))
+    };
+    let (texts, _) = recover_cues(song, vec![((0, 1), answer()), ((0, 2), answer())]).await;
+    assert_eq!(texts.iter().filter(|t| *t == chorus).count(), 2, "{texts:?}");
+}
+
+/// A loop that cannot be repaired keeps the first copy of the phrase.
+#[tokio::test]
+async fn an_unrepaired_loop_keeps_the_first_copy() {
+    let (texts, _) = recover_cues(looped().segments, Vec::new()).await;
+    assert_eq!(texts[1], "loop phrase");
+    assert!(texts[2].starts_with("[unrecoverable 00:00:01–00:00:09"), "{texts:?}");
+    assert_eq!(texts.len(), 4);
+}
+
+/// The job log says what a repair took away, what it put there and why.
+#[tokio::test]
+async fn a_replacement_is_logged_with_the_old_and_the_new_text() {
+    let cancel = CancellationToken::new();
+    let answer = || Answer::Give(RangeDecode::Segments(vec![seg(60_000, 100_000, "король moves one square")]));
+    let mut decoder =
+        FakeRangeDecoder::new(&cancel, vec![((0, 1), answer()), ((0, 2), answer())]);
+    let mut notes = Vec::new();
+    recover_lost_spans(
+        speech_cues(sparse_track()),
+        600_000,
+        &cancel,
+        &mut decoder,
+        &mut |note| notes.push(note.message()),
+    )
+    .await
+    .unwrap();
+    let line = notes.iter().find(|n| n.starts_with("Replaced ")).expect("a line");
+    assert!(line.contains("Король....."), "{line}");
+    assert!(line.contains("король moves one square"), "{line}");
+    assert!(line.contains("both retries agree"), "{line}");
 }
 
 #[tokio::test]
