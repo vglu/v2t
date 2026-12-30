@@ -661,10 +661,10 @@ async fn a_sparse_cue_is_replaced_by_a_clip_with_more_text() {
     let clip = RangeDecode::Segments(vec![seg(
         60_000,
         100_000,
-        "the king moves one square in any direction",
+        "король moves one square in any direction",
     )]);
     let (texts, quality) = recover_cues(sparse_track(), vec![((0, 1), Answer::Give(clip))]).await;
-    assert_eq!(texts[1], "the king moves one square in any direction");
+    assert_eq!(texts[1], "король moves one square in any direction");
     assert_eq!(texts.len(), 3);
     assert!(quality.minutes_recovered > 0.0);
 }
@@ -678,17 +678,88 @@ async fn an_unrecovered_sparse_cue_stays_as_decoded() {
     assert!(quality.minutes_unrecoverable > 0.0);
 }
 
+/// Repeats in a merely suspect span may be real: a chorus sung twice, short
+/// answers with pauses. Without a better clip the text stays as decoded.
 #[tokio::test]
-async fn unrecovered_short_repeats_keep_one_copy_and_say_what_was_lost() {
-    let mut track = vec![seg(0, 5_000, "intro words")];
-    for i in 0..5 {
-        let from = 100_000 + i * 25_000;
-        track.push(seg(from, from + 25_000, "DimaTorzok"));
+async fn suspect_repeats_stay_as_decoded_when_no_clip_is_better() {
+    let chorus = "We are together and the sun rises over the river";
+    let song = vec![
+        seg(0, 5_000, "intro words"),
+        seg(100_000, 116_000, chorus),
+        seg(116_000, 132_000, chorus),
+        seg(220_000, 225_000, "outro words"),
+    ];
+    let confirmed = RangeDecode::Segments(vec![
+        seg(60_000, 76_000, chorus),
+        seg(76_000, 92_000, chorus),
+    ]);
+    for script in [Vec::new(), vec![((0, 2), Answer::Give(confirmed))]] {
+        let (texts, _) = recover_cues(song.clone(), script).await;
+        assert_eq!(texts, ["intro words", chorus, chorus, "outro words"]);
     }
-    let (texts, _) = recover_cues(track, Vec::new()).await;
-    assert_eq!(texts.len(), 3, "{texts:?}");
-    assert_eq!(texts[1], "DimaTorzok");
-    assert!(texts[2].starts_with("[unrecoverable 00:01:40–00:03:45"), "{texts:?}");
+}
+
+/// A clip that says more but not what was there does not take the words away.
+#[tokio::test]
+async fn a_suspect_cue_whose_words_disappear_is_kept() {
+    let track = vec![
+        seg(0, 8_000, "Listen to the task carefully."),
+        seg(8_000, 20_000, "Children, attention."),
+        seg(20_000, 28_000, "Write the answer down."),
+    ];
+    let clip = RangeDecode::Segments(vec![
+        seg(0, 8_000, "Listen to the task carefully."),
+        seg(8_000, 20_000, "To be continued in the next broadcast of ours."),
+        seg(20_000, 28_000, "Write the answer down."),
+    ]);
+    let (texts, _) = recover_cues(track.clone(), vec![((0, 1), Answer::Give(clip))]).await;
+    assert_eq!(texts, track.iter().map(|c| c.text.clone()).collect::<Vec<_>>());
+}
+
+#[tokio::test]
+async fn a_sparse_cue_next_to_a_sure_loop_is_not_lost() {
+    let mut track = vec![seg(0, 2_000, "We start.")];
+    track.extend((0..8u64).map(|i| seg((2 + i) * 1_000, (3 + i) * 1_000, "Wind.")));
+    track.push(seg(10_000, 22_000, "Attention, the main question!"));
+    track.push(seg(22_000, 30_000, "Who answers first?"));
+    let clip = RangeDecode::Segments(vec![
+        seg(0, 2_000, "We start."),
+        seg(2_000, 10_000, "Well."),
+        seg(10_000, 22_000, "Ah."),
+        seg(22_000, 30_000, "Who answers first?"),
+    ]);
+    let (texts, _) = recover_cues(track, vec![((0, 1), Answer::Give(clip))]).await;
+    assert_eq!(
+        texts,
+        ["We start.", "Well.", "Attention, the main question!", "Who answers first?"]
+    );
+}
+
+/// A clip cue that belongs to the margin is not brought into the span.
+#[tokio::test]
+async fn a_margin_cue_of_the_clip_does_not_duplicate_the_neighbour() {
+    let track = vec![
+        seg(0, 8_000, "Today we talk about fractions."),
+        seg(8_000, 22_000, "Music."),
+        seg(22_000, 30_000, "So the lesson begins."),
+    ];
+    let clip = RangeDecode::Segments(vec![
+        seg(0, 8_500, "Today we talk about fractions."),
+        seg(8_500, 22_000, "Music."),
+        seg(22_000, 30_000, "So the lesson begins."),
+    ]);
+    let (texts, _) = recover_cues(track.clone(), vec![((0, 1), Answer::Give(clip))]).await;
+    assert_eq!(texts, track.iter().map(|c| c.text.clone()).collect::<Vec<_>>());
+}
+
+/// What a loop repeats is not a previous word to protect.
+#[tokio::test]
+async fn repeated_junk_gives_way_to_a_clip_with_more_text() {
+    let mut track = vec![seg(0, 5_000, "intro words")];
+    track.extend((0..5u64).map(|i| seg(100_000 + i * 25_000, 125_000 + i * 25_000, "DimaTorzok")));
+    let clip = RangeDecode::Segments(vec![seg(60_000, 180_000, "the lecture about the chess king")]);
+    let (texts, _) = recover_cues(track, vec![((0, 1), Answer::Give(clip))]).await;
+    assert_eq!(texts, ["intro words", "the lecture about the chess king"]);
 }
 
 #[tokio::test]

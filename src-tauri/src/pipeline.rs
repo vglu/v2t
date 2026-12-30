@@ -1981,6 +1981,11 @@ impl NormalizationTools for SystemNormalizationTools {
 /// The length the input states, from ffmpeg's own report of it
 /// (`Duration: 00:39:33.00, ...`); `None` when it states none.
 fn stated_duration_ms(ffmpeg_stderr: &str) -> Option<u64> {
+    // A guess from the bitrate of the first frames (VBR without a Xing header)
+    // says nothing about the sound the file should hold.
+    if ffmpeg_stderr.contains("Estimating duration from bitrate") {
+        return None;
+    }
     let clock = ffmpeg_stderr
         .lines()
         .find_map(|line| line.trim_start().strip_prefix("Duration: "))?
@@ -2321,6 +2326,7 @@ mod tests {
     struct TruncatedSource {
         header_ms: u64,
         sound_secs: u64,
+        estimated: bool,
     }
 
     #[async_trait::async_trait]
@@ -2350,6 +2356,14 @@ mod tests {
                 secs % 60
             )
             .into_bytes();
+            if self.estimated {
+                out.stderr.splice(
+                    0..0,
+                    b"[mp3 @ 0] Estimating duration from bitrate, this may be inaccurate\n"
+                        .iter()
+                        .copied(),
+                );
+            }
             let bytes = 44 + self.sound_secs * crate::transcribe::PCM_BYTES_PER_SEC;
             fs::write(args.last().unwrap(), vec![0u8; bytes as usize]).unwrap();
             Ok(out)
@@ -2358,7 +2372,7 @@ mod tests {
 
     #[tokio::test]
     async fn card221_preparation_tells_how_much_sound_is_missing() {
-        let shortfall_of = |header_ms, sound_secs| async move {
+        let shortfall_of = |header_ms, sound_secs, estimated| async move {
             let root = tempfile::tempdir().unwrap();
             let source = root.path().join("input.mp3");
             let ffmpeg = root.path().join("fake-tool");
@@ -2383,20 +2397,24 @@ mod tests {
                 &TruncatedSource {
                     header_ms,
                     sound_secs,
+                    estimated,
                 },
             )
             .await
             .unwrap()
             .audio_shortfalls
         };
-        let lost = shortfall_of(2_373_000, 82).await;
+        let lost = shortfall_of(2_373_000, 82, false).await;
         assert_eq!(lost.len(), 1);
         let lost = lost[0].expect("a shortfall");
         assert_eq!(lost.expected_ms, 2_373_000);
         assert!((81_900..=82_000).contains(&lost.actual_ms), "{}", lost.actual_ms);
         // Under 30 seconds, and over 30 seconds but under two percent.
-        assert_eq!(shortfall_of(100_000, 80).await, vec![None]);
-        assert_eq!(shortfall_of(3_600_000, 3_560).await, vec![None]);
+        assert_eq!(shortfall_of(100_000, 80, false).await, vec![None]);
+        assert_eq!(shortfall_of(3_600_000, 3_560, false).await, vec![None]);
+        // A VBR file without a Xing header: ffmpeg guesses the length from the
+        // bitrate of its first frames, so nothing can be said about it.
+        assert_eq!(shortfall_of(1_608_000, 600, true).await, vec![None]);
     }
 
     struct SuccessfulNormalization;

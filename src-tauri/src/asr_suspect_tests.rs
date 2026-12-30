@@ -55,6 +55,16 @@ fn a_short_thin_stretch_and_ordinary_dialogue_are_not_suspect() {
     assert!(spans(dialogue).is_empty());
 }
 
+/// A hyphenated line is one sung word, not the same word eight times.
+#[test]
+fn a_hyphenated_line_is_not_a_loop() {
+    let text = "Ля-ля-ля-ля-ля-ля-ля-ля.";
+    let track = TimedTranscript::from_segments(vec![cue(0, 8, text)]);
+    let (out, stats) = super::collapse_hallucination_loops(track);
+    assert!(!stats.had_loops(), "{:?}", out.segments);
+    assert_eq!(out.segments.len(), 1);
+}
+
 #[test]
 fn five_dimatorzok_cues_are_found() {
     let cues = (0..5).map(|i| cue(i * 28, (i + 1) * 28, "DimaTorzok")).collect();

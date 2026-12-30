@@ -1225,7 +1225,9 @@ const SHORT_RUN_MIN_MS: u64 = 30_000;
 /// of punctuation only keeps it, so that a run of "..." is still a run.
 fn loop_text(norm: &str) -> String {
     let words = norm
-        .split(|c: char| !c.is_alphanumeric())
+        // A hyphen joins: "la-la-la" is one sung word, not three.
+        .split(|c: char| !c.is_alphanumeric() && c != '-')
+        .map(|w| w.trim_matches('-'))
         .filter(|w| !w.is_empty())
         .collect::<Vec<_>>()
         .join(" ");
