@@ -35,7 +35,6 @@ use crate::progress::{
 };
 use crate::settings::{AppSettings, BriefFailPolicy, TranscriptionMode};
 use crate::subs;
-#[cfg(test)]
 use crate::timed_transcript::{AsrProvenance, AudioShortfall};
 use crate::timed_transcript::{
     sha256_file_hex, transcript_content_hash, write_transcript_pair, TimedTranscript,
