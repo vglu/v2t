@@ -7,11 +7,19 @@
 ### Added
 
 - **REST jobs are seen in the window.** Single jobs and batches stand in the list of records, marked "API", with their stage and progress; the line above the list counts those in work, waiting and done. A finished one opens like any record; a job can be stopped or removed from the list. Jobs submitted before the window opened are shown too.
+- **A warning about missing sound.** When a file holds less sound than its header states (more than 2% and 30 seconds short, usually an incomplete download), the record, the `.info.json` (`asrProvenance.audioShortfall`) and the REST job (`reasons`, `audioShorterThanHeader`) say so.
 - `GET /v1/jobs` lists the jobs ([API](docs/API.md)). A job record now carries `displayLabel`.
 
 ### Changed
 
 - A REST job cancelled while it waits for its turn becomes `cancelled` at once, not when a slot frees up.
+- Speech recognition on this computer no longer takes the text before as the hint for what follows (`whisper-cli -mc 0`). Saved intermediate pieces of an unfinished job are recognised anew.
+
+### Fixed
+
+- **Minutes of speech replaced by one repeated word.** The cause is removed (see above). Spans that still look wrong (a cue of 10 seconds or more with almost no text; 2 to 7 equal cues over half a minute or more) are decoded once more; without a better answer the text is not thrown away.
+- The second attempt at a lost span runs without the voice detector, so it is not the first one again.
+- A REST record without phrase times no longer advises "Make again", a button it does not have.
 
 ## [3.0.2] - 2026-12-28
 
