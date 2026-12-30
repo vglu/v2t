@@ -652,7 +652,7 @@ fn sparse_track() -> Vec<TimedSegment> {
     vec![
         seg(0, 5_000, "intro words"),
         seg(100_000, 190_000, "Король....."),
-        seg(200_000, 205_000, "outro words"),
+        seg(220_000, 225_000, "outro words"),
     ]
 }
 
@@ -689,6 +689,20 @@ async fn unrecovered_short_repeats_keep_one_copy_and_say_what_was_lost() {
     assert_eq!(texts.len(), 3, "{texts:?}");
     assert_eq!(texts[1], "DimaTorzok");
     assert!(texts[2].starts_with("[unrecoverable 00:01:40–00:03:45"), "{texts:?}");
+}
+
+#[tokio::test]
+async fn a_failed_loop_does_not_take_the_thin_cues_after_it() {
+    let mut track = looped().segments;
+    for (i, text) in ["thin one", "thin two", "thin three"].iter().enumerate() {
+        let from = 10_000 + i as u64 * 9_000;
+        track.push(seg(from, from + 9_000, text));
+    }
+    let (texts, _) = recover_cues(track, Vec::new()).await;
+    assert!(texts.iter().any(|t| t.starts_with("[unrecoverable ")), "{texts:?}");
+    for kept in ["thin one", "thin two", "thin three"] {
+        assert!(texts.iter().any(|t| t == kept), "{texts:?}");
+    }
 }
 
 #[tokio::test]

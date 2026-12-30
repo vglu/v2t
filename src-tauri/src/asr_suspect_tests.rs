@@ -31,6 +31,30 @@ fn a_short_or_full_cue_is_not_suspect() {
     assert!(spans(vec![cue(0, 10, "Ровно двадцать букв тут")]).is_empty());
 }
 
+/// What a loop leaves behind: the windows after it give short cues with a word
+/// or two each, none of them long enough or repeated enough to be seen alone.
+#[test]
+fn a_stretch_of_thin_cues_is_found() {
+    let cues = vec![
+        cue(0, 8, "Обычная речь идёт здесь без всяких потерь и пауз вовсе."),
+        cue(10, 18, "На"),
+        cue(18, 27, "6."),
+        cue(27, 33, "На"),
+        cue(34, 42, "Ура."),
+        cue(43, 50, "Снова обычная речь идёт здесь без всяких потерь совсем."),
+    ];
+    assert_eq!(spans(cues), vec![(10, 42)]);
+}
+
+#[test]
+fn a_short_thin_stretch_and_ordinary_dialogue_are_not_suspect() {
+    assert!(spans(vec![cue(0, 8, "На"), cue(8, 16, "6.")]).is_empty());
+    let dialogue = (0..12)
+        .map(|i| cue(i * 3, i * 3 + 3, &format!("Да, ответ номер {i}.")))
+        .collect();
+    assert!(spans(dialogue).is_empty());
+}
+
 #[test]
 fn five_dimatorzok_cues_are_found() {
     let cues = (0..5).map(|i| cue(i * 28, (i + 1) * 28, "DimaTorzok")).collect();

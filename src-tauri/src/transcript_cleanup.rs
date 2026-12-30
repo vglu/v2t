@@ -1104,11 +1104,17 @@ async fn recover_lost_spans<D: RangeDecoder>(
             }
             None => {
                 quality.minutes_unrecoverable += span_min;
-                if suspect {
-                    cues = keep_suspect(cues, span);
-                    continue;
+                // Only what is surely lost is marked so; the suspect cues
+                // around it stay as decoded.
+                for lost in sure
+                    .iter()
+                    .filter(|s| s.from_ms < span.to_ms && s.to_ms > span.from_ms)
+                {
+                    let marker = vec![Cue::Lost(LostSpan::unrecoverable(*lost))];
+                    cues = replace_range(cues, lost.from_ms, lost.to_ms, marker);
                 }
-                vec![Cue::Lost(LostSpan::unrecoverable(span))]
+                cues = keep_suspect(cues, span);
+                continue;
             }
         };
         cues = replace_range(cues, span.from_ms, span.to_ms, replacement);

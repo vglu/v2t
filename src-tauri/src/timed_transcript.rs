@@ -1211,6 +1211,13 @@ pub(crate) fn compute_asr_vad_quality_in<C: LoopCue>(
 /// A cue at least this long with less text than [`SPARSE_CHARS_PER_SEC`] is suspect.
 const SPARSE_CUE_MIN_MS: u64 = 10_000;
 const SPARSE_CHARS_PER_SEC: u64 = 2;
+/// A loop passes its bad prompt on: the windows after it give a word or two per
+/// cue. Neighbouring cues under [`THIN_CUE_CHARS_PER_SEC`] that together cover
+/// this long, at under [`SPARSE_CHARS_PER_SEC`], are suspect.
+const THIN_STRETCH_MIN_MS: u64 = 20_000;
+const THIN_CUE_CHARS_PER_SEC: u64 = 4;
+/// A longer pause than this ends a stretch.
+const THIN_STRETCH_MAX_GAP_MS: u64 = 10_000;
 /// Fewer than eight identical cues are suspect when they cover this much time.
 const SHORT_RUN_MIN_MS: u64 = 30_000;
 
@@ -1275,7 +1282,48 @@ pub(crate) fn find_suspect_spans_in<C: LoopCue>(cues: &[C]) -> Vec<LoopSpan> {
             });
         }
     }
+    spans.extend(thin_stretches(cues));
     merge_overlapping_spans(spans)
+}
+
+fn thin_stretches<C: LoopCue>(cues: &[C]) -> Vec<LoopSpan> {
+    let thin = |cue: &C| {
+        let ms = cue.end_ms().saturating_sub(cue.start_ms());
+        speech_norm(cue)
+            .map(|norm| spoken_chars(&norm))
+            .filter(|chars| chars * 1_000 < THIN_CUE_CHARS_PER_SEC * ms)
+    };
+    let mut spans = Vec::new();
+    let mut i = 0;
+    while i < cues.len() {
+        let mut j = i;
+        let mut chars = 0;
+        // The time of the cues only: a pause between them is not thin speech.
+        let mut ms = 0;
+        while let Some(more) = cues
+            .get(j)
+            .filter(|cue| {
+                j == i
+                    || cue.start_ms().saturating_sub(cues[j - 1].end_ms())
+                        <= THIN_STRETCH_MAX_GAP_MS
+            })
+            .and_then(&thin)
+        {
+            chars += more;
+            ms += cues[j].end_ms().saturating_sub(cues[j].start_ms());
+            j += 1;
+        }
+        if j == i {
+            i += 1;
+            continue;
+        }
+        let (from_ms, to_ms) = (cues[i].start_ms(), cues[j - 1].end_ms());
+        if j - i > 1 && ms >= THIN_STRETCH_MIN_MS && chars * 1_000 < SPARSE_CHARS_PER_SEC * ms {
+            spans.push(LoopSpan { from_ms, to_ms });
+        }
+        i = j;
+    }
+    spans
 }
 
 /// `(first index, length)` of every run of identical speech cues.
