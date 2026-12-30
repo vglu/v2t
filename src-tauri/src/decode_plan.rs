@@ -205,9 +205,8 @@ impl DecodePlan {
                 // Legacy keys cannot distinguish a tinydiarize run from a plain one. Leave the old
                 // directories untouched and start a fresh, mode-specific checkpoint set.
                 // v5 (card 14): chunk checkpoints hold the raw decode, not a collapsed one.
-                // v6 (card 221): decoded without previous text (`-mc 0`).
                 provider_scope: format!(
-                    "{LOCAL_WHISPER_PROVIDER_SCOPE}:v6:{}:{}",
+                    "{LOCAL_WHISPER_PROVIDER_SCOPE}:v5:{}:{}",
                     if *tdrz { "tdrz" } else { "plain" },
                     match vad_model {
                         Some(path) => sha256_file_hex(path)?,
@@ -296,7 +295,12 @@ impl DecodePlan {
                 ("httpApi".to_string(), model.clone(), self.trimmed_language())
             }
         };
-        let selected: Vec<_> = runs.iter().filter(|run| run.selected).collect();
+        // The fields below describe the decode of the track. A clip of one span
+        // is decoded differently on purpose; it is listed in `decode_runs`.
+        let selected: Vec<_> = runs
+            .iter()
+            .filter(|run| run.selected && !run.isolated_clip)
+            .collect();
         let first = selected.first().copied();
         let temperature = first.and_then(|first| {
             selected

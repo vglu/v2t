@@ -525,10 +525,6 @@ pub(crate) fn build_whisper_args(
         "-of".into(),
         out_base.to_string_lossy().into_owned(),
         "-nt".into(),
-        // Card 221: no previous text as the next prompt; with it a looped
-        // window feeds itself and minutes of speech are lost.
-        "-mc".into(),
-        "0".into(),
         "-l".into(),
         launch.language.clone(),
     ];
@@ -570,6 +566,16 @@ pub(crate) fn build_whisper_args(
     args
 }
 
+/// Card 221, for retries only: with the previous text as the next prompt a
+/// looped window feeds itself. The first pass keeps it: without it healthy
+/// speech is lost.
+fn without_previous_text(args: &mut Vec<String>) {
+    if !args.iter().any(|a| a == "-mc") {
+        args.push("-mc".into());
+        args.push("0".into());
+    }
+}
+
 /// The arguments of one clip of a lost span. The first attempt decodes it as the
 /// track was decoded, the second without VAD; where there is no VAD to switch
 /// off, the second differs by its temperature.
@@ -580,6 +586,7 @@ pub(crate) fn build_clip_args(
     attempt: u32,
 ) -> Vec<String> {
     let mut args = build_whisper_args(wav_path, out_base, launch, attempt > 1);
+    without_previous_text(&mut args);
     if attempt > 1 && !(launch.export_webvtt && launch.vad_model.is_some()) {
         args.push("-tp".into());
         args.push("0.20".into());
@@ -922,6 +929,7 @@ pub(crate) fn build_retry_args(
     }
     retry_args.push("-tp".into());
     retry_args.push("0.20".into());
+    without_previous_text(&mut retry_args);
     retry_args
 }
 
@@ -2296,17 +2304,29 @@ mod tests {
         assert!(!dir.path().join("chunk-single.json").exists());
     }
 
-    /// Card 221: no run conditions on the text before it; the record says so.
+    /// Card 221: the first pass keeps the previous text (without it healthy
+    /// speech is lost); every retry goes without it, and the record says which.
     #[test]
-    fn card221_every_run_is_decoded_without_previous_text() {
+    fn card221_only_retries_are_decoded_without_previous_text() {
+        let without = |args: &[String]| {
+            let runs = DecodeRuns::new(Vec::new());
+            record_decode_run(&runs, args, false).unwrap();
+            let conditioned = runs.into_inner().unwrap()[0].condition_on_previous_text;
+            match args.iter().position(|a| a == "-mc") {
+                Some(at) => args[at + 1] == "0" && !conditioned,
+                None => !conditioned,
+            }
+        };
         for webvtt in [false, true] {
             let launch = planned_launch(Some("ru"), webvtt, false);
-            let args = build_whisper_args(Path::new("a.wav"), Path::new("out"), &launch, false);
-            let at = args.iter().position(|a| a == "-mc").expect("-mc");
-            assert_eq!(args[at + 1], "0");
-            let runs = DecodeRuns::new(Vec::new());
-            record_decode_run(&runs, &args, false).unwrap();
-            assert!(!runs.into_inner().unwrap()[0].condition_on_previous_text);
+            let (wav, out) = (Path::new("a.wav"), Path::new("out"));
+            let first = build_whisper_args(wav, out, &launch, false);
+            assert!(!first.iter().any(|a| a == "-mc"));
+            assert!(!without(&first));
+            assert!(without(&build_retry_args(&first, out, false, || None)));
+            for attempt in [1, 2] {
+                assert!(without(&build_clip_args(wav, out, &launch, attempt)));
+            }
         }
     }
 
@@ -2351,6 +2371,7 @@ mod tests {
         assert_eq!(runs[1].temperature, 0.2);
         assert_eq!(runs[1].vad_model.as_deref(), Some("vad.bin"));
         assert_eq!(runs[1].vad_min_speech_ms, Some(400));
+        assert!(runs[0].condition_on_previous_text);
         assert!(!runs[1].condition_on_previous_text);
         let clip_args = build_whisper_args(
             Path::new("audio.wav"),
@@ -2861,7 +2882,7 @@ mod tests {
             .collect();
         assert_eq!(
             rest,
-            ["-m", "model.bin", "-f", "a.wav", "-nt", "-l", "en", "-otxt", "-tp", "0.20"]
+            ["-m", "model.bin", "-f", "a.wav", "-nt", "-l", "en", "-otxt", "-tp", "0.20", "-mc", "0"]
         );
     }
 
