@@ -20,7 +20,9 @@ async function load(page: Page, state: MockState, size = { width: 800, height: 6
     });
   });
   await page.goto("/");
-  await expect(page.getByTestId("open-preferences-header")).toBeVisible();
+  // Narrow windows keep "Settings" in the closed sheet and show the sheet's button instead.
+  const ready = page.getByTestId("open-preferences-header").or(page.getByTestId("open-records"));
+  await expect(ready.filter({ visible: true }).first()).toBeVisible();
 }
 
 /** Tab (no mouse) until the focus is on what `selector` names; the stops passed on the way are returned. */

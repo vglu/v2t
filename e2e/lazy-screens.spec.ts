@@ -1,4 +1,6 @@
 import { expect, test } from "@playwright/test";
+import { baseSettings, screens } from "../ui-shots/screens";
+import { installTauriMock } from "../ui-shots/tauriMock";
 
 /** Card 128: settings, help and other languages load from their own chunks. */
 
@@ -37,6 +39,8 @@ test("help opens as a dialog with the focus on Close, and gives it back", async 
 });
 
 test("switching the language loads its catalog, help included", async ({ page }) => {
+  // The language is a stored setting: without a settings store it cannot be changed.
+  await installTauriMock(page, screens.home.state(baseSettings({ uiLanguage: "en" })));
   await page.goto("/");
   await page.getByTestId("open-preferences-header").click();
   await page.locator('[data-setting="uiLanguage"] select').selectOption("ru");
