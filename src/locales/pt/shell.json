@@ -79,6 +79,7 @@
   },
   "api": {
     "mark": "API",
+    "failed_hint": "Envie a tarefa de novo pela API.",
     "mark_title": "Enviado pela API",
     "queue": "Em andamento: {{running}} · na espera: {{waiting}} · prontos: {{done}}"
   },
@@ -432,6 +433,7 @@
       "button": "Excluir gravação…",
       "title": "Excluir esta gravação?",
       "body": "A gravação sai da lista. Os arquivos da pasta de resultados permanecem.",
+      "stops": "O trabalho em andamento será interrompido.",
       "export_first": "Exportar o texto primeiro",
       "exporting": "Salvando o texto…",
       "exported": "Salvo: {{name}}",

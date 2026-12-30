@@ -79,6 +79,7 @@
   },
   "api": {
     "mark": "API",
+    "failed_hint": "Senden Sie den Auftrag erneut über die API.",
     "mark_title": "Über die API gesendet",
     "queue": "In Arbeit: {{running}} · wartend: {{waiting}} · fertig: {{done}}"
   },
@@ -432,6 +433,7 @@
       "button": "Aufnahme löschen…",
       "title": "Diese Aufnahme löschen?",
       "body": "Die Aufnahme verschwindet aus der Liste. Die Dateien im Ergebnisordner bleiben erhalten.",
+      "stops": "Die laufende Arbeit wird angehalten.",
       "export_first": "Zuerst Text exportieren",
       "exporting": "Text wird gespeichert …",
       "exported": "Gespeichert: {{name}}",

@@ -194,4 +194,40 @@ describe("REST jobs in the list of records", () => {
     await click(screen.getByTestId("job-stop"));
     expect(calls("cancel_queue_job")).toHaveLength(190);
   });
+
+  it("says that deleting a running job cancels it, on its screen and in the list", async () => {
+    listed = [job("a", { status: "running" })];
+    await open();
+    openRecord("a");
+    await settle();
+    await click(screen.getByRole("button", { name: "Delete record…" }));
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveTextContent("The work in progress will be stopped.");
+    await click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+    await click(within(rows()[0]).getByRole("button", { name: "Actions for this record" }));
+    await click(screen.getByRole("button", { name: "Delete…" }));
+    expect(screen.getByRole("dialog")).toHaveTextContent("The work in progress will be stopped.");
+    await click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" }));
+    expect(calls("cancel_queue_job")).toEqual([{ jobId: "a" }]);
+  });
+
+  it("says nothing of stopping for a finished job", async () => {
+    listed = [job("a", { status: "failed", error: "x" })];
+    await open();
+    openRecord("a");
+    await settle();
+    await click(screen.getByRole("button", { name: "Delete record…" }));
+    expect(screen.getByRole("dialog")).not.toHaveTextContent("will be stopped");
+  });
+
+  it("tells who can repeat a failed job, not to press a button that is not there", async () => {
+    listed = [job("bad", { status: "failed", error: "ffmpeg exploded" })];
+    await open();
+    openRecord("bad");
+    await settle();
+    const problem = screen.getByTestId("record-problem");
+    expect(problem).toHaveTextContent("Send the job again through the API.");
+    expect(problem).not.toHaveTextContent(/try once more|try again|press/i);
+  });
 });

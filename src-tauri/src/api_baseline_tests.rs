@@ -1218,11 +1218,10 @@ async fn a_job_cancelled_while_waiting_never_reaches_the_pipeline() {
         .post_empty(&format!("/v1/jobs/{waiting}/cancel"))
         .await;
     assert_eq!(reply.status, StatusCode::ACCEPTED);
-    // It gets its final status only when a slot comes free.
-    assert_eq!(api.status_of(&waiting), ApiJobStatus::Queued);
+    // Card 220: it gets its final status without waiting for a slot.
+    api.wait_status(&waiting, ApiJobStatus::Cancelled).await;
     first.cancel();
     second.cancel();
-    api.wait_status(&waiting, ApiJobStatus::Cancelled).await;
     assert!(api.runs().iter().all(|r| r.job_id != waiting));
     // Callback delivery is covered separately.
 }
@@ -2141,4 +2140,53 @@ async fn card220_a_cancelled_waiting_job_is_cancelled_at_once() {
         "cancelled"
     );
     assert!(api.runs().iter().all(|r| r.job_id != waiting), "it was run");
+}
+
+/// What `read_record_text`, `open_result_file` and the summary commands ask, after
+/// a REST job wrote its result outside the results folder.
+#[tokio::test]
+async fn card220_a_result_outside_the_results_folder_is_read_and_opened() {
+    use crate::result_access::Known;
+
+    let api = Api::new();
+    let results = api.dir.path().join("out");
+    let elsewhere = api.dir.path().join("elsewhere");
+    std::fs::create_dir_all(&results).unwrap();
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let txt = elsewhere.join("talk.txt");
+    std::fs::write(&txt, "hello").unwrap();
+    std::fs::write(elsewhere.join("private.txt"), "not a result").unwrap();
+    let brief = elsewhere.join("talk.brief.json");
+    crate::brief_result_tests::saved_as(&brief, crate::settings::BriefDocMode::Brief, 0);
+    api.script(
+        "a.mp3",
+        Script::Done {
+            transcript_path: txt.to_string_lossy().into_owned(),
+        },
+    );
+    let id = api
+        .submit(json!({ "source": "a.mp3", "options": { "outputDir": elsewhere } }))
+        .await;
+    api.wait_status(&id, ApiJobStatus::Done).await;
+
+    // The stored queue of the window holds nothing of an API job.
+    let known = Known::new(Vec::new(), &api.registry);
+    let results = results.to_str();
+    let (txt, brief) = (txt.to_str().unwrap(), brief.to_str().unwrap());
+
+    assert_eq!(known.text(&id, txt, results).as_deref(), Ok("hello"));
+    known.openable(txt, results).unwrap();
+    assert_eq!(known.brief_files(txt, results).expect("summary").data, brief);
+    known.brief(brief, results).unwrap();
+    known.brief_clipboard(brief, results, false).unwrap();
+    // `open_record_for_item` takes the row for the stored text of the job.
+    let row = known.row(&id).expect("row");
+    assert_eq!(row["transcriptPath"], txt);
+    assert_eq!(row["source"], "a.mp3");
+    assert_eq!(row["kind"], "file");
+
+    let other = elsewhere.join("private.txt");
+    let other = other.to_str().unwrap();
+    assert!(known.text(&id, other, results).is_err());
+    assert!(known.openable(other, results).is_err());
 }

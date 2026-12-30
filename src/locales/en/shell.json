@@ -79,6 +79,7 @@
   },
   "api": {
     "mark": "API",
+    "failed_hint": "Send the job again through the API.",
     "mark_title": "Submitted through the API",
     "queue": "In work: {{running}} · waiting: {{waiting}} · done: {{done}}"
   },
@@ -432,6 +433,7 @@
       "button": "Delete record…",
       "title": "Delete this record?",
       "body": "The record leaves the list. The files in the result folder stay.",
+      "stops": "The work in progress will be stopped.",
       "export_first": "Export text first",
       "exporting": "Saving the text…",
       "exported": "Saved: {{name}}",

@@ -95,6 +95,7 @@ mod record_playback;
 mod record_retention_commands;
 mod record_store;
 mod record_text;
+mod result_access;
 #[cfg(test)]
 mod rest_folders_tests;
 #[cfg(test)]
@@ -253,8 +254,7 @@ fn save_failed_links(
 #[tauri::command]
 fn open_result_file(app: tauri::AppHandle, path: String) -> Result<(), String> {
     let settings = settings::load(&app)?;
-    let records = record_transcripts(app);
-    let real = hardening::locate_openable_result(&path, settings.output_dir.as_deref(), &records)?;
+    let real = known(app).openable(&path, settings.output_dir.as_deref())?;
     tauri_plugin_opener::open_path(&real, None::<&str>).map_err(|e| e.to_string())
 }
 
@@ -804,8 +804,6 @@ fn get_api_server_info(
     build_api_server_info(&app, &supervisor)
 }
 
-/// Re-read settings.json and reconcile the API server with them (start, stop, or restart).
-/// Call this from the frontend after `save_settings`.
 /// Card 220: the REST jobs, including those submitted before the window opened.
 #[tauri::command]
 fn api_jobs_list(
@@ -814,6 +812,8 @@ fn api_jobs_list(
     supervisor.jobs().views()
 }
 
+/// Re-read settings.json and reconcile the API server with them (start, stop, or restart).
+/// Call this from the frontend after `save_settings`.
 #[tauri::command]
 fn api_server_apply(
     app: tauri::AppHandle,
@@ -879,23 +879,16 @@ async fn read_record_text(
     path: String,
 ) -> Result<String, String> {
     let settings = settings::load(&app)?;
-    let stored = stored_transcript(app, &item_id);
-    record_text::read(&path, settings.output_dir.as_deref(), stored.as_deref())
+    known(app).text(&item_id, &path, settings.output_dir.as_deref())
 }
 
-/// The transcript the stored row of `item_id` names. The row may not be saved
-/// yet, or the queue not readable: then only the results folder allows a file.
-fn stored_transcript(app: tauri::AppHandle, item_id: &str) -> Option<String> {
-    stored_row(app, item_id).and_then(|row| row["transcriptPath"].as_str().map(str::to_string))
-}
-
-fn stored_row(app: tauri::AppHandle, item_id: &str) -> Option<JsonValue> {
-    load_ui_queue_state(app).ok().and_then(|state| {
-        state
-            .items
-            .into_iter()
-            .find(|item| item["id"].as_str() == Some(item_id))
-    })
+/// The rows Rust knows of, for the commands that read or open a result. An
+/// unreadable queue only leaves the results folder to allow a file.
+fn known(app: tauri::AppHandle) -> result_access::Known {
+    let rows = load_ui_queue_state(app.clone())
+        .map(|state| state.items)
+        .unwrap_or_default();
+    result_access::Known::new(rows, app.state::<ApiServerSupervisor>().jobs())
 }
 
 /// Runs one reading of the record store off the async threads.
@@ -935,7 +928,7 @@ async fn open_record_for_item(
     let settings = settings::load(&app)?;
     // The probe of the source of a text made before 3.0.
     let ffprobe = deps::resolve_tool_path(settings.ffmpeg_path.as_deref(), "ffprobe");
-    let row = stored_row(app, &item_id);
+    let row = known(app).row(&item_id);
     let ask = record_import::Ask {
         item_id,
         track,
@@ -1341,22 +1334,7 @@ async fn read_brief_result(
     path: String,
 ) -> Result<brief_result::BriefResult, String> {
     let settings = settings::load(&app)?;
-    let records = record_transcripts(app);
-    brief_result::read(&path, settings.output_dir.as_deref(), &records)
-}
-
-/// The transcripts of the stored records. An unreadable queue only leaves the
-/// results folder to allow a file.
-fn record_transcripts(app: tauri::AppHandle) -> Vec<String> {
-    load_ui_queue_state(app)
-        .map(|state| {
-            state
-                .items
-                .iter()
-                .filter_map(|item| item["transcriptPath"].as_str().map(str::to_string))
-                .collect()
-        })
-        .unwrap_or_default()
+    known(app).brief(&path, settings.output_dir.as_deref())
 }
 
 /// A saved summary as plain text, for the clipboard; with `tasks`, its tasks only.
@@ -1367,13 +1345,7 @@ async fn brief_result_clipboard(
     tasks: Option<bool>,
 ) -> Result<String, String> {
     let settings = settings::load(&app)?;
-    let records = record_transcripts(app);
-    let text = if tasks == Some(true) {
-        brief_result::tasks_clipboard
-    } else {
-        brief_result::clipboard
-    };
-    text(&path, settings.output_dir.as_deref(), &records)
+    known(app).brief_clipboard(&path, settings.output_dir.as_deref(), tasks == Some(true))
 }
 
 /// Where the summary of a record is saved; `null` when it has none.
@@ -1383,12 +1355,7 @@ async fn find_brief_result(
     transcript_path: String,
 ) -> Result<Option<brief_result::BriefFiles>, String> {
     let settings = settings::load(&app)?;
-    let records = record_transcripts(app);
-    Ok(brief_result::find(
-        &transcript_path,
-        settings.output_dir.as_deref(),
-        &records,
-    ))
+    Ok(known(app).brief_files(&transcript_path, settings.output_dir.as_deref()))
 }
 
 /// Generate a fresh bearer token, persist it, and restart the server if running.

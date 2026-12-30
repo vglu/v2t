@@ -588,7 +588,7 @@ fn a_link_another_kind_of_file_and_a_bad_file_are_refused() {
 // ── Card 99: the window finds the summary of a record ───────────────────────
 
 /// A result file of a kind, last written `age` seconds ago.
-fn saved_as(path: &Path, kind: BriefDocMode, age: u64) {
+pub(crate) fn saved_as(path: &Path, kind: BriefDocMode, age: u64) {
     let result = BriefResult {
         version: 1,
         kind,

@@ -1,6 +1,7 @@
 import { type ComponentProps, useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { errorReason, isImageOrDocument } from "../../lib/addInput";
+import { isActiveApiItem } from "../../lib/apiJobs";
 import {
   classifyError,
   type Component,
@@ -563,7 +564,8 @@ export function RecordView({
             testId="record-problem"
             details={error}
             values={errorValues}
-            hint={fixSays?.hint}
+            // Card 220: the window has no "Retry" for a job of the API.
+            hint={api ? t("api.failed_hint") : fixSays?.hint}
             title={fixSays?.title}
             done={fixSays?.done}
             state={fix?.way.kind}
@@ -790,6 +792,7 @@ export function RecordView({
         <DeleteRecord
           key={item.id}
           record={stored}
+          stops={isActiveApiItem(item)}
           stamps={settings.copyWithTimestamps}
           {...labels}
           onRemove={onRemove}

@@ -79,6 +79,7 @@
   },
   "api": {
     "mark": "API",
+    "failed_hint": "Envíe la tarea de nuevo por la API.",
     "mark_title": "Enviado por la API",
     "queue": "En curso: {{running}} · en espera: {{waiting}} · listos: {{done}}"
   },
@@ -432,6 +433,7 @@
       "button": "Eliminar grabación…",
       "title": "¿Eliminar esta grabación?",
       "body": "La grabación sale de la lista. Los archivos de la carpeta de resultados se quedan.",
+      "stops": "El trabajo en curso se detendrá.",
       "export_first": "Exportar el texto primero",
       "exporting": "Guardando el texto…",
       "exported": "Guardado: {{name}}",

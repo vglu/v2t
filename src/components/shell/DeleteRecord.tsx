@@ -23,6 +23,8 @@ type Props = {
   lostLabel: string;
   /** Takes the record out of the list; it is told after the stored record went, if asked. */
   onRemove: () => void;
+  /** Card 220: work goes on for this record, and deleting it stops the work. */
+  stops?: boolean;
   /** Card 208: the feed's "⋯" menu asks the same dialog; then there is no button of its own. */
   asked?: { dismiss: () => void };
 };
@@ -33,7 +35,7 @@ type Said =
   | { kind: "not_exported" }
   | { kind: "export_failed" };
 
-export function DeleteRecord({ record, stamps, speakerLabel, lostLabel, onRemove, asked }: Props) {
+export function DeleteRecord({ record, stamps, speakerLabel, lostLabel, onRemove, stops, asked }: Props) {
   const { t } = useTranslation("shell");
   const [asking, setAsking] = useState(Boolean(asked));
   const [busy, setBusy] = useState(false);
@@ -103,6 +105,7 @@ export function DeleteRecord({ record, stamps, speakerLabel, lostLabel, onRemove
       {asking ? (
         <Dialog title={t("result.delete.title")} onClose={close} describedBy={bodyId}>
           <p id={bodyId}>{t("result.delete.body")}</p>
+          {stops ? <p>{t("result.delete.stops")}</p> : null}
           {record ? (
             <label className="delete-also">
               <input

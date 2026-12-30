@@ -79,6 +79,7 @@
   },
   "api": {
     "mark": "API",
+    "failed_hint": "Envoyez à nouveau la tâche via l’API.",
     "mark_title": "Envoyé via l’API",
     "queue": "En cours : {{running}} · en attente : {{waiting}} · terminés : {{done}}"
   },
@@ -432,6 +433,7 @@
       "button": "Supprimer l’enregistrement…",
       "title": "Supprimer cet enregistrement ?",
       "body": "L’enregistrement quitte la liste. Les fichiers du dossier de résultats restent.",
+      "stops": "Le travail en cours sera arrêté.",
       "export_first": "Exporter d’abord le texte",
       "exporting": "Enregistrement du texte…",
       "exported": "Enregistré : {{name}}",

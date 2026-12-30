@@ -162,11 +162,14 @@ REST jobs stand in the list of records of the window, marked "API", also those s
   "updatedAt": "2026-12-28T12:35:02Z",
   "source": "https://example.com/talk.mp3",
   "sourceKind": "url",
+  "displayLabel": "Monday call",
   "progress": { "phase": "transcribe", "message": "...", "subtaskPercent": 45 }
 }
 ```
 
 `status`: `queued`, `running`, `done`, `failed`, `cancelled`, `interrupted` (v2t stopped while the job was in work; submit it again). Jobs are kept across restarts.
+
+`displayLabel` is the field of the request, or `source` when it was not given; jobs of an earlier version lack it.
 
 Fields with no value are **left out**: `progress`, `transcriptPath`, `error`, `files`, `batchId`, `callback` (only its `url`, never the secret), `reasons` (settings the job does not follow as asked).
 

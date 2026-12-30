@@ -284,6 +284,7 @@
   "updatedAt": "2026-05-19T12:35:02Z",
   "source": "https://...",
   "sourceKind": "url",
+  "displayLabel": "Monday call",
   "progress": {
     "phase": "transcribe",
     "message": "Transcribing track 1/1 (splitting if file is large)…",
@@ -297,6 +298,7 @@
 ```
 
 `status` ∈ `queued | running | done | failed | cancelled | interrupted`.
+`displayLabel` — одноимённое поле запроса; если его не передали, то `source`. У задач, выполненных прежней версией, поля нет.
 `interrupted` — задача была в работе, когда v2t остановился; после перезапуска восстановлена из БД, но уже не выполняется (нужно поставить заново).
 
 #### Скачивание недостающего

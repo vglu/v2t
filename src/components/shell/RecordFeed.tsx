@@ -12,6 +12,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
+import { isActiveApiItem } from "../../lib/apiJobs";
 import { dayOf, groupFeed } from "../../lib/feedGroups";
 import { type FeedEntry, feedEntries, subtaskTally, type Tally, tally } from "../../lib/jobs";
 import { entryPhase, summaryStateOf } from "../../lib/entryPhase";
@@ -232,6 +233,7 @@ function RowDelete({
   return (
     <DeleteRecord
       record={found.doc}
+      stops={isActiveApiItem(item)}
       stamps={stamps}
       speakerLabel={t("transcript.speaker", { n: "{n}" })}
       lostLabel={t("transcript.lost", { from: "{from}", to: "{to}" })}

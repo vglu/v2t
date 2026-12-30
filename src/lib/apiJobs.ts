@@ -1,7 +1,7 @@
 /** Card 220: the jobs of the REST API, shown as records of the list. They belong
  * to Rust: the window never stores, starts or retries them. */
 import { useEffect, useMemo, useState } from "react";
-import type { JobProgressSnapshot, QueueItem, StageState } from "../types/queue";
+import { itemStatus, type JobProgressSnapshot, type QueueItem, type StageState } from "../types/queue";
 import { folderName } from "./jobs";
 import { shortLabel } from "./queueUtils";
 
@@ -72,6 +72,10 @@ function labelOf(view: ApiJobView): string {
   if (view.sourceKind === "url") return shortLabel(view.source);
   return folderName(view.source)?.replace(/\.[^.]+$/, "") || view.source;
 }
+
+/** A job of the API that is still going; deleting its record cancels it. */
+export const isActiveApiItem = (item: QueueItem) =>
+  item.api === true && ["running", "waiting"].includes(itemStatus(item));
 
 export function apiItem(view: ApiJobView): QueueItem {
   return {
