@@ -45,6 +45,7 @@ async fn card114_a_failed_accelerated_run_says_so_in_the_state_of_the_job() {
         &CancellationToken::new(),
         &sink,
         "job",
+        None,
         || Some(cpu.clone()),
         || repeated = true,
         WHISPER_TIMEOUT,
