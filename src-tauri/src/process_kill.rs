@@ -304,15 +304,23 @@ mod tests {
         std::thread::sleep(Duration::from_secs(10));
     }
 
-    /// The runners that read the pipes of their program while they can still kill its group.
+    /// The runners that can kill the group of their program while they read its pipes.
     #[derive(Clone, Copy, Debug, PartialEq)]
     enum Runner {
         Command,
         YtDlp,
         Separator,
+        Whisper,
     }
 
-    const RUNNERS: [Runner; 3] = [Runner::Command, Runner::YtDlp, Runner::Separator];
+    const RUNNERS: [Runner; 4] =
+        [Runner::Command, Runner::YtDlp, Runner::Separator, Runner::Whisper];
+
+    struct Silent;
+
+    impl crate::progress::ProgressSink for Silent {
+        fn emit(&self, _: crate::progress::JobEvent) {}
+    }
 
     /// Runs the shell `script`, with `dir` as `$1`; true when the runner ended as cancelled.
     async fn cancelled_run(
@@ -348,6 +356,14 @@ mod tests {
                     crate::speakers_local::run_background(cmd, dir, cancel, &|_| {}).await,
                     Err(crate::speakers::SeparationError::Cancelled)
                 )
+            }
+            Runner::Whisper => {
+                let sink: crate::progress::SinkHandle = std::sync::Arc::new(Silent);
+                crate::whisper_local::run_whisper_cli_with_progress(
+                    shell, &args, long, cancel, &sink, "row-1", None,
+                )
+                .await
+                .is_err_and(|e| e == JOB_CANCELLED_MSG)
             }
         }
     }

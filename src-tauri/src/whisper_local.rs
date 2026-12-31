@@ -336,7 +336,7 @@ fn apply_win_no_window(cmd: &mut TokioCommand) {
 
 /// Runs whisper-cli and shows `progress` of the track; `None` for a clip, whose
 /// decode is no part of the first pass over the track.
-async fn run_whisper_cli_with_progress(
+pub(crate) async fn run_whisper_cli_with_progress(
     cli: &Path,
     args: &[String],
     timeout: Duration,
