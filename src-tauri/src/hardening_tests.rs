@@ -8,12 +8,8 @@ use std::path::{Path, PathBuf};
 /// `<tmp>/out` is the results folder, `<tmp>/other` is not.
 fn disk() -> (tempfile::TempDir, PathBuf, PathBuf) {
     let tmp = tempfile::tempdir().unwrap();
-    // The real path: the temporary folder itself may be behind a link (macOS `/var`)
-    // or spelled by its short name (Windows), which these tests are not about.
-    let root = std::fs::canonicalize(tmp.path()).unwrap();
-    let root = crate::api_folders::plain_path(&root.to_string_lossy()).unwrap();
-    let out = root.join("out");
-    let other = root.join("other");
+    let out = tmp.path().join("out");
+    let other = tmp.path().join("other");
     std::fs::create_dir_all(&out).unwrap();
     std::fs::create_dir_all(&other).unwrap();
     (tmp, out, other)
@@ -89,6 +85,30 @@ fn open_result_refuses_a_link_that_leads_out_of_the_results_folder() {
     let through = door.join("secret.docx");
     assert!(through.is_file());
     assert!(locate_openable_result(text(&through), Some(text(&out)), &[]).is_err());
+}
+
+/// Known defect (card 223): the stored path is compared as written, the asked one with
+/// its links resolved. A results folder behind a junction or a link is hit once the
+/// file lies outside the current one. Refuses too much; nothing is let through.
+#[test]
+#[ignore = "known defect, card 223"]
+fn open_result_accepts_the_file_of_a_record_stored_through_a_link() {
+    let (_tmp, out, other) = disk();
+    put(&other, "of-record.txt");
+    let door = out.with_file_name("door");
+    #[cfg(windows)]
+    {
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J", text(&door), text(&other)])
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+    }
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&other, &door).unwrap();
+    let through = door.join("of-record.txt");
+    let records = vec![text(&through).to_string()];
+    assert!(locate_openable_result(text(&through), Some(text(&out)), &records).is_ok());
 }
 
 #[test]
