@@ -6,7 +6,7 @@
 - Sources: video and audio files, folders, and links (YouTube, TikTok and other sites that yt-dlp supports, playlists included).
 - Results: a `.txt` file; `.vtt` / `.srt` subtitles if you switch them on; optionally a summary of a call (decisions, tasks, open questions).
 
-**Download: [v3.0.2](https://github.com/vglu/v2t/releases/tag/v3.0.2)**. The files are **not signed**. Installing and a first transcription were tried on one clean Windows computer; **macOS was never checked**.
+**Download: [v3.0.3](https://github.com/vglu/v2t/releases/tag/v3.0.3)**. The files are **not signed**. Installing and a first transcription were tried on one clean Windows computer with 3.0.2; **macOS was never checked**.
 
 [Demo video](https://youtu.be/cInVpU3ErlQ) · [Changelog](CHANGELOG.md) · [All releases](https://github.com/vglu/v2t/releases) · [REST API](docs/API.en.md) · [llms.txt](llms.txt)
 
@@ -14,15 +14,15 @@
 
 ## Install
 
-Take one file from the [v3.0.2 release page](https://github.com/vglu/v2t/releases/tag/v3.0.2):
+Take one file from the [v3.0.3 release page](https://github.com/vglu/v2t/releases/tag/v3.0.3):
 
 | You have | File | Inside |
 |---|---|---|
-| Windows 10 or 11, the usual choice | `v2t-3.0.2-standard-x64-setup.exe` | The program with yt-dlp, ffmpeg, Deno and the speech program `whisper-cli`. Only the speech data is downloaded later. |
-| Windows, a small download | `v2t-3.0.2-lite-x64-setup.exe` | The program only. What it needs is downloaded on first use. |
-| Windows, no installation | `v2t-3.0.2-portable-x64.zip` | Same contents as Standard. Unpack and run `v2t.exe`. |
-| Mac, Apple Silicon (M1 and later) | `v2t-3.0.2-lite-macos-arm64.dmg` | The program only. **Never run on a Mac.** |
-| Mac, Intel | `v2t-3.0.2-lite-macos-x64.dmg` | The program only. **Never run on a Mac.** |
+| Windows 10 or 11, the usual choice | `v2t-3.0.3-standard-x64-setup.exe` | The program with yt-dlp, ffmpeg, Deno and the speech program `whisper-cli`. Only the speech data is downloaded later. |
+| Windows, a small download | `v2t-3.0.3-lite-x64-setup.exe` | The program only. What it needs is downloaded on first use. |
+| Windows, no installation | `v2t-3.0.3-portable-x64.zip` | Same contents as Standard. Unpack and run `v2t.exe`. |
+| Mac, Apple Silicon (M1 and later) | `v2t-3.0.3-lite-macos-arm64.dmg` | The program only. **Never run on a Mac.** |
+| Mac, Intel | `v2t-3.0.3-lite-macos-x64.dmg` | The program only. **Never run on a Mac.** |
 
 No speech model is inside any of these files. There is no macOS Standard build yet. The release also has an MSI, `.deb` and `.AppImage`, kept from earlier versions: **experimental and not checked**.
 
@@ -31,7 +31,7 @@ The Windows installers install for the current user; they are set to need no adm
 **Silent install (Windows).** The setup files are NSIS installers, and NSIS installers accept `/S`:
 
 ```powershell
-.\v2t-3.0.2-standard-x64-setup.exe /S
+.\v2t-3.0.3-standard-x64-setup.exe /S
 ```
 
 **We have not tested the silent install.**

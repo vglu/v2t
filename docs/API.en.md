@@ -1,6 +1,6 @@
 # v2t REST API
 
-Current for v2t 3.0.2 (2026-12-28). [Русская версия](API.md) (longer, with the history of changes since 2.x).
+Current for v2t 3.0.3 (2026-12-31). [Русская версия](API.md) (longer, with the history of changes since 2.x).
 
 A local HTTP server inside the running v2t app. Use it from a script, another service or an AI agent to turn a file or a link into text. When v2t is closed, the server is not there.
 
@@ -69,7 +69,7 @@ curl -N -H "$AUTH" $BASE/v1/jobs/api-.../events
 
 | Method | Path | Purpose |
 |---|---|---|
-| `GET` | `/v1/health` | `{"ok":true,"version":"3.0.2"}`, no token |
+| `GET` | `/v1/health` | `{"ok":true,"version":"3.0.3"}`, no token |
 | `POST` | `/v1/jobs` | Submit a job, answers `202` |
 | `GET` | `/v1/jobs/{id}` | State and progress |
 | `GET` | `/v1/jobs/{id}/transcript` | The text, when `done` |
