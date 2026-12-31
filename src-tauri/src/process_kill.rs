@@ -270,6 +270,137 @@ mod tests {
         std::thread::sleep(Duration::from_secs(10));
     }
 
+    /// The runners that read the pipes of their program while they can still kill its group.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Runner {
+        Command,
+        YtDlp,
+        Separator,
+    }
+
+    const RUNNERS: [Runner; 3] = [Runner::Command, Runner::YtDlp, Runner::Separator];
+
+    /// Runs the shell `script`, with `dir` as `$1`; true when the runner ended as cancelled.
+    async fn cancelled_run(
+        runner: Runner,
+        script: &str,
+        dir: &std::path::Path,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> bool {
+        use crate::pipeline::JOB_CANCELLED_MSG;
+
+        let shell = std::path::Path::new("/bin/sh");
+        let dir_arg = dir.to_str().unwrap();
+        let args = ["-c", script, "--", dir_arg].map(str::to_string);
+        let long = Duration::from_secs(300);
+        match runner {
+            Runner::Command => crate::pipeline::run_cmd(shell, &args, long, cancel)
+                .await
+                .is_err_and(|e| e == JOB_CANCELLED_MSG),
+            Runner::YtDlp => {
+                let args = crate::yt_dlp_args::YtDlpArgs::for_source(
+                    args[..2].to_vec(),
+                    crate::yt_dlp_args::YtDlpConfigFiles::Read,
+                    dir_arg,
+                );
+                crate::pipeline::run_yt_dlp_streaming(shell, &args, long, cancel, None, "test")
+                    .await
+                    .is_err_and(|e| e == JOB_CANCELLED_MSG)
+            }
+            Runner::Separator => {
+                let mut cmd = Command::new(shell);
+                cmd.args(&args);
+                matches!(
+                    crate::speakers_local::run_background(cmd, dir, cancel, &|_| {}).await,
+                    Err(crate::speakers::SeparationError::Cancelled)
+                )
+            }
+        }
+    }
+
+    async fn pid_from(file: std::path::PathBuf) -> i32 {
+        tokio::time::timeout(Duration::from_secs(30), async {
+            loop {
+                let text = std::fs::read_to_string(&file).unwrap_or_default();
+                if let Ok(pid) = text.trim().parse() {
+                    return pid;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the script wrote no process ID")
+    }
+
+    /// A process that is not reaped yet, ended or not, still has its number.
+    fn has_number(pid: i32) -> bool {
+        // SAFETY: signal 0 sends nothing.
+        unsafe { libc::kill(pid, 0) == 0 }
+    }
+
+    /// Card 224: the group of the program is empty, a process that left it holds the pipes.
+    /// The cancel kills by the number of the program, so that number must still be its own.
+    #[tokio::test]
+    async fn the_number_of_an_ended_program_is_kept_until_its_pipes_close() {
+        // `perl` leaves the group (macOS has no `setsid`); the shell ends only after that.
+        let script = r#"echo $$ > "$1/leader"
+perl -e 'setpgrp(0, 0); open F, ">", "$ARGV[0]/tmp"; print F $$; close F; rename "$ARGV[0]/tmp", "$ARGV[0]/escaped"; sleep 120' "$1" &
+while [ ! -f "$1/escaped" ]; do sleep 0.05; done"#;
+        let mut seen = Vec::new();
+        for runner in RUNNERS {
+            let dir = tempfile::tempdir().unwrap();
+            let cancel = tokio_util::sync::CancellationToken::new();
+            let trigger = async {
+                let escaped = pid_from(dir.path().join("escaped")).await;
+                let leader = pid_from(dir.path().join("leader")).await;
+                // Time for the shell to end and for the runner to see that.
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                let kept = has_number(leader);
+                cancel.cancel();
+                (leader, escaped, kept)
+            };
+            let (cancelled, (leader, escaped, kept)) =
+                tokio::time::timeout(Duration::from_secs(60), async {
+                    tokio::join!(cancelled_run(runner, script, dir.path(), &cancel), trigger)
+                })
+                .await
+                .expect("the cancel did not end the run");
+            // SAFETY: the sleeping process this test started.
+            unsafe { libc::kill(escaped, libc::SIGKILL) };
+            // And it is reaped in the end.
+            let reaped = tokio::time::timeout(Duration::from_secs(10), async {
+                while has_number(leader) {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .is_ok();
+            seen.push((runner, cancelled, kept, reaped));
+        }
+        assert_eq!(seen, RUNNERS.map(|runner| (runner, true, true, true)));
+    }
+
+    /// The program has ended, one of its group holds the pipes: the cancel ends that one.
+    #[tokio::test]
+    async fn cancel_ends_the_group_of_an_ended_program() {
+        let script = r#"echo $$ > "$1/leader"
+(sleep 3; : > "$1/survived") &"#;
+        for runner in RUNNERS {
+            let dir = tempfile::tempdir().unwrap();
+            let cancel = tokio_util::sync::CancellationToken::new();
+            let trigger = async {
+                pid_from(dir.path().join("leader")).await;
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                cancel.cancel();
+            };
+            let (cancelled, ()) =
+                tokio::join!(cancelled_run(runner, script, dir.path(), &cancel), trigger);
+            assert!(cancelled, "{runner:?}");
+            tokio::time::sleep(Duration::from_secs(4)).await;
+            assert!(!dir.path().join("survived").exists(), "{runner:?}: the group survived");
+        }
+    }
+
     #[tokio::test]
     async fn killing_managed_parent_also_kills_descendant() {
         let dir = tempfile::tempdir().unwrap();
