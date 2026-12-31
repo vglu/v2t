@@ -408,37 +408,38 @@ pub(crate) async fn run_whisper_cli_with_progress(
         buf
     });
 
-    // The program is reaped only after its pipes are done, so that a cancel or the timeout
-    // can still kill its group while a descendant holds them.
-    let (mut stderr_task, mut stdout_task) = (stderr_task, stdout_task);
-    let finished = async {
-        let stderr = (&mut stderr_task)
-            .await
-            .map_err(|e| format!("whisper stderr task: {e}"))?;
-        let stdout = (&mut stdout_task)
-            .await
-            .map_err(|e| format!("whisper stdout task: {e}"))?;
-        let status = child.wait().await.map_err(|e| e.to_string())?;
-        Ok::<_, String>((status, stderr, stdout))
-    };
-    let ended = tokio::select! {
+    let status = tokio::select! {
         biased;
-        _ = cancel.cancelled() => Err(JOB_CANCELLED_MSG.to_string()),
-        r = tokio::time::timeout(timeout, finished) => {
-            r.map_err(|_| format!("{TIMED_OUT_PREFIX} {:?}", timeout))
-        }
-    };
-    let (status, stderr_text, stdout_bytes) = match ended {
-        Ok(done) => done?,
-        Err(why) => {
+        _ = cancel.cancelled() => {
             if let Some(p) = pid {
                 process_kill::kill_process_tree(p);
             }
             stderr_task.abort();
             stdout_task.abort();
-            return Err(why);
+            return Err(JOB_CANCELLED_MSG.to_string());
+        }
+        r = tokio::time::timeout(timeout, async { child.wait().await.map_err(|e| e.to_string()) }) => {
+            match r {
+                Ok(Ok(st)) => st,
+                Ok(Err(e)) => return Err(e),
+                Err(_) => {
+                    if let Some(p) = pid {
+                        process_kill::kill_process_tree(p);
+                    }
+                    stderr_task.abort();
+                    stdout_task.abort();
+                    return Err(format!("{TIMED_OUT_PREFIX} {:?}", timeout));
+                }
+            }
         }
     };
+
+    let stderr_text = stderr_task
+        .await
+        .map_err(|e| format!("whisper stderr task: {e}"))?;
+    let stdout_bytes = stdout_task
+        .await
+        .map_err(|e| format!("whisper stdout task: {e}"))?;
 
     if cancel.is_cancelled() {
         return Err(JOB_CANCELLED_MSG.to_string());
