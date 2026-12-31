@@ -188,8 +188,35 @@ async fn a_window_job_keeps_the_audio_of_its_wav_and_the_kept_video() {
     assert!((seconds - 3.0).abs() <= 0.1, "{seconds}");
     assert_eq!(
         env.value("SELECT kept_video_path FROM records").as_deref(),
-        video.to_str()
+        crate::test_files::on_disk(&video).to_str()
     );
+}
+
+/// Card 224: the results folder is a link. The video kept there is still played, and still
+/// shows its frames, after another results folder is chosen.
+#[tokio::test]
+async fn a_video_kept_through_a_linked_folder_is_played_after_the_folder_changes() {
+    use crate::test_files::{link_folder, on_disk};
+    let env = Env::new();
+    let real = env.dir.path().join("real");
+    let other = env.dir.path().join("other");
+    fs::create_dir(&real).unwrap();
+    fs::create_dir(&other).unwrap();
+    fs::remove_dir(env.out()).unwrap();
+    link_folder(&env.out(), &real);
+    let video = env.out().join("meeting.mp4");
+    fs::write(&video, b"video").unwrap();
+    let records = env.records();
+
+    env.run_job(&env.law(Some(records.clone())), "row-1", true, None, video.to_str()).await;
+
+    let id = env.doc(&records).id;
+    let store = records.store().unwrap();
+    let access =
+        crate::record_media::open(&store, &id, false, other.to_str(), &|_| Ok(())).unwrap();
+    assert_eq!(access.from, "keptVideo");
+    assert_eq!(Path::new(&access.path), on_disk(&video));
+    assert!(store.frames_source(&id, other.to_str()).unwrap().is_some());
 }
 
 /// A failed encode is the record's loss, never the job's.

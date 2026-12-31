@@ -278,9 +278,7 @@ async fn a_copy_that_cannot_be_made_is_a_journal_line_and_no_row() {
 #[test]
 fn a_record_keeps_the_path_of_the_kept_video() {
     let source = include_str!("job.rs").replace("\r\n", "\n");
-    assert!(
-        source.contains("kept_video: facts.kept_video.map(PathBuf::from).filter(|p| p.is_file()),")
-    );
+    assert!(source.contains("kept_video: facts.kept_video.and_then(stored_video),"));
 }
 
 /// A yt-dlp that never ends on its own.

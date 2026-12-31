@@ -2751,6 +2751,23 @@ fn record_language(told: Option<&str>, detected: Option<String>) -> Option<Strin
         .or_else(|| detected.as_deref().and_then(named))
 }
 
+/// The kept video as the record stores it: links resolved and no `\\?\`, like the path of
+/// the text (card 224), so it is still known after the results folder changes. One that does
+/// not resolve to a local path stays as written.
+fn stored_video(written: &str) -> Option<PathBuf> {
+    use crate::api_folders::{is_network, plain_path};
+
+    let written = Path::new(written);
+    if !written.is_file() {
+        return None;
+    }
+    let real = fs::canonicalize(written)
+        .ok()
+        .and_then(|real| plain_path(real.to_str()?).ok())
+        .filter(|real| !is_network(real));
+    Some(real.unwrap_or_else(|| written.to_path_buf()))
+}
+
 /// Keeps the record of a track whose result files are written. Never fails the
 /// job. Does nothing without a store (REST).
 fn save_track_record(
@@ -2824,7 +2841,7 @@ fn save_track_record(
             },
             source: facts.source.to_string(),
             media_path: (!link).then(|| PathBuf::from(facts.source)),
-            kept_video: facts.kept_video.map(PathBuf::from).filter(|p| p.is_file()),
+            kept_video: facts.kept_video.and_then(stored_video),
             txt: txt.to_path_buf(),
             // `en` of a speaker-label decode comes with the provenance.
             language: record_language(
