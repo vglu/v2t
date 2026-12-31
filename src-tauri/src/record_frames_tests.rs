@@ -88,7 +88,8 @@ impl Env {
     }
 
     async fn extract(&self, ffmpeg: &Path, id: &str) -> Result<Vec<KeyFrame>, String> {
-        extract(self.records.clone(), id, ffmpeg, &CancellationToken::new()).await
+        let results = self.dir.path().to_str();
+        extract(self.records.clone(), id, results, ffmpeg, &CancellationToken::new()).await
     }
 }
 
@@ -238,7 +239,7 @@ async fn a_record_without_a_video_is_refused_and_leaves_no_folder() {
         assert_eq!(env.extract(&ffmpeg, id).await.unwrap_err(), NO_VIDEO);
         assert!(!env.folder(id).join("frames").exists());
     }
-    assert!(env.store().frames_source(&with_sound).unwrap().is_none());
+    assert!(env.store().frames_source(&with_sound, None).unwrap().is_none());
     // A record that does not exist is not a record without a video.
     assert!(env.extract(&ffmpeg, "no-such-record").await.is_err());
 }
@@ -275,7 +276,7 @@ async fn a_cancelled_extraction_keeps_nothing_and_leaves_the_old_frames() {
 
     let stop = CancellationToken::new();
     stop.cancel();
-    let error = extract(env.records.clone(), &id, &ffmpeg, &stop).await.unwrap_err();
+    let error = extract(env.records.clone(), &id, None, &ffmpeg, &stop).await.unwrap_err();
     assert_eq!(error, CANCELLED);
     assert_eq!(env.store().key_frames(&id).unwrap(), first);
 
@@ -284,7 +285,7 @@ async fn a_cancelled_extraction_keeps_nothing_and_leaves_the_old_frames() {
         let records = env.records.clone();
         let (id, ffmpeg) = (id.clone(), ffmpeg.clone());
         tokio::spawn(async move {
-            extract(records, &id, &ffmpeg, &CancellationToken::new()).await
+            extract(records, &id, None, &ffmpeg, &CancellationToken::new()).await
         })
     };
     for _ in 0..200 {

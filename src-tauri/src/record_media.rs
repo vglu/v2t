@@ -8,7 +8,7 @@ use serde::Serialize;
 
 use crate::api_folders::{is_inside, is_network, plain_path, resolve};
 use crate::record_store::{media_facts, MediaFiles, RecordStore};
-use crate::record_text::{locate, names_file};
+use crate::record_text::locate;
 use crate::scan::is_media_file;
 
 const NOTHING: &str = "record-no-media: this record has nothing to play";
@@ -41,11 +41,13 @@ pub(crate) struct MediaAccess {
 /// lies, unchanged, or the kept video of a link), else the saved audio copy,
 /// else a sound-only playback copy, else an original that is sound only.
 /// `sound_only` skips the video, for a window that could not play it. `allow`
-/// is called for the one file given, and for no other.
+/// is called for the one file given, and for no other. `results` is the saved
+/// results folder.
 pub(crate) fn open(
     store: &RecordStore,
     record_id: &str,
     sound_only: bool,
+    results: Option<&str>,
     allow: &dyn Fn(&Path) -> Result<(), String>,
 ) -> Result<MediaAccess, String> {
     let files = store.media_files(record_id).map_err(|e| e.to_string())?;
@@ -63,7 +65,7 @@ pub(crate) fn open(
             })
         });
     let nothing = || if original_missing { MOVED } else { NOTHING }.to_string();
-    let (file, from) = choose(&files, original, sound_only).ok_or_else(nothing)?;
+    let (file, from) = choose(&files, original, sound_only, results).ok_or_else(nothing)?;
     // The form the asset protocol and the window take: no `\\?\` prefix.
     let plain = plain_path(&file.to_string_lossy()).map_err(|_| NOTHING.to_string())?;
     allow(&plain)?;
@@ -77,7 +79,8 @@ pub(crate) fn open(
     })
 }
 
-/// The original, when it lies where it did and is the file that was recognised.
+/// The original, when it lies where it did and is the file that was recognised. Its
+/// folder may stand behind a link (card 224): size and time tell that it is the same.
 pub(crate) fn usable_original(files: &MediaFiles) -> Option<PathBuf> {
     files.original.as_ref().and_then(|(path, size, mtime)| {
         let real = checked(path)?;
@@ -87,22 +90,25 @@ pub(crate) fn usable_original(files: &MediaFiles) -> Option<PathBuf> {
     })
 }
 
-/// The kept video of a link, when it may be played.
-pub(crate) fn usable_kept_video(files: &MediaFiles) -> Option<PathBuf> {
-    files
-        .kept_video
-        .as_deref()
-        .and_then(checked)
-        .filter(|p| is_video(p))
+/// The kept video of a link, when it may be played: where the record says, with no
+/// link on the way, or really in the results folder. Its size was never noted, so
+/// nothing else tells that it is the same file.
+pub(crate) fn usable_kept_video(files: &MediaFiles, results: Option<&str>) -> Option<PathBuf> {
+    let stored = local(files.kept_video.as_deref()?)?;
+    locate(stored.to_str()?, results, &is_media_file, &|real| {
+        is_inside(real, &stored) && is_inside(&stored, real)
+    })
+    .ok()
+    .filter(|p| is_video(p) && local(p).is_some())
 }
 
 /// The video a record has to show pictures from (card 166): the original where
 /// it lies, when it is a video, else the kept video of a link. A sound-only
 /// original, a moved one and a playback copy do not count.
-pub(crate) fn video_source(files: &MediaFiles) -> Option<PathBuf> {
+pub(crate) fn video_source(files: &MediaFiles, results: Option<&str>) -> Option<PathBuf> {
     usable_original(files)
         .filter(|p| is_video(p))
-        .or_else(|| usable_kept_video(files))
+        .or_else(|| usable_kept_video(files, results))
 }
 
 /// A file of the store's own, and only inside the folder of this record.
@@ -120,6 +126,7 @@ fn choose(
     files: &MediaFiles,
     original: Option<PathBuf>,
     sound_only: bool,
+    results: Option<&str>,
 ) -> Option<(PathBuf, &'static str)> {
     let playback = own_file(&files.playback);
     if !sound_only {
@@ -132,7 +139,7 @@ fn choose(
         if let Some(video) = original.as_deref().filter(|p| is_video(p)) {
             return Some((video.to_path_buf(), "original"));
         }
-        if let Some(video) = usable_kept_video(files) {
+        if let Some(video) = usable_kept_video(files, results) {
             return Some((video, "keptVideo"));
         }
     }
@@ -147,18 +154,17 @@ fn choose(
         .map(|sound| (sound, "original"))
 }
 
-/// A file of the user the store names, when it may be played: a media file of
-/// this computer (a network folder is not touched), not a link and with no
-/// second name. Its folder may lie behind a link (card 224).
+/// A file that may be played once the caller has made sure that it is the one meant
+/// (by its size and time, or length): a media file of this computer (a network folder
+/// is not touched), not a link and with no second name. Its folder may be a link.
 pub(crate) fn checked(path: &Path) -> Option<PathBuf> {
-    let stored = plain_path(path.to_str()?).ok()?;
-    if is_network(&stored) {
-        return None;
-    }
-    locate(stored.to_str()?, None, &is_media_file, &|real| {
-        names_file(path.to_str().unwrap_or_default(), real, None)
-    })
-    .ok()
+    let stored = local(path)?;
+    locate(stored.to_str()?, None, &is_media_file, &|real| local(real).is_some()).ok()
+}
+
+/// The path without the `\\?\` form, unless it is one of the network.
+fn local(path: &Path) -> Option<PathBuf> {
+    plain_path(path.to_str()?).ok().filter(|p| !is_network(p))
 }
 
 fn is_video(path: &Path) -> bool {

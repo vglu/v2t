@@ -3,11 +3,18 @@
 use std::io;
 use tokio::process::{Child, Command};
 
+/// Before the start of a program that [`kill_process_tree`] may end.
 pub fn configure_command(cmd: &mut tokio::process::Command) {
+    no_input(cmd);
     #[cfg(unix)]
     configure_process_group(cmd);
-    #[cfg(not(unix))]
-    let _ = cmd;
+}
+
+/// No program here is typed to. In a group of its own it is in the background of the
+/// terminal the app was started from, and a read of that terminal (ffmpeg looks for a
+/// `q`) would stop it for good.
+fn no_input(cmd: &mut Command) {
+    cmd.stdin(std::process::Stdio::null());
 }
 
 #[cfg(unix)]
@@ -17,8 +24,13 @@ fn configure_process_group(cmd: &mut Command) {
 }
 
 #[cfg(unix)]
+fn group_of(pid: u32) -> Option<i32> {
+    i32::try_from(pid).ok().filter(|pid| *pid > 1)
+}
+
+#[cfg(unix)]
 fn kill_process_group(pid: u32) {
-    let Ok(pid) = i32::try_from(pid) else {
+    let Some(pid) = group_of(pid) else {
         eprintln!("Invalid process group ID: {pid}");
         return;
     };
@@ -70,6 +82,7 @@ pub(crate) enum SpawnError {
 impl StreamingProcessTree {
     #[cfg(not(windows))]
     pub(crate) fn spawn(cmd: &mut Command) -> Result<(Child, Self), SpawnError> {
+        no_input(cmd);
         #[cfg(unix)]
         configure_process_group(cmd);
         let child = cmd.spawn().map_err(SpawnError::Start)?;
@@ -98,6 +111,7 @@ impl StreamingProcessTree {
         }
         let job = unsafe { OwnedHandle::from_raw_handle(job) };
         // Assign before the first instruction so an early descendant cannot escape the job.
+        no_input(cmd);
         let child = cmd
             .creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED)
             .kill_on_drop(true)
@@ -221,6 +235,22 @@ fn resume_suspended_process(pid: u32) -> io::Result<()> {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    /// `kill(-1)` would end every process of the user, `kill(0)` our own group.
+    #[test]
+    fn no_process_id_is_taken_for_everybody() {
+        assert_eq!([0, 1, u32::MAX].map(group_of), [None; 3]);
+        assert_eq!(group_of(2), Some(2));
+    }
+
+    /// Card 224, review: ffmpeg reads its input for a `q`.
+    #[tokio::test]
+    async fn a_program_gets_no_terminal_to_read() {
+        let args = ["-c", "test /dev/stdin -ef /dev/null"].map(str::to_string);
+        let never = tokio_util::sync::CancellationToken::new();
+        let out = crate::pipeline::run_cmd("/bin/sh".as_ref(), &args, Duration::from_secs(60), &never);
+        assert!(out.await.unwrap().status.success());
+    }
 
     #[test]
     #[ignore]

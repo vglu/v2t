@@ -540,18 +540,6 @@ pub(crate) fn emit_pipeline_text(sink: &SinkHandle, job_id: &str, label: &str, t
     }));
 }
 
-fn apply_win_no_window(cmd: &mut Command) {
-    #[cfg(windows)]
-    {
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = cmd;
-    }
-}
-
 fn is_probably_media(p: &Path) -> bool {
     let ext = p
         .extension()
@@ -656,39 +644,22 @@ pub(crate) async fn run_cmd(
         cmd.env("PATH", new_path);
     }
 
-    apply_win_no_window(&mut cmd);
-    process_kill::configure_command(&mut cmd);
+    let (child, tree) = process_kill::StreamingProcessTree::spawn(&mut cmd)
+        .map_err(|e| crate::component_fault::tree_failed(program, "Failed to spawn process", &e))?;
 
-    let child = cmd
-        .spawn()
-        .map_err(|e| crate::component_fault::spawn_failed(program, "Failed to spawn process", &e))?;
-    let pid = child.id();
-
-    let wait = tokio::spawn(async move {
-        match tokio::time::timeout(timeout, child.wait_with_output()).await {
-            Ok(Ok(output)) => Ok(output),
-            Ok(Err(e)) => Err(format!("Process wait error: {e}")),
-            Err(_) => {
-                if let Some(p) = pid {
-                    process_kill::kill_process_tree(p);
-                }
-                Err(format!("Process timed out after {:?}", timeout))
-            }
-        }
-    });
-
+    // The end of the program is looked at first and in this same task: a program that has
+    // ended is never killed, so its number cannot be somebody else's by then.
     tokio::select! {
-        _ = cancel.cancelled() => {
-            if let Some(p) = pid {
-                process_kill::kill_process_tree(p);
-            }
+        biased;
+        done = child.wait_with_output() => done.map_err(|e| format!("Process wait error: {e}")),
+        () = cancel.cancelled() => {
+            tree.kill();
             Err(JOB_CANCELLED_MSG.to_string())
         }
-        joined = wait => match joined {
-            Ok(Ok(output)) => Ok(output),
-            Ok(Err(e)) => Err(e),
-            Err(e) => Err(format!("Process task join: {e}")),
-        },
+        () = tokio::time::sleep(timeout) => {
+            tree.kill();
+            Err(format!("Process timed out after {timeout:?}"))
+        }
     }
 }
 
@@ -842,8 +813,6 @@ pub(crate) async fn run_yt_dlp_streaming(
         phase_label.to_string(),
     );
 
-    let mut wait_handle = tokio::spawn(async move { child.wait().await });
-
     let mut hb_tick = tokio::time::interval(Duration::from_secs(2));
     hb_tick.tick().await; // discard the immediate first tick
 
@@ -852,23 +821,18 @@ pub(crate) async fn run_yt_dlp_streaming(
             biased;
             _ = cancel.cancelled() => {
                 tree.kill();
-                wait_handle.abort();
                 stderr_task.abort();
                 stdout_task.abort();
                 return Err(JOB_CANCELLED_MSG.to_string());
             }
-            r = &mut wait_handle => {
+            // Waited for in this task: until it is seen here, its number is not free.
+            r = child.wait() => {
                 match r {
-                    Ok(Ok(s)) => break s,
-                    Ok(Err(e)) => {
-                        stderr_task.abort();
-                        stdout_task.abort();
-                        return Err(format!("Process wait error: {e}"));
-                    }
+                    Ok(s) => break s,
                     Err(e) => {
                         stderr_task.abort();
                         stdout_task.abort();
-                        return Err(format!("Process task join: {e}"));
+                        return Err(format!("Process wait error: {e}"));
                     }
                 }
             }
@@ -879,7 +843,6 @@ pub(crate) async fn run_yt_dlp_streaming(
                 };
                 if elapsed > heartbeat {
                     tree.kill();
-                    wait_handle.abort();
                     stderr_task.abort();
                     stdout_task.abort();
                     return Err(format!(
@@ -896,6 +859,8 @@ pub(crate) async fn run_yt_dlp_streaming(
     let drain = tokio::select! {
         biased;
         _ = cancel.cancelled() => {
+            // The first process has ended, but one of its group holds the pipe open, and
+            // the system gives no new process the number of a group that has members.
             tree.kill();
             Err(JOB_CANCELLED_MSG.to_string())
         },

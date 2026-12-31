@@ -22,6 +22,13 @@ pub(crate) fn write_program(path: &Path, script: &str) {
     }
 }
 
+/// The path as the app stores it: no links, no short names, no `\\?\` prefix. The
+/// temporary folder of a computer may stand behind a link (macOS, CI).
+pub(crate) fn on_disk(path: &Path) -> PathBuf {
+    let real = std::fs::canonicalize(path).unwrap();
+    crate::api_folders::plain_path(real.to_str().unwrap()).unwrap()
+}
+
 /// A link to a folder: a junction on Windows (needs no rights), else a symlink.
 pub(crate) fn link_folder(link: &Path, target: &Path) {
     #[cfg(windows)]

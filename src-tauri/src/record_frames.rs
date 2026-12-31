@@ -96,6 +96,7 @@ pub(crate) fn frame_name(seconds: f64) -> String {
 pub(crate) async fn extract(
     records: Arc<Records>,
     record_id: &str,
+    results: Option<&str>,
     ffmpeg: &Path,
     shutdown: &CancellationToken,
 ) -> Result<Vec<KeyFrame>, String> {
@@ -107,7 +108,10 @@ pub(crate) async fn extract(
         one = ONE_AT_A_TIME.lock() => one,
     };
     let id = record_id.to_string();
-    let video = crate::with_records(records.clone(), move |store| store.frames_source(&id))
+    let results = results.map(str::to_string);
+    let video = crate::with_records(records.clone(), move |store| {
+        store.frames_source(&id, results.as_deref())
+    })
         .await?
         .ok_or_else(|| NO_VIDEO.to_string())?;
 

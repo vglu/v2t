@@ -532,17 +532,14 @@ async fn a_source_is_probed_again_once_per_run_and_not_in_parallel() {
     assert_eq!(runs, 1, "one probe for four openings");
 }
 
-/// Card 224: the row was stored through a linked folder, and the results folder is
-/// another one now.
+/// Card 224: the results folder itself stands behind a link, and the row spells it so.
 #[tokio::test]
-async fn an_old_text_behind_a_linked_folder_is_imported() {
+async fn an_old_text_in_a_linked_results_folder_is_imported() {
     let env = Env::new();
-    let real = env.dir.path().join("real");
-    fs::create_dir(&real).unwrap();
-    fs::write(real.join("a.txt"), TXT).unwrap();
-    fs::write(real.join("a.vtt"), VTT).unwrap();
+    env.file("a.txt", TXT);
+    env.file("a.vtt", VTT);
     let door = env.dir.path().join("door");
-    crate::test_files::link_folder(&door, &real);
+    crate::test_files::link_folder(&door, Path::new(&env.path("")));
     let txt = door.join("a.txt").to_string_lossy().into_owned();
 
     let id = env.ask(row("A", "x", &txt), &txt).await.expect("imported");
@@ -551,6 +548,7 @@ async fn an_old_text_behind_a_linked_folder_is_imported() {
     assert_eq!(env.ask(row("A", "x", &txt), &txt).await, Some(id));
 }
 
+/// Card 224, review: a record of such a file would let "Update the text file" write there.
 #[tokio::test]
 async fn an_old_text_behind_a_link_that_leads_out_of_the_results_is_not_imported() {
     let env = Env::new();
@@ -558,8 +556,32 @@ async fn an_old_text_behind_a_link_that_leads_out_of_the_results_is_not_imported
     fs::create_dir(&other).unwrap();
     fs::write(other.join("a.txt"), TXT).unwrap();
     crate::test_files::link_folder(Path::new(&env.path("door")), &other);
-    let txt = Path::new(&env.path("door")).join("a.txt").to_string_lossy().into_owned();
-
-    assert_eq!(env.ask(row("A", "x", &txt), &txt).await, None);
+    let around = env.dir.path().join("around");
+    crate::test_files::link_folder(&around, Path::new(&env.path("door")));
+    for folder in [PathBuf::from(env.path("door")), around] {
+        let txt = folder.join("a.txt").to_string_lossy().into_owned();
+        for results in [Some(env.path("")), Some(env.path("gone")), None] {
+            let ask = Ask {
+                item_id: "A".into(),
+                track: 1,
+                path: Some(txt.clone()),
+                results: results.clone(),
+                row: Some(row("A", "x", &txt)),
+            };
+            let found = record_for_item(env.records.clone(), ask, None).await;
+            assert_eq!(found, Ok(None), "{txt} {results:?}");
+        }
+    }
     assert_eq!(env.count("records"), 0);
+}
+
+/// Card 224, review: a short name in a row may have come to name a neighbour.
+#[tokio::test]
+async fn a_row_with_a_short_file_name_imports_nothing() {
+    let env = Env::new();
+    let txt = env.file("a text with a long name.txt", TXT);
+    let Some(short) = crate::test_files::short_name(Path::new(&txt)) else { return };
+    let short = short.to_string_lossy().into_owned();
+    assert_eq!(env.ask(row("A", "x", &short), &short).await, None);
+    assert!(env.ask(row("A", "x", &txt), &short).await.is_some());
 }

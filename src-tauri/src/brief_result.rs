@@ -402,16 +402,17 @@ pub fn brief_tasks_text(result: &BriefResult) -> String {
 
 /// Whether `path` is a summary of the record whose transcript is `stored`: beside
 /// it, under its name (`name`, `name (2)`, with `.fdd` for an FDD).
-fn is_summary_of(path: &Path, stored: &str, results: Option<&str>) -> bool {
-    path.parent().is_some_and(|dir| {
-        has_name_of_summary(path, stored) && record_text::names_folder_of(stored, dir, results)
-    })
-}
-
-fn has_name_of_summary(path: &Path, stored: &str) -> bool {
+fn is_summary_of(path: &Path, stored: &str) -> bool {
     let Ok(stored) = plain_path(stored) else {
         return false;
     };
+    let (Some(dir), Some(folder)) = (path.parent(), stored.parent()) else {
+        return false;
+    };
+    // The same folder, segment for segment, as in `record_text`.
+    if is_network(&stored) || !is_inside(dir, folder) || !is_inside(folder, dir) {
+        return false;
+    }
     let (Some(name), Some(stem)) = (
         path.file_name().and_then(|n| n.to_str()),
         stored.file_stem().and_then(|n| n.to_str()),
@@ -446,7 +447,7 @@ pub(crate) fn read(
             .and_then(|n| n.to_str())
             .is_some_and(|n| n.ends_with(ENDING))
     };
-    let of_record = |real: &Path| records.iter().any(|stored| is_summary_of(real, stored, results));
+    let of_record = |real: &Path| records.iter().any(|stored| is_summary_of(real, stored));
     let real = record_text::locate(path, results, &is_result, &of_record).map_err(|refusal| {
         match refusal {
             Refusal::Outside => outside,
@@ -586,7 +587,8 @@ fn timed_pair(transcript: &str, results: Option<&str>, records: &[String]) -> Op
     let of_record = |real: &Path| {
         records
             .iter()
-            .any(|stored| record_text::names_file(stored, real, results))
+            .filter_map(|stored| plain_path(stored).ok())
+            .any(|stored| is_inside(real, &stored) && is_inside(&stored, real))
     };
     let real = record_text::locate(transcript, results, &is_text, &of_record).ok()?;
     crate::brief_input::read_input(&real).ok()?.vtt
