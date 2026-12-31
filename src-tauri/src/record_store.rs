@@ -1436,8 +1436,12 @@ impl RecordStore {
     }
 
     /// The video of a record that key frames can be made from.
-    pub(crate) fn frames_source(&self, id: &str) -> Result<Option<PathBuf>, StoreError> {
-        Ok(crate::record_media::video_source(&self.media_files(id)?))
+    pub(crate) fn frames_source(
+        &self,
+        id: &str,
+        results: Option<&str>,
+    ) -> Result<Option<PathBuf>, StoreError> {
+        Ok(crate::record_media::video_source(&self.media_files(id)?, results))
     }
 }
 

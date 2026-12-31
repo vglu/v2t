@@ -3,7 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::Command;
 use tokio_util::sync::CancellationToken;
 
@@ -540,18 +540,6 @@ pub(crate) fn emit_pipeline_text(sink: &SinkHandle, job_id: &str, label: &str, t
     }));
 }
 
-fn apply_win_no_window(cmd: &mut Command) {
-    #[cfg(windows)]
-    {
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = cmd;
-    }
-}
-
 fn is_probably_media(p: &Path) -> bool {
     let ext = p
         .extension()
@@ -656,39 +644,31 @@ pub(crate) async fn run_cmd(
         cmd.env("PATH", new_path);
     }
 
-    apply_win_no_window(&mut cmd);
-    process_kill::configure_command(&mut cmd);
+    let (mut child, tree) = process_kill::StreamingProcessTree::spawn(&mut cmd)
+        .map_err(|e| crate::component_fault::tree_failed(program, "Failed to spawn process", &e))?;
 
-    let child = cmd
-        .spawn()
-        .map_err(|e| crate::component_fault::spawn_failed(program, "Failed to spawn process", &e))?;
-    let pid = child.id();
-
-    let wait = tokio::spawn(async move {
-        match tokio::time::timeout(timeout, child.wait_with_output()).await {
-            Ok(Ok(output)) => Ok(output),
-            Ok(Err(e)) => Err(format!("Process wait error: {e}")),
-            Err(_) => {
-                if let Some(p) = pid {
-                    process_kill::kill_process_tree(p);
-                }
-                Err(format!("Process timed out after {:?}", timeout))
-            }
-        }
-    });
+    // Not `wait_with_output`: it reaps while the pipes are still open, and a kill after that
+    // would name a number the system may have given away.
+    let mut stdout = child.stdout.take().ok_or("Process has no stdout pipe")?;
+    let mut stderr = child.stderr.take().ok_or("Process has no stderr pipe")?;
+    let output = async {
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        tokio::try_join!(stdout.read_to_end(&mut out), stderr.read_to_end(&mut err))?;
+        let status = child.wait().await?;
+        Ok::<_, std::io::Error>(std::process::Output { status, stdout: out, stderr: err })
+    };
 
     tokio::select! {
-        _ = cancel.cancelled() => {
-            if let Some(p) = pid {
-                process_kill::kill_process_tree(p);
-            }
+        biased;
+        done = output => done.map_err(|e| format!("Process wait error: {e}")),
+        () = cancel.cancelled() => {
+            tree.kill();
             Err(JOB_CANCELLED_MSG.to_string())
         }
-        joined = wait => match joined {
-            Ok(Ok(output)) => Ok(output),
-            Ok(Err(e)) => Err(e),
-            Err(e) => Err(format!("Process task join: {e}")),
-        },
+        () = tokio::time::sleep(timeout) => {
+            tree.kill();
+            Err(format!("Process timed out after {timeout:?}"))
+        }
     }
 }
 
@@ -842,33 +822,26 @@ pub(crate) async fn run_yt_dlp_streaming(
         phase_label.to_string(),
     );
 
-    let mut wait_handle = tokio::spawn(async move { child.wait().await });
-
     let mut hb_tick = tokio::time::interval(Duration::from_secs(2));
     hb_tick.tick().await; // discard the immediate first tick
 
-    let status = loop {
+    loop {
         tokio::select! {
             biased;
             _ = cancel.cancelled() => {
                 tree.kill();
-                wait_handle.abort();
                 stderr_task.abort();
                 stdout_task.abort();
                 return Err(JOB_CANCELLED_MSG.to_string());
             }
-            r = &mut wait_handle => {
+            // Not reaped here: the drain below may still have to kill the group.
+            r = tree.ended(&mut child) => {
                 match r {
-                    Ok(Ok(s)) => break s,
-                    Ok(Err(e)) => {
-                        stderr_task.abort();
-                        stdout_task.abort();
-                        return Err(format!("Process wait error: {e}"));
-                    }
+                    Ok(()) => break,
                     Err(e) => {
                         stderr_task.abort();
                         stdout_task.abort();
-                        return Err(format!("Process task join: {e}"));
+                        return Err(format!("Process wait error: {e}"));
                     }
                 }
             }
@@ -879,7 +852,6 @@ pub(crate) async fn run_yt_dlp_streaming(
                 };
                 if elapsed > heartbeat {
                     tree.kill();
-                    wait_handle.abort();
                     stderr_task.abort();
                     stdout_task.abort();
                     return Err(format!(
@@ -889,13 +861,15 @@ pub(crate) async fn run_yt_dlp_streaming(
                 }
             }
         }
-    };
+    }
 
     #[cfg(test)]
     let _ = tests::PIPE_DRAIN_FIXTURE.try_with(|fixture| fixture.draining.notify_one());
     let drain = tokio::select! {
         biased;
         _ = cancel.cancelled() => {
+            // The first process has ended but is not reaped, so the group number is still
+            // ours, whoever holds the pipe.
             tree.kill();
             Err(JOB_CANCELLED_MSG.to_string())
         },
@@ -914,6 +888,8 @@ pub(crate) async fn run_yt_dlp_streaming(
         stdout_task.abort();
     }
     let (stderr_bytes, stdout_bytes) = drain?;
+    // Ended already; this reaps it.
+    let status = child.wait().await.map_err(|e| format!("Process wait error: {e}"))?;
 
     Ok(std::process::Output {
         status,

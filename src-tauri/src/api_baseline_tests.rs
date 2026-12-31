@@ -2149,8 +2149,10 @@ async fn card220_a_result_outside_the_results_folder_is_read_and_opened() {
     use crate::result_access::Known;
 
     let api = Api::new();
-    let results = api.dir.path().join("out");
-    let elsewhere = api.dir.path().join("elsewhere");
+    // A job answers with the resolved path of what it wrote.
+    let root = crate::test_files::on_disk(api.dir.path());
+    let results = root.join("out");
+    let elsewhere = root.join("elsewhere");
     std::fs::create_dir_all(&results).unwrap();
     std::fs::create_dir_all(&elsewhere).unwrap();
     let txt = elsewhere.join("talk.txt");

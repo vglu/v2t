@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **Videos and sound behind a linked folder play.** An original in a folder reached through a junction, a symbolic link or a short Windows name (such as `RUNNER~1`) is now played, and key frames can be taken from it; so is the kept video of a link while its folder is the results folder. A text made by version 2 becomes a record also when its path is spelled through such a link to the results folder. A link that leads out of the results folder, a file that is a link itself and network folders are refused as before.
+- **A kept video survives a change of a linked results folder.** When the results folder was a junction or a symbolic link, the video kept there from a link stopped playing and gave no key frames once another results folder was chosen. This holds for new records; earlier ones play while their folder is chosen again.
+- **Linux: stopping a job stops everything it started.** Cancelling, or running out of time, ended only the first program; the programs it had started went on working in the background.
+- **Linux and macOS: a job no longer hangs when v2t was started from a terminal.** ffmpeg could be stopped by the system for trying to read the keyboard; the programs v2t runs now get no keyboard input.
+
 ## [3.0.3] - 2026-12-31
 
 ### Added

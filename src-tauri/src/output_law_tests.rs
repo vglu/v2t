@@ -2226,12 +2226,7 @@ exit 2
             "",
         )
     };
-    fs::write(&path, script).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    crate::test_files::write_program(&path, &script);
     path
 }
 

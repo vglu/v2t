@@ -100,12 +100,12 @@ impl Env {
     }
 
     fn open(&self, id: &str, sound_only: bool) -> Result<MediaAccess, String> {
-        record_media::open(self.store(), id, sound_only, &|_| Ok(()))
+        record_media::open(self.store(), id, sound_only, None, &|_| Ok(()))
     }
 
     async fn copy(&self, tools: &Tools, id: &str, sound_only: bool) -> Result<Made, String> {
         let stop = CancellationToken::new();
-        make_copy(self.records.clone(), id, sound_only, &tools.ffmpeg, &tools.ffprobe, &stop).await
+        make_copy(self.records.clone(), id, sound_only, None, &tools.ffmpeg, &tools.ffprobe, &stop).await
     }
 
     /// A program in place of ffmpeg: `body` for `cmd` on Windows, else for `sh`.
@@ -118,12 +118,8 @@ impl Env {
             path
         } else {
             let path = folder.join("ffmpeg.sh");
-            fs::write(&path, format!("#!/bin/sh\ncd \"$(dirname \"$0\")\"\n{unix}\n")).unwrap();
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
-            }
+            let script = format!("#!/bin/sh\ncd \"$(dirname \"$0\")\"\n{unix}\n");
+            crate::test_files::write_program(&path, &script);
             path
         }
     }
@@ -154,7 +150,7 @@ impl Env {
         );
         let program = slow.clone();
         let copy = tokio::spawn(async move {
-            make_copy(records, &id, false, &program, &ffprobe, &stop).await
+            make_copy(records, &id, false, None, &program, &ffprobe, &stop).await
         });
         for _ in 0..1_200 {
             if started.exists() {
@@ -366,7 +362,7 @@ async fn a_failed_picture_copy_saves_nothing() {
         "case \"$*\" in *-vn*) for a; do out=$a; done; echo x > \"$out\"; exit 0;; esac\nexit 1",
     );
     let stop = CancellationToken::new();
-    let made = make_copy(env.records.clone(), &id, false, &failing, &tools.ffprobe, &stop).await;
+    let made = make_copy(env.records.clone(), &id, false, None, &failing, &tools.ffprobe, &stop).await;
 
     let error = made.expect_err("the run failed");
     assert!(error.starts_with("record-copy-failed"), "{error}");

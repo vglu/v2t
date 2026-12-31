@@ -36,6 +36,8 @@ mod send_consent_tests;
 mod cloud_groq_tests;
 mod cloud_service;
 #[cfg(test)]
+mod test_files;
+#[cfg(test)]
 mod test_http;
 pub mod brief_pdf;
 pub mod brief_pipeline;
@@ -1168,14 +1170,17 @@ async fn open_record_media(
     sound_only: Option<bool>,
 ) -> Result<record_media::MediaAccess, String> {
     let records = records.inner().clone();
-    let ffprobe = settings::load(&app)
-        .ok()
+    let settings = settings::load(&app).ok();
+    let ffprobe = settings
+        .as_ref()
         .and_then(|s| deps::resolve_tool_path(s.ffmpeg_path.as_deref(), "ffprobe"));
+    let results = settings.and_then(|s| s.output_dir);
     let mut access = tauri::async_runtime::spawn_blocking(move || {
         let store = records
             .store()
             .map_err(|_| format!("records-unavailable: {}", record_store::UNAVAILABLE))?;
-        record_media::open(store, &record_id, sound_only.unwrap_or(false), &|path| {
+        let sound_only = sound_only.unwrap_or(false);
+        record_media::open(store, &record_id, sound_only, results.as_deref(), &|path| {
             app.asset_protocol_scope()
                 .allow_file(path)
                 .map_err(|e| format!("record media: {e}"))
@@ -1208,6 +1213,7 @@ async fn make_playback_copy(
         records.inner().clone(),
         &record_id,
         sound_only.unwrap_or(false),
+        settings.output_dir.as_deref(),
         &tool("ffmpeg")?,
         &tool("ffprobe")?,
         app.state::<CancellationToken>().inner(),
@@ -1252,8 +1258,9 @@ async fn record_key_frames(
     records: tauri::State<'_, Arc<Records>>,
     record_id: String,
 ) -> Result<record_frames::KeyFrames, String> {
+    let results = settings::load(&app).ok().and_then(|s| s.output_dir);
     let (has_video, frames) = with_records(records.inner().clone(), move |store| {
-        Ok((store.frames_source(&record_id)?.is_some(), store.key_frames(&record_id)?))
+        Ok((store.frames_source(&record_id, results.as_deref())?.is_some(), store.key_frames(&record_id)?))
     })
     .await?;
     Ok(record_frames::KeyFrames {
@@ -1275,6 +1282,7 @@ async fn extract_record_frames(
     let frames = record_frames::extract(
         records.inner().clone(),
         &record_id,
+        settings.output_dir.as_deref(),
         &ffmpeg,
         app.state::<CancellationToken>().inner(),
     )

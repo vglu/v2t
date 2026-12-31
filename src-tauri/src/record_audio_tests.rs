@@ -107,6 +107,11 @@ impl Env {
 
 pub(crate) fn tool(name: &str) -> Option<PathBuf> {
     let found = which::which(name).ok();
+    // CI installs the tools (card 224): there a skip is a failure.
+    assert!(
+        found.is_some() || std::env::var_os("V2T_TESTS_NEED_TOOLS").is_none(),
+        "no {name} on PATH"
+    );
     if found.is_none() {
         // Written past the capture of the test runner: a skip must be seen.
         use std::io::Write;
@@ -273,9 +278,7 @@ async fn a_copy_that_cannot_be_made_is_a_journal_line_and_no_row() {
 #[test]
 fn a_record_keeps_the_path_of_the_kept_video() {
     let source = include_str!("job.rs").replace("\r\n", "\n");
-    assert!(
-        source.contains("kept_video: facts.kept_video.map(PathBuf::from).filter(|p| p.is_file()),")
-    );
+    assert!(source.contains("kept_video: facts.kept_video.and_then(stored_video),"));
 }
 
 /// A yt-dlp that never ends on its own.
@@ -285,12 +288,7 @@ fn slow_yt_dlp(dir: &Path) -> PathBuf {
     #[cfg(unix)]
     let (name, script) = ("slow", "#!/bin/sh\nsleep 60\n");
     let path = dir.join(name);
-    fs::write(&path, script).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    crate::test_files::write_program(&path, script);
     path
 }
 
@@ -354,12 +352,7 @@ fn refusing_yt_dlp(dir: &Path, said: &str) -> PathBuf {
         format!("#!/bin/sh\necho asked >> \"$(dirname \"$0\")/asked.txt\"\necho \"{said}\" >&2\nexit 1\n"),
     );
     let path = dir.join(name);
-    fs::write(&path, script).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    crate::test_files::write_program(&path, &script);
     path
 }
 

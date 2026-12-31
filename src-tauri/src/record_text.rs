@@ -40,7 +40,8 @@ pub(crate) fn text_file(
         path.extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("txt"))
     };
-    // The same file, segment for segment: a link put in its way since is not it.
+    // The same file, segment for segment: a link put in its way since is not it. The app
+    // stores the path with its links resolved, so nothing more is needed (card 224).
     let of_record = |real: &Path| {
         record
             .and_then(|stored| plain_path(stored).ok())
@@ -212,16 +213,34 @@ mod tests {
     }
 
     fn link_folder(link: &str, target: &str) {
-        #[cfg(windows)]
-        {
-            let made = std::process::Command::new("cmd")
-                .args(["/C", "mklink", "/J", link, target])
-                .output()
-                .unwrap();
-            assert!(made.status.success(), "{made:?}");
+        crate::test_files::link_folder(Path::new(link), Path::new(target));
+    }
+
+    /// Card 224: the app stores the path with its links resolved.
+    #[test]
+    fn the_file_of_a_record_in_a_linked_folder_is_read_and_no_other() {
+        let disk = Disk::new("record-link");
+        disk.file("other/a.txt", b"old folder");
+        disk.file("other/b.txt", b"neighbour");
+        link_folder(&disk.path("door"), &disk.path("other"));
+        link_folder(&disk.path("out/door"), &disk.path("other"));
+        let results = disk.path("out");
+        let real = |path: &str| {
+            let real = std::fs::canonicalize(disk.path(path)).unwrap();
+            real.to_str().unwrap().to_string()
+        };
+        let read = |path: &str, stored: &str| read(&disk.path(path), Some(&results), Some(stored));
+
+        assert_eq!(read("door/a.txt", &real("door/a.txt")).unwrap(), "old folder");
+        for (path, stored) in [
+            ("door/b.txt", real("door/a.txt")),
+            ("other/b.txt", real("door/a.txt")),
+            // A link in the row itself: nothing says it led there then.
+            ("door/a.txt", disk.path("door/a.txt")),
+            ("out/door/a.txt", disk.path("out/door/a.txt")),
+        ] {
+            assert_eq!(code(read(path, &stored)), "transcript-outside", "{path} {stored}");
         }
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(target, link).unwrap();
     }
 
     #[test]

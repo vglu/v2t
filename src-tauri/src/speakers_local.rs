@@ -218,7 +218,11 @@ pub(crate) async fn run_background(
         }
         Vec::from(told).join(" | ")
     };
-    let finished = async { tokio::join!(read_out, read_errors, child.wait()) };
+    // Waited for after the pipes: a reaped program's number is no longer the group's to kill.
+    let finished = async {
+        let (output, told) = tokio::join!(read_out, read_errors);
+        (output, told, child.wait().await)
+    };
     let done = tokio::select! {
         biased;
         () = cancel.cancelled() => None,

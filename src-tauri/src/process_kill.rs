@@ -3,11 +3,18 @@
 use std::io;
 use tokio::process::{Child, Command};
 
+/// Before the start of a program that [`kill_process_tree`] may end.
 pub fn configure_command(cmd: &mut tokio::process::Command) {
+    no_input(cmd);
     #[cfg(unix)]
     configure_process_group(cmd);
-    #[cfg(not(unix))]
-    let _ = cmd;
+}
+
+/// No program here is typed to. In a group of its own it is in the background of the
+/// terminal the app was started from, and a read of that terminal (ffmpeg looks for a
+/// `q`) would stop it for good.
+fn no_input(cmd: &mut Command) {
+    cmd.stdin(std::process::Stdio::null());
 }
 
 #[cfg(unix)]
@@ -17,8 +24,13 @@ fn configure_process_group(cmd: &mut Command) {
 }
 
 #[cfg(unix)]
+fn group_of(pid: u32) -> Option<i32> {
+    i32::try_from(pid).ok().filter(|pid| *pid > 1)
+}
+
+#[cfg(unix)]
 fn kill_process_group(pid: u32) {
-    let Ok(pid) = i32::try_from(pid) else {
+    let Some(pid) = group_of(pid) else {
         eprintln!("Invalid process group ID: {pid}");
         return;
     };
@@ -70,6 +82,7 @@ pub(crate) enum SpawnError {
 impl StreamingProcessTree {
     #[cfg(not(windows))]
     pub(crate) fn spawn(cmd: &mut Command) -> Result<(Child, Self), SpawnError> {
+        no_input(cmd);
         #[cfg(unix)]
         configure_process_group(cmd);
         let child = cmd.spawn().map_err(SpawnError::Start)?;
@@ -98,6 +111,7 @@ impl StreamingProcessTree {
         }
         let job = unsafe { OwnedHandle::from_raw_handle(job) };
         // Assign before the first instruction so an early descendant cannot escape the job.
+        no_input(cmd);
         let child = cmd
             .creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED)
             .kill_on_drop(true)
@@ -155,6 +169,22 @@ impl StreamingProcessTree {
         let _ = child;
     }
 
+    /// Returns when the program has ended. On unix it is left unreaped: its number, which is
+    /// also the number of the group [`Self::kill`] ends, stays its own until `Child::wait`.
+    /// So read the pipes first and `wait` last, and never `kill` after a `wait` has returned.
+    pub(crate) async fn ended(&self, child: &mut Child) -> io::Result<()> {
+        #[cfg(unix)]
+        if let Some(pid) = child.id() {
+            while !has_ended(pid)? {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        }
+        // The job object is held by a handle, so reaping frees nothing that `kill` names.
+        #[cfg(not(unix))]
+        child.wait().await?;
+        Ok(())
+    }
+
     pub(crate) fn kill(&self) {
         #[cfg(windows)]
         {
@@ -170,6 +200,24 @@ impl StreamingProcessTree {
         #[cfg(not(any(windows, unix)))]
         kill_process_tree(self.pid);
     }
+}
+
+/// Looks at a child without reaping it (`WNOWAIT`).
+#[cfg(unix)]
+fn has_ended(pid: u32) -> io::Result<bool> {
+    // SAFETY: a plain C struct, for which all zeroes is a value.
+    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    let flags = libc::WEXITED | libc::WNOHANG | libc::WNOWAIT;
+    // SAFETY: `info` lives for the call.
+    if unsafe { libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, flags) } != 0 {
+        let err = io::Error::last_os_error();
+        return match err.kind() {
+            io::ErrorKind::Interrupted => Ok(false),
+            _ => Err(err),
+        };
+    }
+    // SAFETY: filled by `waitid`, or still zero while the child runs.
+    Ok(unsafe { info.si_pid() } != 0)
 }
 
 fn spawned_pid(child: &Child) -> io::Result<u32> {
@@ -222,6 +270,22 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
+    /// `kill(-1)` would end every process of the user, `kill(0)` our own group.
+    #[test]
+    fn no_process_id_is_taken_for_everybody() {
+        assert_eq!([0, 1, u32::MAX].map(group_of), [None; 3]);
+        assert_eq!(group_of(2), Some(2));
+    }
+
+    /// Card 224, review: ffmpeg reads its input for a `q`.
+    #[tokio::test]
+    async fn a_program_gets_no_terminal_to_read() {
+        let args = ["-c", "test /dev/stdin -ef /dev/null"].map(str::to_string);
+        let never = tokio_util::sync::CancellationToken::new();
+        let out = crate::pipeline::run_cmd("/bin/sh".as_ref(), &args, Duration::from_secs(60), &never);
+        assert!(out.await.unwrap().status.success());
+    }
+
     #[test]
     #[ignore]
     fn descendant() {
@@ -238,6 +302,153 @@ mod tests {
             .args(["--ignored", "--exact", "process_kill::tests::descendant"])
             .spawn().unwrap();
         std::thread::sleep(Duration::from_secs(10));
+    }
+
+    /// The runners that can kill the group of their program while they read its pipes.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Runner {
+        Command,
+        YtDlp,
+        Separator,
+        Whisper,
+    }
+
+    const RUNNERS: [Runner; 4] =
+        [Runner::Command, Runner::YtDlp, Runner::Separator, Runner::Whisper];
+
+    struct Silent;
+
+    impl crate::progress::ProgressSink for Silent {
+        fn emit(&self, _: crate::progress::JobEvent) {}
+    }
+
+    /// Runs the shell `script`, with `dir` as `$1`; true when the runner ended as cancelled.
+    async fn cancelled_run(
+        runner: Runner,
+        script: &str,
+        dir: &std::path::Path,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> bool {
+        use crate::pipeline::JOB_CANCELLED_MSG;
+
+        let shell = std::path::Path::new("/bin/sh");
+        let dir_arg = dir.to_str().unwrap();
+        let args = ["-c", script, "--", dir_arg].map(str::to_string);
+        let long = Duration::from_secs(300);
+        match runner {
+            Runner::Command => crate::pipeline::run_cmd(shell, &args, long, cancel)
+                .await
+                .is_err_and(|e| e == JOB_CANCELLED_MSG),
+            Runner::YtDlp => {
+                let args = crate::yt_dlp_args::YtDlpArgs::for_source(
+                    args[..2].to_vec(),
+                    crate::yt_dlp_args::YtDlpConfigFiles::Read,
+                    dir_arg,
+                );
+                crate::pipeline::run_yt_dlp_streaming(shell, &args, long, cancel, None, "test")
+                    .await
+                    .is_err_and(|e| e == JOB_CANCELLED_MSG)
+            }
+            Runner::Separator => {
+                let mut cmd = Command::new(shell);
+                cmd.args(&args);
+                matches!(
+                    crate::speakers_local::run_background(cmd, dir, cancel, &|_| {}).await,
+                    Err(crate::speakers::SeparationError::Cancelled)
+                )
+            }
+            Runner::Whisper => {
+                let sink: crate::progress::SinkHandle = std::sync::Arc::new(Silent);
+                crate::whisper_local::run_whisper_cli_with_progress(
+                    shell, &args, long, cancel, &sink, "row-1", None,
+                )
+                .await
+                .is_err_and(|e| e == JOB_CANCELLED_MSG)
+            }
+        }
+    }
+
+    async fn pid_from(file: std::path::PathBuf) -> i32 {
+        tokio::time::timeout(Duration::from_secs(30), async {
+            loop {
+                let text = std::fs::read_to_string(&file).unwrap_or_default();
+                if let Ok(pid) = text.trim().parse() {
+                    return pid;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the script wrote no process ID")
+    }
+
+    /// A process that is not reaped yet, ended or not, still has its number.
+    fn has_number(pid: i32) -> bool {
+        // SAFETY: signal 0 sends nothing.
+        unsafe { libc::kill(pid, 0) == 0 }
+    }
+
+    /// Card 224: the group of the program is empty, a process that left it holds the pipes.
+    /// The cancel kills by the number of the program, so that number must still be its own.
+    #[tokio::test]
+    async fn the_number_of_an_ended_program_is_kept_until_its_pipes_close() {
+        // `perl` leaves the group (macOS has no `setsid`); the shell ends only after that.
+        let script = r#"echo $$ > "$1/leader"
+perl -e 'setpgrp(0, 0); open F, ">", "$ARGV[0]/tmp"; print F $$; close F; rename "$ARGV[0]/tmp", "$ARGV[0]/escaped"; sleep 120' "$1" &
+while [ ! -f "$1/escaped" ]; do sleep 0.05; done"#;
+        let mut seen = Vec::new();
+        for runner in RUNNERS {
+            let dir = tempfile::tempdir().unwrap();
+            let cancel = tokio_util::sync::CancellationToken::new();
+            let trigger = async {
+                let escaped = pid_from(dir.path().join("escaped")).await;
+                let leader = pid_from(dir.path().join("leader")).await;
+                // Time for the shell to end and for the runner to see that.
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                let kept = has_number(leader);
+                cancel.cancel();
+                (leader, escaped, kept)
+            };
+            let (cancelled, (leader, escaped, kept)) =
+                tokio::time::timeout(Duration::from_secs(60), async {
+                    tokio::join!(cancelled_run(runner, script, dir.path(), &cancel), trigger)
+                })
+                .await
+                .expect("the cancel did not end the run");
+            // SAFETY: the sleeping process this test started.
+            unsafe { libc::kill(escaped, libc::SIGKILL) };
+            // And it is reaped in the end.
+            let reaped = tokio::time::timeout(Duration::from_secs(10), async {
+                while has_number(leader) {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .is_ok();
+            seen.push((runner, cancelled, kept, reaped));
+        }
+        assert_eq!(seen, RUNNERS.map(|runner| (runner, true, true, true)));
+    }
+
+    /// The program has ended, one of its group holds the pipes: the cancel ends that one.
+    #[tokio::test]
+    async fn cancel_ends_the_group_of_an_ended_program() {
+        let script = r#"echo $$ > "$1/leader"
+(sleep 3; : > "$1/survived") &"#;
+        for runner in RUNNERS {
+            let dir = tempfile::tempdir().unwrap();
+            let cancel = tokio_util::sync::CancellationToken::new();
+            let trigger = async {
+                pid_from(dir.path().join("leader")).await;
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                cancel.cancel();
+            };
+            let (cancelled, ()) =
+                tokio::join!(cancelled_run(runner, script, dir.path(), &cancel), trigger);
+            assert!(cancelled, "{runner:?}");
+            tokio::time::sleep(Duration::from_secs(4)).await;
+            assert!(!dir.path().join("survived").exists(), "{runner:?}: the group survived");
+        }
     }
 
     #[tokio::test]

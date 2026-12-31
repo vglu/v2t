@@ -112,6 +112,7 @@ pub(crate) async fn make_copy(
     records: Arc<Records>,
     record_id: &str,
     sound_only: bool,
+    results: Option<&str>,
     ffmpeg: &Path,
     ffprobe: &Path,
     shutdown: &CancellationToken,
@@ -146,7 +147,7 @@ pub(crate) async fn make_copy(
         }
     }
     let saved_audio = own_file(&files.audio).is_some();
-    let Some(source) = usable_original(&files).or_else(|| usable_kept_video(&files)) else {
+    let Some(source) = usable_original(&files).or_else(|| usable_kept_video(&files, results)) else {
         return if saved_audio {
             made(true).await
         } else {

@@ -142,9 +142,7 @@ fn look(store: &RecordStore, ask: &Ask) -> Result<Looked, StoreError> {
     };
     // Only the file the stored row names: what else the row knows about its
     // source belongs to that text.
-    let named = stored.and_then(|s| plain_path(s).ok());
-    let named = named.is_some_and(|s| is_inside(&txt, &s) && is_inside(&s, &txt));
-    if !named {
+    if !stored.is_some_and(|s| is_text_of_row(&txt, s, ask.path.as_deref(), results)) {
         return none;
     }
     // A record holds the path: the file was changed since, so it stays the
@@ -215,6 +213,28 @@ fn look(store: &RecordStore, ask: &Ask) -> Result<Looked, StoreError> {
     };
     let local = (!link).then(|| media_source(source)).flatten();
     Ok(Looked::Import(Box::new(record), txt_sha256, local))
+}
+
+/// Whether `txt`, a path without links, is the file the row names. A row may spell the
+/// results folder through a link to it (card 224): then the window asks by the same
+/// spelling, and what that leads to lies in the results folder. The disk is not asked.
+fn is_text_of_row(txt: &Path, stored: &str, asked: Option<&str>, results: Option<&str>) -> bool {
+    let same = |a: &Path, b: &Path| is_inside(a, b) && is_inside(b, a);
+    let Ok(stored) = plain_path(stored) else {
+        return false;
+    };
+    if same(txt, &stored) {
+        return true;
+    }
+    let Some(asked) = asked else { return false };
+    // A short (8.3) name of a file may have come to name another one.
+    let same_name = match (txt.file_name(), stored.file_name()) {
+        (Some(a), Some(b)) => same(Path::new(a), Path::new(b)),
+        _ => false,
+    };
+    same_name
+        && plain_path(asked).is_ok_and(|asked| same(&asked, &stored))
+        && text_file(asked, results, None).is_ok_and(|inside| same(&inside, txt))
 }
 
 /// The paragraphs of a text as they are, and the blank line they are apart by:

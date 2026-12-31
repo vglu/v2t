@@ -2,7 +2,7 @@
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use super::*;
 
@@ -14,12 +14,7 @@ fn script(dir: &Path, name: &str, windows: &str, unix: &str) -> PathBuf {
     } else {
         format!("#!/bin/sh\n{unix}\n")
     };
-    std::fs::write(&path, body).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    crate::test_files::write_program(&path, &body);
     path
 }
 
@@ -91,20 +86,39 @@ async fn a_program_that_fails_says_why() {
     assert!(matches!(&error, SeparationError::Failed(m) if m.contains("Failed to read the model")), "{error}");
 }
 
-/// The card: cancel ends the process (and what it started) in under 2 s.
+const LIFELINE: &str = "V2T_LIFELINE_PORT";
+
+/// Not a test: what the program of the next one starts. It holds a connection to the
+/// test for as long as it lives, and says so if it was let live to its end.
+#[test]
+#[ignore = "started by cancel_ends_the_program_and_what_it_started"]
+fn descendant() {
+    use std::io::{Read, Write};
+    let Ok(port) = std::env::var(LIFELINE) else { return };
+    let mut line = std::net::TcpStream::connect(("127.0.0.1", port.parse().unwrap())).unwrap();
+    line.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+    // Nothing is sent: this ends early only when the test itself is gone.
+    let _ = line.read(&mut [0]);
+    let _ = line.write_all(b"x");
+}
+
+/// The card: cancel ends the process (and what it started), and the app adds no waiting of
+/// its own to that. The end is seen by the connection of the descendant that closes, not by
+/// a clock: under load the old version of this test raced the program to a file.
 #[tokio::test]
 async fn cancel_ends_the_program_and_what_it_started() {
+    use tokio::io::AsyncReadExt;
     let dir = tempfile::tempdir().unwrap();
-    let (started, survived) = (dir.path().join("started"), dir.path().join("survived"));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let this = std::env::current_exe().unwrap();
+    let this = this.display();
+    let run = "--ignored --exact speakers_local::tests::descendant";
     let program = script(
         dir.path(),
         "diarize",
-        &format!(
-            "echo x> \"{}\"\nping -n 5 127.0.0.1 >nul\necho x> \"{}\"",
-            started.display(),
-            survived.display()
-        ),
-        &format!("echo x > '{}'\nsleep 4\necho x > '{}'", started.display(), survived.display()),
+        &format!("set {LIFELINE}={port}\n\"{this}\" {run}\necho ended"),
+        &format!("export {LIFELINE}={port}\n'{this}' {run}\necho ended"),
     );
     let audio = dir.path().join("audio.m4a");
     std::fs::write(&audio, b"m4a").unwrap();
@@ -112,21 +126,21 @@ async fn cancel_ends_the_program_and_what_it_started() {
     let cancel = CancellationToken::new();
     let stop = cancel.clone();
     let pressed = tokio::spawn(async move {
-        while !started.exists() {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
+        let (line, _) = listener.accept().await.unwrap();
+        // From here the clock moves only by what the app itself waits for.
+        tokio::time::pause();
         stop.cancel();
-        Instant::now()
+        (line, tokio::time::Instant::now())
     });
     let error = separator
         .separate(SeparationInput { audio: &audio, speakers: None }, &cancel, &|_| {})
         .await
         .unwrap_err();
     assert_eq!(error, SeparationError::Cancelled);
-    let pressed = pressed.await.unwrap();
+    let (mut line, pressed) = pressed.await.unwrap();
     assert!(pressed.elapsed() < Duration::from_secs(2), "{:?}", pressed.elapsed());
-    tokio::time::sleep(Duration::from_secs(5)).await;
-    assert!(!survived.exists(), "the program went on");
+    // Closed or reset: it is dead. A byte: it went on to its end.
+    assert!(line.read_u8().await.is_err(), "what the program started went on");
 }
 
 #[test]

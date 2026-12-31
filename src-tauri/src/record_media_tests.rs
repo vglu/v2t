@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::record_store::{MadeBy, NewRecord, SourceKindOfRecord, VoicesFrom};
+use crate::test_files::{link_file, link_folder, on_disk};
 use crate::transcript_cleanup::{RecordCue, RecordCues};
 use std::cell::RefCell;
 use std::fs;
@@ -75,8 +76,13 @@ impl Env {
     }
 
     fn open(&self, id: &str, sound_only: bool) -> Result<MediaAccess, String> {
+        let results = self.dir.path().join("Мои записи");
+        self.open_with(id, sound_only, results.to_str())
+    }
+
+    fn open_with(&self, id: &str, sound_only: bool, results: Option<&str>) -> Result<MediaAccess, String> {
         self.allowed.borrow_mut().clear();
-        open(&self.store, id, sound_only, &|path| {
+        open(&self.store, id, sound_only, results, &|path| {
             self.allowed.borrow_mut().push(path.to_path_buf());
             Ok(())
         })
@@ -165,6 +171,70 @@ fn a_hard_link_and_a_missing_file_open_nothing() {
     // A file that is gone can be pointed at again (card 152).
     let error = env.open(&id, false).expect_err("gone");
     assert!(error.starts_with("record-original-missing"), "{error}");
+}
+
+/// Card 224: the folder of the original may be a link, the file itself may not. Size and
+/// time tell that it is the file that was recognised.
+#[test]
+fn an_original_behind_a_linked_folder_is_played_and_a_linked_file_is_not() {
+    let env = Env::new();
+    let video = env.file("talk.mp4");
+    let door = env.dir.path().join("door");
+    link_folder(&door, video.parent().unwrap());
+    let id = env.record(Some(door.join("talk.mp4")), None);
+    assert_eq!(env.opened(&id), ("video", "original", "talk.mp4".into()));
+
+    let link = env.dir.path().join("talk.mp4");
+    if link_file(&link, &video) {
+        env.refused(&env.record(Some(link), None));
+    }
+
+    // The link leads to another file of that name now.
+    let private = env.dir.path().join("private");
+    fs::create_dir(&private).unwrap();
+    fs::write(private.join("talk.mp4"), b"something private").unwrap();
+    fs::rename(&door, env.dir.path().join("old door")).unwrap();
+    link_folder(&door, &private);
+    assert!(env.open(&id, false).is_err());
+    assert!(env.allowed.borrow().is_empty());
+}
+
+/// Card 224, review: a kept video has no size to know it by.
+#[test]
+fn a_kept_video_behind_a_link_is_played_only_from_the_results_folder() {
+    let env = Env::new();
+    let results = on_disk(env.dir.path()).join("Мои записи");
+    let private = on_disk(env.dir.path()).join("private");
+    fs::create_dir(&private).unwrap();
+    fs::write(private.join("talk.mp4"), b"private").unwrap();
+    env.file("talk.mp4");
+    let way = env.dir.path().join("way");
+    link_folder(&way, &results);
+    link_folder(&results.join("inner"), &private);
+    let door = env.dir.path().join("door");
+    link_folder(&door, &results.join("inner"));
+
+    // The results folder itself by a link to it.
+    let kept = env.record(None, Some(way.join("talk.mp4")));
+    for spelled in [&results, &way] {
+        assert!(env.open_with(&kept, false, spelled.to_str()).is_ok(), "{spelled:?}");
+    }
+    // The folder was changed since, or is not set: refused, as before.
+    for other in [private.to_str(), None] {
+        assert!(env.open_with(&kept, false, other).is_err(), "{other:?}");
+    }
+    // Links that lead out of it.
+    for folder in [results.join("inner"), way.join("inner"), door] {
+        let out = env.record(None, Some(folder.join("talk.mp4")));
+        for spelled in [results.to_str(), way.to_str(), None] {
+            assert!(env.open_with(&out, false, spelled).is_err(), "{folder:?} {spelled:?}");
+            assert!(env.allowed.borrow().is_empty());
+            assert_eq!(env.store.frames_source(&out, spelled).unwrap(), None);
+        }
+    }
+    // Without a link on its way it is played wherever it lies, as before.
+    let plain = env.record(None, Some(private.join("talk.mp4")));
+    assert!(env.open_with(&plain, false, results.to_str()).is_ok());
 }
 
 #[cfg(windows)]
