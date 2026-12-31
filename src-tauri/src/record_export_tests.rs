@@ -33,6 +33,12 @@ impl Env {
         self.dir.path().join("out").join(name)
     }
 
+    /// The same, as the disk spells it: the temporary folder may stand behind a link.
+    fn on_disk(&self, name: &str) -> PathBuf {
+        let folder = fs::canonicalize(self.dir.path().join("out")).unwrap();
+        plain_path(folder.to_str().unwrap()).unwrap().join(name)
+    }
+
     fn registry(&self) -> PathBuf {
         self.dir.path().join("data").join(REGISTRY_FILE_NAME)
     }
@@ -713,11 +719,11 @@ fn update_writes_the_current_text_into_a_file_the_app_made() {
 
     let done = update(&env, &id, false).unwrap();
 
-    assert_eq!(done, Updated::Written(txt.clone()));
+    assert_eq!(done, Updated::Written(env.on_disk("talk.txt")));
     let body = env.body(&id, Format::Txt).unwrap();
     assert_eq!(fs::read_to_string(&txt).unwrap(), body);
     // The new bytes are now the ones the app knows: a second update is not a refusal.
-    assert_eq!(update(&env, &id, false).unwrap(), Updated::Written(txt));
+    assert_eq!(update(&env, &id, false).unwrap(), Updated::Written(env.on_disk("talk.txt")));
 }
 
 #[test]
@@ -732,7 +738,7 @@ fn update_refuses_a_text_file_changed_outside_the_app_and_offers_a_new_name() {
     assert_eq!(
         refused,
         Updated::ChangedOutside {
-            suggested: env.out("talk (2).txt")
+            suggested: env.on_disk("talk (2).txt")
         }
     );
     assert_eq!(fs::read(&txt).unwrap(), b"edited in Notepad");
@@ -749,7 +755,7 @@ fn update_under_the_offered_name_keeps_the_changed_file_and_never_takes_a_name_i
 
     let done = update(&env, &id, true).unwrap();
 
-    assert_eq!(done, Updated::Written(env.out("talk (3).txt")));
+    assert_eq!(done, Updated::Written(env.on_disk("talk (3).txt")));
     assert_eq!(fs::read(&txt).unwrap(), b"edited in Notepad");
     assert_eq!(fs::read(env.out("talk (2).txt")).unwrap(), b"somebody else");
     assert_eq!(

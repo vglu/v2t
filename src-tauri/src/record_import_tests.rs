@@ -105,14 +105,7 @@ fn row(id: &str, source: &str, txt: &str) -> Value {
 }
 
 fn ffprobe() -> Option<PathBuf> {
-    let name = if cfg!(windows) {
-        "ffprobe.exe"
-    } else {
-        "ffprobe"
-    };
-    std::env::split_paths(&std::env::var_os("PATH")?)
-        .map(|folder| folder.join(name))
-        .find(|path| path.is_file())
+    which::which("ffprobe").ok()
 }
 
 /// One second of silence, PCM 16-bit mono 8 kHz.
@@ -305,8 +298,7 @@ async fn only_the_text_the_stored_row_names_is_imported() {
 
 #[tokio::test]
 async fn the_source_is_kept_for_the_player_only_when_it_is_media() {
-    let Some(probe) = ffprobe() else {
-        eprintln!("skipped: no ffprobe on PATH");
+    let Some(probe) = crate::record_audio::tests::tool("ffprobe") else {
         return;
     };
     let env = Env::new();
@@ -387,12 +379,7 @@ fn editing_probe(env: &Env, txt: &str) -> PathBuf {
     } else {
         let script = env.dir.path().join("probe.sh");
         let body = format!("#!/bin/sh\necho changed >> '{txt}'\necho '{facts}'\n");
-        fs::write(&script, body).unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        crate::test_files::write_program(&script, &body);
         script
     }
 }
@@ -513,12 +500,7 @@ fn fake_probe(env: &Env, name: &str, before: &str, facts: &str) -> PathBuf {
     } else {
         let script = env.dir.path().join(format!("{name}.sh"));
         let body = format!("#!/bin/sh\n{before}echo '{facts}'\n");
-        fs::write(&script, body).unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        crate::test_files::write_program(&script, &body);
         script
     }
 }
@@ -548,4 +530,36 @@ async fn a_source_is_probed_again_once_per_run_and_not_in_parallel() {
 
     let runs = fs::read_to_string(&log).unwrap().lines().count();
     assert_eq!(runs, 1, "one probe for four openings");
+}
+
+/// Card 224: the row was stored through a linked folder, and the results folder is
+/// another one now.
+#[tokio::test]
+async fn an_old_text_behind_a_linked_folder_is_imported() {
+    let env = Env::new();
+    let real = env.dir.path().join("real");
+    fs::create_dir(&real).unwrap();
+    fs::write(real.join("a.txt"), TXT).unwrap();
+    fs::write(real.join("a.vtt"), VTT).unwrap();
+    let door = env.dir.path().join("door");
+    crate::test_files::link_folder(&door, &real);
+    let txt = door.join("a.txt").to_string_lossy().into_owned();
+
+    let id = env.ask(row("A", "x", &txt), &txt).await.expect("imported");
+
+    assert!(env.read(&id).has_times, "with the .vtt beside it");
+    assert_eq!(env.ask(row("A", "x", &txt), &txt).await, Some(id));
+}
+
+#[tokio::test]
+async fn an_old_text_behind_a_link_that_leads_out_of_the_results_is_not_imported() {
+    let env = Env::new();
+    let other = env.dir.path().join("other");
+    fs::create_dir(&other).unwrap();
+    fs::write(other.join("a.txt"), TXT).unwrap();
+    crate::test_files::link_folder(Path::new(&env.path("door")), &other);
+    let txt = Path::new(&env.path("door")).join("a.txt").to_string_lossy().into_owned();
+
+    assert_eq!(env.ask(row("A", "x", &txt), &txt).await, None);
+    assert_eq!(env.count("records"), 0);
 }

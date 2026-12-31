@@ -489,20 +489,19 @@ describe("editing the text of a record", () => {
   it("copies the text with the edit that is still being saved", async () => {
     await open();
     await edit();
-    const written: string[] = [];
+    // Each step waits for the event it needs, never for a time: the save is held until
+    // the press is made, and the copy says itself when it is written.
+    let wrote: (words: string) => void = () => {};
+    const nextCopy = () => new Promise<string>((done) => (wrote = done));
     Object.defineProperty(navigator, "clipboard", {
       configurable: true,
       value: {
-        writeText: async (words: string) => void written.push(words),
+        writeText: async (words: string) => wrote(words),
         write: async (items: Array<{ data: Record<string, Promise<Blob>> }>) => {
           const blob = await items[0].data["text/plain"];
-          written.push(
-            await new Promise<string>((done) => {
-              const reader = new FileReader();
-              reader.onload = () => done(reader.result as string);
-              reader.readAsText(blob);
-            }),
-          );
+          const reader = new FileReader();
+          reader.onload = () => wrote(reader.result as string);
+          reader.readAsText(blob);
         },
       },
     });
@@ -513,27 +512,49 @@ describe("editing the text of a record", () => {
       },
     );
     const real = window.__TAURI_INTERNALS__.invoke;
-    window.__TAURI_INTERNALS__.invoke = async (cmd: string, args: any, options: any) => {
-      if (cmd === "apply_record_op") await new Promise((done) => setTimeout(done, 200));
-      return real(cmd, args, options);
+    let asked = () => {};
+    let release = () => {};
+    /** The next save: `sent` when the store is asked, answered after `release`. */
+    const holdSave = () => {
+      const sent = new Promise<void>((done) => (asked = done));
+      const held = new Promise<void>((done) => (release = done));
+      window.__TAURI_INTERNALS__.invoke = async (cmd: string, args: any, options: any) => {
+        if (cmd === "apply_record_op") {
+          asked();
+          await held;
+        }
+        return real(cmd, args, options);
+      };
+      return sent;
     };
-    const copy = screen.getByRole<HTMLButtonElement>("button", { name: "Copy text" });
+    try {
+      const copy = screen.getByRole<HTMLButtonElement>("button", { name: "Copy text" });
 
-    // Right after the last key: nothing is sent to the store yet.
-    type("Hello there. How are you?");
-    fireEvent.click(copy);
-    await settle(400);
-    expect(written).toEqual(["Hello there. How are you? Fine."]);
+      // Right after the last key: nothing is sent to the store yet.
+      let sent = holdSave();
+      let copied = nextCopy();
+      type("Hello there. How are you?");
+      expect(calls("apply_record_op")).toHaveLength(0);
+      fireEvent.click(copy);
+      await act(() => sent);
+      release();
+      expect(await act(() => copied)).toBe("Hello there. How are you? Fine.");
 
-    // Leaving the field sends it; the press comes while it is on the way.
-    type("Hello there. How are we?");
-    fireEvent.blur(field());
-    expect(copy.disabled).toBe(false);
-    fireEvent.click(copy);
-    await settle(400);
-    expect(written[1]).toBe("Hello there. How are we? Fine.");
-    window.__TAURI_INTERNALS__.invoke = real;
-    vi.unstubAllGlobals();
+      // Leaving the field sends it; the press comes while it is on the way.
+      sent = holdSave();
+      copied = nextCopy();
+      type("Hello there. How are we?");
+      fireEvent.blur(field());
+      await act(() => sent);
+      expect(copy.disabled).toBe(false);
+      fireEvent.click(copy);
+      release();
+      expect(await act(() => copied)).toBe("Hello there. How are we? Fine.");
+    } finally {
+      release();
+      window.__TAURI_INTERNALS__.invoke = real;
+      vi.unstubAllGlobals();
+    }
   });
 
   it("leaves Ctrl+Z to the field until it is saved, then undoes in the store", async () => {

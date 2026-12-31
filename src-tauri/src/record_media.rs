@@ -8,7 +8,7 @@ use serde::Serialize;
 
 use crate::api_folders::{is_inside, is_network, plain_path, resolve};
 use crate::record_store::{media_facts, MediaFiles, RecordStore};
-use crate::record_text::locate;
+use crate::record_text::{locate, names_file};
 use crate::scan::is_media_file;
 
 const NOTHING: &str = "record-no-media: this record has nothing to play";
@@ -149,14 +149,14 @@ fn choose(
 
 /// A file of the user the store names, when it may be played: a media file of
 /// this computer (a network folder is not touched), not a link and with no
-/// second name.
+/// second name. Its folder may lie behind a link (card 224).
 pub(crate) fn checked(path: &Path) -> Option<PathBuf> {
     let stored = plain_path(path.to_str()?).ok()?;
     if is_network(&stored) {
         return None;
     }
     locate(stored.to_str()?, None, &is_media_file, &|real| {
-        is_inside(real, &stored) && is_inside(&stored, real)
+        names_file(path.to_str().unwrap_or_default(), real, None)
     })
     .ok()
 }

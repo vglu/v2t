@@ -2,6 +2,7 @@ use crate::hardening::{
     check_links_target, is_openable_result, is_yt_dlp_candidate, locate_openable_result,
     windows_system_tool,
 };
+use crate::test_files::{link_file, link_folder, short_name};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -72,43 +73,131 @@ fn open_result_refuses_a_link_that_leads_out_of_the_results_folder() {
     let (_tmp, out, other) = disk();
     put(&other, "secret.docx");
     let door = out.join("door");
-    #[cfg(windows)]
-    {
-        let made = std::process::Command::new("cmd")
-            .args(["/C", "mklink", "/J", text(&door), text(&other)])
-            .output()
-            .unwrap();
-        assert!(made.status.success(), "{made:?}");
-    }
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(&other, &door).unwrap();
+    link_folder(&door, &other);
     let through = door.join("secret.docx");
     assert!(through.is_file());
     assert!(locate_openable_result(text(&through), Some(text(&out)), &[]).is_err());
 }
 
-/// Known defect (card 223): the stored path is compared as written, the asked one with
-/// its links resolved. A results folder behind a junction or a link is hit once the
-/// file lies outside the current one. Refuses too much; nothing is let through.
+/// Card 224: the folder the record was written to stands behind a junction or a link.
 #[test]
-#[ignore = "known defect, card 223"]
 fn open_result_accepts_the_file_of_a_record_stored_through_a_link() {
     let (_tmp, out, other) = disk();
     put(&other, "of-record.txt");
     let door = out.with_file_name("door");
-    #[cfg(windows)]
-    {
-        let made = std::process::Command::new("cmd")
-            .args(["/C", "mklink", "/J", text(&door), text(&other)])
-            .output()
-            .unwrap();
-        assert!(made.status.success(), "{made:?}");
-    }
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(&other, &door).unwrap();
+    link_folder(&door, &other);
     let through = door.join("of-record.txt");
     let records = vec![text(&through).to_string()];
     assert!(locate_openable_result(text(&through), Some(text(&out)), &records).is_ok());
+    // The same file by its real path, and nothing else of that folder.
+    let real = other.join("of-record.txt");
+    assert!(locate_openable_result(text(&real), Some(text(&out)), &records).is_ok());
+    put(&other, "secret.txt");
+    for secret in [door.join("secret.txt"), other.join("secret.txt")] {
+        assert!(
+            locate_openable_result(text(&secret), Some(text(&out)), &records).is_err(),
+            "{secret:?}"
+        );
+    }
+}
+
+/// Card 224: a stored row does not make a way out of the results folder of a link in it,
+/// however that folder is spelled.
+#[test]
+fn open_result_refuses_a_stored_path_that_leaves_the_results_folder_by_a_link() {
+    let (_tmp, out, other) = disk();
+    put(&other, "secret.txt");
+    link_folder(&out.join("inner"), &other);
+    let way = out.with_file_name("way");
+    link_folder(&way, &out);
+    for stored in [&out, &way] {
+        let through = stored.join("inner").join("secret.txt");
+        assert!(through.is_file());
+        let records = vec![text(&through).to_string()];
+        for results in [&out, &way] {
+            assert!(
+                locate_openable_result(text(&through), Some(text(results)), &records).is_err(),
+                "{stored:?} {results:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn open_result_refuses_a_record_whose_file_is_a_link() {
+    let (_tmp, out, other) = disk();
+    let secret = put(&other, "secret.txt");
+    let door = out.with_file_name("secret.txt");
+    if !link_file(&door, &secret) {
+        return;
+    }
+    let records = vec![text(&door).to_string()];
+    for asked in [&door, &secret] {
+        assert!(
+            locate_openable_result(text(asked), Some(text(&out)), &records).is_err(),
+            "{asked:?}"
+        );
+    }
+}
+
+/// The form the pipeline stores has no links in it: one found there was put later.
+#[cfg(windows)]
+#[test]
+fn open_result_refuses_a_link_put_in_the_way_of_a_resolved_record() {
+    let (tmp, out, other) = disk();
+    let written = put(&other, "a.txt");
+    let records = vec![std::fs::canonicalize(&written).unwrap().to_string_lossy().into_owned()];
+    assert!(locate_openable_result(text(&written), Some(text(&out)), &records).is_ok());
+    let private = tmp.path().join("private");
+    std::fs::rename(&other, tmp.path().join("gone")).unwrap();
+    std::fs::create_dir(&private).unwrap();
+    put(&private, "a.txt");
+    link_folder(&other, &private);
+    assert!(written.is_file());
+    assert!(locate_openable_result(text(&written), Some(text(&out)), &records).is_err());
+}
+
+/// The share is this computer's own; whether it answers or not, it is not opened.
+#[cfg(windows)]
+#[test]
+fn open_result_refuses_a_link_that_leads_to_a_share() {
+    let (_tmp, out, other) = disk();
+    let file = put(&other, "a.txt");
+    let share = format!(r"\\localhost\{}", text(&other).replacen(':', "$", 1));
+    let door = out.with_file_name("door");
+    if std::os::windows::fs::symlink_dir(&share, &door).is_err() {
+        eprintln!("NOT VERIFIED: a link to a share cannot be made here");
+        return;
+    }
+    eprintln!("the share answers: {}", door.join("a.txt").is_file());
+    for stored in [door.join("a.txt"), Path::new(&share).join("a.txt")] {
+        let records = vec![text(&stored).to_string()];
+        assert!(
+            locate_openable_result(text(&stored), Some(text(&out)), &records).is_err(),
+            "{stored:?}"
+        );
+    }
+    let records = vec![text(&file).to_string()];
+    let through = door.join("a.txt");
+    assert!(locate_openable_result(text(&through), Some(text(&out)), &records).is_err());
+}
+
+/// Card 224: Windows may hand out a folder by its short name, such as `RUNNER~1`.
+#[test]
+fn open_result_accepts_a_record_stored_by_its_short_name() {
+    let (tmp, out, _) = disk();
+    let folder = tmp.path().join("a folder with a long name");
+    std::fs::create_dir(&folder).unwrap();
+    let file = put(&folder, "a record with a long name.txt");
+    put(&folder, "a neighbour with a long name.txt");
+    let Some(short) = short_name(&file) else { return };
+    assert_ne!(short, file);
+    let records = vec![text(&short).to_string()];
+    for asked in [&short, &file] {
+        assert!(locate_openable_result(text(asked), Some(text(&out)), &records).is_ok(), "{asked:?}");
+    }
+    let neighbour = folder.join("a neighbour with a long name.txt");
+    assert!(locate_openable_result(text(&neighbour), Some(text(&out)), &records).is_err());
 }
 
 #[test]

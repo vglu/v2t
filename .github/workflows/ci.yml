@@ -72,20 +72,23 @@ jobs:
           workspaces: src-tauri
 
       # The runners hand out a temporary folder behind a link (macOS) or spelled by its
-      # short name (Windows); the path rules compare such a stored path as written
-      # (card 223). macOS also has no second loopback address, which one test needs.
+      # short name (Windows). It is left so on purpose: the path rules are tested on it.
+      # The tests of sound and video need ffmpeg and ffprobe (card 224); macOS has no
+      # second loopback address, which one test needs.
       - name: Prepare the test machine
         shell: bash
         run: |
           case "$RUNNER_OS" in
-            Windows)
-              echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
-              echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV" ;;
+            Windows) choco install ffmpeg -y --no-progress ;;
             macOS)
-              echo "TMPDIR=$(cd "$TMPDIR" && pwd -P)" >> "$GITHUB_ENV"
+              brew install ffmpeg
               sudo ifconfig lo0 alias 127.0.0.2 up ;;
+            Linux) sudo apt-get install -y ffmpeg ;;
           esac
 
       - name: cargo test
         working-directory: src-tauri
+        env:
+          # A test that lacks a tool fails here instead of skipping itself.
+          V2T_TESTS_NEED_TOOLS: "1"
         run: cargo test --no-fail-fast

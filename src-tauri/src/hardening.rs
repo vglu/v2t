@@ -45,16 +45,11 @@ pub(crate) fn locate_openable_result(
     results: Option<&str>,
     records: &[String],
 ) -> Result<PathBuf, String> {
-    use crate::api_folders::{is_inside, is_network, plain_path};
+    use crate::api_folders::plain_path;
     let refuse = || format!("Not an openable result file: {path}");
     let of_openable_type = |p: &Path| has_openable_extension(p);
     let of_record = |real: &Path| {
-        records.iter().any(|stored| {
-            plain_path(stored)
-                .ok()
-                .filter(|s| !is_network(s))
-                .is_some_and(|s| is_inside(real, &s) && is_inside(&s, real))
-        })
+        records.iter().any(|stored| crate::record_text::names_file(stored, real, results))
     };
     let real = crate::record_text::locate(path, results, &of_openable_type, &of_record)
         .map_err(|_| refuse())?;

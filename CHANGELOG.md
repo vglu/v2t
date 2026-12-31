@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **A results folder that stands behind a link works.** When the folder is reached through a junction, a symbolic link or a short Windows name (such as `RUNNER~1`), a text outside the current results folder now opens, a text made by version 2 becomes a record, its summary is found, and the player plays an original that lies in such a folder. What was refused for safety stays refused: a link that leads out of the results folder, other files outside it, a file that is a link itself, and network folders.
+- **Linux: stopping a job stops everything it started.** Cancelling, or running out of time, ended only the first program; the programs it had started went on working in the background.
+
 ## [3.0.3] - 2026-12-31
 
 ### Added

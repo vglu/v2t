@@ -118,12 +118,8 @@ impl Env {
             path
         } else {
             let path = folder.join("ffmpeg.sh");
-            fs::write(&path, format!("#!/bin/sh\ncd \"$(dirname \"$0\")\"\n{unix}\n")).unwrap();
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
-            }
+            let script = format!("#!/bin/sh\ncd \"$(dirname \"$0\")\"\n{unix}\n");
+            crate::test_files::write_program(&path, &script);
             path
         }
     }

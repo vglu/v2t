@@ -36,6 +36,8 @@ mod send_consent_tests;
 mod cloud_groq_tests;
 mod cloud_service;
 #[cfg(test)]
+mod test_files;
+#[cfg(test)]
 mod test_http;
 pub mod brief_pdf;
 pub mod brief_pipeline;

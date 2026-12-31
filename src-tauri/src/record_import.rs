@@ -14,7 +14,7 @@ use crate::api_folders::{is_inside, is_network, plain_path};
 use crate::record_store::{
     self, MadeBy, NewRecord, RecordStore, Records, SourceKindOfRecord, StoreError, VoicesFrom,
 };
-use crate::record_text::{locate, text_file};
+use crate::record_text::{locate, names_file, text_file};
 use crate::subs::clean_inline_tags;
 use crate::timed_transcript::{extract_voice_speaker, parse_timestamp};
 use crate::transcript_cleanup::{RecordCue, RecordCues};
@@ -142,9 +142,7 @@ fn look(store: &RecordStore, ask: &Ask) -> Result<Looked, StoreError> {
     };
     // Only the file the stored row names: what else the row knows about its
     // source belongs to that text.
-    let named = stored.and_then(|s| plain_path(s).ok());
-    let named = named.is_some_and(|s| is_inside(&txt, &s) && is_inside(&s, &txt));
-    if !named {
+    if !stored.is_some_and(|s| names_file(s, &txt, results)) {
         return none;
     }
     // A record holds the path: the file was changed since, so it stays the

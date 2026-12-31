@@ -167,6 +167,22 @@ fn a_hard_link_and_a_missing_file_open_nothing() {
     assert!(error.starts_with("record-original-missing"), "{error}");
 }
 
+/// Card 224: the folder of the original may be a link, the file itself may not.
+#[test]
+fn an_original_behind_a_linked_folder_is_played_and_a_linked_file_is_not() {
+    let env = Env::new();
+    let video = env.file("talk.mp4");
+    let door = env.dir.path().join("door");
+    crate::test_files::link_folder(&door, video.parent().unwrap());
+    let id = env.record(Some(door.join("talk.mp4")), None);
+    assert_eq!(env.opened(&id), ("video", "original", "talk.mp4".into()));
+
+    let link = env.dir.path().join("talk.mp4");
+    if crate::test_files::link_file(&link, &video) {
+        env.refused(&env.record(Some(link), None));
+    }
+}
+
 #[cfg(windows)]
 #[test]
 fn an_original_on_a_network_folder_is_not_opened() {

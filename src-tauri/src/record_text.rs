@@ -40,14 +40,81 @@ pub(crate) fn text_file(
         path.extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("txt"))
     };
-    // The same file, segment for segment: a link put in its way since is not it.
-    let of_record = |real: &Path| {
-        record
-            .and_then(|stored| plain_path(stored).ok())
-            .filter(|stored| !is_network(stored))
-            .is_some_and(|stored| is_inside(real, &stored) && is_inside(&stored, real))
-    };
+    let of_record = |real: &Path| record.is_some_and(|stored| names_file(stored, real, results));
     locate(path, results, &is_text, &of_record)
+}
+
+/// Whether `real`, a path without links, is the file a stored path names. The
+/// stored path may go through a linked folder or a short (8.3) name (card 224).
+/// A stored file that is a link itself names nothing.
+pub(crate) fn names_file(stored: &str, real: &Path, results: Option<&str>) -> bool {
+    let Ok(plain) = plain_path(stored) else {
+        return false;
+    };
+    let is_link =
+        || fs::symlink_metadata(&plain).is_ok_and(|m| m.file_type().is_symlink());
+    if is_network(&plain) || !may_be_named(&plain, real) {
+        return false;
+    }
+    same_place(&plain, real) || (!is_link() && leads_to(stored, &plain, real, results))
+}
+
+/// The same for `real_folder` and the folder a stored path lies in.
+pub(crate) fn names_folder_of(stored: &str, real_folder: &Path, results: Option<&str>) -> bool {
+    let Ok(plain) = plain_path(stored) else {
+        return false;
+    };
+    let Some(folder) = plain.parent().filter(|_| !is_network(&plain)) else {
+        return false;
+    };
+    same_place(folder, real_folder) || leads_to(stored, folder, real_folder, results)
+}
+
+/// Segment for segment.
+fn same_place(a: &Path, b: &Path) -> bool {
+    is_inside(a, b) && is_inside(b, a)
+}
+
+/// A look at the names alone, so that the disk is not asked about every stored
+/// path. A short name may stand for any.
+fn may_be_named(stored: &Path, real: &Path) -> bool {
+    match (stored.file_name(), real.file_name()) {
+        (Some(a), Some(b)) => {
+            same_place(Path::new(a), Path::new(b)) || a.to_string_lossy().contains('~')
+        }
+        _ => false,
+    }
+}
+
+/// Whether `place`, `stored` or its folder, is `real` once its links are followed.
+fn leads_to(stored: &str, place: &Path, real: &Path, results: Option<&str>) -> bool {
+    // Stored with its links resolved: one that is in its way now was put there since.
+    if stored.starts_with(r"\\?\") {
+        return false;
+    }
+    let Ok(found) = fs::canonicalize(place) else {
+        return false;
+    };
+    let on_network = found
+        .to_str()
+        .and_then(|f| plain_path(f).ok())
+        .is_none_or(|f| is_network(&f));
+    if on_network || !same_place(&found, real) {
+        return false;
+    }
+    let results = results
+        .map(str::trim)
+        .filter(|folder| Path::new(folder).is_absolute())
+        .and_then(|folder| plain_path(folder).ok())
+        .and_then(|folder| resolve(&folder).ok());
+    // A path through the results folder to a place outside it: a link leading out.
+    results.is_none_or(|results| {
+        is_inside(real, &results)
+            || !place
+                .ancestors()
+                .filter_map(|folder| fs::canonicalize(folder).ok())
+                .any(|folder| is_inside(&folder, &results))
+    })
 }
 
 /// Why a path named by the window is not read.
@@ -212,16 +279,30 @@ mod tests {
     }
 
     fn link_folder(link: &str, target: &str) {
-        #[cfg(windows)]
-        {
-            let made = std::process::Command::new("cmd")
-                .args(["/C", "mklink", "/J", link, target])
-                .output()
-                .unwrap();
-            assert!(made.status.success(), "{made:?}");
+        crate::test_files::link_folder(Path::new(link), Path::new(target));
+    }
+
+    /// Card 224.
+    #[test]
+    fn the_file_of_a_record_stored_through_a_linked_folder_is_read_and_no_other() {
+        let disk = Disk::new("record-link");
+        disk.file("other/a.txt", b"old folder");
+        disk.file("other/b.txt", b"neighbour");
+        link_folder(&disk.path("door"), &disk.path("other"));
+        link_folder(&disk.path("out/door"), &disk.path("other"));
+        let results = disk.path("out");
+        let read = |path: &str, stored: &str| read(&disk.path(path), Some(&results), Some(&disk.path(stored)));
+
+        assert_eq!(read("door/a.txt", "door/a.txt").unwrap(), "old folder");
+        for (path, stored) in [
+            ("door/b.txt", "door/a.txt"),
+            ("other/b.txt", "door/a.txt"),
+            // Out of the results folder by a link in it, stored so or not.
+            ("out/door/a.txt", "out/door/a.txt"),
+            ("out/door/b.txt", "door/a.txt"),
+        ] {
+            assert_eq!(code(read(path, stored)), "transcript-outside", "{path} {stored}");
         }
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(target, link).unwrap();
     }
 
     #[test]
