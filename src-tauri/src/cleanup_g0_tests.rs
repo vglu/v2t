@@ -593,7 +593,7 @@ v2t-whisper-g0-loop-1-a2.wav -ss 500.000 -t 152.000
 [whisper] Collapsed 1 ASR loop(s) (~0.5 min marked lost)
 [whisper] ASR loop recovery: 2 span(s) — re-decoding ±60s clips…
 [whisper] Span 1 retry 1/2: 00:04:25–00:05:03 (±margin)
-[whisper] Replaced 00:04:25–00:05:03 (the retry repairs a sure loop). Was: see you next time see you next time [lost 00:04:25–00:04:57 — ASR loop collapsed] [lost 00:04:27–00:05:03 — ASR loop collapsed] | Now: we said goodbye and left the room
+[whisper] Replaced 00:04:25–00:05:03 (the retry repairs a sure loop). Was: see you next time [lost 00:04:25–00:04:57 — ASR loop collapsed] [lost 00:04:27–00:05:03 — ASR loop collapsed] | Now: we said goodbye and left the room
 [whisper] Span 2 retry 1/2: 00:09:20–00:09:52 (±margin)
 [whisper] ASR loop detected — retrying chunk with temperature + VAD…
 [whisper] ASR retry produced no readable result; keeping the first result
@@ -1193,19 +1193,20 @@ v2t-whisper-g0-loop-0-a1.wav -ss 0.000 -t 104.000
 #[tokio::test]
 async fn g0_12_plain_path_without_webvtt() {
     // Without WebVTT the chunk step is the full 300 s and splitting needs > 22 MiB.
+    // whisper-cli starts each line with the space of its first word.
     let mut first = String::from("first line\n");
     for _ in 0..9 {
-        first.push_str("thank you.\n");
+        first.push_str(" thank you.\n");
     }
-    first.push_str("end of part one");
+    first.push_str(" end of part one");
     let case = Case {
         chain: Chain::Split,
         export_webvtt: false,
         media_ms: 800_000,
         chunks: vec![
             plain(0, 300_000, &first),
-            plain(300_000, 300_000, "part two begins\nok\nok\nok\nok"),
-            plain(600_000, 200_000, "ok\nok\nok\nok\nfinal words"),
+            plain(300_000, 300_000, "part two begins\n ok\n ok\n ok\n ok"),
+            plain(600_000, 200_000, "ok\n ok\n ok\n ok\n final words"),
         ],
         script: Vec::new(),
     };
@@ -1216,22 +1217,13 @@ async fn g0_12_plain_path_without_webvtt() {
 === vtt ===
 (not written)
 === txt ===
-first line
-thank you.
+first line thank you.
 [lost — ASR loop collapsed, 8 duplicate lines removed]
 end of part one
 
-part two begins
-ok
-ok
-ok
-ok
+part two begins ok ok ok ok
 
-ok
-ok
-ok
-ok
-final words
+ok ok ok ok final words
 === asrLoopQuality ===
 null
 === asrCueQuality ===

@@ -61,7 +61,8 @@ pub(crate) fn piece(start_ms: u64, duration_ms: u64, text: &str, shadow: bool) -
     Piece {
         start_ms,
         duration_ms,
-        txt: format!("{text}\n"),
+        // whisper-cli starts each line with the space of its first word.
+        txt: text.lines().map(|line| format!(" {line}\n")).collect(),
         json: shadow.then(|| json_of(&segments)),
     }
 }
@@ -137,8 +138,8 @@ pub(crate) fn set_12(shadow: bool) -> Vec<Piece> {
     ]
 }
 
-/// The `.txt` of G0 set 12, byte for byte.
-const SET_12_TXT: &str = "first line\nthank you.\n[lost — ASR loop collapsed, 8 duplicate lines removed]\nend of part one\n\npart two begins\nok\nok\nok\nok\n\nok\nok\nok\nok\nfinal words";
+/// The `.txt` of G0 set 12, byte for byte: a chunk is a paragraph, a mark has its own line.
+const SET_12_TXT: &str = "first line thank you.\n[lost — ASR loop collapsed, 8 duplicate lines removed]\nend of part one\n\npart two begins ok ok ok ok\n\nok ok ok ok final words";
 
 fn speech(outcome: &TimedTranscribeOutcome) -> Vec<(u64, u64, &str)> {
     outcome
@@ -194,6 +195,39 @@ async fn a_plain_run_keeps_shadow_timings_and_the_same_txt() {
     let first_ok = text.iter().position(|w| *w == "ok").unwrap();
     text.drain(first_ok + 1..first_ok + 8);
     assert_eq!(record, text);
+}
+
+/// Card 222: whisper-cli ends a line at every phrase, over a hundred in five
+/// minutes. The text keeps lines of about half a minute of speech, as before, with
+/// every word and nothing else; a script without spaces gets none.
+#[tokio::test]
+async fn card222_the_short_lines_of_whisper_are_joined() {
+    let dir = tempfile::tempdir().unwrap();
+    let said: Vec<String> = (0..120)
+        .map(|i| match i % 3 {
+            0 => format!("Phrase {i} begins,"),
+            1 => "goes on".to_string(),
+            _ => format!("and ends {i}."),
+        })
+        .collect();
+    let run = local_run(dir.path(), vec![piece(0, 300_000, &said.join("\n"), true)], true).await;
+    let text = run.outcome.transcript.text;
+    assert!(text.split_whitespace().eq(said.iter().flat_map(|s| s.split_whitespace())));
+    let lines: Vec<&str> = text.lines().collect();
+    assert!((4..=10).contains(&lines.len()), "{} lines", lines.len());
+    assert!(lines.iter().all(|line| line.ends_with('.') && !line.starts_with(' ')), "{text}");
+
+    let mut only = piece(0, 60_000, "", false);
+    only.txt = "今日は\n良い天気\nですね。\n".to_string();
+    let run = local_run(dir.path(), vec![only], false).await;
+    assert_eq!(run.outcome.transcript.text, "今日は良い天気ですね。");
+
+    // Speech without a full stop does not grow into one endless line.
+    let said = (0..200).map(|i| format!("word{i} again")).collect::<Vec<_>>().join("\n");
+    let run = local_run(dir.path(), vec![piece(0, 300_000, &said, false)], false).await;
+    let text = run.outcome.transcript.text;
+    assert!(text.lines().all(|line| line.chars().count() < 700), "{text}");
+    assert_eq!(text.split_whitespace().count(), 400);
 }
 
 #[tokio::test]
@@ -278,7 +312,7 @@ fn only_a_window_launch_without_webvtt_adds_the_json_output() {
         build_whisper_args(Path::new("a.wav"), Path::new("out"), launch, false)
     };
     let plain = [
-        "-m", "model.bin", "-f", "a.wav", "-of", "out", "-nt", "-l", "auto", "-otxt",
+        "-m", "model.bin", "-f", "a.wav", "-of", "out", "-l", "auto", "-otxt",
         "--suppress-nst",
     ];
     assert_eq!(args(&launch), plain);

@@ -43,6 +43,7 @@ pub mod brief_provider;
 mod cancel_registry;
 mod castbox;
 mod chunk_loop;
+mod chunk_seam;
 mod close_guard;
 // `resolve` and `busy_guard` are joined to the pipeline by cards 112/114/115.
 mod components;

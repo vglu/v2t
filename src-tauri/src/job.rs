@@ -3113,7 +3113,8 @@ mod tests {
     }
 
     /// Card 14: local whisper checkpoints now hold raw chunks, so the local key
-    /// scope moves to v5 and old (collapsed) checkpoints are not read. The HTTP
+    /// scope moves to v5 and old (collapsed) checkpoints are not read. Card 222: v6,
+    /// so chunks decoded without timestamps are not mixed with new ones. The HTTP
     /// key does not change.
     #[test]
     fn local_checkpoint_key_changes_scope_but_http_key_does_not() {
@@ -3143,8 +3144,8 @@ mod tests {
             .unwrap()
         };
         let local_key = stable_checkpoint_key(&wav, &local, None).unwrap();
-        assert_eq!(local_key, local_key_with("v5"));
-        assert_ne!(local_key, local_key_with("v4"));
+        assert_eq!(local_key, local_key_with("v6"));
+        assert_ne!(local_key, local_key_with("v5"));
 
         let http = AppSettings {
             transcription_mode: TranscriptionMode::HttpApi,
