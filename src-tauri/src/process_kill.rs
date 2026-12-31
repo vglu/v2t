@@ -169,6 +169,22 @@ impl StreamingProcessTree {
         let _ = child;
     }
 
+    /// Returns when the program has ended. On unix it is left unreaped: its number, which is
+    /// also the number of the group [`Self::kill`] ends, stays its own until `Child::wait`.
+    /// So read the pipes first and `wait` last, and never `kill` after a `wait` has returned.
+    pub(crate) async fn ended(&self, child: &mut Child) -> io::Result<()> {
+        #[cfg(unix)]
+        if let Some(pid) = child.id() {
+            while !has_ended(pid)? {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        }
+        // The job object is held by a handle, so reaping frees nothing that `kill` names.
+        #[cfg(not(unix))]
+        child.wait().await?;
+        Ok(())
+    }
+
     pub(crate) fn kill(&self) {
         #[cfg(windows)]
         {
@@ -184,6 +200,24 @@ impl StreamingProcessTree {
         #[cfg(not(any(windows, unix)))]
         kill_process_tree(self.pid);
     }
+}
+
+/// Looks at a child without reaping it (`WNOWAIT`).
+#[cfg(unix)]
+fn has_ended(pid: u32) -> io::Result<bool> {
+    // SAFETY: a plain C struct, for which all zeroes is a value.
+    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    let flags = libc::WEXITED | libc::WNOHANG | libc::WNOWAIT;
+    // SAFETY: `info` lives for the call.
+    if unsafe { libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, flags) } != 0 {
+        let err = io::Error::last_os_error();
+        return match err.kind() {
+            io::ErrorKind::Interrupted => Ok(false),
+            _ => Err(err),
+        };
+    }
+    // SAFETY: filled by `waitid`, or still zero while the child runs.
+    Ok(unsafe { info.si_pid() } != 0)
 }
 
 fn spawned_pid(child: &Child) -> io::Result<u32> {

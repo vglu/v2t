@@ -3,7 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::Command;
 use tokio_util::sync::CancellationToken;
 
@@ -644,14 +644,23 @@ pub(crate) async fn run_cmd(
         cmd.env("PATH", new_path);
     }
 
-    let (child, tree) = process_kill::StreamingProcessTree::spawn(&mut cmd)
+    let (mut child, tree) = process_kill::StreamingProcessTree::spawn(&mut cmd)
         .map_err(|e| crate::component_fault::tree_failed(program, "Failed to spawn process", &e))?;
 
-    // The end of the program is looked at first and in this same task: a program that has
-    // ended is never killed, so its number cannot be somebody else's by then.
+    // Not `wait_with_output`: it reaps while the pipes are still open, and a kill after that
+    // would name a number the system may have given away.
+    let mut stdout = child.stdout.take().ok_or("Process has no stdout pipe")?;
+    let mut stderr = child.stderr.take().ok_or("Process has no stderr pipe")?;
+    let output = async {
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        tokio::try_join!(stdout.read_to_end(&mut out), stderr.read_to_end(&mut err))?;
+        let status = child.wait().await?;
+        Ok::<_, std::io::Error>(std::process::Output { status, stdout: out, stderr: err })
+    };
+
     tokio::select! {
         biased;
-        done = child.wait_with_output() => done.map_err(|e| format!("Process wait error: {e}")),
+        done = output => done.map_err(|e| format!("Process wait error: {e}")),
         () = cancel.cancelled() => {
             tree.kill();
             Err(JOB_CANCELLED_MSG.to_string())
@@ -816,7 +825,7 @@ pub(crate) async fn run_yt_dlp_streaming(
     let mut hb_tick = tokio::time::interval(Duration::from_secs(2));
     hb_tick.tick().await; // discard the immediate first tick
 
-    let status = loop {
+    loop {
         tokio::select! {
             biased;
             _ = cancel.cancelled() => {
@@ -825,10 +834,10 @@ pub(crate) async fn run_yt_dlp_streaming(
                 stdout_task.abort();
                 return Err(JOB_CANCELLED_MSG.to_string());
             }
-            // Waited for in this task: until it is seen here, its number is not free.
-            r = child.wait() => {
+            // Not reaped here: the drain below may still have to kill the group.
+            r = tree.ended(&mut child) => {
                 match r {
-                    Ok(s) => break s,
+                    Ok(()) => break,
                     Err(e) => {
                         stderr_task.abort();
                         stdout_task.abort();
@@ -852,15 +861,15 @@ pub(crate) async fn run_yt_dlp_streaming(
                 }
             }
         }
-    };
+    }
 
     #[cfg(test)]
     let _ = tests::PIPE_DRAIN_FIXTURE.try_with(|fixture| fixture.draining.notify_one());
     let drain = tokio::select! {
         biased;
         _ = cancel.cancelled() => {
-            // The first process has ended, but one of its group holds the pipe open, and
-            // the system gives no new process the number of a group that has members.
+            // The first process has ended but is not reaped, so the group number is still
+            // ours, whoever holds the pipe.
             tree.kill();
             Err(JOB_CANCELLED_MSG.to_string())
         },
@@ -879,6 +888,8 @@ pub(crate) async fn run_yt_dlp_streaming(
         stdout_task.abort();
     }
     let (stderr_bytes, stdout_bytes) = drain?;
+    // Ended already; this reaps it.
+    let status = child.wait().await.map_err(|e| format!("Process wait error: {e}"))?;
 
     Ok(std::process::Output {
         status,
