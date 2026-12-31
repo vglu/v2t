@@ -398,6 +398,7 @@ async fn a_second_job_waits_for_the_pack_the_first_is_downloading() {
 }
 
 #[tokio::test]
+#[cfg_attr(not(any(windows, target_os = "macos")), ignore = "no component builds for this platform")]
 async fn what_is_lacking_is_downloaded_and_said() {
     let m = Machine::new();
     let w = m.wanted("C:\\a.mp4", "file", &local());
@@ -412,6 +413,7 @@ async fn what_is_lacking_is_downloaded_and_said() {
 }
 
 #[tokio::test]
+#[cfg_attr(not(any(windows, target_os = "macos")), ignore = "no component builds for this platform")]
 async fn two_jobs_at_once_download_each_thing_once() {
     let m = Machine::new();
     let w = m.wanted("C:\\a.mp4", "file", &local());
@@ -424,6 +426,7 @@ async fn two_jobs_at_once_download_each_thing_once() {
 }
 
 #[tokio::test]
+#[cfg_attr(not(any(windows, target_os = "macos")), ignore = "no component builds for this platform")]
 async fn a_failed_download_names_what_could_not_be_downloaded() {
     let broken = url_of("whisper-cli");
     let m = Machine::with(&[&broken], &[]);
@@ -446,6 +449,7 @@ async fn a_failed_extra_does_not_fail_the_job() {
 }
 
 #[tokio::test]
+#[cfg_attr(not(any(windows, target_os = "macos")), ignore = "no component builds for this platform")]
 async fn a_cancel_stops_the_download_and_the_job_that_waits_for_it() {
     let held = url_of("ffmpeg");
     let m = Machine::with(&[], &[&held]);
@@ -552,6 +556,7 @@ async fn ended(state: &Arc<ApiServerState>, id: &str) -> Value {
 }
 
 #[tokio::test]
+#[cfg_attr(not(any(windows, target_os = "macos")), ignore = "no component builds for this platform")]
 async fn the_first_rest_job_downloads_what_it_lacks_and_runs() {
     let (host, state, source) = rest(Machine::new());
     let (a, b) = (submit(&state, &source).await, submit(&state, &source).await);
@@ -564,6 +569,7 @@ async fn the_first_rest_job_downloads_what_it_lacks_and_runs() {
 }
 
 #[tokio::test]
+#[cfg_attr(not(any(windows, target_os = "macos")), ignore = "no component builds for this platform")]
 async fn a_rest_job_fails_with_the_reason_of_the_download() {
     let broken = url_of("whisper-cli");
     let (host, state, source) = rest(Machine::with(&[&broken], &[]));
@@ -576,6 +582,7 @@ async fn a_rest_job_fails_with_the_reason_of_the_download() {
 }
 
 #[tokio::test]
+#[cfg_attr(not(any(windows, target_os = "macos")), ignore = "no component builds for this platform")]
 async fn a_rest_job_can_be_cancelled_while_it_downloads() {
     let held = url_of("ffmpeg");
     let (host, state, source) = rest(Machine::with(&[], &[&held]));

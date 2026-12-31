@@ -8,8 +8,12 @@ use std::path::{Path, PathBuf};
 /// `<tmp>/out` is the results folder, `<tmp>/other` is not.
 fn disk() -> (tempfile::TempDir, PathBuf, PathBuf) {
     let tmp = tempfile::tempdir().unwrap();
-    let out = tmp.path().join("out");
-    let other = tmp.path().join("other");
+    // The real path: the temporary folder itself may be behind a link (macOS `/var`)
+    // or spelled by its short name (Windows), which these tests are not about.
+    let root = std::fs::canonicalize(tmp.path()).unwrap();
+    let root = crate::api_folders::plain_path(&root.to_string_lossy()).unwrap();
+    let out = root.join("out");
+    let other = root.join("other");
     std::fs::create_dir_all(&out).unwrap();
     std::fs::create_dir_all(&other).unwrap();
     (tmp, out, other)
@@ -60,9 +64,11 @@ fn open_result_accepts_the_file_of_a_record_stored_as_written() {
     let moved = put(&other, "of-record.txt");
     let records = vec![text(&moved).to_string()];
     assert!(locate_openable_result(text(&moved), Some(text(&out)), &records).is_ok());
-    // Slashes and another letter case spell the same file.
-    let spelled = text(&moved).replace('\\', "/").to_uppercase();
-    assert!(locate_openable_result(&spelled, Some(text(&out)), &records).is_ok());
+    // On Windows slashes and another letter case spell the same file.
+    if cfg!(windows) {
+        let spelled = text(&moved).replace('\\', "/").to_uppercase();
+        assert!(locate_openable_result(&spelled, Some(text(&out)), &records).is_ok());
+    }
 }
 
 #[test]
@@ -284,6 +290,7 @@ fn only_result_documents_are_opened() {
     assert!(!is_openable_result(Path::new("relative.txt")));
 }
 
+#[cfg(windows)]
 #[test]
 fn system_programs_are_taken_from_the_system_directory() {
     for relative in ["taskkill.exe", r"WindowsPowerShell\v1.0\powershell.exe"] {
@@ -293,9 +300,7 @@ fn system_programs_are_taken_from_the_system_directory() {
             path.to_string_lossy().to_ascii_lowercase().contains("system32"),
             "{path:?}"
         );
-        if cfg!(windows) {
-            assert!(path.is_file(), "{path:?}");
-        }
+        assert!(path.is_file(), "{path:?}");
     }
 }
 
@@ -369,8 +374,11 @@ fn the_results_folder_from_the_window_must_be_absolute_and_a_share_only_the_save
     let share = r"\\host\share\v2t";
     assert!(check_window_output_dir(share, None).is_err());
     assert!(check_window_output_dir(share, Some(r"\\host\share\other")).is_err());
-    assert_eq!(check_window_output_dir(share, Some(share)), Ok(()));
     let window = window_with(|s| s.output_dir = Some(share.to_string()));
     assert!(check_window_settings(&window, None).is_err());
-    assert_eq!(check_window_settings(&window, Some(share)), Ok(()));
+    // Only Windows reads `\\host\share` as a full path; elsewhere it stays refused.
+    if cfg!(windows) {
+        assert_eq!(check_window_output_dir(share, Some(share)), Ok(()));
+        assert_eq!(check_window_settings(&window, Some(share)), Ok(()));
+    }
 }

@@ -4,9 +4,9 @@ use std::io;
 use tokio::process::{Child, Command};
 
 pub fn configure_command(cmd: &mut tokio::process::Command) {
-    #[cfg(target_os = "macos")]
+    #[cfg(unix)]
     configure_process_group(cmd);
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(unix))]
     let _ = cmd;
 }
 
@@ -45,15 +45,9 @@ pub fn kill_process_tree(pid: u32) {
         apply_win_no_window(&mut c);
         let _ = c.status();
     }
-    #[cfg(target_os = "macos")]
+    // Every caller starts the program as the leader of its own group.
+    #[cfg(unix)]
     kill_process_group(pid);
-
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        let _ = std::process::Command::new("kill")
-            .args(["-9", &pid.to_string()])
-            .status();
-    }
 }
 
 /// Owns the termination target even after the immediate child exits.
@@ -223,7 +217,7 @@ fn resume_suspended_process(pid: u32) -> io::Result<()> {
     Err(io::Error::last_os_error())
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::time::Duration;

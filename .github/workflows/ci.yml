@@ -39,12 +39,18 @@ jobs:
         run: node scripts/gen-third-party.mjs --check
 
   rust:
-    name: Rust (src-tauri)
-    runs-on: ubuntu-latest
+    name: Rust (${{ matrix.os }})
+    # The app ships for Windows and macOS; Linux packages are experimental.
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, macos-15, ubuntu-latest]
     steps:
       - uses: actions/checkout@v6
 
       - name: Install Linux dependencies for Tauri
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y \
