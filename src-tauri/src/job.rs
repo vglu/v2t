@@ -2761,6 +2761,10 @@ fn stored_video(written: &str) -> Option<PathBuf> {
     if !written.is_file() {
         return None;
     }
+    // A file that is itself a link stays as written, so opening it is refused.
+    if fs::symlink_metadata(written).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return Some(written.to_path_buf());
+    }
     let real = fs::canonicalize(written)
         .ok()
         .and_then(|real| plain_path(real.to_str()?).ok())
@@ -3722,5 +3726,19 @@ mod tests {
         assert_eq!(fs::read_to_string(&plain_path).unwrap(), "legacy");
         assert!(!plain_path.with_extension("vtt").exists());
         let _ = fs::remove_dir_all(dir);
+    }
+}
+
+#[cfg(all(test, unix))]
+mod stored_video_tests {
+    #[test]
+    fn a_video_that_is_itself_a_link_is_stored_as_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("private.mp4");
+        std::fs::write(&real, b"video").unwrap();
+        let link = dir.path().join("talk.mp4");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let stored = super::stored_video(link.to_str().unwrap());
+        assert_eq!(stored, Some(link));
     }
 }
