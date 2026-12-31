@@ -15,6 +15,7 @@
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
+use crate::chunk_seam::keep_at_seam;
 use crate::pipeline::JOB_CANCELLED_MSG;
 use crate::word_log;
 use crate::timed_transcript::{
@@ -563,7 +564,10 @@ pub(crate) fn clean_transcript_without_redecode(
 ) -> Result<CleanTranscript, CleanupError> {
     let shadow = shadow_cues(&request.chunks, request.media_end_ms);
     let (track, samples) = assemble(request.chunks, note)?;
-    let track = merge_losses(losses_within(track, request.media_end_ms));
+    let track = match merge_losses(losses_within(track, request.media_end_ms)) {
+        Track::Text(text) => Track::Text(join_short_lines(&text)),
+        cues => cues,
+    };
     let mut clean = report(
         track,
         AsrLoopQuality::default(),
@@ -575,6 +579,36 @@ pub(crate) fn clean_transcript_without_redecode(
     )?;
     clean.shadow = shadow;
     Ok(clean)
+}
+
+/// A line of a plain text is full at the first sentence end past the first
+/// figure, and at any phrase end past the second: about half a minute of speech.
+const TEXT_LINE_CHARS: usize = 350;
+const TEXT_LINE_MAX_CHARS: usize = 600;
+
+/// whisper-cli ends a line of its text file at every phrase. Joins them into
+/// readable lines; blank lines and marks stay as they are. A phrase brings its own
+/// space at the start, and has none in a script that writes none, so nothing is
+/// put between two phrases. Comes after the loop search, which compares the lines.
+fn join_short_lines(text: &str) -> String {
+    let mut out: Vec<String> = Vec::new();
+    let mut open = false;
+    for line in text.lines() {
+        if line.trim().is_empty() || line.starts_with("[lost — ASR loop collapsed") {
+            out.push(line.trim().to_string());
+            open = false;
+            continue;
+        }
+        match out.last_mut().filter(|_| open) {
+            Some(last) => last.push_str(line.trim_end()),
+            None => out.push(line.trim().to_string()),
+        }
+        let joined = out.last().map(String::as_str).unwrap_or_default();
+        let chars = joined.chars().count();
+        let ended = joined.ends_with(['.', '!', '?', '…', '。', '！', '？']);
+        open = chars < TEXT_LINE_MAX_CHARS && !(ended && chars >= TEXT_LINE_CHARS);
+    }
+    out.join("\n")
 }
 
 /// The shadows of the chunks put through the same cleanup as timed chunks,
@@ -826,9 +860,10 @@ fn losses_within(track: Track, media_end_ms: u64) -> Track {
     )
 }
 
-/// Chunks on the track timeline in cue order. A cue that an earlier chunk
-/// already gave (same text, start within 1.5 s) is dropped; for lost spans the
-/// same marker counts as the same cue.
+/// Chunks on the track timeline in cue order. Of the speech two chunks share, one
+/// copy stays ([`keep_at_seam`]). A cue that an earlier chunk already gave (same
+/// text, start within 1.5 s) is dropped; for lost spans the same marker counts as
+/// the same cue.
 fn merge_chunks(placed: Vec<(u64, Track)>) -> Result<Vec<Cue>, String> {
     let mut merged: Vec<Cue> = Vec::new();
     for (offset_ms, track) in placed {
@@ -842,6 +877,11 @@ fn merge_chunks(placed: Vec<(u64, Track)>) -> Result<Vec<Cue>, String> {
             .map(|(index, cue)| cue.placed(offset_ms, index))
             .collect::<Result<Vec<_>, _>>()?;
         if !merged.is_empty() {
+            let (earlier, later) = keep_at_seam(&merged, &shifted, offset_ms);
+            let mut kept = earlier.into_iter();
+            merged.retain(|_| kept.next().unwrap_or(true));
+            let mut kept = later.into_iter();
+            shifted.retain(|_| kept.next().unwrap_or(true));
             shifted.retain(|cue| !merged.iter().any(|earlier| earlier.duplicates(cue)));
         }
         merged.extend(shifted);
@@ -947,7 +987,7 @@ const NEIGHBOUR_COPY_MIN_CHARS: usize = 12;
 const NEIGHBOUR_GAP_MS: u64 = 3_000;
 
 /// The words of a text as they are compared, each with its place in the text.
-fn words_in(text: &str) -> Vec<(String, std::ops::Range<usize>)> {
+pub(crate) fn words_in(text: &str) -> Vec<(String, std::ops::Range<usize>)> {
     let mut words: Vec<(String, std::ops::Range<usize>)> = Vec::new();
     let mut joins = false;
     for (at, c) in text.char_indices() {
@@ -977,7 +1017,7 @@ fn speech_tokens(cue: &Cue) -> Vec<String> {
 }
 
 /// The same word, or two hearings of one ("table" and "tables").
-fn alike(a: &str, b: &str) -> bool {
+pub(crate) fn alike(a: &str, b: &str) -> bool {
     let same = a.chars().zip(b.chars()).take_while(|(a, b)| a == b).count();
     a == b || (same >= 3 && same * 3 >= a.chars().count().max(b.chars().count()) * 2)
 }

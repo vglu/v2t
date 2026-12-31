@@ -15,12 +15,14 @@
 ### Changed
 
 - A REST job cancelled while it waits for its turn becomes `cancelled` at once, not when a slot frees up.
-- When a span of local speech recognition looks wrong, its repeats are decoded without the text before as a hint (`whisper-cli -mc 0`). The first pass is as before.
+- When a span of local speech recognition looks wrong, its repeats are decoded without the text before as a hint (`whisper-cli -mc 0`).
 
 ### Fixed
 
+- **Local speech recognition misses far less of what is said.** v2t ran `whisper-cli` with a switch (`-nt`) that made it jump to the next half minute as soon as the model stopped, and the speech left in between was lost without a trace; most repeated-word loops came from it too. The switch is gone, with and without subtitles. A missed phrase is still possible. Recognition takes a little longer (about a tenth). A local transcription stopped in an older version starts from the beginning.
+- **Speech at the joins of a long recording is written once.** With subtitle export on, a long recording is recognized in five-minute pieces that overlap by 45 seconds, and the shared part often stood in the text twice. This is fixed for local recognition.
 - **Minutes of speech replaced by one repeated word.** With subtitle (WebVTT) export on, spans that look wrong (a cue of 10 seconds or more with almost no text; 2 to 7 equal cues over half a minute or more; 20 seconds or more of cues with a word or two each) are decoded again, up to twice. Text outside a sure loop is replaced only by words both retries heard, and a line whose words they did not say stays (except three or more equal lines over 30 seconds or more, which may be replaced by what both retries heard there). A word repeated by a speaker ("No, no, no!") is not taken for a sure loop. A sure loop that cannot be repaired keeps the first copy of the phrase and a mark. The job log shows the old and the new text of every replacement, and the suspect spans left as they were. Some such spans stay unrepaired.
-- Without WebVTT export no span is decoded again; nothing changes there.
+- Without WebVTT export no span is decoded again.
 - The second attempt at a lost span runs without the voice detector, so it is not the first one again.
 - A repair never puts new text inside a sentence that is kept: it goes before or after it, and where the place is not clear the original stays.
 - The percentage of local speech recognition is now real. Before, it was read from the voice detector's report and jumped between 0 and 9%.

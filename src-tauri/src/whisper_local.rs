@@ -561,6 +561,10 @@ async fn transcribe_one_wav(
 
 /// The whisper-cli arguments of one run; `launch` decides the model, `-l`,
 /// `-tdrz` and VAD, `force_no_vad` switches VAD off for a clip.
+///
+/// Never `-nt`: it is not about output. Without timestamp tokens whisper.cpp
+/// steps a full 30 s after every window, also when the model stopped halfway,
+/// so the rest of the window is lost and loops start (card 222).
 pub(crate) fn build_whisper_args(
     wav_path: &Path,
     out_base: &Path,
@@ -577,7 +581,6 @@ pub(crate) fn build_whisper_args(
         wav_path.to_string_lossy().into_owned(),
         "-of".into(),
         out_base.to_string_lossy().into_owned(),
-        "-nt".into(),
         "-l".into(),
         launch.language.clone(),
     ];
@@ -2452,6 +2455,26 @@ mod tests {
         assert!(!dir.path().join("chunk-single.json").exists());
     }
 
+    /// Card 222: no run may switch the timestamps off (`-nt`): the speech between
+    /// the model's early stop and the end of the 30 s window would be lost.
+    #[test]
+    fn card222_no_run_is_decoded_without_timestamps() {
+        let (wav, out) = (Path::new("a.wav"), Path::new("out"));
+        for (webvtt, speakers) in [(false, false), (true, false), (true, true)] {
+            let launch = planned_launch(Some("en"), webvtt, speakers);
+            for first in [
+                build_whisper_args(wav, out, &launch, false),
+                build_clip_args(wav, out, &launch, 1),
+                build_clip_args(wav, out, &launch, 2),
+            ] {
+                let retry = build_retry_args(&first, Path::new("retry"), false, || None);
+                for args in [first, retry] {
+                    assert!(!args.iter().any(|a| a == "-nt" || a == "--no-timestamps"), "{args:?}");
+                }
+            }
+        }
+    }
+
     /// Card 221: the first pass keeps the previous text (without it healthy
     /// speech is lost); every retry goes without it, and the record says which.
     #[test]
@@ -3078,7 +3101,7 @@ mod tests {
 
     #[test]
     fn retry_args_have_single_new_of_and_keep_other_args_in_order() {
-        let args: Vec<String> = ["-m", "model.bin", "-f", "a.wav", "-of", "old_base", "-nt", "-l", "en", "-otxt"]
+        let args: Vec<String> = ["-m", "model.bin", "-f", "a.wav", "-of", "old_base", "-l", "en", "-otxt"]
             .iter()
             .map(|s| s.to_string())
             .collect();
@@ -3096,7 +3119,7 @@ mod tests {
             .collect();
         assert_eq!(
             rest,
-            ["-m", "model.bin", "-f", "a.wav", "-nt", "-l", "en", "-otxt", "-tp", "0.20", "-mc", "0"]
+            ["-m", "model.bin", "-f", "a.wav", "-l", "en", "-otxt", "-tp", "0.20", "-mc", "0"]
         );
     }
 
