@@ -226,15 +226,18 @@ async fn ocr_stop_interrupts_a_silent_server() {
 async fn ocr_times_out_on_a_silent_server() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}/v1beta", listener.local_addr().unwrap());
-    let (connected, seen) = tokio::sync::oneshot::channel();
+    let (connected, seen) = std::sync::mpsc::channel();
     let server = tokio::spawn(async move {
         let (_connection, _) = listener.accept().await.unwrap();
         let _ = connected.send(());
         std::future::pending::<()>().await;
     });
+    // The paused clock does not jump while a blocking task runs: without this it may
+    // reach the timeout before the socket is connected (seen on macOS).
+    let seen = tokio::task::spawn_blocking(move || seen.recv_timeout(Duration::from_secs(10)));
     let result = tokio::time::timeout(Duration::from_secs(121), run_ocr(&base, KEY)).await;
     server.abort();
-    seen.await.expect("OCR did not connect");
+    seen.await.unwrap().expect("OCR did not connect");
     assert_eq!(
         result.expect("OCR had no request timeout"),
         Err("Gemini OCR timed out".to_string())

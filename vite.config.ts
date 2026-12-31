@@ -26,6 +26,11 @@ export default defineConfig(async () => ({
 
   test: {
     environment: "jsdom",
+    // Node 25+ has its own global `localStorage`, which hides the one of jsdom and
+    // does not work without a file. Older releases do not know the option.
+    execArgv: process.allowedNodeEnvironmentFlags.has("--no-experimental-webstorage")
+      ? ["--no-experimental-webstorage"]
+      : [],
     globals: true,
     setupFiles: ["./src/test/setup.ts"],
     include: ["src/**/*.{test,spec}.{ts,tsx}"],

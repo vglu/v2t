@@ -60,9 +60,11 @@ fn open_result_accepts_the_file_of_a_record_stored_as_written() {
     let moved = put(&other, "of-record.txt");
     let records = vec![text(&moved).to_string()];
     assert!(locate_openable_result(text(&moved), Some(text(&out)), &records).is_ok());
-    // Slashes and another letter case spell the same file.
-    let spelled = text(&moved).replace('\\', "/").to_uppercase();
-    assert!(locate_openable_result(&spelled, Some(text(&out)), &records).is_ok());
+    // On Windows slashes and another letter case spell the same file.
+    if cfg!(windows) {
+        let spelled = text(&moved).replace('\\', "/").to_uppercase();
+        assert!(locate_openable_result(&spelled, Some(text(&out)), &records).is_ok());
+    }
 }
 
 #[test]
@@ -83,6 +85,30 @@ fn open_result_refuses_a_link_that_leads_out_of_the_results_folder() {
     let through = door.join("secret.docx");
     assert!(through.is_file());
     assert!(locate_openable_result(text(&through), Some(text(&out)), &[]).is_err());
+}
+
+/// Known defect (card 223): the stored path is compared as written, the asked one with
+/// its links resolved. A results folder behind a junction or a link is hit once the
+/// file lies outside the current one. Refuses too much; nothing is let through.
+#[test]
+#[ignore = "known defect, card 223"]
+fn open_result_accepts_the_file_of_a_record_stored_through_a_link() {
+    let (_tmp, out, other) = disk();
+    put(&other, "of-record.txt");
+    let door = out.with_file_name("door");
+    #[cfg(windows)]
+    {
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J", text(&door), text(&other)])
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+    }
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&other, &door).unwrap();
+    let through = door.join("of-record.txt");
+    let records = vec![text(&through).to_string()];
+    assert!(locate_openable_result(text(&through), Some(text(&out)), &records).is_ok());
 }
 
 #[test]
@@ -284,6 +310,7 @@ fn only_result_documents_are_opened() {
     assert!(!is_openable_result(Path::new("relative.txt")));
 }
 
+#[cfg(windows)]
 #[test]
 fn system_programs_are_taken_from_the_system_directory() {
     for relative in ["taskkill.exe", r"WindowsPowerShell\v1.0\powershell.exe"] {
@@ -293,9 +320,7 @@ fn system_programs_are_taken_from_the_system_directory() {
             path.to_string_lossy().to_ascii_lowercase().contains("system32"),
             "{path:?}"
         );
-        if cfg!(windows) {
-            assert!(path.is_file(), "{path:?}");
-        }
+        assert!(path.is_file(), "{path:?}");
     }
 }
 
@@ -369,8 +394,11 @@ fn the_results_folder_from_the_window_must_be_absolute_and_a_share_only_the_save
     let share = r"\\host\share\v2t";
     assert!(check_window_output_dir(share, None).is_err());
     assert!(check_window_output_dir(share, Some(r"\\host\share\other")).is_err());
-    assert_eq!(check_window_output_dir(share, Some(share)), Ok(()));
     let window = window_with(|s| s.output_dir = Some(share.to_string()));
     assert!(check_window_settings(&window, None).is_err());
-    assert_eq!(check_window_settings(&window, Some(share)), Ok(()));
+    // Only Windows reads `\\host\share` as a full path; elsewhere it stays refused.
+    if cfg!(windows) {
+        assert_eq!(check_window_output_dir(share, Some(share)), Ok(()));
+        assert_eq!(check_window_settings(&window, Some(share)), Ok(()));
+    }
 }

@@ -478,7 +478,9 @@ async fn a_source_not_probed_at_the_import_is_found_on_a_later_opening() {
     assert_eq!(env.column::<String>(media), [""]);
     assert_eq!(env.read(&id).duration_ms, None);
 
-    assert_eq!(env.ask(row("row-1", &source, &txt), &txt).await, Some(id.clone()));
+    let probe = Some(sound_probe(&env));
+    let again = env.ask_with(row("row-1", &source, &txt), &txt, probe).await;
+    assert_eq!(again, Some(id.clone()));
     assert_eq!(env.column::<String>(media), std::slice::from_ref(&source));
     assert_eq!(env.read(&id).duration_ms, Some(1_000));
     assert_eq!(env.count("records"), 1);
@@ -488,13 +490,29 @@ async fn a_source_not_probed_at_the_import_is_found_on_a_later_opening() {
 fn counting_probe(env: &Env, log: &str) -> PathBuf {
     let facts = r#"{"streams":[],"format":{}}"#;
     if cfg!(windows) {
-        let script = env.dir.path().join("count.cmd");
-        let body = format!("@echo off\r\necho x>>\"{log}\"\r\necho {facts}\r\n");
+        let count = format!("echo x>>\"{log}\"\r\n");
+        fake_probe(env, "count", &count, facts)
+    } else {
+        fake_probe(env, "count", &format!("echo x >> '{log}'\n"), facts)
+    }
+}
+
+/// A stand-in for ffprobe that finds one second of sound.
+fn sound_probe(env: &Env) -> PathBuf {
+    let facts = r#"{"streams":[{"codec_type":"audio"}],"format":{"duration":"1.000000"}}"#;
+    fake_probe(env, "sound", "", facts)
+}
+
+/// A script that runs `before`, then prints `facts`.
+fn fake_probe(env: &Env, name: &str, before: &str, facts: &str) -> PathBuf {
+    if cfg!(windows) {
+        let script = env.dir.path().join(format!("{name}.cmd"));
+        let body = format!("@echo off\r\n{before}echo {facts}\r\n");
         fs::write(&script, body).unwrap();
         script
     } else {
-        let script = env.dir.path().join("count.sh");
-        let body = format!("#!/bin/sh\necho x >> '{log}'\necho '{facts}'\n");
+        let script = env.dir.path().join(format!("{name}.sh"));
+        let body = format!("#!/bin/sh\n{before}echo '{facts}'\n");
         fs::write(&script, body).unwrap();
         #[cfg(unix)]
         {
