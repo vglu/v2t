@@ -583,5 +583,7 @@ async fn a_row_with_a_short_file_name_imports_nothing() {
     let Some(short) = crate::test_files::short_name(Path::new(&txt)) else { return };
     let short = short.to_string_lossy().into_owned();
     assert_eq!(env.ask(row("A", "x", &short), &short).await, None);
-    assert!(env.ask(row("A", "x", &txt), &short).await.is_some());
+    // The row as the app writes it, whatever the window calls the file.
+    let stored = crate::test_files::on_disk(Path::new(&txt)).to_string_lossy().into_owned();
+    assert!(env.ask(row("A", "x", &stored), &short).await.is_some());
 }
