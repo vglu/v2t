@@ -176,6 +176,7 @@ async fn decode_like_whisper(
         raw,
         samples,
         export_webvtt,
+        true,
         cancel,
         sink,
         JOB,

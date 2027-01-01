@@ -206,8 +206,15 @@ impl DecodePlan {
                 // directories untouched and start a fresh, mode-specific checkpoint set.
                 // v5 (card 14): chunk checkpoints hold the raw decode, not a collapsed one.
                 // v6 (card 222): decoded with timestamps on; v5 chunks miss speech.
+                // v7 (card 225): a timed chunk with VAD saying a block twice is decoded
+                // again; v6 ones may hold it. The others are as v6 wrote them.
                 provider_scope: format!(
-                    "{LOCAL_WHISPER_PROVIDER_SCOPE}:v6:{}:{}",
+                    "{LOCAL_WHISPER_PROVIDER_SCOPE}:{}:{}:{}",
+                    if self.export_webvtt && vad_model.is_some() {
+                        "v7"
+                    } else {
+                        "v6"
+                    },
                     if *tdrz { "tdrz" } else { "plain" },
                     match vad_model {
                         Some(path) => sha256_file_hex(path)?,
