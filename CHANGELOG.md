@@ -2,14 +2,23 @@
 
 Формат основан на [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/).
 
-## [Unreleased]
+## [3.0.4] - 2027-01-02
 
 ### Fixed
 
 - **Videos and sound behind a linked folder play.** An original in a folder reached through a junction, a symbolic link or a short Windows name (such as `RUNNER~1`) is now played, and key frames can be taken from it; so is the kept video of a link while its folder is the results folder. A text made by version 2 becomes a record also when its path is spelled through such a link to the results folder. A link that leads out of the results folder, a file that is a link itself and network folders are refused as before.
 - **A kept video survives a change of a linked results folder.** When the results folder was a junction or a symbolic link, the video kept there from a link stopped playing and gave no key frames once another results folder was chosen. This holds for new records; earlier ones play while their folder is chosen again.
+- **Local speech recognition: some blocks of text written twice in place of other speech.** With subtitle (WebVTT) export and the voice detector on, some sentences could stand twice while what was said near them was missing. A five-minute piece that holds the same 15 words twice within a minute is now recognized once more. The new text is taken only when the repeat is gone, it has words near the repeat that the first one lacked, and not much of the rest is lost; otherwise the first one stays. So not every such repeat is removed, and the wording elsewhere in the piece can change. An unfinished local transcription started in an older version starts from the beginning, only when subtitle export and the voice detector are on.
 - **Linux: stopping a job stops everything it started.** Cancelling, or running out of time, ended only the first program; the programs it had started went on working in the background.
 - **Linux and macOS: a job no longer hangs when v2t was started from a terminal.** ffmpeg could be stopped by the system for trying to read the keyboard; the programs v2t runs now get no keyboard input.
+
+### Known limits of the repeat check
+
+- In rare cases a passage really said twice can be reduced to once.
+- Third and fourth copies of a repeated block, like the second, are not counted as lost text.
+- With two separate repeats in one piece, "near the repeat" covers the whole span between them, and a minute on each side.
+- Text that only changed its place can be taken for recovered text.
+- One Chinese, Japanese or Thai character (or Lao, Khmer, Burmese, Tibetan) turns the check off for that whole five-minute piece.
 
 ## [3.0.3] - 2026-12-31
 
@@ -657,6 +666,7 @@ Domain spot-check (opening phrase “bulk upload”): Teams / OpenAI / `large-v3
 [1.1.1]: https://github.com/vglu/v2t/releases/tag/v1.1.1
 [1.1.0]: https://github.com/vglu/v2t/releases/tag/v1.1.0
 [1.0.0]: https://github.com/vglu/v2t/releases/tag/v1.0.0
+[3.0.4]: https://github.com/vglu/v2t/releases/tag/v3.0.4
 [3.0.0]: https://github.com/vglu/v2t/releases/tag/v3.0.0
 [2.0.26]: https://github.com/vglu/v2t/releases/tag/v2.0.26
 [2.0.25]: https://github.com/vglu/v2t/releases/tag/v2.0.25

@@ -5711,7 +5711,7 @@ dependencies = [
 
 [[package]]
 name = "v2t"
-version = "3.0.3"
+version = "3.0.4"
 dependencies = [
  "async-stream",
  "async-trait",
