@@ -2,13 +2,11 @@
 
 > The Windows **Standard** installer of 3.0.2 was installed and tried on one clean computer; this version's installer was not. **macOS was never checked**, and several things below are not verified. Please report what you find.
 
-### New in 3.0.3
+### New in 3.0.4
 
-- **Much less speech is lost in recognition on this computer.** A launch setting of the speech program made it silently skip stretches of a recording and repeat one phrase for minutes. It is removed. In 34 damaged spots the share of words found rose from 44% to 90% (compared with another recogniser, not by ear). Old transcripts do not change: run the important ones again.
-- **Speech is no longer doubled** where two parts of a long recording meet (with subtitle export on).
-- **REST jobs are seen in the window,** and there is `GET /v1/jobs`.
-- **A warning** when a file holds less sound than its header says (usually an incomplete download).
-- The progress percentage of recognition on this computer is now real.
+- **Fewer blocks of text written twice** in recognition on this computer (with subtitle export and the voice detector on): a piece with a repeated block is recognized once more. Not every repeat is removed, and in rare cases a passage really said twice can be reduced to once. See the [changelog](https://github.com/vglu/v2t/blob/v@VERSION@/CHANGELOG.md).
+- Videos and sound in a linked folder (junction, symbolic link, short Windows name) play, and key frames can be taken from them.
+- Stopping a job stops everything it started (Linux); a job no longer hangs when v2t was started from a terminal (Linux, macOS; not run on a Mac by hand).
 
 ### What to download
 

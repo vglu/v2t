@@ -23,7 +23,8 @@ use crate::whisper_accel::{
     launch_with_cpu_fallback, run_accelerator, Acceleration, TIMED_OUT_PREFIX,
 };
 use crate::timed_transcript::{
-    build_cues_from_words, plain_text_from_segments, require_timed_segments_for_export,
+    build_cues_from_words, format_hms_secs, normalize_cue_text, plain_text_from_segments,
+    require_timed_segments_for_export,
     secs_to_ms, text_compression_ratio, validate_segments, AsrDecodeRun, LoopSpan,
     SegmentQualitySample, TimedSegment, TimedTranscript, TimedWord,
 };
@@ -726,6 +727,7 @@ async fn transcribe_one_wav_opts(
         export_webvtt,
         launch.shadow_timings,
         launch.tdrz,
+        args.iter().any(|a| a == "--vad"),
         cancel,
         sink,
         job_id,
@@ -802,6 +804,7 @@ async fn finish_whisper_run<F, Fut>(
     export_webvtt: bool,
     shadow_timings: bool,
     tdrz: bool,
+    vad: bool,
     cancel: &CancellationToken,
     sink: &SinkHandle,
     job_id: &str,
@@ -823,6 +826,7 @@ where
             transcript,
             samples,
             export_webvtt,
+            vad,
             cancel,
             sink,
             job_id,
@@ -847,13 +851,15 @@ fn read_shadow(out_base: &Path, tdrz: bool) -> Option<Vec<TimedSegment>> {
     parsed.map(|(transcript, _)| transcript.segments)
 }
 
-/// `chunk_start_ms`: where the chunk stands on the track, for the log of what a
-/// retry replaced; `None` for a clip, whose own log line comes when it is used.
+/// `vad`: this decode ran with the voice detector. `chunk_start_ms`: where the
+/// chunk stands on the track, for the log of what a retry replaced; `None` for a
+/// clip, whose own log line comes when it is used.
 #[allow(clippy::too_many_arguments)]
 async fn finish_whisper_decode<F, Fut>(
     mut transcript: TimedTranscript,
     mut quality_samples: Vec<SegmentQualitySample>,
     export_webvtt: bool,
+    vad: bool,
     cancel: &CancellationToken,
     sink: &SinkHandle,
     job_id: &str,
@@ -872,11 +878,25 @@ where
     // One anti-loop retry: temperature bump + VAD (if not already) when the first
     // pass produced consecutive identical cues (classic silence hallucination).
     let mut selected_retry = false;
-    if !raw_loop_spans(&transcript.segments).is_empty() {
+    let mut spans = raw_loop_spans(&transcript.segments);
+    // Card 225: with VAD a chunk can write a block twice instead of other speech.
+    // Of a chunk only: a clip is compared with another decode anyway.
+    let chunk_with_vad = vad && chunk_start_ms.is_some();
+    let repeat = (spans.is_empty() && chunk_with_vad)
+        .then(|| repeated_block(&transcript))
+        .flatten();
+    spans.extend(repeat);
+    if !spans.is_empty() {
         sink.emit(JobEvent::QueueJobProgress(QueueJobProgressEvent {
             job_id: job_id.to_string(),
             phase: "whisper".to_string(),
-            message: "ASR loop detected — retrying chunk with temperature + VAD…".into(),
+            message: match repeat {
+                Some(_) => "A block of words stands twice — decoding this piece again…",
+                // The retry keeps the VAD of the first decode.
+                None if vad => "ASR loop detected — retrying chunk with temperature + VAD…",
+                None => "ASR loop detected — retrying with temperature…",
+            }
+            .into(),
             subtask_index: None,
             subtask_total: None,
             subtask_percent: None,
@@ -891,15 +911,32 @@ where
         match retry_result {
             Err(e) if e == JOB_CANCELLED_MSG => return Err(e),
             Ok(Some((retried, retried_samples)))
-                if retry_preserves_first(&transcript, &retried) =>
+                if match repeat {
+                    Some(_) => retry_removes_repeat(&transcript, &retried),
+                    None => retry_preserves_first(&transcript, &retried),
+                } =>
             {
                 crate::word_log::redecoded(retry_words, 0, &retried.segments);
                 if let Some(start_ms) = chunk_start_ms {
-                    for change in chunk_replacements(&transcript, &retried, start_ms) {
+                    let messages = match repeat {
+                        Some(span) => vec![repeat_note(span, &transcript, &retried, start_ms)],
+                        None => {
+                            let mut messages: Vec<String> =
+                                chunk_replacements(&transcript, &retried, start_ms)
+                                    .iter()
+                                    .map(CleanupNote::message)
+                                    .collect();
+                            // A loop retry is not judged by repeats; say what it kept.
+                            let left = vad.then(|| repeated_block(&retried)).flatten();
+                            messages.extend(left.map(|span| repeat_left_note(span, start_ms)));
+                            messages
+                        }
+                    };
+                    for message in messages {
                         sink.emit(JobEvent::QueueJobProgress(QueueJobProgressEvent {
                             job_id: job_id.to_string(),
                             phase: "whisper".to_string(),
-                            message: change.message(),
+                            message,
                             subtask_index: None,
                             subtask_total: None,
                             subtask_percent: None,
@@ -1035,6 +1072,238 @@ fn retry_preserves_first(first: &TimedTranscript, retry: &TimedTranscript) -> bo
         }
     }
     true
+}
+
+/// Card 225: with VAD a chunk can say a block of words twice and lose the speech
+/// that belonged there. Such a block is at least this long and comes again this soon.
+/// A word of a retry also has to be this near in time to count as the same word.
+const REPEAT_BLOCK_WORDS: usize = 15;
+const REPEAT_BLOCK_WINDOW_MS: u64 = 60_000;
+/// A word of the first decode is heard by a retry that has it among this many
+/// words in a row, about the same time. Their order over the chunk may differ.
+const HEARD_GRAM_WORDS: usize = 3;
+/// This many words in a row that a retry did not hear are a lost passage.
+const LOST_PASSAGE_WORDS: usize = 10;
+/// What the retry of a repeat may differ by. A second decode of the same sound
+/// words things differently; above these it is not trusted.
+const MAX_UNHEARD_STRETCH: usize = 18;
+const MAX_WORDS_LOST: usize = 35;
+const MAX_WORDS_ADDED: usize = 60;
+/// The retry must have this many words more at one place near the repeat: the
+/// speech the repeat stood for.
+const RECOVERED_PASSAGE_WORDS: usize = 10;
+/// Bounds the table of [`matched_words`]; a chunk above it keeps its first decode.
+const MAX_COMPARED_CELLS: usize = 25_000_000;
+
+/// A word as repeats are compared, with the times of its cue.
+struct SpokenWord {
+    text: String,
+    start_ms: u64,
+    end_ms: u64,
+}
+
+fn spoken_words(transcript: &TimedTranscript) -> Vec<SpokenWord> {
+    let mut words = Vec::new();
+    for segment in &transcript.segments {
+        for word in normalize_cue_text(&segment.text).split_whitespace() {
+            let text: String = word.chars().filter(|c| c.is_alphanumeric()).collect();
+            if !text.is_empty() {
+                words.push(SpokenWord {
+                    text,
+                    start_ms: segment.start_ms,
+                    end_ms: segment.end_ms,
+                });
+            }
+        }
+    }
+    words
+}
+
+/// Chinese, Japanese, Thai, Lao, Khmer, Burmese and Tibetan are written without
+/// spaces, so the word counts here mean nothing for them.
+fn written_without_spaces(words: &[SpokenWord]) -> bool {
+    words.iter().any(|word| {
+        word.text.chars().any(|c| {
+            matches!(c,
+                '\u{0E00}'..='\u{0FFF}'
+                | '\u{1000}'..='\u{109F}'
+                | '\u{1780}'..='\u{17FF}'
+                | '\u{3040}'..='\u{30FF}'
+                | '\u{3400}'..='\u{4DBF}'
+                | '\u{4E00}'..='\u{9FFF}'
+                | '\u{F900}'..='\u{FAFF}')
+        })
+    })
+}
+
+/// Which words are a block said again.
+fn said_again(words: &[SpokenWord]) -> Vec<bool> {
+    let texts: Vec<&str> = words.iter().map(|w| w.text.as_str()).collect();
+    let mut again = vec![false; words.len()];
+    let mut earlier = std::collections::HashMap::new();
+    for at in REPEAT_BLOCK_WORDS..=texts.len().saturating_sub(REPEAT_BLOCK_WORDS) {
+        // A block enters once it ends before `at`: a repeat does not overlap itself.
+        let before = at - REPEAT_BLOCK_WORDS;
+        earlier.insert(&texts[before..at], words[before].start_ms);
+        let block = &texts[at..at + REPEAT_BLOCK_WORDS];
+        if earlier.get(block).is_some_and(|&then| {
+            words[at].start_ms.saturating_sub(then) <= REPEAT_BLOCK_WINDOW_MS
+        }) {
+            again[at..at + REPEAT_BLOCK_WORDS].fill(true);
+        }
+    }
+    again
+}
+
+/// Where the blocks said again stand.
+fn repeated_block(transcript: &TimedTranscript) -> Option<LoopSpan> {
+    let words = spoken_words(transcript);
+    if written_without_spaces(&words) {
+        return None;
+    }
+    let again = said_again(&words);
+    let mut marked = words.iter().zip(&again).filter_map(|(w, &a)| a.then_some(w));
+    let first = marked.next()?;
+    Some(LoopSpan {
+        from_ms: first.start_ms,
+        to_ms: marked.last().unwrap_or(first).end_ms,
+    })
+}
+
+/// Whether the retry has, somewhere about the same time, each passage of `once`.
+/// A word may count for several here; [`retry_removes_repeat`] counts them too.
+fn hears_passages(once: &[&SpokenWord], retried: &[SpokenWord]) -> bool {
+    let mut said = std::collections::HashMap::<[&str; HEARD_GRAM_WORDS], Vec<u64>>::new();
+    for gram in retried.windows(HEARD_GRAM_WORDS) {
+        let key = std::array::from_fn(|i| gram[i].text.as_str());
+        said.entry(key).or_default().push(gram[0].start_ms);
+    }
+    let mut heard = vec![false; once.len()];
+    for (at, gram) in once.windows(HEARD_GRAM_WORDS).enumerate() {
+        let key: [&str; HEARD_GRAM_WORDS] = std::array::from_fn(|i| gram[i].text.as_str());
+        let near = |&then: &u64| then.abs_diff(gram[0].start_ms) <= REPEAT_BLOCK_WINDOW_MS;
+        if said.get(&key).is_some_and(|times| times.iter().any(near)) {
+            heard[at..at + HEARD_GRAM_WORDS].fill(true);
+        }
+    }
+    // One long passage, or a tenth of the words in pieces.
+    heard.iter().filter(|heard| !**heard).count() * 10 <= once.len()
+        && heard
+            .split(|heard| *heard)
+            .all(|unheard| unheard.len() < LOST_PASSAGE_WORDS)
+}
+
+/// The longest common subsequence of the two, near in time: every word counts
+/// for one word of the other side, in order. Pairs of indexes, ascending.
+fn matched_words(first: &[&SpokenWord], retry: &[SpokenWord]) -> Vec<(usize, usize)> {
+    let (n, m) = (first.len(), retry.len());
+    let same = |i: usize, j: usize| {
+        first[i].text == retry[j].text
+            && first[i].start_ms.abs_diff(retry[j].start_ms) <= REPEAT_BLOCK_WINDOW_MS
+    };
+    let width = m + 1;
+    let mut length = vec![0u32; (n + 1) * width];
+    for i in (0..n).rev() {
+        for j in (0..m).rev() {
+            let mut best = length[(i + 1) * width + j].max(length[i * width + j + 1]);
+            if same(i, j) {
+                best = best.max(length[(i + 1) * width + j + 1] + 1);
+            }
+            length[i * width + j] = best;
+        }
+    }
+    let (mut i, mut j, mut pairs) = (0, 0, Vec::new());
+    while i < n && j < m {
+        if same(i, j) && length[i * width + j] == length[(i + 1) * width + j + 1] + 1 {
+            pairs.push((i, j));
+            i += 1;
+            j += 1;
+        } else if length[(i + 1) * width + j] >= length[i * width + j + 1] {
+            i += 1;
+        } else {
+            j += 1;
+        }
+    }
+    pairs
+}
+
+/// Whether the retry of a [`repeated_block`] replaces the first decode. A
+/// duplicate is better than a loss, so all of this has to hold: the retry has no
+/// block twice and no loop; it says nearly all the first decode said once; it
+/// does not add much; and near the repeat it has a passage the first one lacked.
+///
+/// The last one separates the fault (other speech was there) from speech really
+/// said twice that a retry writes once. Text cannot separate them fully: a retry
+/// that drops a real second saying and also finds ten new words within a minute
+/// of it is still taken.
+fn retry_removes_repeat(first: &TimedTranscript, retry: &TimedTranscript) -> bool {
+    let words = spoken_words(first);
+    let retried = spoken_words(retry);
+    let Some(repeat) = repeated_block(first) else {
+        return false;
+    };
+    if retry.segments.is_empty()
+        || validate_segments(&retry.segments).is_err()
+        || !raw_loop_spans(&retry.segments).is_empty()
+        || written_without_spaces(&retried)
+        || repeated_block(retry).is_some()
+    {
+        return false;
+    }
+    let once: Vec<&SpokenWord> = words
+        .iter()
+        .zip(said_again(&words))
+        .filter_map(|(word, again)| (!again).then_some(word))
+        .collect();
+    if !hears_passages(&once, &retried)
+        || (once.len() + 1).saturating_mul(retried.len() + 1) > MAX_COMPARED_CELLS
+    {
+        return false;
+    }
+    let near = repeat.from_ms.saturating_sub(REPEAT_BLOCK_WINDOW_MS)
+        ..=repeat.to_ms.saturating_add(REPEAT_BLOCK_WINDOW_MS);
+    let (mut unheard, mut lost, mut added) = (0, 0, 0);
+    let mut recovered = false;
+    // The stretches between the matched words, the two ends among them.
+    let (mut i, mut j) = (0, 0);
+    let end = (once.len(), retried.len());
+    for (to_i, to_j) in matched_words(&once, &retried).into_iter().chain([end]) {
+        let (gone, new) = (to_i - i, to_j - j);
+        if gone > MAX_UNHEARD_STRETCH {
+            return false;
+        }
+        unheard += gone;
+        lost += gone.saturating_sub(new);
+        added += new.saturating_sub(gone);
+        recovered |= new.saturating_sub(gone) >= RECOVERED_PASSAGE_WORDS
+            && near.contains(&retried[j].start_ms);
+        (i, j) = (to_i + 1, to_j + 1);
+    }
+    recovered && unheard * 10 <= once.len() && lost <= MAX_WORDS_LOST && added <= MAX_WORDS_ADDED
+}
+
+/// The job log of an accepted retry of a repeat: times and word counts, no text.
+fn repeat_note(
+    repeat: LoopSpan,
+    first: &TimedTranscript,
+    retry: &TimedTranscript,
+    start_ms: u64,
+) -> String {
+    format!(
+        "Decoded the whole piece again: a block stood twice at {}–{}. Words: {} before, {} now",
+        format_hms_secs(repeat.from_ms.saturating_add(start_ms)),
+        format_hms_secs(repeat.to_ms.saturating_add(start_ms)),
+        spoken_words(first).len(),
+        spoken_words(retry).len(),
+    )
+}
+
+fn repeat_left_note(repeat: LoopSpan, start_ms: u64) -> String {
+    format!(
+        "The new text of this piece has a block of words twice at {}–{}",
+        format_hms_secs(repeat.from_ms.saturating_add(start_ms)),
+        format_hms_secs(repeat.to_ms.saturating_add(start_ms)),
+    )
 }
 
 pub(crate) fn build_retry_args(
@@ -2621,7 +2890,7 @@ mod tests {
             let sink: SinkHandle = messages.clone();
             let cancel = CancellationToken::new();
             finish_whisper_decode(
-                card57_loop(), vec![], true, &cancel, &sink, "test", start_ms,
+                card57_loop(), vec![], true, true, &cancel, &sink, "test", start_ms,
                 || async { Ok(Some((retry.clone(), vec![]))) },
             ).await.unwrap();
             let messages = messages.0.lock().unwrap();
@@ -2939,7 +3208,7 @@ mod tests {
     async fn card57_retry_cancel_is_not_success() {
         let sink: SinkHandle = Arc::new(TestSink);
         let cancel = CancellationToken::new();
-        let result = finish_whisper_decode(card57_loop(), vec![], true, &cancel, &sink, "test", None, || async {
+        let result = finish_whisper_decode(card57_loop(), vec![], true, true, &cancel, &sink, "test", None, || async {
             Err(JOB_CANCELLED_MSG.to_string())
         }).await;
         assert_eq!(result.unwrap_err(), JOB_CANCELLED_MSG);
@@ -2952,7 +3221,7 @@ mod tests {
         let original = card57_loop();
         // The decoder hands back the raw first result; cleanup collapses it later.
         let expected = original.clone();
-        let (actual, _, selected_retry) = finish_whisper_decode(original, vec![], true, &cancel, &sink, "test", None, || async {
+        let (actual, _, selected_retry) = finish_whisper_decode(original, vec![], true, true, &cancel, &sink, "test", None, || async {
             Ok(Some((TimedTranscript::plain_text_only(""), vec![])))
         }).await.unwrap();
         assert_eq!(actual, expected);
@@ -2983,7 +3252,7 @@ mod tests {
             no_speech_prob: None,
         };
         let (accepted, samples, selected_retry) = finish_whisper_decode(
-            original.clone(), vec![], true, &cancel, &sink, "test", None,
+            original.clone(), vec![], true, true, &cancel, &sink, "test", None,
             || async { Ok(Some((good.clone(), vec![sample.clone()]))) },
         ).await.unwrap();
         assert_eq!(accepted, good);
@@ -3002,12 +3271,241 @@ mod tests {
             original.clone(),
         ] {
             let (actual, actual_samples, selected_retry) = finish_whisper_decode(
-                original.clone(), vec![sample.clone()], true, &cancel, &sink, "test", None,
+                original.clone(), vec![sample.clone()], true, true, &cancel, &sink, "test", None,
                 || async { Ok(Some((candidate, vec![]))) },
             ).await.unwrap();
             assert_eq!(actual, fallback);
             assert_eq!(actual_samples, vec![sample.clone()]);
             assert!(!selected_retry);
+        }
+    }
+
+    /// Cues of `words` made-up words from `from`, one cue of five words per 2 s from `at_ms`.
+    fn card225_cues(at_ms: u64, from: u32, words: u32) -> Vec<TimedSegment> {
+        let all: Vec<String> = (from..from + words).map(|n| format!("word{n}")).collect();
+        all.chunks(5)
+            .zip(0..)
+            .map(|(cue, i)| TimedSegment {
+                start_ms: at_ms + i * 2_000,
+                end_ms: at_ms + i * 2_000 + 2_000,
+                text: cue.join(" "),
+                speaker: None,
+            })
+            .collect()
+    }
+
+    fn card225_transcript(parts: &[(u64, u32, u32)]) -> TimedTranscript {
+        TimedTranscript::from_segments(
+            parts
+                .iter()
+                .flat_map(|&(at_ms, from, words)| card225_cues(at_ms, from, words))
+                .collect(),
+        )
+    }
+
+    /// Whether `retry` replaced `first`, and whether a retry was run at all.
+    async fn card225_decode(first: &TimedTranscript, retry: &TimedTranscript) -> (bool, bool) {
+        let sink: SinkHandle = Arc::new(TestSink);
+        let cancel = CancellationToken::new();
+        let mut ran = false;
+        let (actual, _, selected) = finish_whisper_decode(
+            first.clone(), vec![], true, true, &cancel, &sink, "test", Some(0),
+            || {
+                ran = true;
+                async { Ok(Some((retry.clone(), vec![]))) }
+            },
+        ).await.unwrap();
+        assert_eq!(&actual, if selected { retry } else { first });
+        (selected, ran)
+    }
+
+    /// Made-up words `word{n}` for each range, cued as [`card225_cues`] does.
+    fn card225_said(parts: &[std::ops::Range<u32>]) -> Vec<String> {
+        parts.iter().cloned().flatten().map(|n| format!("word{n}")).collect()
+    }
+
+    fn card225_spoken(words: &[String]) -> TimedTranscript {
+        TimedTranscript::from_segments(
+            words
+                .chunks(5)
+                .zip(0..)
+                .map(|(cue, i)| TimedSegment {
+                    start_ms: i * 2_000,
+                    end_ms: i * 2_000 + 2_000,
+                    text: cue.join(" "),
+                    speaker: None,
+                })
+                .collect(),
+        )
+    }
+
+    /// Card 225, review example A: seven dropped sentences of nine words are
+    /// under a tenth of a long chunk and are still too much.
+    #[tokio::test]
+    async fn card225_many_short_sentences_lost_are_not_taken() {
+        let first = card225_spoken(&card225_said(&[0..120, 100..120, 120..700]));
+        let kept = card225_said(&[0..120, 900..920, 120..700]);
+        assert_eq!(card225_decode(&first, &card225_spoken(&kept)).await, (true, true));
+        let dropped = card225_said(&[
+            0..120, 900..920, 120..200, 209..270, 279..340, 349..410, 419..480, 489..550,
+            559..620, 629..700,
+        ]);
+        assert_eq!(card225_decode(&first, &card225_spoken(&dropped)).await, (false, true));
+    }
+
+    /// Card 225, review example B: a refrain sung six times, and a sentence said
+    /// twice, that a retry writes once. Nothing else was there, so they stay.
+    #[tokio::test]
+    async fn card225_a_repeat_with_no_speech_found_instead_is_kept() {
+        let refrain: Vec<String> = "we will not go down tonight"
+            .split(' ')
+            .map(str::to_string)
+            .collect();
+        let sung = |times: usize| {
+            let mut words = card225_said(&[0..100]);
+            words.extend(refrain.iter().cycle().take(refrain.len() * times).cloned());
+            words.extend(card225_said(&[200..300]));
+            card225_spoken(&words)
+        };
+        assert_eq!(card225_decode(&sung(6), &sung(1)).await, (false, true));
+        let twice = card225_spoken(&card225_said(&[0..100, 100..120, 100..120, 200..300]));
+        let once = card225_spoken(&card225_said(&[0..100, 100..120, 200..300]));
+        assert_eq!(card225_decode(&twice, &once).await, (false, true));
+    }
+
+    /// Card 225, review example C: a passage of 29 words is lost, though common
+    /// word groups inside it are heard elsewhere within a minute.
+    #[tokio::test]
+    async fn card225_a_lost_passage_with_common_words_is_not_taken() {
+        let common = |words: &mut Vec<String>, at: usize, group: &str| {
+            words.splice(at..at + 3, group.split(' ').map(str::to_string));
+        };
+        let mut before = card225_said(&[0..200]);
+        common(&mut before, 150, "one of the");
+        common(&mut before, 160, "i do not");
+        let mut passage = card225_said(&[500..529]);
+        common(&mut passage, 8, "one of the");
+        common(&mut passage, 18, "i do not");
+        let after = card225_said(&[200..400]);
+        let first = [&before[..70], &before[50..70], &before[70..], &passage, &after].concat();
+        let retry = [&before[..70], &card225_said(&[900..920]), &before[70..], &after].concat();
+        assert_eq!(
+            card225_decode(&card225_spoken(&first), &card225_spoken(&retry)).await,
+            (false, true)
+        );
+    }
+
+    /// Card 225, review example D: a retry that also adds 200 words is not taken.
+    #[tokio::test]
+    async fn card225_a_retry_that_adds_much_is_not_taken() {
+        let first = card225_spoken(&card225_said(&[0..70, 50..70, 70..300]));
+        let retry = card225_spoken(&card225_said(&[0..70, 900..920, 70..300, 1000..1200]));
+        assert_eq!(card225_decode(&first, &retry).await, (false, true));
+    }
+
+    #[tokio::test]
+    async fn card225_speech_found_far_from_the_repeat_does_not_count() {
+        let first = card225_spoken(&card225_said(&[0..70, 50..70, 70..600]));
+        let retry = card225_spoken(&card225_said(&[0..70, 70..500, 900..920, 500..600]));
+        assert_eq!(card225_decode(&first, &retry).await, (false, true));
+    }
+
+    /// What the job log gets from one decode of `first` retried as `retry`.
+    async fn card225_log(first: &TimedTranscript, retry: &TimedTranscript, vad: bool) -> Vec<String> {
+        let messages = Arc::new(Messages::default());
+        let sink: SinkHandle = messages.clone();
+        let cancel = CancellationToken::new();
+        finish_whisper_decode(
+            first.clone(), vec![], true, vad, &cancel, &sink, "test", Some(60_000),
+            || async { Ok(Some((retry.clone(), vec![]))) },
+        ).await.unwrap();
+        let lines = messages.0.lock().unwrap().clone();
+        lines
+    }
+
+    #[tokio::test]
+    async fn card225_the_log_of_a_repeat_has_times_and_counts_but_no_words() {
+        let first = card225_spoken(&card225_said(&[0..30, 100..120, 100..120, 200..230]));
+        let retry = card225_spoken(&card225_said(&[0..30, 100..120, 300..320, 200..230]));
+        let lines = card225_log(&first, &retry, true).await;
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(lines[1].starts_with("Decoded the whole piece again"), "{lines:?}");
+        assert!(lines[1].ends_with("Words: 100 before, 100 now"), "{lines:?}");
+        assert!(!lines.iter().any(|l| l.contains("word1") || l.contains("loop")), "{lines:?}");
+    }
+
+    #[tokio::test]
+    async fn card225_no_vad_no_retry_for_a_repeat() {
+        let first = card225_spoken(&card225_said(&[0..30, 100..120, 100..120, 200..230]));
+        assert!(card225_log(&first, &first, false).await.is_empty());
+    }
+
+    /// Text written without spaces gives no word counts to judge by.
+    #[tokio::test]
+    async fn card225_text_without_spaces_starts_no_repeat_retry() {
+        let mut words = card225_said(&[0..30, 100..120, 100..120, 200..230]);
+        words.push("\u{4f1a}\u{8bae}".into());
+        let first = card225_spoken(&words);
+        assert_eq!(card225_decode(&first, &first).await, (false, false));
+    }
+
+    #[tokio::test]
+    async fn card225_a_repeat_left_by_a_loop_retry_is_logged() {
+        let retry = card225_spoken(&card225_said(&[100..120, 100..120]));
+        let mut first = retry.clone();
+        first.segments.extend((0..9).map(|i| TimedSegment {
+            start_ms: 20_000 + i * 1_000,
+            end_ms: 21_000 + i * 1_000,
+            text: "loop phrase".into(),
+            speaker: None,
+        }));
+        let mut retried = retry.clone();
+        retried.segments.extend([TimedSegment {
+            start_ms: 20_000,
+            end_ms: 29_000,
+            text: "loop phrase".into(),
+            speaker: None,
+        }]);
+        let lines = card225_log(&TimedTranscript::from_segments(first.segments),
+            &TimedTranscript::from_segments(retried.segments), true).await;
+        assert!(lines.iter().any(|l| l.starts_with("The new text of this piece has")), "{lines:?}");
+    }
+
+    /// Card 225: a block of 20 words comes twice where 20 other words were said.
+    #[tokio::test]
+    async fn card225_retry_replaces_a_block_said_twice() {
+        let first = card225_transcript(&[(0, 0, 30), (12_000, 100, 20), (20_000, 100, 20), (28_000, 200, 30)]);
+        let retry = card225_transcript(&[(0, 0, 30), (12_000, 100, 20), (20_000, 300, 20), (28_000, 200, 30)]);
+        assert_eq!(card225_decode(&first, &retry).await, (true, true));
+    }
+
+    #[tokio::test]
+    async fn card225_speech_said_twice_is_kept() {
+        let first = card225_transcript(&[(0, 0, 30), (12_000, 100, 20), (20_000, 100, 20), (28_000, 200, 30)]);
+        // The retry hears both sayings; in three, one of them fewer is still two.
+        assert_eq!(card225_decode(&first, &first).await, (false, true));
+        let thrice = card225_transcript(&[(0, 100, 20), (8_000, 100, 20), (16_000, 100, 20)]);
+        let twice = card225_transcript(&[(0, 100, 20), (8_000, 100, 20)]);
+        assert_eq!(card225_decode(&thrice, &twice).await, (false, true));
+    }
+
+    #[tokio::test]
+    async fn card225_retry_that_loses_speech_is_not_taken() {
+        let first = card225_transcript(&[(0, 0, 60), (24_000, 100, 20), (32_000, 100, 20), (40_000, 200, 60)]);
+        // One passage of ten words is gone.
+        let passage = card225_transcript(&[(0, 0, 60), (24_000, 100, 20), (40_000, 200, 25), (52_000, 235, 25)]);
+        assert_eq!(card225_decode(&first, &passage).await, (false, true));
+        // Short pieces gone all over: more than a tenth.
+        let pieces = card225_transcript(&[(0, 0, 25), (12_000, 30, 25), (24_000, 100, 20), (40_000, 200, 25), (52_000, 230, 25)]);
+        assert_eq!(card225_decode(&first, &pieces).await, (false, true));
+    }
+
+    #[tokio::test]
+    async fn card225_short_or_far_apart_repeats_start_no_retry() {
+        let short = card225_transcript(&[(0, 100, 14), (10_000, 100, 14), (20_000, 200, 30)]);
+        let far = card225_transcript(&[(0, 100, 20), (10_000, 200, 30), (61_000, 100, 20)]);
+        for first in [short, far] {
+            assert_eq!(card225_decode(&first, &first).await, (false, false));
         }
     }
 
@@ -3027,7 +3525,7 @@ mod tests {
         }]);
         let retry = TimedTranscript::from_segments(retry.segments);
         let (actual, _, selected_retry) = finish_whisper_decode(
-            original, vec![], true, &cancel, &sink, "test", None,
+            original, vec![], true, true, &cancel, &sink, "test", None,
             || async { Ok(Some((retry.clone(), vec![]))) },
         ).await.unwrap();
         assert!(selected_retry);
@@ -3039,7 +3537,7 @@ mod tests {
         let sink: SinkHandle = Arc::new(TestSink);
         let cancel = CancellationToken::new();
         let result = finish_whisper_decode(
-            card57_loop(), vec![], true, &cancel, &sink, "test", None,
+            card57_loop(), vec![], true, true, &cancel, &sink, "test", None,
             || async {
                 cancel.cancel();
                 Ok(Some((card57_loop(), vec![])))
@@ -3713,7 +4211,7 @@ mod tests {
         let sink = quiet_sink();
         let ((transcript, _, _), log) = crate::word_log::capture(async {
             let first = decode(400, "again and again.");
-            finish_whisper_decode(first, Vec::new(), true, &cancel, &sink, "job", None, || async {
+            finish_whisper_decode(first, Vec::new(), true, true, &cancel, &sink, "job", None, || async {
                 let tail = if retry_keeps_the_text { "then real words." } else { "again and again." };
                 Ok(Some((decode(600, tail), Vec::new())))
             })

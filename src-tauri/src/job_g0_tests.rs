@@ -34,6 +34,7 @@ fn g0_k_checkpoint_keys_of_the_decode_matrix() {
     for case in cases() {
         actual.push_str(&format!("{} {}\n", case.name, key_of(&case)));
     }
+    // Changed on purpose by card 225: `e`, the local timed run with VAD, alone.
     check(
         "G0-K",
         actual,
@@ -45,7 +46,7 @@ c 93c4b5be1a350ab97fea4cdc02c0114c23834acc96f1a55ab2f354e62f5d179b
 c0 d3b49ad99b8250151f520d0643bb483b1fa67592dab300b06b671da333aaec02
 c2 4df5f409c988080511ef820e28795e2fd57664d700db36d5e86080a89a611b11
 d 875dbf7de0cfd661ee1e4e3f5bd94939bbe9a9683e4e2aaf3f0ecf5852b076b5
-e fb22ee8d679f5b5e3c965c1c9e978b91f477811280410e42d47f6ba8afce7f97
+e cd71f88e3a02866e5945acffb0340803f58eeb6b241f0f353c887112397de7d1
 f c333ab8dfe01148e9d3e1446f7a3504fbe9eb7c6be703e01fdf01ef53f9a58e2
 f2 c333ab8dfe01148e9d3e1446f7a3504fbe9eb7c6be703e01fdf01ef53f9a58e2
 h 64f8e77d854af53f9c58095ade08d3ebaa5ee014089c4b74ac4747da58aeca0e

@@ -86,6 +86,7 @@ pub(crate) async fn local_run(dir: &Path, pieces: Vec<Piece>, shadow_timings: bo
             false,
             shadow_timings,
             false,
+            false,
             &cancel,
             &sink,
             "job",
